@@ -1,5 +1,6 @@
 use super::*;
 mod screens;
+mod sheets;
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::{Message as Frame, client::IntoClientRequest};
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
@@ -440,6 +441,7 @@ async fn scene_call(
         "list_elements" => Ok(Json(json!(
             s.app.state::<AppState>().list_elements().unwrap()
         ))),
+        "patch_campaign" => screen::remote_patch(s, &headers, who, call.args).await,
         "save_element" => screen::remote_save(s, &headers, who, call.args).await,
         _ => Err(ApiError(
             StatusCode::BAD_REQUEST,
@@ -490,6 +492,7 @@ async fn plain_table_with_code(code: &str) -> Table {
     tokio::spawn(roster::run(served.clone()));
     let router = Router::new()
         .merge(screen::routes())
+        .merge(player_routes())
         .route("/api/gm/call", post(scene_call))
         .route("/api/elements", get(elements))
         .route("/api/elements/{id}", get(element))

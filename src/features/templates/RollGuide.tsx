@@ -1,3 +1,6 @@
+import { useState } from "react";
+import { actionGuide, rollHealing } from "@/lib/sheet-5e.js";
+
 import {
   ABILITIES,
   ABILITY_NAMES,
@@ -12,6 +15,7 @@ import {
   skillRoll,
   spellAttackRoll,
   spellSaveDcRoll,
+  type Action,
   type RollFormula,
   type Sheet5e,
 } from "./dnd5e-model";
@@ -21,7 +25,7 @@ const HEADING =
 
 /**
  * What a player should pick up and add, for every roll the sheet knows
- * about. The app never rolls: it names the die and lists each bonus with
+ * about. The guide names the die and lists each bonus with
  * where it comes from, so "Stealth" reads "1d20 + 2 (prof) + 2 (dex)".
  * Open for a player at the table; folded away on the GM's editor, where
  * the fields it derives from matter more.
@@ -102,7 +106,7 @@ export function RollGuide({
         </div>
 
         <div>
-          <div className={HEADING}>Attacks</div>
+          <div className={HEADING}>Generic attack examples</div>
           <div className="mt-1.5 grid gap-x-6 gap-y-1 @lg:grid-cols-2">
             <Line
               label="Melee weapon"
@@ -125,12 +129,12 @@ export function RollGuide({
             )}
           </div>
           <p className="mt-1 text-[11px] text-ink-600">
-            Weapon rolls assume you are proficient with the weapon. Damage is
-            the weapon's die plus the same ability; a spell's damage is in its
-            notes.
+            These examples assume proficiency. Use the values listed below for
+            named attacks.
           </p>
           {sheet.attacks.length > 0 && (
             <div className="mt-2 space-y-1">
+              <div className={HEADING}>Attacks</div>
               {sheet.attacks.map((a) => {
                 const roll = attackRoll(sheet, a);
                 return (
@@ -138,7 +142,7 @@ export function RollGuide({
                     key={a.id}
                     className="grid grid-cols-1 gap-x-3 gap-y-0.5 rounded-md border border-ink-800 bg-ink-900 px-2.5 py-1.5 @xl:grid-cols-[10rem_1fr_1fr]"
                   >
-                    <div className="truncate text-xs font-semibold text-ink-200">
+                    <div className="break-words text-xs font-semibold text-ink-200">
                       {a.name || "Unnamed attack"}
                       {a.notes && (
                         <span className="ml-1.5 font-normal text-ink-500">
@@ -170,8 +174,57 @@ export function RollGuide({
             </div>
           )}
         </div>
+        {sheet.actions.length > 0 && (
+          <div className="space-y-1.5">
+            <div className={HEADING}>Actions and spells</div>
+            {sheet.actions.map((action) => (
+              <ActionLine
+                key={JSON.stringify([
+                  action.id,
+                  action.resolution,
+                  action.formula,
+                  action.effect,
+                ])}
+                sheet={sheet}
+                action={action}
+              />
+            ))}
+          </div>
+        )}
       </div>
     </details>
+  );
+}
+
+function ActionLine({ sheet, action }: { sheet: Sheet5e; action: Action }) {
+  const { instruction, effect, canRoll } = actionGuide(sheet, action);
+  const [result, setResult] = useState<number | null>(null);
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 break-words rounded-md border border-ink-800 bg-ink-900 px-2.5 py-2 text-xs text-ink-200">
+      <strong>{action.name || "Unnamed action"}</strong>
+      {instruction && <span>{instruction}</span>}
+      {effect && <span className="font-mono text-ink-100">{effect}</span>}
+      {canRoll && (
+        <>
+          <button
+            type="button"
+            data-edit-only
+            className="rounded border border-ember-500/50 px-2 py-1 text-ember-200 hover:bg-ember-500/15"
+            onClick={() => setResult(rollHealing(action))}
+          >
+            Roll healing
+          </button>
+          <output aria-live="polite">
+            {result !== null ? `Healing roll ${result} HP` : ""}
+          </output>
+        </>
+      )}
+      {action.notes && (
+        <span className="w-full whitespace-pre-wrap text-ink-400">
+          {action.notes}
+        </span>
+      )}
+    </div>
   );
 }
 

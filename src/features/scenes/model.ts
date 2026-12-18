@@ -564,7 +564,10 @@ export function playOrder(scenes: Scene[], index: number, step: 1 | -1) {
 export interface Source {
   id: string;
   name: string;
+  /** The GM can choose this source directly for a screen. */
   available: boolean;
+  /** Following a link from a shared map still requires a public destination. */
+  publicLink?: boolean;
   revision?: string;
   links?: string[];
   aspect?: number;
@@ -625,13 +628,14 @@ export function catalog(elements: ElementSummary[], media: Media[]): Sources {
   };
   const pages = new Map(elements.map((element) => [element.id, element]));
   for (const element of elements) {
+    // Choosing a source for a TV is independent of sharing its page with
+    // seated players. Protected artwork must go through the saved fog mask.
+    const protectedPage = "fog" in element;
+    const publicLink = published(element) && audienceOf(element)?.length === 0;
     const source = {
       id: element.id,
       name: element.name,
-      available:
-        !("fog" in element) &&
-        element.shared === true &&
-        audienceOf(element)?.length === 0,
+      available: !protectedPage,
       revision: String(snapshot(element)),
     };
     const linked = (links: string[] = []) => ({
@@ -649,7 +653,8 @@ export function catalog(elements: ElementSummary[], media: Media[]): Sources {
     ) {
       sources.map.push({
         ...linked(mapLinks(element)),
-        available: published(element) && audienceOf(element)?.length === 0,
+        available: !protectedPage || publicLink,
+        publicLink,
         aspect:
           typeof element.width === "number" &&
           element.width > 0 &&
@@ -673,7 +678,10 @@ export function catalog(elements: ElementSummary[], media: Media[]): Sources {
       if (typeof battle?.map === "string" && battle.map)
         sources.battle.push(linked([...links, battle.map]));
     }
-    sources.handout.push(linked(element.links));
+    sources.handout.push({
+      ...linked(element.links),
+      publicLink: !protectedPage && publicLink,
+    });
   }
   for (const list of Object.values(sources))
     list.sort((a: Source, b: Source) => a.name.localeCompare(b.name));
@@ -714,7 +722,7 @@ export function pageEligibility(
   const page = sourceById(sources.handout, item.sourceId);
   return page?.available
     ? { source: { id: page.id } }
-    : { reason: "Choose a public handout to use pages." };
+    : { reason: "Choose an available handout to use pages." };
 }
 
 export function describe(item: SceneItem, sources: Sources) {
@@ -742,7 +750,9 @@ export function describe(item: SceneItem, sources: Sources) {
     : !source
       ? "Missing source"
       : !source.available
-        ? "Private"
+        ? kind === "image"
+          ? "Private"
+          : "Protected"
         : null;
   return { label: source?.name ?? labels[kind], warning, source };
 }

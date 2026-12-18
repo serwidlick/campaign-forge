@@ -3,10 +3,22 @@ import assert from "node:assert/strict";
 export async function checkQueueIsolation(fixture) {
   const controls = queueControls(fixture);
   await checkDestinations(controls);
+  await checkWholeHandout(controls);
+  await checkTemporaryPicture(controls);
+  await checkSwitchClocks(controls);
   await checkPrivatePlace(controls);
   await checkPlayingOutsidePlaylist(controls);
   await checkChangedCues(controls);
   await checkBufferedRepeat(controls);
+  await checkMovingOn(controls);
+}
+
+async function checkLiveQueue(rail) {
+  const next = rail.getByRole("region", { name: "Up next" });
+  await next.getByText("Last ferry").waitFor();
+  assert.equal(await next.locator("img, svg, canvas, iframe").count(), 0);
+  assert.equal(await rail.getByRole("button", { name: /preview/i }).count(), 0);
+  assert.equal(await rail.getByTitle("Private preview").count(), 0);
 }
 
 function queueControls({ page, open, button }) {
@@ -80,6 +92,7 @@ async function checkDestinations({
   await privateRow("2. Last ferry");
   await name.fill("Ferry draft");
   await now();
+  await checkLiveQueue(rail);
   await button(/^3\. Map and guide/, rail).click();
   await current("3. Map and guide");
   await close();
@@ -103,7 +116,7 @@ async function checkDestinations({
     "Showing a saved scene to both TVs leaves the private draft, preview and Blank on Screen 1",
   );
 
-  // Each TV has a different live copy. Quick Show only replaces the chosen one.
+  // Each TV has a different temporary picture. Quick Show only replaces the chosen one.
   await open(1280, query);
   await page.evaluate(() => {
     window.changeVisualSeat(1, { variant: "live-1" });
@@ -115,8 +128,12 @@ async function checkDestinations({
   await choose.selectOption({ label: "Hill road · Screen 1" });
   await current("1. Hill road");
   assert.equal(await panel.getByText(/not saved as a scene/).count(), 0);
+  const review = page.getByRole("dialog", {
+    name: /Private preview for Screen/,
+  });
   await button("Show next · Last ferry", panel).click();
   await current("2. Last ferry");
+  assert.equal(await review.count(), 0);
   assert.equal(
     await page.evaluate(
       () => window.controller.state.getState().status.screens[1].variant,
@@ -127,6 +144,7 @@ async function checkDestinations({
   await current("1. Hill road");
   await button(/^3\. Map and guide/, rail).click();
   await current("3. Map and guide");
+  assert.equal(await review.count(), 0);
   assert.deepEqual(
     (await sent()).map((a) => [a.action, a.target]),
     [
@@ -178,13 +196,15 @@ async function checkPrivatePlace({
   const playlist = rail.getByLabel("Scene playlist");
   await playlist.selectOption("circle");
   await current("1. Hill road");
-  await rail
-    .getByRole("region", { name: "Up next" })
-    .getByText("Last ferry")
-    .waitFor();
+  await checkLiveQueue(rail);
   assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth));
-  await button("Open in editor · 3. Hill road", rail).click();
+  // Private browsing stays in Scenes. Picking a different visit in that
+  // editor cannot change the queue's live position or send a frame.
+  await close();
+  await button("Return to editor").click();
   await page.setViewportSize({ width: 1280, height: 820 });
+  await button("Queue").click();
+  await button(/^3\. Hill road/, queue).click();
   await privateRow("3. Hill road");
   await page.getByText(/GM only · Final visit/).waitFor();
   await now();
@@ -253,12 +273,16 @@ async function checkPrivatePlace({
   await button("Close", media).click();
   await privateRow("3. Hill road");
 
-  // Closing before the first library read resolves abandons this request.
+  // A second GM advances to the ferry. Closing before the first library
+  // read resolves abandons the monitor's request to open that scene.
   await button("Leave editor").click();
+  await page.evaluate(() =>
+    window.setPlaying("ferry", { 1: "other", 2: "other" }),
+  );
   await now();
-  await current("3. Hill road");
+  await current("2. Last ferry");
   await page.evaluate(() => (window.holdList = true));
-  await button("Open in editor · 2. Last ferry", rail).click();
+  await button("Open in Scenes", panel).click();
   await page.waitForFunction(() => !!window.finishList);
   await button("Leave editor").click();
   await page.evaluate(() => window.finishList());
@@ -399,7 +423,19 @@ async function checkChangedCues({
   await name.fill("Road draft");
   await writePlaylist(page, ["split", "ferry"]);
   await now();
-  await button("Open in editor · 1. Map and guide", rail).click();
+  await button(/^1\. Map and guide/, rail).click();
+  await rail
+    .locator("[data-live]")
+    .filter({ hasText: "1. Map and guide" })
+    .waitFor();
+  assert.deepEqual(
+    (await sent()).map((c) => [c.action, c.scene.id]),
+    [
+      ["preview", "split"],
+      ["show", "split"],
+    ],
+  );
+  await button("Open in Scenes", panel).click();
   const guard = page.getByRole("dialog", { name: "Unsaved scene" });
   await button("Discard", guard).click();
   await privateRow("1. Map and guide");
@@ -459,8 +495,28 @@ async function checkBufferedRepeat({
   await page.waitForFunction(
     () => !!window.commitShow && !window.controller.state.getState().busy,
   );
-  await current("1. Hill road");
-  await button("Cancel switch on Screen 1", panel).waitFor();
+  await current("2. Hill road");
+  await rail.locator("[aria-current][data-requested]").waitFor();
+  await button("Cancel switch on Screens 1 and 2", panel).waitFor();
+  assert.ok(await button("Show next · Last ferry", panel).isEnabled());
+  for (const name of ["Pause scene", "All channels", /^Door creak/])
+    assert.ok(await button(name, panel).isDisabled(), String(name));
+  assert.ok(await panel.getByLabel("Music volume").isDisabled());
+  await more.press("Alt+1");
+  assert.equal(
+    await page.evaluate(() =>
+      window.actions.some((c) => c.action === "playback"),
+    ),
+    false,
+    "No shortcuts during an outgoing handover",
+  );
+  for (const name of [
+    "Cancel switch on Screens 1 and 2",
+    "Blank Screen 1",
+    "Stop all audio",
+    "Mute Screen 1",
+  ])
+    assert.ok(await button(name, panel).isEnabled(), name);
   assert.deepEqual(
     await more.boundingBox(),
     speaker,
@@ -468,6 +524,7 @@ async function checkBufferedRepeat({
   );
   await page.evaluate(() => window.commitShow());
   await current("2. Hill road");
+  await button("Pause scene", panel).click({ trial: true });
   assert.deepEqual(await more.boundingBox(), speaker);
   const music = panel.getByRole("slider", { name: "Music volume" });
   await music.press("ArrowDown");
@@ -479,7 +536,365 @@ async function checkBufferedRepeat({
   );
   assert.equal(command.playback.id, "play-road");
   assert.equal(command.target, 0);
+  // Buffer again while All channels is already open. Per-screen commands
+  // and the outgoing group must stay disabled until the handover commits.
+  await button("All channels", panel).click();
+  const channels = panel.getByRole("region", { name: "All channels" });
+  const restart = button("Restart", channels);
+  await restart.click({ trial: true });
+  await page.evaluate(() => {
+    delete window.commitShow;
+    window.bufferShow = true;
+  });
+  await button("Show next · Last ferry", panel).click();
+  await page.waitForFunction(
+    () => !!window.commitShow && !window.controller.state.getState().busy,
+  );
+  assert.ok(await restart.isDisabled());
+  assert.ok(await channels.getByLabel("Playback group or screen").isDisabled());
+  await button("Back to scene", channels).press("Alt+1");
+  assert.equal(
+    await page.evaluate(
+      () => window.actions.filter((a) => a.action === "playback").length,
+    ),
+    1,
+  );
+  await page.evaluate(() => window.commitShow());
+  await current("3. Last ferry");
+  await button("Restart", channels).click({ trial: true });
   console.log(
     "A buffered repeat follows its own playback and keeps the mixer on both TVs",
+  );
+}
+
+async function checkTemporaryPicture({
+  page,
+  open,
+  button,
+  query,
+  now,
+  playing,
+  panel,
+  current,
+  sent,
+}) {
+  await open(1280, query);
+  await playing();
+  await page.evaluate(() => {
+    window.sceneWrites = 0;
+    const project = window.project;
+    window.project = async (request) => {
+      if (request.action === "save") window.sceneWrites++;
+      return project(request);
+    };
+    for (const target of [1, 2])
+      window.changeVisualSeat(target, { variant: "temporary" });
+    return window.controller.poll();
+  });
+  await now();
+  const saving =
+    /Save as new scene|Save another copy|Show without saving|last live copy/i;
+  await panel.getByRole("tab", { name: "Scene", exact: true }).click();
+  await panel.getByRole("region", { name: "Scene controls" }).waitFor();
+  assert.equal(await panel.getByText(saving).count(), 0);
+  await button("Show next · Last ferry", panel).click();
+  await current("2. Last ferry");
+  assert.deepEqual(
+    (await sent()).map((c) => c.action),
+    ["preview", "show"],
+  );
+
+  // Saved layers can come from private pages. Previous, Next and queue
+  // rows all present them directly with the host's approval.
+  await page.evaluate(() => {
+    const data = document.createElement("canvas").toDataURL().split(",")[1];
+    window.previewFrame = { data, proof: "saved-layers", reviewRequired: true };
+    window.changeVisualSeat(1, { variant: "temporary-again" });
+    return window.controller.poll();
+  });
+  await button("Show previous · Hill road", panel).click();
+  const review = page.getByRole("dialog", {
+    name: /Private preview for Screen/,
+  });
+  await current("1. Hill road");
+  assert.equal(await review.count(), 0);
+  await button(/^2\. Last ferry/, panel).click();
+  await current("2. Last ferry");
+  assert.equal(await review.count(), 0);
+  await button(/^1\. Hill road/, panel).click();
+  await current("1. Hill road");
+  await button("Show next · Last ferry", panel).click();
+  await current("2. Last ferry");
+  assert.equal(await review.count(), 0);
+  assert.equal(await panel.getByText(saving).count(), 0);
+  assert.equal(await page.evaluate(() => window.sceneWrites), 0);
+  assert.deepEqual(
+    (await sent())
+      .filter((c) => c.action === "show")
+      .map((c) => [c.scene.id, c.target, c.proof]),
+    [
+      ["ferry", 0, "reviewed"],
+      ["road", 0, "saved-layers"],
+      ["ferry", 0, "saved-layers"],
+      ["road", 0, "saved-layers"],
+      ["ferry", 0, "saved-layers"],
+    ],
+  );
+}
+
+async function checkWholeHandout({
+  page,
+  open,
+  button,
+  query,
+  panel,
+  now,
+  playing,
+  current,
+  sent,
+}) {
+  await open(1280, query);
+  await playing();
+  await now();
+  await page.evaluate(() => {
+    window.previewFrame = {
+      data: "bm90LWEtcG5n",
+      wholeBody: true,
+      proof: "approved",
+    };
+  });
+  await button("Show next · Last ferry", panel).click();
+  const review = page.getByRole("dialog", { name: /Private preview/ });
+  const warning = panel.getByRole("alert").filter({ hasText: /whole handout/ });
+  await warning.waitFor();
+  await current("1. Hill road");
+  assert.doesNotMatch(await warning.innerText(), /private preview/i);
+  assert.equal(await review.count(), 0);
+  assert.deepEqual(
+    (await sent()).map((c) => c.action),
+    ["preview"],
+  );
+  // The editor handles both the handoff and private inspection. Opening
+  // it must not send anything or change the TV selection.
+  await button("Open in Scenes", warning).click();
+  await panel.waitFor({ state: "detached" });
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[aria-label="Scene name · GM only"]').value ===
+      "Last ferry",
+  );
+  assert.equal((await sent()).length, 1);
+  await button("Preview for Screen 1").click();
+  await review.getByText("Private preview unavailable").waitFor();
+  await page.waitForTimeout(550);
+  assert.ok(
+    await button("Show on Screen 1", review).isDisabled(),
+    "An undecodable private handout cannot be sent",
+  );
+  await button("Back to scene", review).click();
+  await review.waitFor({ state: "detached" });
+  await page.evaluate(async () => {
+    delete window.previewFrame;
+    window.changeVisualSeat(2, { dimensions: [700, 1100] });
+    await window.controller.poll();
+    // The renderer decodes in the iframe's window. Hold just one aspect
+    // ratio, leaving the other one ready for the whole double-tap delay.
+    let count = 0;
+    document.addEventListener(
+      "load",
+      ({ target }) => {
+        if (
+          !(target instanceof HTMLIFrameElement) ||
+          target.title !== "Public frame" ||
+          ++count !== 2
+        )
+          return;
+        const proto = target.contentWindow.Image.prototype;
+        const decode = proto.decode;
+        proto.decode = async function () {
+          await decode.call(this);
+          await new Promise((done) => {
+            window.releasePreviewFrame = done;
+          });
+        };
+      },
+      true,
+    );
+  });
+  await button(/^All screens/).click();
+  await button("Preview for all screens").click();
+  const show = button("Show on all screens", review);
+  await page.waitForFunction(() => !!window.releasePreviewFrame);
+  await page.waitForTimeout(550);
+  assert.ok(await show.isDisabled(), "All distinct aspect ratios must paint");
+  await page.evaluate(() => window.releasePreviewFrame());
+  await show.click({ trial: true });
+  assert.equal((await sent()).filter((a) => a.action === "show").length, 0);
+  await button("Back to scene", review).click();
+}
+
+async function checkSwitchClocks({
+  page,
+  open,
+  button,
+  query,
+  panel,
+  now,
+  playing,
+  current,
+  sent,
+}) {
+  await open(1280, query);
+  await playing();
+  await now();
+  const next = button("Show next · Last ferry", panel);
+  const review = page.getByRole("dialog", {
+    name: /Private preview for Screen/,
+  });
+  await page.evaluate(() => {
+    window.holdPreview = true;
+    const clock = {
+      id: "clock",
+      number: 1,
+      durationMs: 90000,
+      remainingMs: 41000,
+      untilMs: null,
+    };
+    for (const target of [1, 2])
+      window.changeVisualSeat(target, {
+        variant: "same",
+        countdowns: [clock],
+        countdownSeq: 2,
+      });
+    return window.controller.poll();
+  });
+  // A second tap during host validation cannot advance twice.
+  const { x, y, width, height } = await next.boundingBox();
+  await page.touchscreen.tap(x + width / 2, y + height / 2);
+  await page.waitForFunction(() => !!window.finishPreview);
+  await page.touchscreen.tap(x + width / 2, y + height / 2);
+  assert.deepEqual(
+    (await sent()).map((c) => c.action),
+    ["preview"],
+  );
+  assert.equal(await review.count(), 0);
+  assert.equal(
+    await panel
+      .getByText(/last live copy|without saving|Save as new scene/i)
+      .count(),
+    0,
+  );
+  await page.evaluate(() => {
+    window.changeVisualSeat(1, { countdownSeq: 3 });
+    window.holdPreview = false;
+    window.finishPreview();
+  });
+  const warning = panel.getByRole("alert").filter({ hasText: /changed/ });
+  await warning.waitFor();
+  await current("1. Hill road");
+  await button("Dismiss", warning).click();
+  await page.evaluate(() => window.controller.poll());
+
+  await next.click();
+  await current("2. Last ferry");
+  assert.equal(await review.count(), 0);
+  assert.deepEqual(
+    (await sent()).map((c) => c.action),
+    ["preview", "preview", "show"],
+  );
+  console.log(
+    "A changed clock cancels the stale switch. Next switches directly after the host refresh.",
+  );
+}
+
+async function checkMovingOn({
+  page,
+  open,
+  button,
+  query,
+  panel,
+  rail,
+  now,
+  close,
+  playing,
+  current,
+  sent,
+}) {
+  await open(1280, query);
+  await playing();
+  await now();
+  await page.evaluate(() => (window.bufferShow = true));
+  await button("Show next · Last ferry", panel).press("Enter");
+  await current("2. Last ferry");
+  await page.waitForFunction(
+    () => !!window.commitShow && !window.controller.state.getState().busy,
+  );
+  const pending = () =>
+    page.evaluate(() =>
+      window.controller.state
+        .getState()
+        .status.screens.map((s) => s.pendingPlayback?.id),
+    );
+  const before = await pending();
+  assert.deepEqual(before, ["play-ferry", "play-ferry"]);
+  await page.evaluate(() => (window.holdPreview = true));
+  await button(/^3\. Map and guide/, rail).click();
+  await page.waitForFunction(() => !!window.finishPreview);
+  await close();
+  await panel.waitFor({ state: "detached" });
+  await page.evaluate(() => {
+    window.holdPreview = false;
+    window.finishPreview();
+  });
+  await now();
+  await current("2. Last ferry");
+  assert.deepEqual(
+    await pending(),
+    before,
+    "Closing during validation preserves the incoming mix",
+  );
+  assert.equal((await sent()).at(-1).supersedePlaybackId, before[0]);
+  assert.equal((await sent()).filter((c) => c.action === "show").length, 1);
+  await page.evaluate(() => {
+    window.bufferShow = false;
+    window.onShowSeat = (seat) => ({
+      ...seat,
+      pendingPlayback: undefined,
+      display: "sending",
+    });
+  });
+  await button("Show next · Map and guide", panel).press("Enter");
+  await current("3. Map and guide");
+  assert.deepEqual(
+    (await sent())
+      .slice(-2)
+      .map((c) => [c.action, c.target, c.supersedePlaybackId]),
+    [
+      ["preview", 0, before[0]],
+      ["show", 0, before[0]],
+    ],
+  );
+  assert.ok(await button("Pause scene", panel).isDisabled());
+  await button("Show previous · Last ferry", panel).press("Enter");
+  await current("2. Last ferry");
+  assert.deepEqual(
+    (await sent())
+      .slice(-2)
+      .map((c) => [c.action, c.target, c.supersedePlaybackId]),
+    [
+      ["preview", 0, undefined],
+      ["show", 0, undefined],
+    ],
+  );
+  assert.equal(
+    await page.evaluate(() =>
+      window.actions.some(
+        (c) => c.action === "playback" || c.action === "cancelShow",
+      ),
+    ),
+    false,
+  );
+  console.log(
+    "Next and Previous work while media buffers and while TVs paint. Closing during validation leaves the pending Show intact.",
   );
 }

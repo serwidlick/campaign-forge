@@ -31,6 +31,7 @@ mod links;
 mod model;
 pub(crate) mod scenes;
 mod search;
+mod sheets;
 mod slug;
 mod trash;
 #[cfg(desktop)]
@@ -46,12 +47,14 @@ pub(crate) use assets::ImportKind;
 pub use assets::{ImportedDocument, ImportedImage, MAX_DOCUMENT_BYTES, MAX_IMAGE_BYTES};
 pub use conversations::{Conversation, ConversationSummary};
 pub use error::StorageError;
+pub(crate) use frontmatter::body_content;
 pub use links::extract_links;
 pub(crate) use links::{element_target, looks_like_uuid};
 pub use model::{
     CampaignMeta, CampaignPatch, Element, ElementMeta, ElementSummary, Extra, SaveElementInput,
 };
 pub use search::SearchHit;
+pub(crate) use sheets::CharacterCommit;
 pub use trash::TrashedElement;
 
 /// Whether `path` still holds a campaign (its `campaign.json` is present).

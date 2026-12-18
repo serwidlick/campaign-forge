@@ -32,7 +32,7 @@ export function PictureControls({
   endBurst?: () => void;
 }) {
   const campaign = useCampaignStore((s) => s.campaign?.id);
-  // Share the canvas projection. Never fetch a hidden or private source.
+  // Use the same checked picture as the canvas and skip hidden layers.
   const { layer } = useLayer(
     reader,
     campaign,

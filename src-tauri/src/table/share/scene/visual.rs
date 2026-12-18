@@ -5,7 +5,7 @@ use super::*;
 use scenes::{VisualCue, VisualFamily};
 use std::collections::BTreeMap;
 
-const CHANGED: &str = "This card has changed or is no longer shared. Preview the scene again.";
+const CHANGED: &str = "This card changed or is unavailable. Preview the scene again.";
 const MISSING: &str = "Choose a visible, shared map detail in this view.";
 
 pub(crate) fn simple_visual(cue: &VisualCue) -> Option<Value> {
@@ -95,7 +95,9 @@ pub(crate) fn approvals<'a>(
             continue;
         };
         if sources
-            .check_aliases(state, &[picture.bytes.len()], None, |d| d == picture.digest)
+            .check_aliases(state, &[picture.bytes.len()], picture.selected, |d| {
+                d == picture.digest
+            })
             .is_ok()
         {
             approved.insert(cue.id.clone(), proof);

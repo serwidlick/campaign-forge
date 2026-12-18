@@ -1,0 +1,313 @@
+{
+  "owner": "Mira",
+  "classes": [
+    {
+      "name": "Druid",
+      "level": 2,
+      "subclass": "Circle of the Moon"
+    },
+    {
+      "name": "Barbarian",
+      "level": 1,
+      "subclass": ""
+    }
+  ],
+  "class": "Druid",
+  "level": 3,
+  "subclass": "Circle of the Moon",
+  "species": "Human",
+  "alignment": "Chaotic Good",
+  "background": "Outlander (Guide)",
+  "speed": "30 ft.",
+  "languages": "Common, Druidic, Giant, Sylvan",
+  "abilities": {
+    "str": 12,
+    "dex": 14,
+    "con": 13,
+    "int": 10,
+    "wis": 16,
+    "cha": 11
+  },
+  "abilitiesFinal": true,
+  "ac": 14,
+  "hp": {
+    "current": null,
+    "max": 20,
+    "temp": 0
+  },
+  "skills": ["perception"],
+  "saves": ["int", "wis"],
+  "proficiencies": {
+    "armor": ["Light armour", "Medium armour", "Shields"],
+    "weapons": ["Simple", "Martial"],
+    "tools": ["Flute", "Herbalism Kit"]
+  },
+  "personality": {
+    "traits": "Quiet at first.\nI trust the river.",
+    "ideals": "Protect the woods.",
+    "bonds": "My village.",
+    "flaws": "Quick temper."
+  },
+  "features": [
+    {
+      "id": "aa000000",
+      "name": "Wild Shape",
+      "source": "Druid 2",
+      "notes": "Take a beast form."
+    },
+    {
+      "id": "aa000001",
+      "name": "Unarmored Defense",
+      "source": "",
+      "notes": ""
+    },
+    {
+      "id": "aa000002",
+      "name": "Wanderer",
+      "source": "",
+      "notes": ""
+    },
+    {
+      "id": "aa000003",
+      "name": "Lucky",
+      "source": "",
+      "notes": ""
+    },
+    {
+      "id": "aa000004",
+      "name": "Wild Companion",
+      "source": "",
+      "notes": ""
+    },
+    {
+      "id": "aa000005",
+      "name": "Druidic",
+      "source": "",
+      "notes": ""
+    },
+    {
+      "id": "aa000006",
+      "name": "Combat Wild Shape",
+      "source": "",
+      "notes": ""
+    },
+    {
+      "id": "aa000007",
+      "name": "Ritual Casting",
+      "source": "",
+      "notes": ""
+    },
+    {
+      "id": "aa000008",
+      "name": "Rage",
+      "source": "",
+      "notes": ""
+    },
+    {
+      "id": "aa000009",
+      "name": "Armor Proficiency",
+      "source": "",
+      "notes": ""
+    },
+    {
+      "id": "aa00000a",
+      "name": "Beast Shape",
+      "source": "",
+      "notes": ""
+    }
+  ],
+  "spellcasting": {
+    "ability": "wis",
+    "slotsAuto": false,
+    "slots": {
+      "1": {
+        "max": 3,
+        "used": 0
+      },
+      "2": {
+        "max": 0,
+        "used": 0
+      }
+    },
+    "spells": [
+      {
+        "id": "bb000000",
+        "name": "Shillelagh",
+        "level": 0,
+        "prepared": true,
+        "notes": ""
+      },
+      {
+        "id": "bb000001",
+        "name": "Guidance",
+        "level": 0,
+        "prepared": true,
+        "notes": ""
+      },
+      {
+        "id": "bb000002",
+        "name": "Healing Word",
+        "level": 1,
+        "prepared": true,
+        "notes": ""
+      },
+      {
+        "id": "bb000003",
+        "name": "Goodberry",
+        "level": 1,
+        "prepared": true,
+        "notes": "Make berries."
+      },
+      {
+        "id": "bb000004",
+        "name": "Thunderwave",
+        "level": 1,
+        "prepared": true,
+        "notes": ""
+      },
+      {
+        "id": "bb000005",
+        "name": "Find Familiar",
+        "level": 1,
+        "prepared": null,
+        "notes": ""
+      },
+      {
+        "id": "bb000006",
+        "name": "Faerie Fire",
+        "level": 1,
+        "prepared": false,
+        "notes": ""
+      },
+      {
+        "id": "bb000007",
+        "name": "Entangle",
+        "level": 1,
+        "prepared": true,
+        "notes": ""
+      }
+    ]
+  },
+  "attacks": [
+    {
+      "id": "cc000000",
+      "name": "Light Crossbow",
+      "kind": "ranged",
+      "bonusMode": "total",
+      "bonus": "+3",
+      "damage": "1d8+2",
+      "notes": ""
+    },
+    {
+      "id": "cc000001",
+      "name": "Quarterstaff",
+      "kind": "melee",
+      "bonus": "",
+      "damage": "1d6+2",
+      "notes": ""
+    },
+    {
+      "id": "cc000002",
+      "name": "Shillelagh",
+      "kind": "spell",
+      "bonus": "",
+      "damage": "1d8+3",
+      "notes": "",
+      "spellId": "bb000000"
+    }
+  ],
+  "actions": [
+    {
+      "id": "dd000000",
+      "name": "Healing Word",
+      "resolution": "direct",
+      "saveAbility": "",
+      "dc": null,
+      "effect": "healing",
+      "formula": "1d4+3",
+      "notes": "",
+      "spellId": "bb000002"
+    },
+    {
+      "id": "dd000001",
+      "name": "Thunderwave",
+      "resolution": "save",
+      "saveAbility": "con",
+      "dc": 13,
+      "effect": "damage",
+      "formula": "2d8",
+      "notes": "",
+      "spellId": "bb000004"
+    }
+  ],
+  "resources": [
+    {
+      "id": "ee000000",
+      "name": "Lucky Points",
+      "max": 3,
+      "used": 0,
+      "recovery": "manual"
+    },
+    {
+      "id": "ee000001",
+      "name": "Wild Shape",
+      "max": 2,
+      "used": 0,
+      "recovery": "short"
+    },
+    {
+      "id": "ee000002",
+      "name": "Rage",
+      "max": 2,
+      "used": 0,
+      "recovery": "long"
+    }
+  ],
+  "inventory": [
+    {
+      "id": "ff000000",
+      "name": "Staff",
+      "qty": 1,
+      "weight": "",
+      "notes": ""
+    },
+    {
+      "id": "ff000001",
+      "name": "Quarterstaff",
+      "qty": 1,
+      "weight": "",
+      "notes": ""
+    },
+    {
+      "id": "ff000002",
+      "name": "Mess Kit",
+      "qty": 1,
+      "weight": "",
+      "notes": ""
+    },
+    {
+      "id": "ff000003",
+      "name": "Mess Kit",
+      "qty": 1,
+      "weight": "",
+      "notes": ""
+    },
+    {
+      "id": "ff000004",
+      "name": "Explorer’s Pack",
+      "qty": 1,
+      "weight": "",
+      "notes": ""
+    },
+    {
+      "id": "ff000005",
+      "name": "Backpack",
+      "qty": 1,
+      "weight": "",
+      "notes": ""
+    }
+  ],
+  "custom": {
+    "legacy": "Keep this"
+  }
+}

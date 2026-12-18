@@ -281,16 +281,27 @@ impl Session {
         id: &str,
         sheet: serde_json::Value,
         base_version: &str,
+        patch: bool,
     ) -> Result<Element, String> {
+        let method = if patch {
+            reqwest::Method::PATCH
+        } else {
+            reqwest::Method::PUT
+        };
         let resp = self
             .http
-            .put(format!("{}/api/elements/{id}/sheet", self.base))
+            .request(method, format!("{}/api/elements/{id}/sheet", self.base))
             .bearer_auth(&self.token)
             .header("x-base-version", base_version)
             .json(&sheet)
             .send()
             .await
             .map_err(connection_error)?;
+        // A v1 patch sent as a legacy replacement would erase the sheet on
+        // an old host. Leave the draft with the caller and require an upgrade.
+        if patch && resp.status() == reqwest::StatusCode::METHOD_NOT_ALLOWED {
+            return Err("Update the GM's copy of Campaign Forge before saving sheet edits.".into());
+        }
         if !resp.status().is_success() {
             return Err(describe(resp).await);
         }
@@ -723,6 +734,29 @@ mod tests {
         let task = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
         let result = Session::join(&address, "Mira", None, Vec::new()).await;
         assert!(matches!(result, Err(message) if message == crate::table::PLAYBACK_UPDATE));
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn sheet_patch_never_falls_back_to_replacing_an_older_hosts_sheet() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let seen = Arc::new(AtomicBool::new(false));
+        let writes = seen.clone();
+        let server = axum::Router::new().route(
+            "/api/elements/{id}/sheet",
+            axum::routing::put(move || async move {
+                writes.store(true, Ordering::SeqCst);
+            }),
+        );
+        let task = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+        let patch = serde_json::json!({"version":1,"changes":[{"path":["level"],"value":3}]});
+        let result = session(&address)
+            .update_sheet("ash", patch, "version", true)
+            .await;
+        assert!(matches!(result, Err(message) if message.contains("Update the GM")));
+        assert!(!seen.load(Ordering::SeqCst));
         task.abort();
     }
 

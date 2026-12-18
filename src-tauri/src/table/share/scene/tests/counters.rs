@@ -50,7 +50,7 @@ fn counters_bind_public_output_and_an_edit_reuses_only_external_dependencies() {
 }
 
 #[test]
-fn public_date_uses_calendar_and_rechecks_event_visibility_and_calendar_changes() {
+fn date_uses_the_selected_event_independently_of_player_access() {
     let (_dir, state) = campaign();
     let mut scene = layout(vec![local("date")]);
     assert!(render(&state, &scene).is_err());
@@ -81,7 +81,7 @@ fn public_date_uses_calendar_and_rechecks_event_visibility_and_calendar_changes(
     let report = check_scene(&state, &scene).unwrap();
     assert_eq!(report["layouts"][0]["displayText"], "Inn\nIn 3 days");
     assert!(!report.to_string().contains("Hidden plan"));
-    render(&state, &scene).unwrap();
+    let before = render(&state, &scene).unwrap();
     let mut extra = event.meta.extra;
     extra.insert("audience".into(), json!(["alice"]));
     state
@@ -94,8 +94,8 @@ fn public_date_uses_calendar_and_rechecks_event_visibility_and_calendar_changes(
             base_version: Some(event.version),
         })
         .unwrap();
-    assert!(fingerprint(&state, &scene).is_err());
-    assert!(render(&state, &scene).is_err());
+    assert_eq!(fingerprint(&state, &scene).unwrap(), before.fingerprint);
+    assert!(render(&state, &scene).unwrap().png == before.png);
     scene.items[0].source_id = Some("deleted".into());
     assert!(render(&state, &scene).is_err());
 }

@@ -70,11 +70,25 @@ export function stillPlaying(
       screens.filter(
         (s) =>
           s.presentationId === audience.presentationId &&
-          s.display === "showing",
+          (s.display === "showing" || s.display === "sending"),
       ),
       audience.targets,
     )
   );
+}
+
+// Only one exact pending proposal can be superseded. No other screen
+// may lose a prepared switch when a GM selects a single TV or a subset.
+export function pendingSwitch(status: ScreenStatus, targets: number[]) {
+  const screens = screenAudience(status).screens;
+  const pending = screens.find((s) => s.target === targets[0])?.pendingPlayback;
+  if (!pending?.id) return;
+  const group = screens.filter((s) => s.pendingPlayback?.id === pending.id);
+  if (
+    matchesTargets(group, targets) &&
+    group.every((s) => s.pendingPlayback?.sceneId === pending.sceneId)
+  )
+    return pending;
 }
 
 /** "Screen 1", "Screen 1 and 2", "Screen 1, 2 and 3". */
@@ -103,7 +117,7 @@ export function destinationFor(status: ScreenStatus, targets: number[]) {
 }
 
 /** Pin a Show to the same screens and playback through the host preview.
- * A live layout's save status has no bearing on a Now playing switch. */
+ * Check clocks and private rolls separately via switchLoss. */
 export function showSnapshot(status: ScreenStatus | null, targets: number[]) {
   if (!status) return;
   const destination = destinationFor(status, targets);
@@ -122,15 +136,60 @@ export function showSnapshot(status: ScreenStatus | null, targets: number[]) {
       s.pairingRevision,
       s.revision,
       s.dimensions,
-      s.display,
+      // A paint receipt alone never changes the host's authorization.
+      s.display === "sending" ? "showing" : s.display,
       s.sceneId,
       s.presentationId,
       s.mediaShow,
       s.playback?.id,
       s.playback?.sceneId,
       s.playback?.revision,
+      s.playback?.hasAudio,
+      s.playback?.tracks
+        ?.filter((t) => t.hasAudio)
+        .map((t) => t.id)
+        .sort(),
       s.pendingPlayback?.id,
     ]),
   ]);
   return { key, destination, audience };
+}
+
+/** Recheck immediately before dispatch. A countdown's deadline is stable
+ * through ticks. A pause, resume or reset changes its sequence. */
+export function switchLoss(
+  status: ScreenStatus,
+  destination: number,
+  pendingRoll?: string,
+) {
+  const directed = commandStatus(status, destination);
+  if (!directed) return;
+  const { targets } = screenAudience(directed);
+  const key = JSON.stringify([
+    targets.map((s) => [
+      s.target,
+      s.countdownSeq,
+      s.countdowns?.map((c) => [
+        c.id,
+        c.durationMs,
+        c.untilMs,
+        c.untilMs == null ? c.remainingMs : undefined,
+      ]),
+    ]),
+    pendingRoll,
+  ]);
+  return { key, pending: !!pendingRoll };
+}
+
+export function clocksAtRisk(screens: ScreenSummary[], now?: number | null) {
+  return screens.flatMap(
+    (s) =>
+      s.countdowns
+        ?.filter((c) =>
+          c.untilMs == null
+            ? c.remainingMs > 0 && c.remainingMs < c.durationMs
+            : now == null || c.untilMs > now,
+        )
+        .map((c) => ({ ...c, target: s.target })) ?? [],
+  );
 }

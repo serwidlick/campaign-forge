@@ -205,7 +205,7 @@ export function combatantFrom(
     return {
       ...base,
       initiativeBonus: modifier(sheet.abilities.dex),
-      hp: sheet.hp.current ?? sheet.hp.max,
+      hp: sheet.hp.current,
       hpMax: sheet.hp.max,
       ac: sheet.ac,
     };
@@ -442,7 +442,8 @@ export function applyHpInput(
   if (!t) return null;
   const n = Number(t);
   if (!Number.isFinite(n)) return current;
-  if (t.startsWith("+") || t.startsWith("-")) return (current ?? 0) + n;
+  if (t.startsWith("+") || t.startsWith("-"))
+    return current === null ? null : Math.round(current + n);
   return Math.round(n);
 }
 

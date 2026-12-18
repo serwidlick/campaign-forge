@@ -110,9 +110,15 @@ async fn browser_display_walkthrough() {
     let mut scene = sample();
     scene["items"][0] = json!({"id":Uuid::new_v4().to_string(),"kind":"map","sourceId":page.meta.id,
         "annotations":{"pins":false,"routes":false,"territories":false},"rect":[0,0,1,1],"fit":"contain"});
-    let encounter = table
-        .app
-        .state::<AppState>()
+    let state = table.app.state::<AppState>();
+    let character = state
+        .create_element(
+            "character",
+            "Private character title",
+            Some(serde_json::from_value(json!({"role":"pc","shared":true})).unwrap()),
+        )
+        .unwrap();
+    let encounter = state
         .create_element(
             "encounter",
             "Fourth watch",
@@ -120,7 +126,7 @@ async fn browser_display_walkthrough() {
                 serde_json::from_value(json!({
                     "shared":true,"status":"running","round":1,"turn":0,
                     "combatants":[
-                        {"id":"mira","name":"Mira","showOnScreen":true,"hp":17},
+                        {"id":"mira","name":"Mira","element":character.meta.id,"showOnScreen":true,"hp":17},
                         {"id":"guide","name":"Guide","showOnScreen":true}
                     ]
                 }))
@@ -129,6 +135,10 @@ async fn browser_display_walkthrough() {
         )
         .unwrap();
     let fixture = json!({
+        "character": {
+            "id":character.meta.id,"name":character.meta.name,"tags":character.meta.tags,
+            "body":character.body,"extra":character.meta.extra,"baseVersion":character.version
+        },
         "encounter": {
             "id":encounter.meta.id,"name":encounter.meta.name,"tags":encounter.meta.tags,
             "body":encounter.body,"extra":encounter.meta.extra,"baseVersion":encounter.version
@@ -651,10 +661,23 @@ async fn successive_pin_edits_refresh_only_the_displayed_map_and_preserve_its_ca
     let mut page = move_gate(&table, &gm.token, page, 40).await;
     assert_eq!(poll_media(&table, &second, None).await["state"], "present");
     paint(&table, 2, &second).await;
-    // Withdrawing sharing must still remove the map.
+    // Page access is independent of a deliberate edit to a visible pin.
     page.meta.extra.insert("shared".into(), json!(false));
-    move_gate(&table, &gm.token, page, 45).await;
-    let revoked = frame(&table, &second, &latest).await;
+    let mut page = move_gate(&table, &gm.token, page, 45).await;
+    let private = paint(&table, 2, &second).await;
+    let (_, expected) = review(&table, &scene, 2).await;
+    let bytes = frame(&table, &second, &private)
+        .await
+        .bytes()
+        .await
+        .unwrap();
+    assert!(BASE64_STANDARD.encode(bytes) == expected);
+    // Removing the artwork still invalidates the entire picture.
+    page.meta
+        .extra
+        .insert("image".into(), json!("assets/maps/missing.png"));
+    move_gate(&table, &gm.token, page, 50).await;
+    let revoked = frame(&table, &second, &private).await;
     assert_eq!(revoked.status(), StatusCode::CONFLICT);
     assert!(
         revoked
@@ -672,6 +695,117 @@ async fn successive_pin_edits_refresh_only_the_displayed_map_and_preserve_its_ca
             .is_success()
     );
     table.close().await;
+}
+
+#[tokio::test]
+async fn map_pins_follow_a_character_edit_and_a_fog_publication_without_clearing_the_map() {
+    let table = plain_table().await;
+    let host = &table.served;
+    let tv = pair_display(host, &table.http, &table.origin).await;
+    let seat = table.seat("Map editor").await;
+    table.pair(&seat.token, "Map editor", true);
+    let state = table.app.state::<AppState>();
+    let mut character = state.create_element("character", "Scout", None).unwrap();
+    let mut fort = apply(&table, &map(&table, true), left()).await;
+    let (encounter, mut scene) = checks::battle_scene(&table);
+    let id = encounter.meta.extra["battle"]["map"].as_str().unwrap();
+    let mut arena = state.read_element(id).unwrap();
+    arena.meta.extra.insert(
+        "pins".into(),
+        json!([
+            {"x":250,"y":100,"shared":true,"element":fort.meta.id},
+            {"x":450,"y":100,"shared":true,"element":character.meta.id}
+        ]),
+    );
+    encounter_save::save(&table, &seat.token, arena).await;
+    scene["items"][0]["kind"] = json!("map");
+    scene["items"][0]["sourceId"] = json!(id);
+    scene["items"][0]["annotations"]["pins"] = json!(true);
+    poll_media(&table, &tv, None).await;
+    let (show, mut previous) = review(&table, &scene, 1).await;
+    command(host, show).await.unwrap();
+    paint(&table, 1, &tv).await;
+
+    for operation in ["character", "private", "publish", "audience"] {
+        if operation == "character" {
+            character.meta.extra.insert("shared".into(), json!(true));
+            character.body = "Updated private notes".into();
+            character = encounter_save::save(&table, &seat.token, character).await;
+        } else {
+            let audience = if operation == "audience" {
+                json!(["one"])
+            } else {
+                json!([])
+            };
+            let result = gm(
+                &table,
+                json!({"action":"fog","operation":operation,
+                "id":fort.meta.id,"baseVersion":fort.version,"audience":audience}),
+            )
+            .await
+            .unwrap();
+            fort = serde_json::from_value(result["element"].clone()).unwrap();
+        }
+        let (_, expected) = review(&table, &scene, 1).await;
+        assert!(
+            expected != previous,
+            "{operation} must change the visible pins"
+        );
+        let next = paint(&table, 1, &tv).await;
+        let bytes = frame(&table, &tv, &next).await.bytes().await.unwrap();
+        assert!(BASE64_STANDARD.encode(bytes) == expected, "{operation}");
+        previous = expected;
+    }
+    table.close().await;
+}
+
+#[tokio::test]
+async fn make_private_in_the_fog_editor_withdraws_only_a_saved_reveal() {
+    for covered in [false, true] {
+        let table = plain_table().await;
+        let host = &table.served;
+        let token = pair_display(host, &table.http, &table.origin).await;
+        poll_media(&table, &token, None).await;
+        let mut page = map(&table, true);
+        if covered {
+            page = apply(&table, &page, left()).await;
+        }
+        let mut scene = sample();
+        scene["items"][0] = json!({
+            "id":Uuid::new_v4().to_string(),"kind":"map","sourceId":page.meta.id,
+            "rect":[0,0,1,1],"fit":"contain","annotations":crate::storage::scenes::MapAnnotations::default()
+        });
+        let (show, approved) = review(&table, &scene, 1).await;
+        command(host, show).await.unwrap();
+        let original = paint(&table, 1, &token).await;
+        begin(&table, &page).await;
+        gm(
+            &table,
+            json!({"action":"fog","operation":"private","id":page.meta.id,"baseVersion":page.version}),
+        )
+        .await
+        .unwrap();
+        let state = table.app.state::<AppState>();
+        assert!(
+            share::shared_element(&state, &page.meta.id, None)
+                .unwrap()
+                .is_none()
+        );
+        let current = poll_media(&table, &token, None).await;
+        if covered {
+            assert_eq!(current["state"], "blank");
+            assert!(!frame(&table, &token, &original).await.status().is_success());
+        } else {
+            assert_eq!(current, original);
+            let bytes = frame(&table, &token, &original)
+                .await
+                .bytes()
+                .await
+                .unwrap();
+            assert!(BASE64_STANDARD.encode(bytes) == approved);
+        }
+        table.close().await;
+    }
 }
 
 #[tokio::test]

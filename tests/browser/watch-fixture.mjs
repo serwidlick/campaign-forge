@@ -24,6 +24,7 @@ export function installDisplay(seat, scene, poster) {
     };
     if (s.sceneId && s.display !== "blank") {
       output.frame = "frame-" + s.target + "-" + s.revision;
+      if (s.keepVisuals) output.keepVisuals = true;
       output.pointer = s.pointer;
       output.visual = s.visualOutput;
       if (s.playback && window.monitorClock) {

@@ -22,7 +22,6 @@ type Settings = TrackProps & { track: SceneTrack } & (
     | {
         visual: {
           identity: LayerIdentity;
-          live: boolean;
           player: RefObject<HTMLVideoElement | null>;
           editSoundtrack: () => void;
         };
@@ -367,7 +366,7 @@ export function TrackInspector({
   );
   return (
     <fieldset
-      disabled={visual?.live || editor.offline}
+      disabled={editor.offline}
       className={
         "min-w-0 px-3 text-xs disabled:opacity-60 " +
         (visual ? "space-y-1.5 pb-2" : "space-y-3 border-t border-ink-800 py-3")

@@ -472,6 +472,50 @@ fn older_gm_cannot_start_or_clear_any_member_of_a_stack() {
 }
 
 #[test]
+fn a_tracker_update_keeps_weather_and_clock_deadlines_without_camera_prediction() {
+    let mut d = layered_displays();
+    let mut first = picture_fixture();
+    let picture = Arc::get_mut(first.picture.as_mut().unwrap()).unwrap();
+    picture.scene.visual_cues = d.slots[0]
+        .item
+        .as_ref()
+        .unwrap()
+        .picture
+        .as_ref()
+        .unwrap()
+        .scene
+        .visual_cues
+        .clone();
+    for kind in ["progress", "countdown"] {
+        picture.scene.items.push(
+            serde_json::from_value(json!({
+                "id":kind, "kind":kind, "fit":"contain", "rect":[0,0,1,1],
+                "annotations":crate::storage::scenes::MapAnnotations::default(),
+            }))
+            .unwrap(),
+        );
+    }
+    let mut next = picture_fixture();
+    let changed = Arc::get_mut(next.picture.as_mut().unwrap()).unwrap();
+    changed.scene = picture.scene.clone();
+    changed.scene.items[0].progress = Some(scenes::Progress { value: 1, total: 6 });
+    for slot in &mut d.slots[..2] {
+        slot.item = Some(first.clone());
+        slot.countdowns.present(&first, true);
+    }
+    let mist = layer_command(&d, &[1], "mist");
+    dispatch(&mut d, &mist).unwrap();
+    let slot = &mut d.slots[0];
+    let layers = slot.visual.monitor(&[])["layers"].clone();
+    let clocks = slot.countdowns.clocks.clone();
+    slot.present_frame(&next, true, true, Instant::now());
+    assert_eq!(slot.public_frame()["keepVisuals"], true);
+    assert_eq!(slot.watch_frame()["cameraOnly"], false);
+    assert_eq!(slot.visual.monitor(&[])["layers"], layers);
+    assert_eq!(slot.countdowns.clocks, clocks);
+}
+
+#[test]
 fn camera_frames_keep_cue_deadlines_and_weather_but_replacements_clear_them() {
     let mut d = layered_displays();
     let scene = &d.slots[0]

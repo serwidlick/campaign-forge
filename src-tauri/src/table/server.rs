@@ -7,7 +7,8 @@
 //! GET  /api/elements                    shared summaries
 //! GET  /api/elements/{id}               one shared element
 //! GET  /api/assets/{*path}              a shared map image
-//! PUT  /api/elements/{id}/sheet         the owner of a character saves its sheet
+//! PATCH /api/elements/{id}/sheet        the owner of a character edits its sheet
+//! PUT   /api/elements/{id}/sheet        legacy clients, merge unambiguous edits only
 //! POST /api/notes  {name, body}         a player writes a note into the campaign
 //! PUT  /api/notes/{id}                  the author changes or shares a note
 //! DELETE /api/notes/{id}                the author deletes a note
@@ -841,20 +842,10 @@ pub async fn start(
     });
     let router = Router::new()
         .merge(screen::routes())
-        .route("/", get(player_page))
-        .route("/marked.umd.js", get(player_script))
-        .route("/nacl-fast.min.js", get(player_nacl))
-        .route("/purify.min.js", get(player_purify))
-        .route("/icon.png", get(player_icon))
-        .route("/site/scrollbars.css", get(scrollbars_style))
-        .route("/site/tips.css", get(tips_style))
-        .route("/api/table", get(table_info))
-        .route("/api/rooms", get(rooms))
-        .route("/api/challenge", get(challenge))
+        .merge(player_routes())
         .route("/api/join", post(join))
         .route("/api/elements", get(elements))
         .route("/api/elements/{id}", get(element))
-        .route("/api/elements/{id}/sheet", put(update_sheet))
         .route("/api/encounters/{id}/tokens/{combatant}", put(move_token))
         .route("/api/notes", post(create_note))
         .route("/api/notes/{id}", put(update_note).delete(delete_note))
@@ -862,13 +853,6 @@ pub async fn start(
         .route("/api/live/ticket", post(issue_ticket))
         .route("/api/live", get(upgrade))
         .route("/api/presence", post(report_presence))
-        .route("/table-live.js", get(live_script))
-        .route("/table-presence.js", get(presence_script))
-        .route("/table-presence.css", get(presence_style))
-        .route("/presence/{file}", get(presence_module))
-        .route("/table-games.js", get(games_script))
-        .route("/table-games.css", get(games_style))
-        .route("/games/{file}", get(games_module))
         .route("/api/gm/call", post(gm_call))
         .route("/api/gm/assets/{*path}", get(gm_asset))
         .route("/api/gm/preview-asset", post(gm_preview_asset))
@@ -1014,6 +998,43 @@ fn socket_csp(policy: &str, secure: bool, headers: &HeaderMap) -> String {
         }
         None => policy.to_owned(),
     }
+}
+
+/// The real phone client and the same sheet endpoint used by joined desktops.
+/// The loopback browser harness serves these routes unchanged.
+fn player_routes<R: tauri::Runtime>() -> Router<Served<R>> {
+    Router::new()
+        .route("/", get(player_page))
+        .route("/marked.umd.js", get(player_script))
+        .route("/nacl-fast.min.js", get(player_nacl))
+        .route("/purify.min.js", get(player_purify))
+        .route("/icon.png", get(player_icon))
+        .route("/site/scrollbars.css", get(scrollbars_style))
+        .route("/site/tips.css", get(tips_style))
+        .route("/api/table", get(table_info))
+        .route("/api/rooms", get(rooms))
+        .route("/api/challenge", get(challenge))
+        .route("/table-live.js", get(live_script))
+        .route("/table-presence.js", get(presence_script))
+        .route("/table-presence.css", get(presence_style))
+        .route("/presence/{file}", get(presence_module))
+        .route("/table-games.js", get(games_script))
+        .route("/table-games.css", get(games_style))
+        .route("/games/{file}", get(games_module))
+        .route("/sheet-5e.js", get(sheet_model))
+        .route("/sheet-edits.js", get(sheet_edits))
+        .route(
+            "/api/elements/{id}/sheet",
+            put(update_sheet).patch(update_sheet),
+        )
+}
+
+async fn sheet_model() -> Response {
+    served(JS, include_str!("../../../src/lib/sheet-5e.js"), None)
+}
+
+async fn sheet_edits() -> Response {
+    served(JS, include_str!("../../../src/lib/sheet-edits.js"), None)
 }
 
 async fn live_script() -> Response {
@@ -1167,7 +1188,10 @@ async fn games_module(Path(file): Path<String>) -> Response {
     }
 }
 
-async fn player_page(State(s): State<Served>, headers: HeaderMap) -> Response {
+async fn player_page<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
+    headers: HeaderMap,
+) -> Response {
     let csp = socket_csp(page_csp(), s.secure, &headers);
     served("text/html; charset=utf-8", PLAYER_PAGE, Some(&csp))
 }
@@ -1389,7 +1413,9 @@ fn poisoned() -> ApiError {
 }
 
 /// A fresh nonce for the app to sign with its device key.
-async fn challenge(State(s): State<Served>) -> Result<Json<Challenge>, ApiError> {
+async fn challenge<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
+) -> Result<Json<Challenge>, ApiError> {
     let nonce = format!(
         "{}{}",
         uuid::Uuid::new_v4().simple(),
@@ -1401,14 +1427,16 @@ async fn challenge(State(s): State<Served>) -> Result<Json<Challenge>, ApiError>
     Ok(Json(Challenge { nonce }))
 }
 
-async fn table_info(State(s): State<Served>) -> Result<Json<TableInfo>, ApiError> {
+async fn table_info<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
+) -> Result<Json<TableInfo>, ApiError> {
     Ok(Json(info_of(&s)?))
 }
 
 /// The tables broadcasting on this network, this one marked, for the phone
 /// page's rooms list: names and pages only, what their announcements
 /// already say to anyone listening.
-async fn rooms(State(s): State<Served>) -> Json<Vec<Room>> {
+async fn rooms<R: tauri::Runtime>(State(s): State<Served<R>>) -> Json<Vec<Room>> {
     let Some(browser) = &s.rooms else {
         return Json(Vec::new());
     };
@@ -1841,6 +1869,9 @@ async fn gm_call(
     if req.command == "scene_command" {
         return screen::remote_library(s, &headers, who, req.args).await;
     }
+    if req.command == "patch_campaign" {
+        return screen::remote_patch(s, &headers, who, req.args).await;
+    }
     if req.command == "save_element" {
         return screen::remote_save(s, &headers, who, req.args).await;
     }
@@ -1879,6 +1910,7 @@ async fn update_sheet<R: tauri::Runtime>(
     State(s): State<Served<R>>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    method: axum::http::Method,
     Json(sheet): Json<Value>,
 ) -> Result<Json<Element>, ApiError> {
     let who = authed(&s, &headers)?;
@@ -1893,7 +1925,8 @@ async fn update_sheet<R: tauri::Runtime>(
                 "reload the sheet in a current client before saving".to_owned(),
             )
         })?;
-    match share::update_sheet(&state, &id, &who.viewer(), sheet, base.to_owned())
+    let patch = method == axum::http::Method::PATCH;
+    match share::update_sheet(&state, &id, &who.viewer(), sheet, base, patch)
         .map_err(storage_error)?
     {
         Some(e) => Ok(Json(e)),

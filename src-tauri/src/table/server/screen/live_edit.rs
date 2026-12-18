@@ -11,36 +11,25 @@ pub(super) enum LiveEligibility {
     Poster,
 }
 
+// Proofs issued to the compact controls cannot be reused by an older,
+// unrestricted editor command (or a tool session) by dropping a flag.
+fn live_proof(proof: String, scoped: bool, fingerprint: &str) -> String {
+    if scoped {
+        format!(
+            "{:x}",
+            Sha256::digest(format!("sceneControls:{proof}:{fingerprint}"))
+        )
+    } else {
+        proof
+    }
+}
+
 impl Picture {
-    // A camera gesture can cross several maps and finish with a full-size
-    // repaint of the same view. A source swap or layer edit is a new picture.
-    // Check the layout itself, independently of sampling and animation hints.
-    pub(super) fn camera_only(&self, next: &Self) -> bool {
-        let old = &self.scene;
-        let new = &next.scene;
-        if old.canvas != new.canvas || old.items.len() != new.items.len() {
-            return false;
+    pub(super) fn change(&self, next: &Self) -> Option<change::Change> {
+        if self.show != next.show {
+            return None;
         }
-        let mut has_map = false;
-        for (before, after) in old.items.iter().zip(&new.items) {
-            let movable = matches!(before.kind.as_str(), "map" | "battle")
-                && !before.hidden
-                && !before.locked;
-            has_map |= movable;
-            if before == after {
-                continue;
-            }
-            if !movable {
-                return false;
-            }
-            let mut camera = before.clone();
-            camera.view.clone_from(&after.view);
-            camera.fit.clone_from(&after.fit);
-            if &camera != after {
-                return false;
-            }
-        }
-        has_map
+        change::classify(&self.scene, &next.scene)
     }
 
     pub(super) fn live_eligibility(&self) -> LiveEligibility {
@@ -55,6 +44,17 @@ impl Picture {
 }
 
 impl Session {
+    pub(super) fn can_retry_paint(&self) -> bool {
+        self.phase == Phase::Connected
+            && !self.background
+            && !self.revealing
+            && !self.playback.switching()
+            && self.dimensions.is_some()
+            && self.render_due.is_some()
+            && self.ack != Some(self.revision)
+            && self.item.as_ref().is_some_and(|p| p.picture.is_some())
+    }
+
     pub(super) fn present(&mut self, item: &Presentation, updating: bool, now: Instant) {
         self.present_frame(item, updating, false, now);
     }
@@ -79,20 +79,22 @@ impl Session {
         let confirmed = updating && self.source_confirmed;
         // A redraw changes the picture only. A new Show or Blank clears
         // playback explicitly, independently of picture revisions.
+        let mut camera_only = false;
         let camera = self
             .item
             .as_ref()
             .and_then(|old| old.picture.as_deref())
             .zip(item.picture.as_deref())
             .filter(|(old, next)| {
-                (updating && old.camera_only(next))
+                camera_only = updating && old.change(next) == Some(change::Change::Camera);
+                camera_only
                     || (keep_visuals
                         && !new_show
                         && old.scene.visual_cues == next.scene.visual_cues)
             })
             .map(|(_, next)| &next.geometry);
         self.reset_picture(camera);
-        self.output.camera_only = updating && camera.is_some();
+        self.output.camera_only = camera_only;
         self.source_confirmed = confirmed;
         if let Some((motion, pointer)) = previous {
             self.motion = motion;
@@ -117,6 +119,9 @@ impl Session {
         }
         let old = self.item.as_ref()?.picture.as_ref()?;
         let new = next.picture.as_ref()?;
+        if old.show != new.show {
+            return None;
+        }
         Some(Motion {
             previous: self.revision,
             transform: share::scene::movement(&old.geometry, &new.geometry)?,
@@ -125,6 +130,54 @@ impl Session {
 }
 
 impl ScreenHub {
+    // Redeliver only the outstanding picture, never a failed or withdrawn
+    // one. A new receipt ID invalidates both late failures and stale retries.
+    pub(super) fn retry_paint(
+        &self,
+        state: &AppState,
+        owner: Option<&Controller>,
+        cmd: &Command,
+        target: usize,
+    ) -> Result<Status, String> {
+        let index = target.checked_sub(1).ok_or(STALE)?;
+        let check = |d: &Displays| -> Result<(), String> {
+            let s = d.slots.get(index).ok_or(STALE)?;
+            s.check(&self.epoch, cmd)?;
+            if d.stopped || !s.can_retry_paint() {
+                return Err(STALE.into());
+            }
+            Ok(())
+        };
+        let version = state.version();
+        let item = self.change(|d, _| {
+            check(d)?;
+            d.slots[index].item.clone().ok_or_else(|| STALE.to_owned())
+        })?;
+        let picture = item.picture.as_deref().ok_or(STALE)?;
+        item.verify_sources(state)?;
+        self.check_campaign(state)?;
+        let _seat =
+            Controller::authorise_presentation(state, &self.campaign, owner, item.owner.as_ref())?;
+        self.change(|d, _| {
+            check(d)?;
+            let s = &mut d.slots[index];
+            if state.version() != version
+                || d.removing.as_deref() == Some(&picture.scene.id)
+                || s.item
+                    .as_ref()
+                    .is_none_or(|p| p.fingerprint != item.fingerprint)
+            {
+                return Err(STALE.into());
+            }
+            // Keep the same Show, cue clocks, source confirmation, paint
+            // deadline and lease. Only a receiver can acknowledge a paint.
+            let confirmed = s.source_confirmed;
+            s.advance_frame(Some(&picture.geometry));
+            s.source_confirmed = confirmed;
+            Ok(d.status(&self.epoch, target))
+        })
+    }
+
     // A picture may still be confirmed between a source edit and the next
     // TV renewal. Check the public bytes off-lock before granting live entry,
     // then bind the result to exactly the same recipients and paint.
@@ -195,7 +248,8 @@ impl ScreenHub {
             }
             status.live = Some(picture.scene.clone());
             // Recovery includes whole-body handouts but never authorises a send.
-            status.live_proof = editing.then_some(proof);
+            status.live_proof =
+                editing.then(|| live_proof(proof, cmd.scene_controls, &snapshot.fingerprint));
             Ok(status)
         })
     }
@@ -211,8 +265,12 @@ impl ScreenHub {
         cmd: &Command,
     ) -> Result<&'a Picture, String> {
         let (picture, proof) = self.confirmed_picture(displays, slots, target, owner)?;
+        let item = displays.slots[*slots.first().ok_or(STALE)?]
+            .item
+            .as_ref()
+            .ok_or(STALE)?;
         if picture.live_eligibility() != LiveEligibility::Ready
-            || cmd.proof.as_ref() != Some(&proof)
+            || cmd.proof.as_ref() != Some(&live_proof(proof, cmd.scene_controls, &item.fingerprint))
         {
             return Err(STALE.into());
         }
@@ -234,7 +292,11 @@ impl ScreenHub {
                 .item
                 .as_ref()
                 .filter(|_| {
-                    s.phase == Phase::Connected && !s.revealing && s.ack == Some(s.revision)
+                    s.phase == Phase::Connected
+                        && !s.revealing
+                        && !s.background
+                        && !s.playback.switching()
+                        && s.ack == Some(s.revision)
                 })
                 .and_then(|item| item.picture.as_deref().map(|picture| (item, picture)))
             else {
@@ -276,7 +338,8 @@ impl ScreenHub {
         &self,
         sent: Status,
         owner: Option<&Controller>,
-        timer: Option<&pointer::CameraTimer>,
+        timer: Option<&pointer::LiveTimer>,
+        scoped: bool,
     ) -> Result<Status, String> {
         let target = sent.current.target;
         let slots: Vec<_> = sent
@@ -306,7 +369,11 @@ impl ScreenHub {
                     {
                         let (_, proof) = self.confirmed_picture(displays, &slots, target, owner)?;
                         let mut status = displays.status(&self.epoch, target);
-                        status.live_proof = Some(proof);
+                        let item = displays.slots[*slots.first().ok_or(STALE)?]
+                            .item
+                            .as_ref()
+                            .ok_or(STALE)?;
+                        status.live_proof = Some(live_proof(proof, scoped, &item.fingerprint));
                         status.tool_proof =
                             timer.and_then(|t| self.confirm_timer(displays, &slots, owner, t));
                         return Ok(Some(status));

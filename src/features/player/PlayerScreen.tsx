@@ -48,6 +48,7 @@ import {
 } from "@/features/encounters/encounter-model";
 import { EncounterOrderView } from "@/features/encounters/EncounterOrderView";
 import { PlayerBoard } from "@/features/battle/PlayerBoard";
+import { editorPatch } from "@/features/templates/sheet-save";
 import { readSheet5e, sheetSummary } from "@/features/templates/dnd5e-model";
 import { PdfViewer } from "@/features/documents/PdfViewer";
 
@@ -340,7 +341,7 @@ export function PlayerScreen({
             size="sm"
             variant="ghost"
             onClick={() => setNoteTitle("")}
-            title="Write a note. It is saved in the GM's campaign folder, for you and the GM until you share it."
+            title="Write a note in the GM's campaign folder. Other players can't open it by default. The GM can show it on TV."
           >
             <Plus size={13} /> Note
           </Button>
@@ -493,7 +494,7 @@ export function PlayerScreen({
   const myHp = useMemo(() => {
     const mine = ownCharacter(elements, me);
     const hp = mine ? hitPoints(mine) : null;
-    return hp ? `${hp.current}/${hp.max}` : undefined;
+    return hp ? `${hp.current ?? "—"}/${hp.max}` : undefined;
   }, [elements, me]);
   const railCounts: Partial<Record<PlayerView, string>> = {
     character: myHp,
@@ -920,8 +921,9 @@ function PlayerElementView({
               </p>
               <CharacterSheet5e
                 element={element}
-                onSave={(sheet, baseVersion) =>
-                  saveSheet(element.id, sheet, baseVersion)
+                onReadLatest={() => source.readElement(element.id)}
+                onSave={(sheet, baseVersion, base) =>
+                  saveSheet(element.id, editorPatch(base, sheet), baseVersion)
                 }
               />
             </>
@@ -1134,7 +1136,7 @@ function detailsFor(
           value:
             sheet.hp.current !== null
               ? `${sheet.hp.current} / ${sheet.hp.max}`
-              : String(sheet.hp.max),
+              : `— / ${sheet.hp.max}`,
         });
       }
       break;

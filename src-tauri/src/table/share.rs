@@ -3,14 +3,16 @@
 //! preview can never differ from what players actually receive.
 //!
 //! Rules:
-//! - Ordinary pages require `shared: true`. Protected maps require a
+//! - GMs can select a scene layer independently of player access. Showing
+//!   it grants no access to the underlying page or its original files.
+//! - Player access requires `shared: true`. Protected maps require a
 //!   verified published mask with legacy sharing disabled. For either,
 //!   when the page lists an `audience` of player ids, show it only to those
 //!   players. A viewer with no player id (a browser, or the GM previewing as
 //!   anyone) sees elements with no audience. A malformed audience never
 //!   grants access, even when part of the list looks valid.
-//! - The player API turns links to hidden elements into plain labels.
-//!   Public screen handouts also withhold the labels of hidden links.
+//! - Hidden mentions, including their labels, are withheld from readers.
+//!   A note's author still receives their own full Markdown for editing.
 //! - Map details require a public sharing flag and a valid audience.
 //!   Ordinary player maps strip inaccessible links. Protected maps and
 //!   screens withhold the whole detail for an inaccessible link.
@@ -38,6 +40,7 @@ pub mod battle;
 pub(crate) mod fog;
 mod handout;
 mod map;
+mod markdown;
 pub mod roster;
 pub(crate) mod scene;
 
@@ -64,8 +67,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::storage::{
-    AppState, Element, ElementSummary, Extra, SaveElementInput, StorageError, element_target,
-    extract_links,
+    AppState, Element, ElementSummary, Extra, SaveElementInput, StorageError, extract_links,
 };
 
 /// The kind of a note: a page anyone at the table may write.
@@ -308,7 +310,7 @@ pub(crate) fn screen_handout(state: &AppState, id: &str) -> Result<ScreenHandout
                 .entry(element.meta.id.to_ascii_lowercase())
                 .and_modify(|entry| *entry = None)
                 .or_insert_with(|| Some((element.version.clone(), public)));
-            if element.meta.id == id && public {
+            if element.meta.id == id && !scene::protected(&element.meta.extra) {
                 source = Some(element);
             }
         })
@@ -316,7 +318,7 @@ pub(crate) fn screen_handout(state: &AppState, id: &str) -> Result<ScreenHandout
     if matches!(pages.get(&id.to_ascii_lowercase()), Some(None)) {
         return Err(DUPLICATE.into());
     }
-    let source = source.ok_or("Choose a page shared with everyone.")?;
+    let source = source.ok_or("Choose an existing handout without fog of war.")?;
     project_handout(&(campaign.id, campaign.path), &source, &pages)
 }
 
@@ -342,20 +344,23 @@ fn project_handout(
             Some(Some(page)) => Some(page),
             None => None,
         };
-        references.insert(target.to_owned(), page);
-        Ok(page.is_some_and(|(_, public)| *public))
+        // A redacted label stays the same when a private target changes
+        // audience. Only visible links depend on the target's version.
+        let visible = page.filter(|(_, public)| *public);
+        references.insert(target.to_owned(), visible);
+        Ok(visible.is_some())
     })?;
     if title.len() + text.len() > 64 * 1024 {
         return Err("Choose a shorter handout. Screen text is limited to 64 KiB.".into());
     }
 
-    // Storage versions cover the exact file, including all audience fields.
-    // Only targets in the selected section can invalidate this approval.
+    // The GM picked this page directly. Its links still use the audience
+    // of each referenced page to decide which labels the TV may show.
     let approval = serde_json::to_vec(&(
         &campaign.0,
         &campaign.1,
         &source.meta.id,
-        &source.version,
+        scene::scene_revision(source)?,
         references,
         &title,
         &text,
@@ -485,7 +490,11 @@ pub fn can_edit_sheet(e: &Element, viewer: &Viewer<'_>) -> bool {
     }
     sheet_owner(&e.meta.extra).is_some_and(|o| {
         let o = o.trim();
-        !o.is_empty() && (viewer.player_id == Some(o) || o.eq_ignore_ascii_case(viewer.name.trim()))
+        // A paired player's stable identifier is never a guest name.
+        !o.is_empty()
+            && (viewer.player_id == Some(o)
+                || (!crate::storage::looks_like_uuid(o)
+                    && o.eq_ignore_ascii_case(viewer.name.trim())))
     })
 }
 
@@ -497,39 +506,19 @@ fn sheet_owner(extra: &Extra) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
-/// Replaces a character's sheet on behalf of its owning player. The owner
-/// field itself stays as the GM set it. `None` when the player may not.
+/// Only the owner of a visible sheet can submit edits. The check and the
+/// write both run under the campaign lock. Respond with the player projection.
 pub fn update_sheet(
     state: &AppState,
     id: &str,
     viewer: &Viewer<'_>,
-    mut sheet: Value,
-    base_version: String,
+    sheet: Value,
+    base_version: &str,
+    patch: bool,
 ) -> Result<Option<Element>, StorageError> {
-    let element = match state.read_element(id) {
-        Ok(e) => e,
-        Err(StorageError::ElementNotFound(_)) => return Ok(None),
-        Err(e) => return Err(e),
-    };
-    if !can_edit_sheet(&element, viewer) {
+    let Some(saved) = state.save_player_sheet(id, viewer, sheet, base_version, patch)? else {
         return Ok(None);
-    }
-    let Some(new) = sheet.as_object_mut() else {
-        return Err(StorageError::InvalidInput("sheet must be an object".into()));
     };
-    if let Some(owner) = sheet_owner(&element.meta.extra) {
-        new.insert("owner".to_owned(), Value::String(owner.to_owned()));
-    }
-    let mut extra = element.meta.extra.clone();
-    extra.insert("sheet".to_owned(), sheet);
-    let saved = state.save_element_unseen(SaveElementInput {
-        id: element.meta.id.clone(),
-        name: element.meta.name.clone(),
-        tags: element.meta.tags.clone(),
-        body: element.body.clone(),
-        extra: Some(extra),
-        base_version: Some(base_version),
-    })?;
     let all = state.list_elements()?;
     let visible = shared_ids(&all, Some(viewer));
     Ok(Some(sanitize_element(saved, &visible, false)))
@@ -632,67 +621,21 @@ fn sanitize_summary(mut e: ElementSummary, visible: &HashSet<String>) -> Element
     e
 }
 
-/// With `whole_body` (a note read by its author) the "Players know" rule is
-/// skipped; private links are still turned to text.
-fn sanitize_element(mut e: Element, visible: &HashSet<String>, whole_body: bool) -> Element {
+fn sanitize_element(mut e: Element, visible: &HashSet<String>, own_note: bool) -> Element {
     sanitize_extra(&e.meta.kind, &mut e.meta.extra, visible);
-    let body = if whole_body {
-        e.body.clone()
-    } else {
-        player_body(&e.body).0
-    };
-    e.body = strip_private_links(&body, visible);
+    // An editor will write its input back on the next edit. A redacted draft
+    // would permanently replace the author's note, even on a title change.
+    if !own_note {
+        e.body = markdown::project(&e.body, Some(visible)).0;
+    }
     e.links = extract_links(&e.body);
     e.links.retain(|id| visible.contains(id));
     e
 }
 
-/// The part of a body players get, and whether a "Players know" section was
-/// found. With the section, only its contents (heading excluded) are kept.
+/// Public-section Markdown for the backlink index, before audience filtering.
 pub fn player_body(body: &str) -> (String, bool) {
-    let mut out: Vec<&str> = Vec::new();
-    let mut level: Option<usize> = None;
-    for line in body.lines() {
-        match (level, heading_of(line)) {
-            (None, Some((l, text))) if is_players_heading(text) => level = Some(l),
-            (None, _) => {}
-            (Some(l), Some((h, _))) if h <= l => break,
-            (Some(_), _) => out.push(line),
-        }
-    }
-    match level {
-        Some(_) => (out.join("\n").trim().to_owned(), true),
-        None => (body.to_owned(), false),
-    }
-}
-
-/// Markdown ATX heading: level and text, if the line is one.
-fn heading_of(line: &str) -> Option<(usize, &str)> {
-    let trimmed = line.trim_end();
-    let level = trimmed.bytes().take_while(|b| *b == b'#').count();
-    if level == 0 || level > 6 {
-        return None;
-    }
-    let rest = &trimmed[level..];
-    if !rest.is_empty() && !rest.starts_with(' ') {
-        return None;
-    }
-    Some((level, rest.trim().trim_end_matches('#').trim()))
-}
-
-fn is_players_heading(text: &str) -> bool {
-    let t = text
-        .trim()
-        .trim_end_matches([':', '.'])
-        .to_ascii_lowercase();
-    matches!(
-        t.as_str(),
-        "players know"
-            | "what players know"
-            | "what the players know"
-            | "player-facing"
-            | "player facing"
-    )
+    markdown::project(body, None)
 }
 
 // Only the explicitly named labels on these rows are eligible on TVs.
@@ -804,39 +747,16 @@ fn drop_private_ref(obj: &mut Map<String, Value>, key: &str, visible: &HashSet<S
     }
 }
 
-/// Rewrites `[text](cf://element/<id>)` to `text` for every id not in `visible`.
-pub fn strip_private_links(body: &str, visible: &HashSet<String>) -> String {
-    const MID: &str = "](";
-    let mut out = String::with_capacity(body.len());
-    let mut rest = body;
-    while let Some(pos) = rest.find(MID) {
-        let after = &rest[pos + MID.len()..];
-        if let Some((id, suffix)) = element_target(after)
-            && let Some(tail) = suffix.strip_prefix(')')
-            && let Some(open) = rest[..pos].rfind('[')
-        {
-            if visible.contains(&id.to_ascii_lowercase()) {
-                out.push_str(&rest[..rest.len() - tail.len()]);
-            } else {
-                out.push_str(&rest[..open]);
-                out.push_str(&rest[open + 1..pos]);
-            }
-            rest = tail;
-        } else {
-            out.push_str(&rest[..pos + MID.len()]);
-            rest = after;
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const A: &str = "11111111-2222-3333-4444-555555555555";
     const B: &str = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+
+    fn project(body: &str, visible: &HashSet<String>) -> String {
+        markdown::project(body, Some(visible)).0
+    }
 
     fn visible(ids: &[&str]) -> HashSet<String> {
         ids.iter().map(|s| (*s).to_owned()).collect()
@@ -923,34 +843,154 @@ mod tests {
     fn link_index_and_table_share_the_same_uuid_rules() {
         let body = format!("🧙 [旅館](cf://element/{}) — café", B.to_uppercase());
         assert_eq!(extract_links(&body), vec![B]);
-        assert_eq!(strip_private_links(&body, &HashSet::from([B.into()])), body);
-        assert_eq!(
-            strip_private_links(&body, &HashSet::new()),
-            "🧙 旅館 — café"
-        );
+        assert_eq!(project(&body, &visible(&[B])), body);
+        assert_eq!(project(&body, &visible(&[])), "🧙 (hidden) — café");
         let malformed = format!("[?](cf://element/{}🧙)", &B[..35]);
         assert!(extract_links(&malformed).is_empty());
-        assert_eq!(strip_private_links(&malformed, &HashSet::new()), malformed);
+        assert_eq!(project(&malformed, &visible(&[])), "(hidden)");
     }
 
     #[test]
-    fn strips_links_to_private_elements_only() {
-        let body = format!("Met [Bob](cf://element/{A}) at [the inn](cf://element/{B}).");
-        let out = strip_private_links(&body, &visible(&[A]));
-        assert_eq!(out, format!("Met [Bob](cf://element/{A}) at the inn."));
+    fn private_and_unresolved_labels_are_hidden_without_flattening_public_markdown() {
+        let body = format!(
+            "[**Bob**](cf://element/{A}) at [the **inn**](cf://element/{B} \"Secret\"). \
+             See [docs](https://example.com), [Secret](cf://element/nope), \
+             [Secret][missing] and ![Secret](CF://element/{B})."
+        );
+        assert_eq!(
+            project(&body, &visible(&[A])),
+            format!(
+                "[**Bob**](cf://element/{A}) at (hidden). See [docs](https://example.com), (hidden), (hidden) and (hidden)."
+            )
+        );
     }
 
     #[test]
-    fn leaves_ordinary_links_and_malformed_ids_alone() {
-        let body = "See [docs](https://example.com) and [x](cf://element/nope).";
-        assert_eq!(strip_private_links(body, &visible(&[])), body);
+    fn nested_labels_are_redacted_and_incomplete_targets_are_withheld() {
+        let body = format!("[Dara [NPC]](cf://element/{A})");
+        assert_eq!(project(&body, &visible(&[])), "(hidden)");
+        assert_eq!(project(&body, &visible(&[A])), body);
+        for body in [
+            format!("[A](cf://element/{A})](cf://element/{B})"),
+            format!("[Secret](cf://element/{A}"),
+            format!("[Secret][a]\n\n[a]: cf://element/{A}\n[a]: cf://element/{B}"),
+        ] {
+            assert!(project(&body, &visible(&[])).is_empty());
+        }
     }
 
     #[test]
-    fn handles_links_at_edges_and_without_bracket() {
-        let body = format!("[A](cf://element/{A})](cf://element/{B})");
-        let out = strip_private_links(&body, &visible(&[]));
-        assert_eq!(out, format!("A](cf://element/{B})"));
+    fn private_and_incomplete_code_examples_do_not_erase_other_public_text() {
+        let body = format!(
+            "[Inn](cf://element/{A}) and `[Secret](cf://element/nope)`.\n\n~~~md\n[Secret](cf://element/{B})\n~~~\n\nThe bell rings."
+        );
+        let projected = project(&body, &visible(&[A]));
+        assert_eq!(
+            projected,
+            format!("[Inn](cf://element/{A}) and (hidden).\n\n(hidden)\n\nThe bell rings.")
+        );
+        assert_eq!(extract_links(&player_body(&body).0), [A, B]);
+        let public = format!("See `[Inn](cf://element/{A})`.");
+        assert_eq!(project(&public, &visible(&[A])), public);
+    }
+
+    #[test]
+    fn reference_targets_are_resolved_before_slicing_and_do_not_leak_definitions() {
+        let body = format!(
+            "## Players know\n[Inn][place] and [**Secret**][private].\n\n\
+             [private]: cf://element/{B} \"Secret\"\n\n## GM\nSecret\n\n\
+             [place]: cf://element/{A} \"Secret\""
+        );
+        assert_eq!(
+            project(&body, &visible(&[A])),
+            format!("[Inn](cf://element/{A}) and (hidden).")
+        );
+        assert_eq!(extract_links(&player_body(&body).0), [A, B]);
+        assert_eq!(project(&body, &visible(&[])), "(hidden) and (hidden).");
+    }
+
+    #[test]
+    fn player_body_uses_the_same_boundaries_as_the_handout() {
+        let public = "A **bell**.\n\n### Rumours\n- [x] Twice.\n\n~~~md\n## Example\n~~~";
+        let body = format!(
+            "Secret\n\n~~~md\n## Players know\nDecoy\n~~~\nSecret too\n\n  ## What the players know: ##\n\n{public}\n\n   ## GM\nHidden"
+        );
+        assert_eq!(player_body(&body), (public.into(), true));
+        assert_eq!(
+            player_body("Players\nknow\n----\n\n    code\n\nGM\n----\nSecret"),
+            ("    code".into(), true)
+        );
+        for body in [
+            "Secret\r\n## Players know\r\n   ## GM\r\nSecret",
+            "## Players know\n\n# GM\nSecret",
+            "## Players know\n",
+        ] {
+            assert_eq!(player_body(body), (String::new(), true), "{body}");
+        }
+        for body in [
+            "~~~md\n## Players know\n~~~\nSecret",
+            "## Players know\nOpen\n## Player-facing\nSecret",
+            "> ## Players know\nSecret",
+            "## Players know\nOpen\n\n    ## GM\n\nSecret",
+            "## Players know\nOpen\n    ## GM\nSecret",
+            "## Players know\nOpen\n~~~md\n## GM\nSecret",
+            "Secret\r## Players know\nOpen",
+        ] {
+            assert!(player_body(body).0.is_empty(), "{body}");
+        }
+    }
+
+    #[test]
+    fn author_edits_original_markdown_while_others_receive_the_public_projection() {
+        let folder = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        state
+            .create_campaign(folder.path().to_str().unwrap().into(), "Table".into(), None)
+            .unwrap();
+        let author = Viewer {
+            name: "Mira",
+            player_id: Some(A),
+        };
+        let other = Viewer {
+            name: "Tam",
+            player_id: Some(B),
+        };
+        let body =
+            format!("Draft\n## Players know\nMeet [Secret](cf://element/{B}).\n  ## GM\nPrivate");
+        let saved = create_note(
+            &state,
+            &author,
+            NoteInput {
+                name: "Note".into(),
+                body: body.clone(),
+                shared: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let id = &saved.meta.id;
+        let read = |viewer| shared_element(&state, id, Some(viewer)).unwrap().unwrap();
+        assert_eq!(saved.body.trim(), body);
+        let original = read(&author);
+        assert_eq!(original.body.trim(), body);
+        assert!(original.links.is_empty());
+        assert_eq!(read(&other).body, "Meet (hidden).");
+        let renamed = update_note(
+            &state,
+            id,
+            &author,
+            NoteInput {
+                name: "Renamed".into(),
+                body: original.body,
+                base_version: Some(original.version),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(renamed.body.trim(), body);
+        assert_eq!(state.read_element(id).unwrap().body.trim(), body);
+        assert_eq!(read(&other).body, "Meet (hidden).");
     }
 
     #[test]

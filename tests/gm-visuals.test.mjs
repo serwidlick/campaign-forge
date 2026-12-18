@@ -7,6 +7,7 @@ const [
   { presentationChoices, stillPlaying },
   {
     visualBlock,
+    visualBinding,
     visualIssue,
     visualGroupIssue,
     playingGroup,
@@ -706,6 +707,41 @@ test("a late trigger or clear cannot substitute a newer picture, pairing, sequen
   }
   await assert.rejects(controller.visual("old", screens, "three"), /select/);
   assert.equal(sent.length, 0);
+});
+
+test("a queued visual follows a redraw but never changes its pairing, Show, cue or sound", () => {
+  const original = seat(1);
+  const cue = original.visualCues[0];
+  const bind = (patch) =>
+    visualBinding([{ ...original, ...patch }], { cueId: "bell" });
+  const before = bind({});
+  assert.equal(bind({ revision: 12, visualSeq: 4, visualBusy: true }), before);
+  for (const patch of [
+    { pairingRevision: 6 },
+    { presentationId: "next" },
+    { sceneId: "yard" },
+    { visualCues: [] },
+    { visualCues: [{ ...cue, color: "#acf331" }] },
+    { visualCues: [{ ...cue, trackId: "gong" }] },
+    { visualCues: [{ ...cue, speaker: false }] },
+  ])
+    assert.notEqual(bind(patch), before);
+});
+
+test("waiting to dispatch cannot extend a visual's original sound deadline", async () => {
+  const screens = [seat(1)];
+  const { controller, sent } = host(screens);
+  await controller.poll();
+  const action = { cueId: "bell" };
+  const now = performance.now();
+  await assert.rejects(
+    controller.visual("table", screens, "expired", action, now - 3100),
+    /expired/,
+  );
+  assert.equal(sent.length, 0);
+  await controller.visual("table", screens, "late", action, now - 1500);
+  const remaining = sent[0].acceptByMs - controller.hostNow("table");
+  assert.ok(remaining > 0 && remaining <= 1500, String(remaining));
 });
 
 test("redrawing or incompatible TVs block a trigger but leave an exact clear available", async () => {

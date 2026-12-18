@@ -1,11 +1,4 @@
-import {
-  ChevronDown,
-  CloudOff,
-  LoaderCircle,
-  Square,
-  Volume2,
-  VolumeX,
-} from "lucide-react";
+import { ChevronDown, CloudOff, Square, Volume2, VolumeX } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { SceneAlert } from "@/features/scenes/SceneAlert";
@@ -34,7 +27,6 @@ const destination = (screens: ScreenSummary[]) =>
 type ActiveGroup = {
   cue: NonNullable<ScreenSummary["activeVisuals"]>[number];
   group: ScreenSummary[];
-  waiting: ScreenSummary[];
 };
 
 // Independent starts of the same cue get separate controls. A change on
@@ -48,23 +40,13 @@ function activeRows(picture: ScreenSummary[]) {
       const key = JSON.stringify([cue.requestId, cue.id]);
       let row = groups.get(key);
       if (!row) {
-        row = { cue, group: [], waiting: [] };
+        row = { cue, group: [] };
         groups.set(key, row);
       }
       row.group.push(screen);
-      if (!cue.painted) row.waiting.push(screen);
     }
   }
-  return Array.from(groups, ([key, { cue, group, waiting }]) => ({
-    key,
-    cue,
-    group,
-    pending: !waiting.length
-      ? undefined
-      : waiting.length === group.length
-        ? "Sending…"
-        : "Waiting for " + destination(waiting),
-  }));
+  return Array.from(groups, ([key, row]) => ({ key, ...row }));
 }
 
 type Delivery = ReturnType<typeof useVisualDelivery>;
@@ -79,7 +61,6 @@ function stopControl(row: ActiveRow, delivery: Delivery, name: string) {
     " on " +
     destination(group);
   return {
-    disabled: delivery.busy,
     "aria-label": label,
     "aria-description":
       cue.remainingMs != null
@@ -288,7 +269,7 @@ function CueRow({
         delivery={delivery}
         audience={selected.length}
         start={{
-          disabled: blocked || !!issue || delivery.busy,
+          disabled: blocked || !!issue,
           onClick: () => void delivery.send(selected, trigger),
           "aria-description": detail,
           title: [cue.text || cue.name, detail, fallback]
@@ -333,7 +314,7 @@ function CueRow({
           delivery={delivery}
           audience={selected.length}
           start={{
-            disabled: blocked || !!issue || delivery.busy,
+            disabled: blocked || !!issue,
             onClick: () =>
               void delivery.send(selected, { ...trigger, holdWeather: true }),
             title: keepTitle,
@@ -408,7 +389,7 @@ export function VisualCueControls({
   live: SceneTarget;
   switching: boolean;
 }) {
-  const delivery = useVisualDelivery(live);
+  const delivery = useVisualDelivery(live, switching);
   const picture = live.target?.picture ?? [];
   const definitions = picture.find((s) => s.visualCues?.length);
   const cues = definitions?.visualCues ?? [];
@@ -445,13 +426,11 @@ function VisualPanel({
 }) {
   const [target, setTarget] = useState(0);
   const [withSound, setWithSound] = useState(true);
-  const [expanded, setExpanded] = useState(
-    () => !window.matchMedia("(max-width: 767px)").matches,
-  );
+  const [expanded, setExpanded] = useState(true);
   const selected = target
     ? picture.filter((s) => s.target === target)
     : picture;
-  const { warning, waiting } = visualAvailability(selected);
+  const { warning } = visualAvailability(selected);
   const issues = new Map<string, string>();
   for (const group of groups ?? []) {
     if (group.mode !== "together" || !cues.some((c) => c.groupId === group.id))
@@ -484,23 +463,17 @@ function VisualPanel({
       />
     );
   });
-  const disabled = blocked || !!warning || !!waiting || !selected.length;
-  const pending = [
-    ...new Set(
-      [
-        waiting,
-        ...rows.map((row) => row.pending),
-        delivery.checking && delivery.message,
-      ].filter(Boolean),
-    ),
-  ].join(" · ");
+  const disabled = blocked || !!warning || !selected.length;
   const multipleWeather =
     weatherIds.size > 1 || (weatherIds.size > 0 && picture.length > 1);
   const stopAll = weatherScreens.length
     ? "Stop all weather on " + destination(weatherScreens)
     : "Stop all weather";
   return (
-    <section aria-label="Visual cues" className="flex min-w-0 flex-col gap-2">
+    <section
+      aria-label="Visual cues"
+      className="flex min-w-0 shrink-0 flex-col gap-2"
+    >
       <VisualWarnings
         alerts={alerts}
         delivery={delivery}
@@ -523,22 +496,12 @@ function VisualPanel({
           <button
             type="button"
             aria-expanded={expanded}
-            aria-busy={!!pending}
-            title={warning || pending || undefined}
+            title={warning}
             className="mr-auto flex min-h-8 shrink-0 items-center gap-1 text-sm font-semibold text-ink-100"
             onClick={() => setExpanded(!expanded)}
           >
             <span aria-hidden className="grid size-3.5 place-items-center">
-              {pending ? (
-                <LoaderCircle
-                  size={14}
-                  className="text-ember-300 motion-safe:animate-spin"
-                />
-              ) : expanded ? (
-                "▾"
-              ) : (
-                "▸"
-              )}
+              {expanded ? "▾" : "▸"}
             </span>{" "}
             Visuals · {cues.length}
           </button>
@@ -548,7 +511,7 @@ function VisualPanel({
               className="grid size-8 shrink-0 place-items-center rounded-md text-ink-200 enabled:hover:bg-ink-800 disabled:opacity-40"
               aria-label={stopAll}
               title={stopAll}
-              disabled={delivery.busy || weatherRows.length < 2}
+              disabled={weatherRows.length < 2}
               onClick={() =>
                 void delivery.send(weatherScreens, { stopWeather: true })
               }
@@ -597,7 +560,7 @@ function VisualPanel({
               type="checkbox"
               className="accent-ember-400"
               checked={withSound}
-              disabled={disabled || delivery.busy}
+              disabled={disabled}
               onChange={(e) => {
                 setWithSound(e.target.checked);
                 delivery.dismiss();
@@ -628,10 +591,7 @@ function VisualPanel({
         />
       </div>
       <div role="status" className="sr-only">
-        {pending && <p>{pending}</p>}
-        {!delivery.checking && !delivery.warning && delivery.message && (
-          <p>{delivery.message}</p>
-        )}
+        {!delivery.warning && delivery.message && <p>{delivery.message}</p>}
       </div>
     </section>
   );

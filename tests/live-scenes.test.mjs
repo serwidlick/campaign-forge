@@ -529,7 +529,10 @@ for (const target of [1, 0]) {
       assert.equal(liveEdit, null);
       assert.equal(busy, null);
       assert.equal(uncertain, false);
-      assert.match(error, /live editing stopped/i);
+      assert.equal(
+        error,
+        "Scene update unconfirmed. The screen did not confirm this edit. Check the TV.",
+      );
       assert.equal(commands.filter((c) => c.action === "updateLive").length, 1);
     },
   );

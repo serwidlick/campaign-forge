@@ -91,7 +91,7 @@ function DraftPreview({
 type Choice = "disable" | "discard" | "reset";
 const questions: Record<Choice, [string, string]> = {
   disable: [
-    "Turn off fog and make this map private? Sharing it again will expose the entire image.",
+    "Turn off fog? The map will be private to players. Showing it in a scene or sharing it again can reveal the entire image.",
     "Turn off and make private",
   ],
   discard: ["Discard all unapplied changes to this reveal?", "Discard changes"],
@@ -268,9 +268,13 @@ export default function FogEditor({
           </Button>
         </header>
         <div role="status" className="text-xs text-ink-300">
-          {isPublic
-            ? "Players keep the last saved view until you apply. Covering an area cannot recall a copy someone has seen."
-            : "This map is private. Applying fog leaves it private."}
+          {"fog" in element
+            ? isPublic
+              ? "Players keep the last saved view until you apply. Make private withdraws the reveal from players and TVs."
+              : "This map is private. Applying fog leaves it private."
+            : isPublic
+              ? "Make private stops player access. Use Blank to clear the TV before applying fog."
+              : "This map is private to players. Until you apply fog, a scene can show the entire image."}
         </div>
         {edit && !reset && (
           <div className="flex flex-wrap items-center gap-2">

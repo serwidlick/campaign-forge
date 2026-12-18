@@ -139,6 +139,8 @@ async function request(
   } catch {
     throw "could not reach the table (is the GM still hosting?)";
   }
+  if (resp.status === 405 && init.method === "PATCH" && path.endsWith("/sheet"))
+    throw "This host needs an update for sheet edits. Keep your draft and retry after upgrading.";
   if (!resp.ok) throw await failure(resp);
   return resp;
 }
@@ -288,7 +290,7 @@ export const web = {
         "Content-Type": "application/json",
         "X-Base-Version": baseVersion,
       },
-      method: "PUT",
+      method: "PATCH",
     });
   },
 

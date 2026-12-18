@@ -3,7 +3,6 @@ import {
   ArrowRight,
   Monitor,
   Plus,
-  Radio,
   ScanEye,
   Settings2,
 } from "lucide-react";
@@ -153,13 +152,11 @@ function QueueNavigation({ browser, edit }: Props) {
 export function SceneQueue({
   browser,
   rows,
-  live,
   edit,
   revision,
   media,
 }: Props & {
   rows: DisplayRow[];
-  live: boolean;
   revision: number;
   media?: () => void;
 }) {
@@ -296,16 +293,7 @@ export function SceneQueue({
                     </span>
                   )}
                 </span>
-                {editing &&
-                  (live ? (
-                    <Radio
-                      size={13}
-                      aria-label="Live"
-                      className="shrink-0 text-red-200"
-                    />
-                  ) : (
-                    <span className="sr-only">Editing privately</span>
-                  ))}
+                {editing && <span className="sr-only">Editing privately</span>}
                 {screens && (
                   <span
                     className="flex max-w-1/2 shrink-0 items-center gap-0.5 text-[11px] text-emerald-300 @min-[56rem]/scenes:max-w-10"

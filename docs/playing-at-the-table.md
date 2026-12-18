@@ -4,12 +4,12 @@ The GM hosts the campaign. Players on the same network can join from the app or 
 
 ## What players see
 
-Choose who can see a page before making it shared.
+Choose who can open a page on their own device before making it shared. The GM chooses what appears on [TVs and projectors](#controlling-tvs-and-projectors) separately.
 
 - Every element header has a **Shared / Private** toggle next to the save status. Shared elements show a small eye in the list.
 - Use **Share with** to choose paired players before sharing. An empty or missing `audience` list means everyone at the table. If a hand edit leaves an invalid list, sharing is blocked. Open **Invalid audience**, choose recipients, then share the page again.
 - An unprotected [map](maps.md#sharing-a-map) shares its whole image. Set up **Fog of war** before sharing to keep undiscovered areas covered. Pins, routes and territories have their own **Shared** checkboxes.
-- Links to private pages become plain text. **The label can still reveal a name.** Check the wording of public mentions before sharing.
+- A Markdown mention of a private, restricted or missing page appears as **(hidden)** for anyone who cannot open it. Public links keep their labels. Check names you have typed as ordinary text separately.
 - Session **beats** stay private even when the session is shared.
 - A shared picture or PDF can expose the complete file. The body rules below do not hide content inside it.
 
@@ -31,13 +31,13 @@ Both modes use WebSockets for live updates. Reconnecting replaces the client’s
 
 ### Players know
 
-**Without a recognised heading, the whole body can go to players.** Before sharing, choose **Add a Players know section** and replace the placeholder with what the party knows. The strip under the header explains what players receive.
+**Without a public heading the whole body can go to players.** Before sharing, choose **Add a Players know section** and replace the placeholder with what the party knows. The strip under the header checks your draft. Use [Preview](#preview-as-a-player) to check the saved page for a particular player.
 
-Write `## Players know` on its own line, starting in the first column with a space after the hashes. The section ends at the next heading of the same or a higher level. “What players know”, “What the players know” and “Player-facing” also work.
+Write `## Players know` on its own line. The section ends at the next heading of the same or a higher level, including a heading indented by up to three spaces. “What players know”, “What the players know” and “Player-facing” also work. Leave the section empty to share no body text. Players still see the title and any shared attachments.
 
-Keep private headings flush left too. The current sharing code reads lines, so it can miss an indented closing heading or mistake a heading in a code example for the start of a public section. For sensitive material, keep a separate public page and check it in [Preview](#preview-as-a-player).
+The host ignores heading examples inside fenced code. If the only marker is inside a fence, if there are multiple public headings, or if the boundaries are ambiguous, the host withholds the body. Keep one clear heading outside lists, quotes and code. The author of a player note keeps the full text for editing.
 
-Backlinks on the player side are computed from the player-facing part only.
+Player backlinks come from the visible part of the body only.
 
 ### Preview as a player
 
@@ -58,6 +58,10 @@ The table is announced on the local network with mDNS, the same mechanism printe
 ## Controlling TVs and projectors
 
 Connect up to eight TVs or projectors on the same network. Use the installed app on a computer or compatible Android TV, or open a browser on the display. You can show different clues on different screens or send the same handout to everyone. Control them on the host or from an [authorised GM device](#running-the-table-from-a-second-machine). Opening a page in your editor or using **Show to players** leaves the screens alone.
+
+**A private page can appear on a TV.** When you present a scene, everyone watching the screen can see the layers you chose, even if only one player can open the source page. Showing a portrait, handout, map, encounter or dated event leaves page access and downloads unchanged. [Maps with fog](maps.md#fog-of-war) still need a saved reveal shared with everyone. Imported media still need screen approval.
+
+**Preview older scenes before using them**, including scenes in playlists. Check for portraits, names, tokens and other items that page sharing used to hide. To take something off a TV, use **Hide** in **Now playing → Scene controls**, or choose **Blank** to clear the whole screen. Making a character sheet private leaves its [token and turn name](encounters.md#turn-order-on-a-tv) on screen.
 
 ### Pair each screen
 
@@ -80,16 +84,16 @@ Before the session, open **Now playing**. Each TV under **Screens** has a mute a
 ### Show a clue or handout
 
 1. Open **Scenes** to prepare content. If you just paired a TV in **Manage screens**, choose **Go to scene editor** to keep that TV selected. The TV stays blank until you choose **Show**.
-2. Add a **Text** item for a clue, or add a **Handout** and choose a page shared with everyone. Select the destination below the canvas. For example, send a riddle to **Screen 1** while a letter stays on **Screen 2**.
+2. Add a **Text** item for a clue, or add a **Handout** and choose a campaign page. Select the destination below the canvas. For example, send a riddle to **Screen 1** while a letter stays on **Screen 2**.
 3. Choose **Preview** to see the scene as a picture. For a **Text only** TV or a long handout, make the clue or handout the only visible item, open the arrow beside **Preview** and choose **Preview as pages**. A text clue can have up to 2,000 characters. Use plain text without links or file paths.
 4. Check the public content and destination, then choose **Show**. A newly paired TV starts blank. Preview and show the item again to include it.
 5. To turn pages, open **Manage screens**, select an individual screen and use **Previous** and **Next**. Each browser fits the text to its own display, so page counts can differ.
 
-The paged handout shows plain text from the public section of the saved page. **Check the whole-body warning** if there is no recognised Players know heading. Private or restricted pages cannot be selected. If a page has ambiguous headings, conflicting copies or unsupported markup, prepare a separate plain text handout.
+Both picture and paged handouts show the page title and plain text from the [Players know](#players-know) section. Links to private, restricted or missing pages appear as **(hidden)**. **Without a recognised heading, the whole body can appear on the TV**, even for a private page. Check the warning and review the text in **Preview** before choosing **Show**. If a page has ambiguous headings, conflicting copies or unsupported markup, prepare a separate plain text handout.
 
 ### Show a map or picture
 
-1. Open a map or a page with a portrait and choose **Show on screen…**. The page must be shared with everyone. You can also add a **Map**, **Portrait** or **Image** in **Scenes**. A single item fills the canvas. Use **Relink** to choose a source if needed. You can present without saving a scene.
+1. Open a map or a page with a portrait and choose **Show on screen…**. You can also add a **Map**, **Portrait** or **Image** in **Scenes**. A single item fills the canvas. Use **Relink** to choose a source if needed. You can present without saving a scene.
 2. Use **Arrange** to move and resize layers. In the Inspector, expand **Image fit** and choose **Fit** to see the whole image or **Fill · crop** to fill the frame. Switch to **Interact** above the canvas to explore a map without moving its frame.
 3. Select a numbered screen or **All screens** below the canvas, then choose **Preview**. The private preview shows the public picture and what it will replace on each TV. Choose **Show** to send it or **Back to scene** to keep editing. Displays with different proportions keep the same picture with space around it. A browser marked **Text only** needs updating or reconnecting before it can receive pictures.
 
@@ -99,7 +103,7 @@ For loose artwork, choose **Scenes → Media → Import files**. A remote GM can
 
 ### Show part of a PDF page
 
-1. On the computer holding the campaign, stop live editing. In **Scenes → Add item → PDF page**, choose an unlocked local PDF up to 32 MiB and 5,000 pages. Use the arrows or enter a page number and choose **Go**.
+1. On the computer holding the campaign, open **Scenes → Add item → PDF page** and choose an unlocked local PDF up to 32 MiB and 5,000 pages. Use the arrows or enter a page number and choose **Go**.
 2. Drag a box around the part to share, or adjust the four edge sliders. Choose **Review crop** and check **Actual size**. PDF annotations and form entries are omitted, so check for private details that markup covered. Use **Back to crop** to make changes.
 3. Name the picture, choose **Approve and add**, then preview the scene before showing it. The campaign stores the approved crop as a PNG. The PDF, neighbouring pages and areas outside the crop stay on the device where you selected the file.
 
@@ -250,7 +254,7 @@ If the copy has sound, turn on **Include soundtrack**. Choose the audio icon bes
    - If a TV requests reduced motion or cannot play the videos together, choose **First frame only · video sound off** or change displays. This uses the first frame of every visible video in layer order and silences their soundtracks. Other audio tracks keep their destinations. The next preview on those screens keeps this choice while a previously shown video layer remains visible. Use **Playback settings** to switch back to motion.
    - Reload older screen pages before showing multiple videos. If a TV struggles to play them together, hide a video or use still frames. The number of streams a TV can decode depends on its hardware and the recordings.
 3. In the private preview, check each screen’s content, sound and replacement before choosing **Show**. You can audition the mix privately here. A single Show coordinates the selected screens. Separate Shows can play independently, even with the same scene.
-4. Check the playback status for each TV as well as picture confirmation. While the next scene buffers, open **Now playing** and choose **Cancel switch** if needed. If sound is blocked, choose **Enable sound** on the TV. If a switch fails or times out, check the affected screen, then preview and show again. After an interruption, check the connection and use **Retry playback** when offered.
+4. Check the playback status for each TV as well as picture confirmation. Wait for the private preview at every screen shape before choosing **Show**. While the next scene buffers, playback controls for the outgoing scene are locked. You can still choose **Cancel switch**, calibrate speakers, stop audio or blank the screens. If sound is blocked, choose **Enable sound** on the TV. If a switch fails or times out, check the affected screen, then preview and show again. After an interruption, check the connection and use **Retry playback** when offered.
 
 ### Prepare and use visual cues
 
@@ -270,10 +274,10 @@ Choose a tile to see its controls. The sample artwork helps you compare styles. 
 Choose **Title** for one or two lines of player text, **Focus** to ring a spot on the canvas, or **Edge** to show a coloured border with a symbol. Give the button a GM name. Only **Player text** appears in a title. Use **Place on canvas** or the position sliders to set a focus ring. The ring stays at the same spot on screen as you pan or zoom.
 
 - **Map highlight** links a ring to a shared pin, route or territory. Choose the map layer and detail, then adjust the radius. The ring follows the detail as you move the map. If it leaves the view, the ring disappears and can return before the cue ends. A hidden, fogged, covered, off-screen or ambiguous detail cannot be highlighted.
-- **Image card** uses a picture approved for screens. **Portrait card** uses a portrait shared with everyone. Choose left, centre or right. Check the card with **Try here**. If you change the artwork, preview and show the scene again before using that card. Revoking a card removes it without interrupting the underlying scene.
+- **Image card** uses a picture approved for screens. **Portrait card** uses the portrait you select, even from a private page. Choose left, centre or right. Check the card with **Try here**. If you change the artwork, preview and show the scene again before using that card. Revoking an imported picture’s screen approval removes the card without interrupting the underlying scene.
 - **Rain**, **Mist / fog**, **Thunder** and **Waves** each have a **Strength** slider from 1% to 100%. Choose **Light** (25%), **Normal** (50%) or **Heavy** (100%) for a starting point. Adjust the slider during **Try here** to see the change. Rain gets denser, fog rolls across the scene in overlapping wisps, thunder brings darker cloud and a brighter lightning strike, and waves reach further in with more spray. Water sloshes in from alternate sides, flings drops at the players and leaves some on the glass. Pick a colour to tint the weather. Displays with reduced motion show static effects.
 
-Choose a colour and a duration of 1–30 seconds. After adding the cue, **Try here** in **Cue settings** or **Preview** plays the cue with any linked sound privately. Stop the trial or let its timer finish to end both. Leave **Edit live** before changing cues. Save to keep them, then use **Preview** and **Show** to update a presentation. Saving a draft alone leaves the current buttons unchanged.
+Choose a colour and a duration of 1–30 seconds. After adding the cue, **Try here** in **Cue settings** or **Preview** plays the cue with any linked sound privately. Stop the trial or let its timer finish to end both. Save to keep them, then use **Preview** and **Show** to update a presentation. Saving a draft alone leaves the current buttons unchanged.
 
 #### Make and reuse an effect
 
@@ -291,7 +295,7 @@ To share styles between campaigns, use **Packs** on the host computer. Select **
 
 #### Play prepared cues
 
-In **Now playing**, choose the playing scene if prompted. Two independent Shows of the same scene are separate choices. Under **Visuals**, choose the whole group or one TV. Press a cue to show it. While the countdown runs, press anywhere on the same button to stop it. Press again to play it from the start. If you started the cue separately on different TVs, choose which screens to stop. The map, other audio, pointer and timer stay in place. **Blank all** clears the displays. If you see an update message, update the apps and reload the screen page before pairing again.
+In **Now playing**, choose the playing scene if prompted. Two independent Shows of the same scene are separate choices. Under **Visuals**, choose the whole group or one TV. Press a cue to show it. While the countdown runs, press anywhere on the same button to stop it. Press again to play it from the start. If you started the cue separately on different TVs, choose which screens to stop. The map, other audio, pointer and timer stay in place. **Blank all screens** clears the displays. If you see an update message, update the apps and reload the screen page before pairing again.
 
 In a Together group, **Play all** starts the saved cues together on the selected screens. **Stop** ends only the effects still playing from that group. If you restarted Rain separately, it keeps playing. **Keep weather on with Play all** holds eligible weather while timed cues finish. Two members can link to the same sound. Each plays its own copy, and either one can stop without affecting the other. A folded group shows which screens have cues running separately.
 
@@ -311,51 +315,71 @@ Only selected TVs routed to play the sound can play it. A speaker has room for u
 
 For automatic visuals, choose **On Show** or **Public turn change** under **Trigger**. Each trigger accepts one visual. Turn changes need a single visible turn order. The visual starts after the TV confirms the new picture. Hidden turns, reconnection and label edits do not trigger it. A manual cue takes priority over an automatic trigger for that row only. A title you start yourself can stay visible while a turn change starts Rain. Use a manual trigger to pair a visual with sound.
 
-Cards and map highlights always use a manual trigger. To uncover a hidden layer permanently in a live copy, use **Edit live → Layers → Reveal live**. Check the layer before revealing it. Save the live copy if you want to keep the change.
+Cards and map highlights always use a manual trigger. To reveal a hidden layer for the current Show, use **Now playing → Scene → Reveal**. Check the layer name and destination, then choose **Apply**. Edit the layer in **Scenes** if you want it visible next time.
 
 Update the host, GM and installed display apps together. Reload browser GM and TV pages. Older playback clients cannot pair or control a show. Upgrade older campaigns on the desktop before showing scenes. A saved effect with several drawing parts stays together as a single cue.
 
 ### Control live sound and video
 
-Choose **Now playing** in Scenes, the world bible or the screen controls. The top bar says which screens are playing and has **Blank all** and **Stop all**. Below the scene’s name is a preview of what the players see, then a volume and transport for each audio group, **Pause scene** and **Live volume**. Each group also says what is playing: the current playlist track, the ambience sounds that are on, or **All muted**. These apply to every screen playing that scene. If your screens are playing different scenes, choose one first. If another GM splits or replaces the group, choose again; Now playing never moves your controls to another scene. The GM can work on a different scene in the editor while this one plays.
+Choose **Now playing** in Scenes, the world bible or the screen controls. Check **Controlling** for the Show and screens you’re operating. If several Shows are running, choose one, even if two have the same scene name. Choose again if another GM splits or replaces the group. You can edit a different scene privately while this one plays.
 
-Use **Viewing Screen** to inspect one TV at a time, including a handout, message or blank screen. Changing the viewed TV leaves the mixer and cue destinations alone. If a TV is paired again, select it again. The monitor follows the host’s approved output. The status beside each TV tells you whether that TV has actually confirmed the picture.
+Use **Watching Screen** to inspect one TV, including a handout, message or blank screen. This leaves scene controls, clocks, mixer and cue destinations alone. If a TV is paired again, select it again. Under **Screens**, check picture and audio separately. A TV can be playing sound while it waits for the latest picture. Choose **⋯** beside a TV for **Blank** and speaker delay.
 
-Choose **Expand preview** beside the scene name for a larger picture. The queue and individual volume controls fold away. Map controls, live tools, cues and **Blank all** stay available. **Restore preview** keeps the current playback and countdown running. **Esc** closes a menu, stops the active tool, restores the preview and closes the dialog, one step at a time.
+Choose **Scene** for live changes and countdowns, **Visuals** for effects or **Sounds** for manual sound cues. The numbers show how many cues are available. With a tab focused, use **←** or **→** to switch tabs and **Home** or **End** to jump to the first or last available tab. You can still see active clocks and public turns. Changing tabs keeps private rolls and cue destinations.
 
-The monitor and private player previews use the TV’s display code for layout, pages, transitions, marks and animated effects. Each device follows its own reduced-motion setting. Video follows the host clock silently for local and joined GMs. Sound stays on the assigned speakers. A loading message or labelled still can appear while video is unavailable. Wait for the moving picture and TV confirmation before using live controls. Losing the live connection clears the picture. Your private draft stays in the editor.
+Choose **Expand view** beside the scene name for a larger picture. The queue and individual volume controls fold away. Map controls, live tools, cues, **Blank all screens** and **Stop all audio** stay available. **Restore view** keeps the current playback and countdown running. **Esc** closes a menu, stops the active tool, restores the live view and closes the dialog, one step at a time.
 
-Drag any unlocked map in the preview to pan it for players. With that map selected, use the arrow keys to pan, the wheel or **+** and **−** to zoom, and **Reset view** to see the whole map. Double-click to zoom in around the pointer or hold **Shift** and double-click to zoom out. Choose a pin, area or route to focus on it or open a linked map. Use **Back** to return. Fog stays in place and only shared details appear.
+The live monitor and the Scenes editor’s private previews use the TV’s display code for layout, pages, transitions, marks and animated effects. Each device follows its own reduced-motion setting. Video follows the host clock silently for local and joined GMs. Sound stays on the assigned speakers. A loading message or labelled still can appear while video is unavailable. Wait for the moving picture and TV confirmation before using live controls. Losing the live connection clears the picture. Your private draft stays in the editor.
 
-Selecting a map leaves the screens unchanged. Check the **Map** destination before moving it. A map on a shared Show moves for the whole presentation, even when **Tools on Screen 1** sends a ping to only one TV. Panning or zooming keeps a running timer on the screens you selected for it, with the same finish time. Moving the map leaves the saved scene untouched. Closing **Now playing** leaves the map where you put it. While you are editing live in Scenes, the map here is view-only.
+#### Move a live map
 
-Switching scenes in **Now playing** replaces the live view without a save prompt. To keep it, choose **Manage screens** → **Save as new scene** before switching. The pencil beside the scene title opens the saved scene privately in **Scenes**, even when it’s outside the selected playlist.
+Drag any unlocked map in the live view to pan it for players. With that map selected, use the arrow keys to pan, the wheel or **+** and **−** to zoom, and **Reset view** to see the whole map. Double-click to zoom in around the pointer or hold **Shift** and double-click to zoom out.
 
-**Now playing** follows the scene on the screens. Use **Scene playlist** to choose a named playlist or the library’s **Play order**. The highlighted row shows the current occurrence. **Up next** previews the next saved cue privately. On small windows, expand **Queue** to see the full list. The pencil beside each available cue opens it privately in the editor, including the GM notes for that visit.
+To reach a pin, area or route by keyboard, tab to **Locations** (the map pin) and press **Enter**. Use **↑** or **↓** to find the location and **Enter** to run its listed action. **Focus** reframes the map for players. **Open map** visits a linked map. Use the back arrow to return. For a linked page, open it in **Scenes** first. Fog stays in place and only shared details appear.
 
-**Show next**, **Show previous** and **Show** on a row send the saved scene to the screens playing the current one. One click asks the host for a player-safe preview and presents it with its saved audio. Your private edits and the editor’s selected screens stay where you left them. For example, you can switch both TVs to the cellar while editing the inn with **Screen 1** selected. The editor’s **Blank 1** still clears only Screen 1.
+Selecting a map leaves the screens unchanged. Check the **Map** destination before moving it. By default a map on a shared Show moves for the whole presentation, even when **Tools on Screen 1** sends a ping to only one TV. Panning or zooming keeps a running timer on the screens you selected for it, with the same finish time. Moving the map leaves the saved scene untouched. Closing **Now playing** leaves the map where you put it.
 
-When two TVs share a presentation and only one plays the soundtrack, **Show next** switches both pictures and keeps the other TV silent. A TV showing the same scene independently stays on its own cue. If a handout would display its entire text, choose **Open in Scenes**, review the private preview and choose **Show**.
+Use **Scene → Picture destination** to change just one TV of a shared Show. Check the split warning before continuing. The first picture change separates that TV. Clocks keep their time. Select the Show you want to control after the split. To reunite the group, preview a scene in **Scenes** and show it on all screens.
 
-If a playlist or linked beat changes while the preview loads, Now playing cancels the switch. A concurrent save to another scene can also trigger this check. Reopen **Now playing**, check the cue and choose **Show** again.
+#### Switch a queued scene
 
-If a scene needs different destinations, a playback decision or further review, choose **Open in Scenes** and use the editor’s preview. When nothing is playing, the queue offers **Open** for private editing.
+**Now playing** makes temporary changes to the selected Show. Closing the controls keeps the Show running. Switching scenes or blanking a screen drops its temporary changes without a save prompt. Switching also ends the outgoing clocks and discards unpublished rolls. To make a lasting change, use the pencil beside the scene title to open the saved scene privately in **Scenes**.
 
-On the right, **Visuals** lists the scene’s visual cues, **Sounds** lists manual sound cues and **Screens** lists each TV with its status, mute and speaker level. Choose **⋯** beside a screen for **Blank** and speaker delay. While the next scene is buffering, the × beside **Blank** cancels the switch.
+Use **Scene playlist** to choose a named playlist or the library’s **Play order**. On small windows, expand **Queue** for the full list. A play icon marks the live scene. A clock marks a pending switch. **Up next** names the following cue.
+
+Click anywhere on a row to show the saved scene immediately. Clicking the live row restarts it from the saved version, resetting temporary changes, clocks and playback. **Show next** and **Show previous** also switch in one click. The host checks the saved scene and destinations in the background.
+
+When two TVs share a presentation and only one plays the soundtrack, **Show next** switches both pictures and keeps the other TV silent. A TV showing the same scene independently stays on its own cue. Saved layers from private pages can appear on TV. If a handout would display the entire page, the current scene stays on screen. Choose **Open in Scenes** to check the full text before showing it.
+
+If a playlist or linked beat changes while the host checks the cue, Now playing cancels the switch. A concurrent save to another scene can also trigger this check. Reopen **Now playing**, check the cue and click its row again.
+
+If a scene needs different destinations, a playback decision or further review, choose **Open in Scenes** and use the editor’s preview. Queue rows are disabled until you select a running Show or start one from **Scenes**.
+
+While a scene loads, check **Loading** for its name and each TV’s progress. The current Show stays on screen until the group is ready. **Cancel switch on Screens 1 and 2**, for example, cancels the entire pending switch and leaves both TVs on the current Show. You can also choose a replacement cue.
+
+#### Adjust the mix
+
+Below the picture, check **Controlling** before adjusting **Live volume** or choosing **Pause scene**. Each audio group shows its current playlist track, active ambience sounds or **All muted**. Under **Screens**, mute or adjust the speaker on one TV independently.
 
 Choose **All channels** below the screens to open the full mixer. It replaces the scene view until you choose **Back to scene**. Cues and screens stay in place. Use **Adjust** to change one screen’s mix on its own, then **Restart**, **Stop audio** or **Resume audio**, **Lower music**, **Take over** and **Seek** where they apply. Each group lists its channels with **Mute**, **Solo** and level. A dashed amber outline means the screens disagree on that setting. Choose **⋯** on a channel for pan and fades. Choose a playlist track from the list beside the playlist’s name.
 
-With [independent audio groups](#independent-audio-groups), use the playlist's arrows to change songs while videos, dialogue and ambience keep playing. Pause and resume a playlist or a **Together** group independently. To turn one ambience sound on or off, choose **Mute** on its channel in **All channels**. Use **Stop** beside an active cue to stop all its overlapping plays. To keep live levels, choose **Save mix as defaults** in the Audio tab, select the groups or channels, then save the scene.
+With [independent audio groups](#independent-audio-groups), use the playlist's arrows to change songs while videos, dialogue and ambience keep playing. Pause and resume a playlist or a **Together** group independently. To turn one ambience sound on or off, choose **Mute** on its channel in **All channels**. Use **Stop** beside an active cue to stop all its overlapping plays.
 
-In **All channels**, choose one screen first if the screens have different track lists. In a scene with video, **Seek** moves the picture and sound together. Changes to playlist order or repeat settings take effect the next time you show the scene.
+In a scene with video, **Seek** moves the picture and sound together. Changes to playlist order or repeat settings take effect the next time you show the scene.
 
-You can pause, resume, restart, seek or mix while you prepare another scene. When controlling several screens, you see tracks shared by all of them. **Mixed** means the screens have different levels. Adjusting the slider sets one level for the whole selection. Under **All channels**, choose one screen in **Adjust** to change a track, or play a cue, routed only there. Use the named group’s level to adjust its tracks together. If another GM is controlling playback, choose **Take over playback** before changing their mix.
+When controlling several screens, you see tracks shared by all of them. **Mixed** means the screens have different levels. Adjusting the slider sets one level for the whole selection. To change a track or play a cue routed to just one TV, select the TV under **All channels → Adjust** and check **Controlling**. If another GM is controlling playback, choose **Take over** before changing their mix.
+
+Tab to a slider and use the arrow keys to adjust it. You can keep pressing while the host catches up. The slider keeps focus and shows your latest setting. If the mix changes elsewhere, check the reported level before trying again.
 
 Use the named buttons to trigger manual cues. With **Now playing** open, in either view, press **Alt+1** through **Alt+9** for the first nine in **Sounds**. They play on the scene’s routed speakers. **Lower music** lowers the music for speech. Use **Solo** to hear a single channel.
 
-**Stop live** ends picture editing and leaves playback running. **Stop all audio** silences the displays and cancels pending sound while keeping the picture. You can still pause, play or restart a silent video. Choose **Resume audio** to restore its sound. For an audio-only mix, choose **Play**. Use **Blank** to clear the selected screen, including its sound, or **Blank all** for all displays. Check for confirmation on each TV.
-
 To keep live levels, open the same saved scene on the campaign computer and select **Audio**. Expand **Save mix as defaults** for the chosen screen. Select **Scene volume** or individual channels, then **Apply to draft**. Channel defaults include level, pan and mute. You can undo before choosing **Save scene**. If the saved revision or track references changed, review the scene again. Solo, ducking, playback position, routing and TV calibration stay out of the scene file.
+
+#### Stop audio or blank screens
+
+Closing **Now playing** keeps the picture, saved countdowns and playback running. **Stop all audio** (**Ctrl+Shift+M**) silences all displays and cancels pending sound while keeping the picture. You can still pause, play or restart a silent video. When you see **Audio stopped** or **Some audio off**, choose **Resume audio** below the picture to restore sound on the assigned speakers. For an audio-only mix, choose **Play scene**.
+
+**Blank** clears one TV and its sound. **Blank all screens** clears every display. If a blank or audio stop fails, the alert names the affected screens. **Check screens** reads their latest status without repeating the command. Check the previous TV directly if it disconnected or was replaced. Dismissing the warning only hides it.
 
 ### Explore a map in a scene
 
@@ -363,9 +387,9 @@ In **Interact**, drag to pan and scroll to zoom around the pointer. You can also
 
 - Click a pin, territory or route to select it. Choose **Focus** to frame an unlinked area. You can also browse **Map locations** in the Inspector.
 - Double-click a linked pin or territory, or select it and choose **Open map** or **Open page**. A nested map opens in the same frame. The back arrow restores the parent map's previous view. A linked page opens privately for the GM.
-- Switching modes and selecting a location leave connected screens alone. When editing live, panning, zooming and changing maps update the screens. These edits change the scene only. The original campaign map stays intact.
+- Switching modes and selecting a location leave connected screens alone. Panning, zooming and changing maps in Scenes affect the private draft. Use **Now playing** to move the map on the TV. The original campaign map stays intact.
 
-On a map with [fog of war](maps.md#fog-of-war), select the layer and find **GM map view** in the Inspector. **Players** shows the saved reveal. **Grey fog** lets you see covered areas in grey while revealed areas stay in colour. **No fog** shows the original artwork. Both GM views keep the same public pins, routes and territories. The choice resets to **Players** when you leave the layer. Previews and connected screens always keep the saved fog, even during live editing.
+On a map with [fog of war](maps.md#fog-of-war), select the layer and find **GM map view** in the Inspector. **Players** shows the saved reveal. **Grey fog** lets you see covered areas in grey while revealed areas stay in colour. **No fog** shows the original artwork. Both GM views keep the same public pins, routes and territories. The choice resets to **Players** when you leave the layer. Previews and connected screens always keep the saved fog.
 
 Select the map layer and use **Shared map details** in the Inspector to turn **Pins**, **Routes** and **Territories** on or off independently. For example, leave only **Routes** on to show the journey without revealing destinations. These choices apply to this layer, including its preview and live screens. They never change sharing on the source map.
 
@@ -373,9 +397,9 @@ New maps start with all three on. The desktop upgrade preserves each existing ch
 
 **Missing a route or area?** Select the map layer in **Arrange** or **Interact**. Check that its category is on, then expand **hidden map details** to see how many pins, routes and territories were excluded and why. In [Maps](maps.md#sharing-a-map), select each detail you want players to see and tick **Shared**. Check any linked page too. If the detail appears under **Map locations** but is outside the current view, choose **Reset view** in **Interact**.
 
-Shared pins keep their map icons and colours in the scene editor, preview and on connected screens. A rounded square marks a link to another map. A pin or territory without a label can use the name of its linked page. The map and any linked pages must be shared with everyone for those details to appear. For [maps with fog](maps.md#fog-of-war), the host sends the saved reveal. A pin, route or territory must fit entirely inside it. Panning and zooming never reveal covered artwork to players.
+Shared pins keep their map icons and colours in the scene editor, preview and on connected screens. A rounded square marks a link to another map. A pin or territory without a label can use the name of its linked page. Each detail and any page it links to must be shared with everyone, even on a private map. For [maps with fog](maps.md#fog-of-war), the host sends the saved reveal. A pin, route or territory must fit entirely inside it. Panning and zooming never reveal covered artwork to players.
 
-**If a shared image or PDF disappears**, check where else the campaign uses that file. A player must have access to every page that uses the file or an identical copy. If only Mira can see one of two pages with the same portrait, only Mira can download that portrait and the TV cannot show it. Maps with invalid fog settings, including `fog: null`, also keep their original images private.
+**If a shared image or PDF disappears**, check where else the campaign uses that file. A player must have access to every page that uses the file or an identical copy. For a TV, several pages can use the same portrait file or the same map file. A private copy at another path, a protected map or a document using the image can still block it. Maps with invalid fog settings, including `fog: null`, keep their original images private.
 
 Artwork imported through **Media** or **Pictures** is for screens only. Importing a copy of a shared portrait there blocks player downloads of the matching file, even after screen approval. To use one image for both players and TVs, keep it on a shared page and choose **Portrait** or **Map** in the scene.
 
@@ -387,59 +411,63 @@ On the desktop campaign computer, use **Scene** for visual layers and video fram
 
 If the saved scene changes while you’re editing, choose **Reload** to open the saved version or **Save as new scene** to keep your draft separately. If you dismiss the warning, choose **Resolve** in the top bar to see those options again.
 
-- **Top bar:** the scene name, **Scene** and **Audio**, the save status, undo, redo, **Save scene** and **⋯ Scene options** (save variant, duplicate, move in the library, **Open next** and delete). On the right, **Now playing**, **Stop all audio** and **Blank** stay in the same order while you prepare and while you edit live. The arrow beside **Blank** lists each screen and **Blank all**. Opening it with the keyboard focuses the list, not an item, so a second Enter clears nothing.
+- **Top bar:** the scene name, **Scene** and **Audio**, the save status, undo, redo, **Save scene** and **⋯ Scene options** (save variant, duplicate, move in the library, **Open next** and delete). On the right, **Now playing**, **Stop all audio** and **Blank** stay in the same order while you prepare. The arrow beside **Blank** lists each screen and **Blank all**. Opening it with the keyboard focuses the list, not an item, so a second Enter clears nothing.
 - **Library** and **Queue** share the left sidebar. Use **Library** to find or create scenes, manage folders and favourites, or open media from **⋯**. Use **Queue** to set up a playlist and read GM notes. Switching the sidebar leaves the canvas and edits in place.
 - **Centre:** **Add**, **Arrange** or **Interact**, the snap, zoom and **Fit** buttons and the canvas orientation. **GM notes** opens under the canvas.
 - **Right:** **Layers**, then the selected layer. **⋯ Layer options** beside its name holds **Bring forward**, **Send backward**, **Swap item** and **Remove item**.
-- **Bottom:** the screens, **+** to add one, **Edit live** and **Preview**.
+- **Bottom:** the screens, **+** to add one, **Open TV copy** and **Preview**.
 
 Drag or resize frames in **Arrange**. Shift-click to select several layers, or use the boxes in the layer list. Move them together and undo the move in one step. Locked frames stay put. Use the magnet to toggle snapping. The workspace zoom and fit buttons change only your view. Choose **Lock frame** to keep the position and size fixed while changing the content. You can still pan a map, edit a caption or adjust a video crop. Use the layer padlock to lock the content too.
 
 The **Layers** list stays above the settings as you scroll. Select a frame on the canvas to bring its row into view. Use the eye and padlock on any row, including a video, to hide or lock that layer without changing selection. Copies with the same name keep their numbers when you reorder foreground layers in the editor. Video numbers follow playback order.
 
-Use **Hide private** in **Add item** or **Swap item** to narrow your search. The host still checks the selected source before displaying it. Focus an encounter to check the board or roster before adding it. Use **New scene → Encounter** to prepare both from the same encounter. Pick either layer on its own or choose **Both**. Landscape places them side by side and portrait stacks them. Undo removes the pair together.
+Use **Hide unavailable** in **Add item** or **Swap item** to filter out locked choices. The host checks the selected source before displaying it. Focus an encounter to check the board or roster before adding it. Use **New scene → Encounter** to prepare both layers from the same encounter. Pick either layer on its own or choose **Both**. Landscape places them side by side and portrait stacks them. Undo removes the pair together.
 
 - For **Image** and **Portrait**, zoom in and drag the focus rectangle in **Picture focus**. Arrow keys move the crop, Enter centres it and **Reset** restores the full picture. Select **Keep framing** when replacing a picture to carry the crop over to the new artwork.
 - For **Text**, **Handout** and **Turn order**, choose **Side panel**, **Bottom strip**, **Card** or **Full frame** under the layer's main choice. You can still move and resize the frame afterwards. **Public text** shows which words a handout includes.
-- A [turn board](encounters.md#turn-order-on-a-tv) added over a scene starts with a transparent background on the right, or at the bottom in portrait orientation. The current public name is highlighted. The inspector's turn controls save the encounter immediately and update every screen using it. Use **Stop live** first if editing the layout live.
+- A [turn board](encounters.md#turn-order-on-a-tv) added over a scene starts with a transparent background on the right, or at the bottom in portrait orientation. The board highlights the current turn if its name is visible. The inspector shows the current public turn. Use **Now playing** for a temporary turn on this Show. Use **Encounters** to save a turn for all linked displays.
 
 Select a layer and choose its **Background** in the inspector. **Solid** gives the frame a dark backing by default. Choose **Transparent** to put the tavern name directly over the map or let lower layers show through empty space and transparent parts of an image. Opaque parts of the image stay visible. Add a border or change the text alignment and placement for a caption. **Character introduction** is a starting layout for introducing someone to the party.
 
 For **Text** and **Handout**, **Auto** centres up to three fitted lines and left-aligns longer passages. Adding a border or changing placement keeps Auto, including on hidden layers. Choose a fixed alignment to override it, then select **Auto** to restore it.
 
-For **Preview as pages**, leave one public Handout or Text clue visible. Hide any videos and remove audio tracks, including muted tracks, and visual cues. A clue can contain up to 2,000 characters. Choose **More ways to preview → Preview as pages** to include a text-only display in a group.
+For **Preview as pages**, leave one **Handout** or **Text** clue visible. Hide any videos and remove audio tracks, including muted tracks, and visual cues. A clue can contain up to 2,000 characters. Choose **More ways to preview → Preview as pages** to include a text-only display in a group.
 
-During **Edit live**, **Not sent** means the last confirmed picture remains on the display while you correct a caption or enlarge a board. Finish a partial fraction such as `1/2`, remove a link, or use **Discard caption edit** to return to the previous text. Escape discards invalid input and keeps valid edits. To clear a caption, hide or remove its layer. **Stop live** and **Blank** remain available.
+While preparing a caption, finish a fraction such as `1/2` or remove a link before previewing. **Discard caption edit** restores the previous text. To clear a caption, hide or remove its layer.
 
 The editor opens privately. You can move a map, resize a portrait and see captions change as you type. Check the public picture in Preview before you present it. The host combines visible items into one picture. For [video](#prepare-a-video), that picture sits over the prepared clip. Scene names, GM notes, hidden items, original files and editor controls stay off the TVs. The campaign keeps layouts under `scenes/`, screen assets under `assets/screen/` and approval records under `screen-media/`. Private campaign backups include all three.
 
 1. Choose **Screen 1** below the canvas, select **Preview for Screen 1**, then **Show on Screen 1**. Wait for the screen to confirm the picture. Each display row distinguishes an update still sending from the last confirmed scene. Display the letter on **Screen 2** independently.
-2. Select **Screen 1** and choose **Edit live**. The red **Live** indicator names the active destination below the canvas. The dot turns amber while edits are sending and green after confirmation. **Players can see edits as you type or drag.** Use **Swap item** to replace the innkeeper with the captain in the same frame. Screen 2 keeps its letter.
-3. Choose **Stop live** to keep the last picture and sound on the TV and return to private preparation. Opening a different scene or managing screens also ends live editing. **Blank** clears the selected display and its sound. A **Live only** version lasts while it is on screen. Save a copy to keep it.
-4. To show the cellar on both displays, open it in **Library**, select **All screens**, check the destinations in preview and show it. Once every screen confirms the same scene, choose **Edit live** to update them together.
+2. Open **Now playing**. Choose the scene on Screen 1 and check its name and audience. Use the **Scene** tab to reveal a hidden layer or change a caption. Check the destination and choose **Apply**. Screen 2 keeps its letter.
+3. To change the layout, close **Now playing**, select **Screen 1** in Scenes and choose **Open TV copy**. Edit the recovered picture privately. For example, use **Swap item** to replace the innkeeper with the captain in the same frame. Preview and choose **Update on Screen 1** when ready. This starts a new Show.
+4. To show the cellar on both displays, open it in **Library**, select **All screens**, check the destinations in preview and show it. Once both TVs confirm the scene, choose it in **Now playing** to control the group. Watching a different TV leaves the group selected.
 
-If you have unsaved changes when you choose **Edit live**, **Discard** opens the copy currently on screen. **Save** keeps your private edits in the library before opening the screen copy. **Stay** keeps your private draft open. If the saved scene and screen copy differ, use **Save as new scene** to keep both.
+If you have unsaved changes when you choose **Open TV copy**, **Discard** opens the confirmed picture. **Save** keeps your private edits in the library first. **Stay** keeps your private draft open. If the saved scene and screen copy differ, use **Save as new scene** to keep both. **Blank** immediately clears the selected TV and can discard the last unsaved copy.
 
 ### Track progress, dates and dice
 
-Choose **Scene → Add item**, then select a layer in the inspector. Use **Edit live** to share changes with the current audience. Save a copy to keep a live edit.
+Choose **Scene → Add item**, then select a layer in the inspector. Prepare a starting state here. Once the scene is on screen, open **Now playing → Scene** to operate it from any workspace. Frame locks keep content editable. Fully locked layers must first be changed privately in Scenes.
 
 - **Progress tracker** shows a public label and a count. Set the target from 1 to 9,999 and press Enter. Use **+**, **−** or **Reset progress** during play. Lowering the target also caps the count.
-- **World date** shows today from the campaign calendar. Choose a dated event shared with everyone for its name and the number of days remaining or elapsed. If the event becomes private, the host withdraws the old projection. Check the calendar and preview again after a date change.
-- **Dice result** lets you roll 1–10 dice of one type. **Roll privately** keeps the result in the inspector. Choose **Use result in scene** or **Show result live** to share the dice count, type and total. **Clear result** returns the layer to “Ready to roll”.
-- **Turn order** has a **Compact** option. Players see the current public turn and the next standing public combatant. When the active name is private or play hasn’t started, only the heading appears.
+- **World date** shows today from the campaign calendar. Choose a dated event to show its name and the number of days remaining or elapsed. The event’s name appears even when its page is private. Use **Calendar display** to change which date this layer shows. **Advance day** moves all date layers on this Show forward one day. Use Calendar settings to change the campaign’s date. Changing just the event date updates its countdown. If you rename the event, preview and show the scene again before the new title can appear.
+- **Dice result** lets you roll 1–10 dice of one type. **Roll privately** keeps the result with the GM. **Use result in scene** adds it to the private draft. During play, **Show result** sends only the dice count, type and total to players. After a connection drop, the roll becomes available again when the same Show and screens reconnect. If you chose one TV before rolling and then split it from the group, select that TV’s Show to find the roll. Discarding a private roll leaves the public result intact. **Clear public result** returns the layer to “Ready to roll”.
+- **Turn order** has a **Compact** option. The TV shows the current turn and the next standing combatant from the names selected for the screen. When the active name is hidden or play hasn’t started, only the heading appears.
+
+Tracker buttons respond immediately. You can keep pressing them, trigger cues or select the next scene while the screens catch up. The host checks each TV in the background. If a command fails, check the reported screen before repeating the action.
 
 ### Save a countdown in a scene
 
 Choose **Scene → Add item → Countdown**. Pick a preset or enter 1 to 3,600 seconds. Move the frame, resize it and choose its border, background and alignment. The digits sit above the scene artwork. Saving stores the duration and appearance. Opening, previewing or showing the scene leaves the countdown stopped.
 
-Open **Now playing**, choose the screen you want to watch and check the screen names beside **Countdown**. Match the number to the layer in the editor. Hidden timers keep their numbers, and changing the layer order leaves the numbers unchanged. Choose **Start**, **Pause**, **Resume** or **Reset**. At zero, use **Restart** to run the full duration again. A single Show across several screens shares one deadline. Separate Shows of the same scene can run independently.
+Open **Now playing → Scene**, choose the presentation and check the screen names beside **Countdown**. Match the number to the layer in the editor. Hidden timers keep their numbers, and changing the layer order leaves the numbers unchanged. Choose **Start**, **Pause**, **Resume** or **Reset**. At zero, use **Restart** to run the full duration again. A single Show across several screens shares one deadline. Separate Shows of the same scene can run independently.
+
+While a clock says **pending**, you can operate other clocks. Changes wait for picture updates and run in order. Wait for confirmation before pressing the same clock again. If a change expires or the Show changes, check the clocks named in the warning before trying again.
 
 The countdown continues while you move the map, use the temporary timer or close Now playing. A screen that reconnects before its permission expires catches up to the host clock. Changing the duration or hiding the layer resets the clock. **Blank** and a replacement Show clear the old clocks.
 
 ### Point, draw or start a timer
 
-Use the same toolbar below the picture in **Edit live** and **Now playing**, including the expanded preview. You can open **Now playing** from another workspace and use the tools without starting a live edit. Choose a colour swatch or enter a six-digit hex colour and select **Apply**. The pointer, pings and drawings share that colour.
+Use the toolbar below the picture in **Now playing**, including the expanded preview. You can reach it from other workspaces. Choose a colour swatch or enter a six-digit hex colour and select **Apply**. The pointer, pings and drawings share that colour.
 
 In **Now playing**, check **Tools on Screen 1** before you point. It defaults to the TV you are watching. Choose **Tools on all screens** to mark every connected TV when they have confirmed the same Show and picture. Map movement and cues keep their own destinations. One GM can use tools on a given TV at a time. A second GM can still use a different TV.
 
@@ -454,29 +482,29 @@ For keyboard control, select a tool and use **Tab** or **Shift+Tab** to focus th
 
 Switching tools clears the previous tool. Press **Esc** to dismiss a menu first, then stop a tool, restore an expanded preview and close the window, one press at a time. Expanding and restoring the preview keep the countdown running. Changing the destination, closing the view that started a tool, switching away from the app or preparing a new Show on that TV ends the tool, including any countdown. These controls are temporary and leave the saved scene unchanged.
 
-If you save several map or encounter edits quickly, the TV can keep the last confirmed picture visible for up to 1.5 seconds while it catches up. **Blank** still clears the picture immediately.
+When you advance a turn or day, change a counter or move the map, a running timer keeps counting down. The pointer can resume once the same screens confirm the new picture. While the view catches up, the TV and **Now playing** can keep the previous picture visible for up to 1.5 seconds. **Blank** still clears the picture immediately.
 
-During live editing, the host sends the latest view once the TV confirms the previous one. The TV smooths movement between approved pictures when one unobstructed item moves or a plain map pans or zooms. On compatible TVs a simple map can use smaller pictures while moving. The final picture returns to full resolution when you stop. Replacements, visibility changes and **Blank** take effect in one step. If the TV browser requests reduced motion, smoothing starts off. To enable it just for that TV, check **Smooth live movement** below the room code before connecting.
+When panning in **Now playing**, the preview moves with you. The host sends the latest camera position as each picture arrives. The TV smooths movement between approved pictures when one unobstructed item moves or a plain map pans or zooms. On compatible TVs a simple map can use smaller pictures while moving. The final picture returns to full resolution when you stop. Replacements, visibility changes and **Blank** take effect in one step. If the TV browser requests reduced motion, smoothing starts off. To enable it just for that TV, check **Smooth live movement** below the room code before connecting.
 
-If a selected TV changes size, another GM takes over, the audience changes or a TV fails to confirm an update, live editing stops. Queued edits stay private. Check what’s on the selected screens before choosing **Edit live** again. Resizing a TV outside your selection leaves the live link alone.
+If a selected TV changes size, another GM changes the picture or a TV fails to confirm, check each screen before trying again. A delayed TV may already have the new value. Confirm the current count before adding another step.
 
-Switching drafts closes the previous preview, even if both scenes use the same handout. If you replace artwork on disk during **Edit live**, preview the scene again before showing the new picture. Handouts that would show their entire body still require a private preview and an explicit **Show**. You can open the confirmed copy privately to save it. Add a **Players know** section before editing it live.
+Changing drafts closes the previous preview, even if both scenes use the same handout. If artwork changes on disk, preview it again. A handout showing its entire body requires a private preview and an explicit **Show**. You can still open the confirmed copy privately to save it. To use picture controls, add a **Players know** section and preview the scene again.
 
-Saving a private revision can leave the original on just one TV. If a **Live only** warning appears, choose **Save as new scene** to keep the original before replacing the picture or disconnecting the TV. **Blank** sends the clear command immediately without waiting for a save.
+**Live only** means the picture differs from the saved scene. To keep a layout, use **Open TV copy** in the **Scenes** editor while the picture is still available, then save the draft there. The running turn and date stay with the Show.
 
 ### Organise and recover scenes
 
 - Star a saved scene to find it under **Favourites**. Choose **⋯** at the bottom of the scene list for **Organise scenes**. Add the current scene to a collection or choose **Save template**. The template keeps the canvas, empty slots and frame styles. Choose it under **New scene** to fill it with different content. Each new countdown starts at 60 seconds and each progress tracker starts at 0 of 6. Templates omit the original labels, event links and dice results.
-- **Save variant** in **⋯ Scene options** keeps the current framing, items and notes as a separate scene without changing what is on screen. For a single map, use **Camera bookmarks** in the Inspector and **Save camera position**. Recall positions privately with live editing off. If the underlying image changes, check the map and save a new position.
+- **Save variant** in **⋯ Scene options** keeps the current framing, items and notes as a separate scene without changing what is on screen. For a single map, use **Camera bookmarks** in the Inspector and **Save camera position**. Recall positions privately in Scenes. If the underlying image changes, check the map and save a new position.
 - Open **⋯ Scene options** in the top bar for **Duplicate scene** or **Delete scene**. Save any live versions you want to keep when prompted. A successful deletion clears the affected TVs. To undo it, open **Organise scenes → Recently deleted → Restore**. Relink any missing pictures. Restoring the saved file leaves displays alone.
 
 ### Run a session
 
 1. Open **Scenes → Queue**. Use the library's **Play order** or choose **New playlist**. Add saved scenes, drag cues into order or use the arrows. A playlist can visit the inn twice with different GM notes or [session beats](sessions-and-journals.md#sessions) each time.
-2. Choose a cue or use **Open previous** and **Open next** to open it privately. The amber row shows what you’re editing. Green monitor numbers show the confirmed picture on each TV. Opening another cue ends live editing, even for a repeat of the same scene. Resolve unsaved edits first. Choose **Repair** or **Skip** for a broken link. **Find cue** filters the list without changing its order.
+2. Choose a cue or use **Open previous** and **Open next** to open it privately. The amber row shows what you’re editing. Green monitor numbers show the confirmed picture on each TV. Opening another cue leaves the current presentation running. Resolve unsaved edits first. Choose **Repair** or **Skip** for a broken link. **Find cue** filters the list without changing its order.
 3. Choose one TV or **All screens** below the canvas. On small windows or with several TVs, use the destination menu. Select the preview icon beside a cue to open and preview it in one step. Previewing the current cue keeps your edits. Check the destinations and choose **Show** when ready. The other displays keep their pictures. The default is a cut. When every selected picture receiver supports it, **Fade in from black** adds a short 180 ms fade. Reduced-motion displays use a cut.
 4. Use **Now playing → Show next** to switch the group that’s playing. Opening a cue privately leaves the live position alone. The playlist and your place stay available across GM pages in this campaign window. Closing the campaign clears those positions.
-5. To reveal a hidden layer, use **Reveal** while preparing or **Reveal live** when the selected TV should see the change immediately. For a [turn order](encounters.md#turn-order-on-a-tv), tick **Show on screen** in the encounter and optionally enter a **Display name** for each selected combatant. Once the scene is on screen, saving a new turn updates every screen showing that encounter. You can advance turns without reopening Scenes.
+5. To reveal a hidden layer during play, select it in **Scene controls**, choose **Reveal**, then **Apply**. To exchange prepared layers, expand **Layers** and use **Replace** to hide one and reveal another in its own frame. For a [turn order](encounters.md#turn-order-on-a-tv), enter a **Display name** before ticking **Show on screen** if you want to keep the combatant’s usual name off the TV. Use **Next turn** to advance this Show. Saving the encounter in **Encounters** updates all linked screens.
 
 If the remote GM loses contact with the host, keep the editor open. The unsent draft stays in memory. Reconnect and check the saved revision and display status before saving or presenting. The app does not replay queued changes.
 
@@ -488,7 +516,7 @@ In the installed app, press a direction on the remote, tap the display or move t
 
 If you switch tabs or minimise the paired screen app, the GM sees **In background** for a scene. The current scene keeps playing while the browser or app can still reach the host. **Blank** still stops it. When you return, the screen checks the latest picture and turn order before showing them. If the device suspends the app or freezes the tab, bring it back to the foreground and use **Retry playback** if offered.
 
-The TV clears when it detects a lost connection and checks with the host before showing anything again. Permission to display the item lasts at most 15 seconds without renewal. If the source changes or becomes private, preview it again. If **Show** times out, wait for the screen status to return and check what the TV is showing before trying again.
+The TV clears when it detects a lost connection and checks with the host before showing anything again. Permission to display the item lasts at most 15 seconds without renewal. If a change to the source clears the screen, preview it again. If **Show** times out, wait for the screen status to return and check what the TV is showing before trying again.
 
 If you see **Clear unconfirmed** or **Expired**, check the physical display. A frozen browser may still be showing the last frame. After replacement, **Check previous TV** stays visible until you dismiss it or stop hosting.
 
@@ -587,17 +615,26 @@ Once shared, the dropdown reads **Visible to** and changes apply immediately. To
 
 ## Your own character
 
-Players in a character’s audience can read a shared player character’s sheet, including scores, saves, skills, attacks, spells and **What to roll**. Shared NPCs show a summary line. On the character’s sheet, the GM can choose a paired player in the **Player** field. Share the page with that player too. They can then edit the sheet at the table and save changes directly to the GM’s file. The [body sharing rules](#players-know) still apply.
+In the app, players in a character’s audience can read a shared player character’s sheet. Shared NPCs show a summary. To give someone editing access, choose their paired name in the character’s **Player** field and share the page with them. Only the GM can assign characters. The [body sharing rules](#players-know) still apply.
 
-The same works from a phone or tablet joined through the web page, with no app installed. There the owner gets the at-the-table part of the sheet to edit: current and temporary hit points, hit dice, death saves, inspiration, conditions, exhaustion, spell slots, item counts and coins, with big buttons made for a thumb. The rest of the sheet (abilities, skills, attacks, features, spells) is the GM's to change in the app. Each change saves on its own a moment after you make it; the page says Saving and Saved, and if the table is not reachable it keeps the change and offers Retry.
+On a phone or tablet, open your assigned character in the browser. Other characters open as summaries. Your own sheet shows class levels and subclasses, ability scores and modifiers, speed and passive Perception. Tap section headings to show or hide spells, features, proficiencies, personality and roll instructions. The spell list can appear even when you have no slots.
 
-A player cannot change who owns a sheet, and nobody but the owner can edit it over the table. If GM and player edit the same sheet at the same moment, the last save wins.
+- **Hit points** shows your maximum separately. A dash means your current HP is unknown. Type a starting value before using **−** or **+**. Enter 0 if you’re at zero HP.
+- **Resources remaining** shows how many uses you have left. Tap **−** to spend one and **+** to restore one. **Short rest** restores short-rest resources and Pact Magic slots. **Long rest** also restores long-rest resources and ordinary spell slots. Manual resources only change when you adjust them.
+- **Attacks and actions** shows each weapon’s listed bonus and damage. Saving throws tell you who rolls and which DC to use. **Roll healing** shows a local result for supported dice formulas. Adjust HP and mark any spent slot yourself.
+- **Spell slots used** lets you mark spent slots. You can also edit temporary HP, hit dice, death saves, inspiration, conditions, exhaustion, inventory and coins. Use the app for other sheet changes.
+
+Each edit saves to the GM’s character file after a short pause. Wait for **Saved** before closing the page. If your connection drops, keep this tab open and press **Retry** when you’re back online. If the host already received the edit, the phone confirms it on retry. If the values differ, open **Compare unsaved fields**. Copy any changes you need before choosing **Discard draft and reload**, then reapply them to the latest copy.
 
 ## Notes
 
-Anyone at the table can write. The **＋ Note** button next to the search box asks for a title and opens a page with a title field, a Markdown body and a save status. The note is created the moment the title is given, as a file in your campaign folder: `elements/note/<title>.md`, with the player recorded as its author. From then on it saves itself a moment after each change, straight into that file, and shows up in your bible under **Notes** within a second with a line saying who wrote it. If the table is not reachable the player keeps what they typed and the page offers Retry.
+Anyone at the table can write. Choose **＋ Note** next to the search box and enter a title. The host saves the note as `elements/note/<title>.md` in the campaign folder, with the player recorded as its author. Changes save automatically after a short pause. The GM can see each note and its author in the Bible under **Notes**.
 
-A note starts out private: its author and you see it, nobody else. The **Only you and the GM** button under the body turns it into **Shared with the table**, which sends it to everyone like any shared element, and back again. Only the author can change or delete their note over the table; you can do both from the bible, as with any file, and the Shared toggle in your header is the same switch. A player who has not been paired yet is recorded by the name they joined with, so their notes stay theirs across evenings as long as they use the same name; pairing them records their player id instead. Because the name is what makes a note theirs, a newcomer cannot sit down under a paired player's name, nor under the name of someone already at the table: they are asked to pick another, or to have you pair their device as that player. If you and the author edit the same note at the same moment, the last save wins.
+Use the **Player sharing** button to let other players open the note on their devices. Sharing starts **off** for new notes. The GM can show the note as a handout on TV either way. Turning off player sharing won't remove a handout already on screen.
+
+The author and the GM can edit or delete the note. Before pairing, the table recognises the author by their table name. After pairing, it uses their player ID. If a name already belongs to someone at the table or to a paired player, choose another name or ask the GM to pair the device.
+
+In a phone browser, switching notes or pairing under your current name keeps pending edits in the open tab. Return to the note to check its save status before closing or reloading the tab. After a connection failure, your next edit or **Retry** tries again using the version you started editing. If the GM has changed the same note, choose **Keep mine** only if you want to replace the host’s copy with your draft. Check with the GM first if you need both sets of edits.
 
 Your own notes, made with **New** on the Notes view of the bible or from the Everything view, have no author and follow the usual sharing rules.
 
@@ -609,7 +646,7 @@ The Android app can join as a [display](#controlling-tvs-and-projectors) or as a
 
 To install the app, open the [download page](https://serwidlick.github.io/campaign-forge/), download the arm64 APK and open it on a compatible device. Allow installation from that source and local network access when Android asks. To update, install the new APK over the existing app.
 
-For anyone without the app, the hosting panel also shows a QR code and a web address. Anyone on the same Wi-Fi can scan it or type it into a browser and join with their name and the code, with nothing installed. The page makes itself a key like the app does, so you can pair the browser with a player; after that it joins with the name alone, receives that player's private pages, and shows as them in the hosting panel. The table keeps the same port from one evening to the next so the browser is recognised again. The page shows the shared elements with their pictures, opens maps with their shared pins, opens PDFs, follows Show to players, and leaves when the GM ends the table. Everything on it is read-only except your own notes and your own character. Notes work as in the app: **＋ Note** above the list asks for a title, and your own notes open with an editable title and body, a sharing switch and a Delete button. For your character, once the GM has paired the browser with you and handed you a character, opening it shows editable hit points, slots, conditions, item counts and coins that save straight to the GM's copy (see Your own character above). Open a character the GM has not handed to you and it stays a read-only summary.
+For anyone without the app, the hosting panel also shows a QR code and a web address. Anyone on the same Wi-Fi can scan it or type it into a browser and join with their name and the code, with nothing installed. The page makes itself a key like the app does, so you can pair the browser with a player; after that it joins with the name alone, receives that player's private pages, and shows as them in the hosting panel. The table keeps the same port from one evening to the next so the browser is recognised again. The page shows the shared elements with their pictures, opens maps with their shared pins, opens PDFs, follows Show to players, and leaves when the GM ends the table. Everything on it is read-only except your own notes and your own character. Notes work as in the app: **＋ Note** above the list asks for a title, and your own notes open with an editable title and body, a sharing switch and a Delete button. For your character, once the GM has paired the browser with you and handed you a character, opening it shows your [character sheet and play controls](#your-own-character). Open a character the GM has not handed to you and it stays a read-only summary.
 
 ## Running the table from a second machine
 

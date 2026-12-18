@@ -322,7 +322,7 @@ function CharacterCard({
           <div className="truncate font-serif text-[17px] font-semibold">
             {character.name}
           </div>
-          <div className="truncate text-xs text-ink-400">
+          <div className="break-words text-xs text-ink-400">
             {sheet ? sheetSummary(sheet) || "Your character" : "Your character"}
           </div>
         </div>
@@ -332,10 +332,12 @@ function CharacterCard({
           <div className="flex justify-between text-xs text-ink-400">
             <span>Hit points</span>
             <span className="font-semibold text-ink-100">
-              {hp.current} / {hp.max}
+              {hp.current ?? "—"} / {hp.max}
             </span>
           </div>
-          <HpBar current={hp.current} max={hp.max} className="mt-1.5 h-2" />
+          {hp.current !== null && (
+            <HpBar current={hp.current} max={hp.max} className="mt-1.5 h-2" />
+          )}
         </div>
       )}
       {sheet && (
@@ -533,9 +535,9 @@ function PartyCard({
                   />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm">{pc.name}</span>
-                    <span className="block truncate text-[11px] text-ink-500">
+                    <span className="block break-words text-[11px] text-ink-500">
                       {[
-                        sheet?.classes[0]?.name,
+                        sheet ? sheetSummary(sheet) : null,
                         mine ? "you" : owner,
                         seat === "away"
                           ? "away"
@@ -550,14 +552,16 @@ function PartyCard({
                   {hp && (
                     <span
                       className={`shrink-0 text-xs ${
-                        hp.current <= hp.max / 4
-                          ? "text-red-300"
-                          : hp.current < hp.max
-                            ? "text-ember-300"
-                            : "text-green-300"
+                        hp.current === null
+                          ? "text-ink-500"
+                          : hp.current <= hp.max / 4
+                            ? "text-red-300"
+                            : hp.current < hp.max
+                              ? "text-ember-300"
+                              : "text-green-300"
                       }`}
                     >
-                      {hp.current}/{hp.max}
+                      {hp.current ?? "—"}/{hp.max}
                     </span>
                   )}
                 </button>

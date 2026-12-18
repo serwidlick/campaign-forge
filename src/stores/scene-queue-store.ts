@@ -28,7 +28,7 @@ interface QueueState {
   privateCue?: CuePlace;
   shown: Partial<Record<number, Shown[]>>;
   /** Available only while the editor owns this library. */
-  editor?: QueueLibrary & { thumbnailVersion: number };
+  editor?: QueueLibrary;
   request?: EditorRequest;
   take: () => EditorRequest | undefined;
 }
@@ -64,12 +64,13 @@ function matchingReceipt(
   shown: QueueState["shown"],
   epoch: string,
   screen: ScreenSummary,
+  occurrence = screen.mediaShow ?? screen.presentationId,
 ) {
   return shown[screen.target]?.find(
     (receipt) =>
       receipt.epoch === epoch &&
       receipt.pairingRevision === screen.pairingRevision &&
-      receipt.occurrenceId === (screen.mediaShow ?? screen.presentationId),
+      receipt.occurrenceId === occurrence,
   );
 }
 
@@ -112,12 +113,17 @@ export function shownPosition(
   status: ScreenStatus | null | undefined,
   targets?: number[],
   sceneId?: string | null,
+  pendingId?: string,
 ) {
   if (!sceneId) return -1;
   const receipts = targets?.map((target) => {
     const screen = status?.screens?.find((s) => s.target === target);
-    if (status && screen?.phase === "connected")
-      return matchingReceipt(shown, status.epoch, screen);
+    if (
+      status &&
+      screen?.phase === "connected" &&
+      (!pendingId || screen.pendingPlayback?.id === pendingId)
+    )
+      return matchingReceipt(shown, status.epoch, screen, pendingId);
   });
   const place = receipts?.[0];
   if (

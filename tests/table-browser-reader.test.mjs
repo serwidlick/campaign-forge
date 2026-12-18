@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
 
+import { sheetPatch } from "../src/lib/sheet-edits.js";
 import { characterCards } from "../src/lib/presence/card-sections.js";
 
 const page = readFileSync(
@@ -18,10 +19,11 @@ function scriptBetween(start, end) {
   return page.slice(from, to);
 }
 
-function reader() {
+function reader(host = { version: "a1", sheet: { hp: { current: 6 } } }) {
   const calls = [];
   const script = [
     scriptBetween("var draft = null;", "/** A sheet owner as a name:"),
+    scriptBetween("function listsOf(sh)", "/** The data-key"),
     scriptBetween("function renderSheet(el)", "function h(tag, cls, text)"),
     scriptBetween(
       "function flushDraft(target, keepalive)",
@@ -31,12 +33,12 @@ function reader() {
   const browser = runInNewContext(
     `${script}
     ({
-      open(id, version, hp) {
+      open(id, version, hp, extra = {}) {
         state.openId = id;
-        renderSheet({ id, version, sheet: { hp } });
+        renderSheet({ id, version, sheet: { hp: {current: hp}, ...extra } });
       },
       edit(hp) {
-        draft.sheet.hp = hp;
+        draft.sheet.hp.current = hp;
         draft.dirty = true;
       },
       retry() { flushDraft(draft); },
@@ -49,17 +51,22 @@ function reader() {
         new Promise((resolve, reject) => {
           calls.push({
             path,
+            method: input.method,
             body: JSON.parse(input.body),
             version: input.headers["X-Base-Version"],
-            accept: (version) =>
-              resolve({ ok: true, json: async () => ({ version }) }),
+            accept: (version, sheet) =>
+              resolve({ ok: true, json: async () => ({ version, sheet }) }),
+            refuse: (status) => resolve({ ok: false, status }),
             reject,
           });
         }),
       state: { token: "joined", openId: null },
       document: { createElement: () => ({}) },
       clone: structuredClone,
-      sheetParts: (sheet) => sheet,
+      sheetPatch,
+      json: async () => host,
+      newId: () => "01020304",
+      isObj: (v) => !!v && typeof v === "object" && !Array.isArray(v),
       paintSheet() {},
       paintSaveState() {},
       saveStateTimer: null,
@@ -83,12 +90,16 @@ test("a queued browser sheet edit follows its in-flight save after switching cha
 
   assert.equal(calls[1].path, "/api/elements/a/sheet");
   assert.equal(calls[1].version, "a1");
-  assert.equal(calls[1].body.hp, 8);
+  assert.equal(calls[1].method, "PATCH");
+  assert.deepEqual(calls[1].body, {
+    version: 1,
+    changes: [{ path: ["hp", "current"], value: 8 }],
+  });
   calls[1].accept("a2");
   await setImmediate();
 
   assert.equal(browser.current().id, "b");
-  assert.equal(browser.current().sheet.hp, 11);
+  assert.equal(browser.current().sheet.hp.current, 11);
   assert.equal(browser.pending("a"), undefined);
 });
 
@@ -103,11 +114,14 @@ test("returning to a failed browser draft keeps its edits available for Retry", 
 
   browser.open("a", "a0", 10);
   assert.equal(browser.current().failed, true);
-  assert.equal(browser.current().sheet.hp, 9);
+  assert.equal(browser.current().sheet.hp.current, 9);
   assert.equal(calls.length, 1);
   browser.retry();
   assert.equal(calls[1].path, "/api/elements/a/sheet");
-  assert.equal(calls[1].body.hp, 9);
+  assert.deepEqual(calls[1].body, {
+    version: 1,
+    changes: [{ path: ["hp", "current"], value: 9 }],
+  });
   calls[1].accept("a1");
   await setImmediate();
   assert.equal(browser.current().failed, false);
@@ -126,7 +140,127 @@ test("a browser sheet response from a previous session cannot write in a new ses
 
   assert.equal(calls.length, 1);
   assert.equal(browser.current().version, "a-new");
-  assert.equal(browser.current().sheet.hp, 7);
+  assert.equal(browser.current().sheet.hp.current, 7);
+});
+
+test("a tap followed by undo is a no-op even while an earlier save is pending", async () => {
+  const { browser, calls } = reader();
+  browser.open("a", "a0", null);
+  browser.edit(0);
+  browser.retry();
+  browser.edit(1);
+  browser.edit(0);
+  calls[0].accept("a1");
+  await setImmediate();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].body.changes, [
+    { path: ["hp", "current"], value: 0 },
+  ]);
+  assert.equal(browser.current().dirty, false);
+  assert.equal(browser.current().base.hp.current, 0);
+});
+
+test("a lost acknowledgement accepts matching host fields and adopts other host changes", async () => {
+  const { browser, calls } = reader({
+    version: "a2",
+    sheet: { hp: { current: 8 }, speed: "35 ft." },
+  });
+  browser.open("a", "a0", 10, { speed: "30 ft." });
+  browser.edit(8);
+  browser.retry();
+  calls[0].reject(new Error("Failed to fetch"));
+  await setImmediate();
+  browser.retry();
+  calls[1].refuse(409);
+  await setImmediate();
+  const current = browser.current();
+  assert.equal(current.failed, false);
+  assert.equal(current.dirty, false);
+  assert.equal(current.conflict, false);
+  assert.equal(current.sheet.speed, "35 ft.");
+  assert.equal(current.base.hp.current, 8);
+  browser.edit(7);
+  browser.retry();
+  assert.equal(calls[2].version, "a2");
+  assert.deepEqual(calls[2].body.changes, [
+    { path: ["hp", "current"], value: 7 },
+  ]);
+});
+
+test("a tap during a retry follows a matching host acknowledgement", async () => {
+  const { browser, calls } = reader();
+  browser.open("a", "a0", 10);
+  browser.edit(6);
+  browser.retry();
+  browser.edit(5);
+  calls[0].refuse(409);
+  await setImmediate();
+  assert.equal(calls[1].version, "a1");
+  assert.deepEqual(calls[1].body.changes, [
+    { path: ["hp", "current"], value: 5 },
+  ]);
+});
+
+test("a stale retry keeps the draft and fetches host values to compare", async () => {
+  const { browser, calls } = reader();
+  browser.open("a", "a0", 10);
+  browser.edit(8);
+  browser.retry();
+  calls[0].reject(new Error("Failed to fetch"));
+  await setImmediate();
+  browser.retry();
+  calls[1].refuse(409);
+  await setImmediate();
+  assert.equal(browser.current().conflict, true);
+  assert.equal(browser.current().sheet.hp.current, 8);
+  assert.equal(browser.current().hostSheet.hp.current, 6);
+  browser.retry();
+  assert.equal(calls.length, 2);
+});
+
+test("an old host never receives a replacement PUT", async () => {
+  const { browser, calls } = reader();
+  browser.open("a", "a0", 10);
+  browser.edit(8);
+  browser.retry();
+  calls[0].refuse(405);
+  await setImmediate();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].method, "PATCH");
+  assert.equal(browser.current().dirty, true);
+  assert.equal(browser.current().sheet.hp.current, 8);
+  assert.match(browser.current().error, /update the host/i);
+});
+
+test("a legacy item kept after deleting its duplicate gets its ID once across queued edits", async () => {
+  const { browser, calls } = reader();
+  browser.open("a", "a0", 10, {
+    inventory: [
+      { id: "ff000001", name: "Mess Kit", qty: 1 },
+      { name: "Mess Kit", qty: 1, custom: "keep" },
+    ],
+  });
+  const current = browser.current();
+  current.sheet.inventory.shift();
+  current.dirty = true;
+  browser.retry();
+  const item = calls[0].body.changes[0].value[0];
+  assert.equal(item._fromIndex, 1);
+  current.sheet.inventory[0].qty = 2;
+  current.dirty = true;
+  calls[0].accept("a1", {
+    inventory: [{ id: item.id, name: item.name, qty: 1, custom: item.custom }],
+  });
+  await setImmediate();
+  assert.deepEqual(calls[1].body.changes, [
+    {
+      path: ["inventory"],
+      value: [{ id: item.id, name: item.name, qty: 2, custom: "keep" }],
+    },
+  ]);
+  calls[1].accept("a2");
+  await setImmediate();
+  assert.equal(current.dirty, false);
 });
 
 test("browser character shortcuts recheck current roster, assignment, and visibility", () => {

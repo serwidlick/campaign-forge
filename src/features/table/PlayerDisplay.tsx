@@ -35,6 +35,8 @@ export interface DisplayPlane {
 
 type Props = Omit<DisplayOptions, "status"> & {
   output?: DisplayOutput;
+  presentation?: string | null;
+  screenRevision?: number;
   camera?: { revision: number; updating: boolean; moving: boolean };
   dimensions: readonly [number, number];
   title?: string;
@@ -50,6 +52,8 @@ export function PlayerDisplay({
   read,
   now,
   output,
+  presentation,
+  screenRevision,
   camera,
   onStatus,
   onPages,
@@ -169,6 +173,10 @@ export function PlayerDisplay({
   useLayoutEffect(() => {
     const surface = display.current;
     if (!surface) return;
+    const monitor =
+      screenRevision === undefined
+        ? undefined
+        : { presentation, revision: screenRevision };
     const pointer = output?.pointer as
       { point?: unknown; mark?: unknown } | undefined;
     // The GM already sees this map. Skip downloading and decoding obsolete
@@ -188,14 +196,16 @@ export function PlayerDisplay({
       iframe.current?.contentDocument?.querySelector("[data-local-map]")
     ) {
       const timer = window.setTimeout(
-        () => surface.update(output, feedback),
+        () => surface.update(output, feedback, monitor),
         160,
       );
       return () => window.clearTimeout(timer);
     }
-    surface.update(output, feedback);
+    surface.update(output, feedback, monitor);
   }, [
     output,
+    presentation,
+    screenRevision,
     feedback,
     dragging,
     loaded,

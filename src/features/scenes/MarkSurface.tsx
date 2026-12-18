@@ -9,9 +9,11 @@ type Point = [number, number];
 export function MarkSurface({
   controller,
   source = "edit",
+  suspended = false,
 }: {
   controller: Controller;
   source?: ToolSource;
+  suspended?: boolean;
 }) {
   const active = useStore(controller.state, (s) =>
     s.activeTool?.source === source ? s.activeTool : undefined,
@@ -26,7 +28,7 @@ export function MarkSurface({
   return (
     <>
       {source === "edit" && <PlayerMarks feedback={feedback} />}
-      {!active.ready && !(source === "edit" && kind === "pointer") ? (
+      {!active.ready && kind !== "pointer" ? (
         <div className="absolute inset-0 z-20 cursor-wait" />
       ) : (
         kind !== "timer" && (
@@ -35,6 +37,7 @@ export function MarkSurface({
             controller={controller}
             kind={kind}
             hover={source === "edit" && kind === "pointer"}
+            suspended={suspended || (source === "monitor" && !active.ready)}
           />
         )
       )}
@@ -56,10 +59,12 @@ function Drawing({
   controller,
   kind,
   hover,
+  suspended,
 }: {
   controller: Controller;
   kind: "pointer" | "ink" | "ping";
   hover: boolean;
+  suspended: boolean;
 }) {
   const capture = useRef<number | undefined>(undefined);
   const stroke = useRef<Point[]>([]);
@@ -86,6 +91,7 @@ function Drawing({
     <div
       tabIndex={0}
       role="group"
+      aria-disabled={suspended}
       aria-description="Move with arrow keys. Press Enter to place a mark or start and finish a line."
       className={
         "absolute inset-0 z-20 touch-none cursor-crosshair overflow-hidden focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ember-300" +
@@ -109,6 +115,7 @@ function Drawing({
           return;
         event.stopPropagation();
         event.preventDefault();
+        if (suspended) return;
         if (capture.current !== undefined || (event.repeat && place)) return;
         const [x, y] = cursor ?? [0.5, 0.5];
         const step = event.shiftKey ? 0.1 : 0.02;
@@ -158,6 +165,7 @@ function Drawing({
       onPointerDown={(event) => {
         if (!event.isPrimary || event.button !== 0) return;
         event.stopPropagation();
+        if (suspended) return;
         setCursor(undefined);
         keyboardInk.current = false;
         if (kind === "pointer") return controller.point(position(event));
@@ -169,6 +177,7 @@ function Drawing({
         draw(position(event));
       }}
       onPointerMove={(event) => {
+        if (suspended) return;
         if (kind === "pointer" && event.isPrimary)
           controller.point(position(event));
         else if (event.pointerId === capture.current) draw(position(event));

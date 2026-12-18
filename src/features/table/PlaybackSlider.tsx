@@ -29,28 +29,44 @@ export function Slider({
   off?: boolean;
   /** Let a parent grid place the track and the value. */
   contents?: boolean;
-  commit: (n: number) => void;
+  commit: (n: number) => Promise<boolean>;
 }) {
   const [draft, setDraft] = useState<number>();
   // The handle stays where it was let go until playback reports a change,
   // so it does not jump back to the old value for the length of a round trip.
-  const [sent, setSent] = useState<{ n: number; from: string }>();
+  const [sent, setSent] = useState<{
+    n: number;
+    from: string;
+    pending: boolean;
+  }>();
   const current = Array.isArray(value) ? value[0]! : value;
   const mixed = Array.isArray(value) && value.some((v) => v !== current);
   const reported = String(value);
-  if (sent && sent.from !== reported) setSent(undefined);
-  // A refused command never reports a change. Show the real value again.
+  if (sent && !sent.pending && sent.from !== reported) setSent(undefined);
+  // A successful command may precede the next status report. A rejection
+  // restores the reported value immediately instead.
   useEffect(() => {
-    if (!sent) return;
+    if (!sent || sent.pending) return;
     const timer = setTimeout(() => setSent(undefined), 2000);
     return () => clearTimeout(timer);
   }, [sent]);
   const local = draft ?? sent?.n;
   const shown = local ?? Math.min(max, Math.round(current / step) * step);
   function finish() {
-    if (draft != null && (mixed || draft !== current)) {
-      commit(draft);
-      setSent({ n: draft, from: reported });
+    if (draft != null && (mixed || draft !== (sent?.n ?? current))) {
+      const request = { n: draft, from: reported, pending: true };
+      setSent(request);
+      // An earlier receipt must not move the handle back between key
+      // presses while a later value is still waiting to be sent.
+      void commit(draft).then((ok) => {
+        setSent((latest) =>
+          latest !== request
+            ? latest
+            : ok
+              ? { ...request, pending: false }
+              : undefined,
+        );
+      });
     }
     setDraft(undefined);
   }

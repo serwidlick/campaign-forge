@@ -808,6 +808,8 @@
       /* Your character: the at-the-table fields of a sheet you own */
       .sheet {
         display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        overflow-wrap: anywhere;
         gap: 12px;
         margin-top: 18px;
       }
@@ -818,6 +820,127 @@
         gap: 10px;
         font-size: 13px;
         color: var(--ember-300);
+      }
+      .sheet-head,
+      .sheet .save-state {
+        flex-wrap: wrap;
+      }
+      .sheet .save-state.err {
+        flex-basis: 100%;
+      }
+      .sheet .save-state.err details {
+        width: 100%;
+      }
+      .sheet .save-state.err details > div {
+        margin: 4px 0;
+      }
+      .sheet .scores {
+        display: grid;
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        text-align: center;
+        background: var(--ink-850);
+        border-radius: 8px;
+        padding: 8px 0;
+      }
+      .scores .ability,
+      .scores small {
+        display: block;
+        color: var(--ink-400);
+        font-size: 12px;
+      }
+      .scores b {
+        font-size: 19px;
+        color: var(--ink-100);
+      }
+      .scores small {
+        color: var(--ember-300);
+        font-weight: 600;
+      }
+      .sheet .derived {
+        margin-top: 8px;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 4px 12px;
+        font-size: 13px;
+      }
+      .sheet .entry {
+        padding: 8px 0;
+        font-size: 14px;
+        white-space: pre-wrap;
+      }
+      .sheet .entry + .entry {
+        border-top: 1px solid var(--ink-800);
+      }
+      .sheet .entry:last-child {
+        padding-bottom: 0;
+      }
+      .sheet .entry small {
+        display: block;
+        color: var(--ink-400);
+        font-size: 13px;
+      }
+      .sheet .entry b {
+        color: var(--ink-100);
+        margin-right: 8px;
+      }
+      .sheet .entry .effect,
+      .sheet .entry output {
+        color: var(--ember-300);
+        font-weight: 600;
+      }
+      .sheet .entry button,
+      .sheet .rest button {
+        cursor: pointer;
+        color: var(--ember-200);
+        background: var(--ink-850);
+        border-radius: 8px;
+        border: 1px solid var(--ink-700);
+        min-height: 40px;
+        font-size: 14px;
+        margin: 6px 8px 0 0;
+        padding: 7px 12px;
+      }
+      .sheet .rest {
+        display: flex;
+        flex-wrap: wrap;
+      }
+      .sheet .tracker {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .tracker output {
+        font-variant-numeric: tabular-nums;
+        font-weight: 600;
+      }
+      .tracker button {
+        cursor: pointer;
+        width: 42px;
+        height: 42px;
+        border-radius: 9px;
+        background: var(--ink-850);
+        border: 1px solid var(--ink-700);
+        color: var(--ink-100);
+        font-size: 20px;
+      }
+      .tracker button:disabled {
+        opacity: 0.35;
+      }
+      .sheet .rows .slot-pips {
+        margin: 0;
+        flex-wrap: wrap;
+        justify-content: end;
+        max-width: 65%;
+      }
+      @media (max-width: 440px) {
+        .sheet .items > div {
+          flex-wrap: wrap;
+          gap: 6px;
+        }
+        .sheet .items .row-name {
+          flex-basis: 100%;
+        }
       }
       .save-state {
         display: inline-flex;
@@ -1142,7 +1265,7 @@
       details.card.rolls {
         border-color: rgba(var(--ember-rgb), 0.35);
       }
-      .rolls summary {
+      .sheet details > summary {
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -1155,19 +1278,19 @@
         text-transform: uppercase;
         color: var(--ember-300);
       }
-      .rolls summary::-webkit-details-marker {
+      .sheet details > summary::-webkit-details-marker {
         display: none;
       }
-      .rolls summary .hint {
+      .sheet details > summary .hint {
         font-weight: 400;
         letter-spacing: normal;
         text-transform: none;
         color: var(--ink-500);
       }
-      .rolls summary .hint::after {
+      .sheet details > summary .hint::after {
         content: "Show";
       }
-      .rolls[open] summary .hint::after {
+      .sheet details[open] > summary .hint::after {
         content: "Hide";
       }
       .rolls p {
@@ -1865,7 +1988,7 @@
 
         function leave(message) {
           flushSheetDrafts();
-          flushNote();
+          resetNoteDrafts();
           if (state.live) state.live.close();
           state.live = null;
           state.elements = [];
@@ -1883,8 +2006,6 @@
           stopChat();
           stopGames();
           renderRoster();
-          note.denied = {};
-          note.id = null;
           try {
             sessionStorage.removeItem("cf.token");
             sessionStorage.removeItem("cf.name");
@@ -1897,9 +2018,7 @@
             err.hidden = false;
           }
         }
-        $("leave").addEventListener("click", function () {
-          leave();
-        });
+        $("leave").addEventListener("click", leaveAfterNotes);
 
         // ---- Who is at the table ------------------------------------------
         // The roster bubbles are the app's own self-contained component
@@ -2075,7 +2194,7 @@
         function openGames() {
           if (!games) return;
           gamesOpen = true;
-          flushNote();
+          flushNote(activeNote);
           $("list-view").hidden = true;
           $("reader").hidden = true;
           $("back").hidden = true;
@@ -2188,6 +2307,7 @@
 
         function clearReader() {
           releaseActiveSheet();
+          releaseActiveNote();
           state.openId = null;
           $("reader").replaceChildren();
           $("reader").hidden = true;
@@ -2239,8 +2359,7 @@
                 var identityChanged =
                   playerId !== state.playerId || playerName !== state.name;
                 if (identityChanged) {
-                  state.playerId = playerId;
-                  state.name = playerName;
+                  updateNoteIdentity(playerId, playerName);
                   $("player-name").textContent = playerName
                     ? " · " + playerName
                     : "";
@@ -2521,15 +2640,19 @@
         };
 
         $("back").addEventListener("click", function () {
-          flushNote();
           clearReader();
           window.scrollTo(0, 0);
         });
 
+        var sheet5e;
+        var sheetPatch;
         var readGeneration = 0;
         function openElement(id, silent, focusReader) {
           var token = state.token;
           var generation = ++readGeneration;
+          const expectedSheetVersion = draft?.id === id ? draft.version : null;
+          const expectedNote = noteDrafts.get(id);
+          const expectedNoteVersion = expectedNote?.version;
           function current() {
             return (
               generation === readGeneration &&
@@ -2539,8 +2662,35 @@
           }
           state.openId = id;
           json("/api/elements/" + id)
-            .then(function (el) {
+            .then(async function (el) {
               if (!current()) return;
+              if (el.type === "character" && el.sheet && !sheet5e) {
+                const [model, edits] = await Promise.all([
+                  import("/sheet-5e.js"),
+                  import("/sheet-edits.js"),
+                ]);
+                sheet5e = model;
+                sheetPatch = edits.sheetPatch;
+              }
+              if (!current()) return;
+              // A save can settle after this GET started. Never paint the
+              // earlier version over a newer acknowledged edit.
+              if (
+                expectedNote &&
+                expectedNoteVersion !== expectedNote.version &&
+                el.version !== expectedNote.version
+              ) {
+                openElement(id, true);
+                return;
+              }
+              if (
+                draft?.id === id &&
+                expectedSheetVersion !== draft.version &&
+                el.version !== draft.version
+              ) {
+                openElement(id, true);
+                return;
+              }
               if (
                 el.type === "map" &&
                 (state.offline || byId(id)?.image !== el.image)
@@ -2579,18 +2729,13 @@
           var out = [];
           var sh = el.sheet;
           if (el.type === "character" && sh && typeof sh === "object") {
-            var parts = [
-              "Level " + (sh.level || 1),
-              sh.species,
-              sh.class,
-            ].filter(Boolean);
-            if (parts.length) out.push(["Sheet", parts.join(" ")]);
+            out.push(["Sheet", sheet5e.sheetSummary(sh)]);
             if (sh.ac != null) out.push(["AC", String(sh.ac)]);
             // Your own hit points live in the editor below instead.
             if (!mine && sh.hp && sh.hp.max != null)
               out.push([
                 "HP",
-                (sh.hp.current != null ? sh.hp.current + " / " : "") +
+                (sh.hp.current != null ? sh.hp.current + " / " : "— / ") +
                   sh.hp.max,
               ]);
             if (mine) out.push(["Played by", "you"]);
@@ -2679,6 +2824,7 @@
             r.appendChild(p);
           }
           var myNote = ownsNote(el);
+          if (!myNote) releaseActiveNote();
           if (mine) {
             r.appendChild(renderSheet(el));
             restoreFocus(r, focused);
@@ -2781,10 +2927,8 @@
         // ---- Your character -------------------------------------------------
         // A paired player who owns a character edits its at-the-table fields
         // here: hit points, hit dice, death saves, inspiration, conditions,
-        // exhaustion, spell slots, item counts and coins. The whole sheet goes
-        // back with PUT, as the app does, and the GM's copy returns through
-        // the live connection; everything else on the sheet stays as the GM set
-        // it.
+        // exhaustion, spell slots, resources, items and coins. Send only
+        // changed fields against a confirmed version of this character.
         var CONDITIONS = [
           "Blinded",
           "Charmed",
@@ -2899,8 +3043,51 @@
           return !!v && typeof v === "object" && !Array.isArray(v);
         }
 
+        function listsOf(sh) {
+          return [
+            sh.attacks,
+            sh.actions,
+            sh.resources,
+            sh.features,
+            sh.inventory,
+            sh.spellcasting?.spells,
+          ];
+        }
+
+        // Saving a changed list gives its legacy rows permanent IDs.
+        // Keep the same painted objects and apply the host's ID mapping to
+        // any edits queued while this request was in flight.
+        function acceptSheetIds(sent, current, saved) {
+          if (!saved) return;
+          const lists = listsOf(saved);
+          const drafts = listsOf(current);
+          listsOf(sent).forEach(function (rows, group) {
+            if (!Array.isArray(rows)) return;
+            const remap = new Map();
+            rows.forEach(function (row, i) {
+              const id = lists[group]?.[i]?.id;
+              if (
+                row?._fromIndex !== undefined &&
+                typeof id === "string" &&
+                id.trim()
+              ) {
+                remap.set(row.id, id);
+                row.id = id;
+                delete row._fromIndex;
+              }
+            });
+            if (!Array.isArray(drafts[group])) return;
+            for (const row of drafts[group]) {
+              if (row?._fromIndex !== undefined && remap.has(row.id)) {
+                row.id = remap.get(row.id);
+                delete row._fromIndex;
+              }
+            }
+          });
+        }
+
         /** The nested parts an edit writes into, added when a file lacks them. */
-        function sheetParts(sh) {
+        function sheetParts(sh, previous) {
           if (!isObj(sh)) sh = {};
           if (!isObj(sh.hp)) sh.hp = {};
           if (!isObj(sh.status)) sh.status = {};
@@ -2910,26 +3097,43 @@
           if (!isObj(sh.spellcasting.slots)) sh.spellcasting.slots = {};
           if (!Array.isArray(sh.inventory)) sh.inventory = [];
           if (!isObj(sh.currency)) sh.currency = {};
+          const prior = previous ? listsOf(previous) : [];
+          listsOf(sh).forEach(function (rows, group) {
+            if (!Array.isArray(rows)) return;
+            rows.forEach(function (row, index) {
+              if (!isObj(row)) return;
+              delete row._fromIndex;
+              if (typeof row.id !== "string" || !row.id.trim()) {
+                // Retain the field key on refresh until the first list
+                // edit commits an ID. Never infer identity across a reorder.
+                const old = prior[group]?.[index];
+                row.id =
+                  old?._fromIndex === index && old.name === row.name
+                    ? old.id
+                    : newId();
+                row._fromIndex = index;
+              }
+            });
+          });
           return sh;
         }
 
         /** The data-key of the focused field inside root, if any. */
         function focusKey(root) {
           var a = document.activeElement;
-          return a && root.contains(a) ? a.getAttribute("data-key") : null;
+          const key = a && root.contains(a) && a.getAttribute("data-key");
+          if (!key) return null;
+          return { key, start: a.selectionStart, end: a.selectionEnd };
         }
 
-        function restoreFocus(root, key) {
-          if (!key) return;
-          var el = root.querySelector('[data-key="' + key + '"]');
+        function restoreFocus(root, focused) {
+          if (!focused) return;
+          const key = focused.key || focused;
+          const el = root.querySelector('[data-key="' + CSS.escape(key) + '"]');
           if (!el) return;
-          el.focus();
-          if (el.tagName === "INPUT" && el.type !== "number") {
-            var end = el.value.length;
-            try {
-              el.setSelectionRange(end, end);
-            } catch (e) {}
-          }
+          el.focus({ preventScroll: !!focused.key });
+          if (focused.start != null)
+            el.setSelectionRange(focused.start, focused.end);
         }
 
         function renderSheet(el) {
@@ -2943,13 +3147,18 @@
               failed: false,
               conflict: false,
               savedAt: 0,
+              folds: new Map(),
+              rolls: new Map(),
             };
             sheetDrafts.set(el.id, draft);
           }
           if (!draft.dirty && !draft.saving) {
             // Nothing of ours in flight: the GM's copy is the newer one.
-            draft.sheet = sheetParts(clone(el.sheet));
+            draft.sheet = sheetParts(clone(el.sheet), draft.sheet);
+            draft.base = clone(draft.sheet);
             draft.version = el.version;
+          } else if (draft.conflict) {
+            draft.hostSheet = el.sheet;
           }
           var box = document.createElement("section");
           box.className = "sheet";
@@ -2995,15 +3204,17 @@
         /** A − / number / + control; `get` reads and `set` writes the value. */
         function stepper(key, lo, hi, get, set, allowEmpty) {
           var wrap = h("div", "stepper");
+          wrap.setAttribute("role", "group");
           var value = get();
           // Clicks read the value as it is now: a number typed just before
           // the tap did not repaint.
           var minus = button(null, "−", function () {
             var v = get();
+            if (key === "hp.current" && v == null) return;
             set(clamp((v == null ? 0 : v) - 1, lo, hi));
           });
           minus.setAttribute("aria-label", "Less");
-          minus.disabled = value != null && value <= lo;
+          minus.dataset.key = key + ".minus";
           var input = document.createElement("input");
           input.type = "number";
           input.inputMode = "numeric";
@@ -3011,7 +3222,17 @@
           if (hi !== Infinity) input.max = String(hi);
           input.value = value == null ? "" : String(value);
           input.setAttribute("data-key", key);
+          if (key === "hp.current") {
+            input.placeholder = "—";
+            input.title = "Enter current hit points before adjusting them";
+          }
+          function enableButtons(v) {
+            const blankHp = key === "hp.current" && v == null;
+            minus.disabled = blankHp || (v != null && v <= lo);
+            plus.disabled = blankHp || (v != null && v >= hi);
+          }
           input.oninput = function () {
+            enableButtons(num(input.value, null));
             if (input.value === "" && allowEmpty) {
               set(null, false);
               return;
@@ -3024,15 +3245,16 @@
           input.onblur = function () {
             var v = get();
             input.value = v == null ? "" : String(v);
-            minus.disabled = v != null && v <= lo;
-            plus.disabled = v != null && v >= hi;
+            enableButtons(v);
           };
           var plus = button(null, "+", function () {
             var v = get();
+            if (key === "hp.current" && v == null) return;
             set(clamp((v == null ? 0 : v) + 1, lo, hi));
           });
           plus.setAttribute("aria-label", "More");
-          plus.disabled = value != null && value >= hi;
+          plus.dataset.key = key + ".plus";
+          enableButtons(value);
           wrap.appendChild(minus);
           wrap.appendChild(input);
           wrap.appendChild(plus);
@@ -3048,6 +3270,8 @@
                 set(n === count ? n - 1 : n);
               });
               b.setAttribute("aria-label", label + " " + n);
+              b.setAttribute("aria-pressed", String(n <= count));
+              b.dataset.key = label + "." + n;
               wrap.appendChild(b);
             })(i);
           }
@@ -3057,6 +3281,11 @@
         function field(label, control, of) {
           var f = h("div", "field");
           f.appendChild(document.createTextNode(label));
+          const input = control.querySelector("input");
+          if (input) {
+            input.setAttribute("aria-label", label);
+            control.setAttribute("aria-label", label);
+          }
           var line = h("div");
           line.appendChild(control);
           if (of) line.appendChild(h("span", "of", of));
@@ -3070,18 +3299,9 @@
           );
         }
 
-        // What to roll. Nobody rolls in here: each line names the die and
-        // lists every bonus with where it comes from, worked out the same way
-        // as the app's sheet (src/features/templates/dnd5e-model.ts).
+        // What to roll. Healing can be rolled locally. All other lines
+        // describe the checks, attacks and saves made at the table.
         var ABILITIES = ["str", "dex", "con", "int", "wis", "cha"];
-        var ABILITY_NAMES = {
-          str: "Strength",
-          dex: "Dexterity",
-          con: "Constitution",
-          int: "Intelligence",
-          wis: "Wisdom",
-          cha: "Charisma",
-        };
         var SKILLS = [
           ["acrobatics", "Acrobatics", "dex"],
           ["animal-handling", "Animal Handling", "wis"],
@@ -3102,20 +3322,26 @@
           ["stealth", "Stealth", "dex"],
           ["survival", "Survival", "wis"],
         ];
-        /** Open until the player folds it; a repaint must not pop it back. */
-        var rollsOpen = true;
+        function fold(title, open = false) {
+          const box = h("details", "card");
+          const folds = draft.folds;
+          box.open = folds.get(title) ?? open;
+          box.ontoggle = function () {
+            folds.set(title, box.open);
+          };
+          const summary = h("summary", null, title);
+          summary.setAttribute("data-key", "summary." + title);
+          summary.appendChild(h("span", "hint"));
+          box.appendChild(summary);
+          return box;
+        }
 
         function has(list, x) {
           return Array.isArray(list) && list.indexOf(x) >= 0;
         }
 
         function modOf(sh, a) {
-          var score = isObj(sh.abilities) ? num(sh.abilities[a], 10) : 10;
-          return Math.floor((clamp(score, 1, 30) - 10) / 2);
-        }
-
-        function profOf(level) {
-          return 2 + Math.floor((level - 1) / 4);
+          return sheet5e.modifier(sh.abilities?.[a]);
         }
 
         function signedNum(n) {
@@ -3136,39 +3362,6 @@
               (p[1] ? " (" + p[1] + ")" : "");
           });
           return { die: die, text: text, total: total, parts: parts.length };
-        }
-
-        /** The leading signed integer of "+5" or "+1 magic"; null otherwise. */
-        function parseBonus(text) {
-          var m = /^\s*([+-]?)\s*(\d+)/.exec(String(text || ""));
-          if (!m) return null;
-          return m[1] === "-" ? -Number(m[2]) : Number(m[2]);
-        }
-
-        function attackAbility(sh, kind) {
-          if (kind === "melee" || kind === "thrown") return "str";
-          if (kind === "finesse" || kind === "ranged") return "dex";
-          if (kind === "spell") {
-            var a = isObj(sh.spellcasting) ? sh.spellcasting.ability : "";
-            return has(ABILITIES, a) ? a : null;
-          }
-          return null;
-        }
-
-        /**
-         * To hit for an attack row. With a kind: proficiency, the kind's
-         * ability and any extra typed in. Without: the typed bonus as is.
-         */
-        function attackFormula(sh, pb, a) {
-          var extra = parseBonus(a.bonus);
-          if (!a.kind) {
-            return formula("1d20", extra === null ? [] : [[extra, ""]]);
-          }
-          var parts = [[pb, "prof"]];
-          var ab = attackAbility(sh, a.kind);
-          if (ab) parts.push([modOf(sh, ab), ab]);
-          if (extra !== null && extra !== 0) parts.push([extra, "extra"]);
-          return formula("1d20", parts);
         }
 
         /** One line: name, the dice, the collapsed total, an optional note. */
@@ -3194,16 +3387,9 @@
         }
 
         function rollCard(sh, level) {
-          var pb = profOf(level);
-          var box = document.createElement("details");
-          box.className = "card rolls";
-          box.open = rollsOpen;
-          box.ontoggle = function () {
-            rollsOpen = box.open;
-          };
-          var sum = h("summary", null, "What to roll");
-          sum.appendChild(h("span", "hint"));
-          box.appendChild(sum);
+          var pb = sheet5e.proficiencyBonus(level);
+          var box = fold("What to roll", true);
+          box.classList.add("rolls");
           box.appendChild(
             h(
               "p",
@@ -3219,7 +3405,12 @@
             var parts = prof ? [[pb, "prof"]] : [];
             parts.push([modOf(sh, a), a]);
             box.appendChild(
-              rollLine(ABILITY_NAMES[a], null, formula("1d20", parts), prof),
+              rollLine(
+                sheet5e.ABILITY_NAMES[a],
+                null,
+                formula("1d20", parts),
+                prof,
+              ),
             );
           });
           box.appendChild(
@@ -3236,7 +3427,7 @@
           ABILITIES.forEach(function (a) {
             box.appendChild(
               rollLine(
-                ABILITY_NAMES[a],
+                sheet5e.ABILITY_NAMES[a],
                 null,
                 formula("1d20", [[modOf(sh, a), a]]),
               ),
@@ -3263,7 +3454,7 @@
             );
           });
 
-          box.appendChild(h("h4", null, "Attacks"));
+          box.appendChild(h("h4", null, "General attack rolls"));
           box.appendChild(
             rollLine(
               "Melee weapon",
@@ -3288,7 +3479,7 @@
               "thrown weapons use STR instead",
             ),
           );
-          var castAb = attackAbility(sh, "spell");
+          var castAb = sheet5e.attackAbility(sh, "spell");
           if (castAb) {
             box.appendChild(
               rollLine(
@@ -3319,28 +3510,304 @@
             h(
               "p",
               null,
-              "Weapon rolls assume you are proficient with the weapon. " +
-                "Damage is the weapon's die plus the same ability.",
+              "General weapon rolls assume proficiency. Use each weapon's listed bonus and damage when available.",
             ),
           );
-          var attacks = Array.isArray(sh.attacks) ? sh.attacks : [];
-          attacks.forEach(function (a) {
-            if (!isObj(a)) return;
-            var f = attackFormula(sh, pb, a);
-            var note =
-              (a.damage ? "Damage " + a.damage : "") +
-              (a.damage && a.notes ? " · " : "") +
-              (a.notes || "");
-            if (f.parts === 0) {
-              note =
-                (a.bonus ? "To hit " + a.bonus : "no bonus listed") +
-                (note ? " · " + note : "");
-            }
-            box.appendChild(
-              rollLine(a.name || "Unnamed attack", null, f, false, note),
-            );
-          });
           return box;
+        }
+
+        function abilityCard(sh) {
+          const box = card("Abilities");
+          const scores = h("div", "scores");
+          for (const key of ABILITIES) {
+            const tile = h("div");
+            const score = sh.abilities?.[key];
+            const known = Number.isFinite(score);
+            tile.title = sheet5e.ABILITY_NAMES[key];
+            tile.append(
+              h("span", "ability", key.toUpperCase()),
+              h("b", null, known ? score : "—"),
+              h("small", null, known ? signedNum(modOf(sh, key)) : "—"),
+            );
+            scores.appendChild(tile);
+          }
+          const derived = h("div", "derived");
+          const passive = Number.isFinite(sh.abilities?.wis)
+            ? sheet5e.passivePerception(sh)
+            : "—";
+          derived.append(
+            h("span", null, "Speed " + (sh.speed || "—")),
+            h("span", null, "Passive Perception " + passive),
+          );
+          box.append(scores, derived);
+          return box;
+        }
+
+        function entry(box, title, detail, notes) {
+          const row = h("div", "entry");
+          row.appendChild(h("b", null, title));
+          if (detail) row.appendChild(h("div", null, detail));
+          if (notes) row.appendChild(h("small", null, notes));
+          box.appendChild(row);
+          return row;
+        }
+
+        function rowsIn(value) {
+          return Array.isArray(value) ? value.filter(isObj) : [];
+        }
+
+        function showDetails(box, sh) {
+          function section(title, fields) {
+            const rows = fold(title);
+            for (const [label, value] of fields) {
+              const text = Array.isArray(value) ? value.join(", ") : value;
+              if (typeof text === "string" && text.trim())
+                entry(rows, label, text);
+            }
+            if (rows.childElementCount > 1) box.appendChild(rows);
+          }
+          const prof = sh.proficiencies || {};
+          section("Background and proficiencies", [
+            ["Background", sh.background],
+            ["Alignment", sh.alignment],
+            ["Senses", sh.senses],
+            ["Languages", sh.languages],
+            ["Armour", prof.armor],
+            ["Weapons", prof.weapons],
+            ["Tools", prof.tools],
+          ]);
+          const features = rowsIn(sh.features);
+          if (features.length) {
+            const list = fold("Features and traits");
+            for (const f of features)
+              entry(list, f.name || "Feature", f.source, f.notes);
+            box.appendChild(list);
+          }
+          const p = sh.personality || {};
+          section("Personality", [
+            ["Personality traits", p.traits],
+            ["Ideals", p.ideals],
+            ["Bonds", p.bonds],
+            ["Flaws", p.flaws],
+          ]);
+        }
+
+        function showSpells(box, sh) {
+          const spells = rowsIn(sh.spellcasting.spells);
+          if (!spells.length) return;
+          const list = fold("Spells", true);
+          for (const spell of spells) {
+            const level =
+              spell.level === 0
+                ? "Cantrip"
+                : spell.level == null
+                  ? "Level unknown"
+                  : "Level " + spell.level;
+            const prepared =
+              spell.prepared === true
+                ? "Prepared"
+                : spell.prepared === false
+                  ? "Not prepared"
+                  : "Preparation unknown";
+            entry(
+              list,
+              spell.name || "Spell",
+              level + " · " + prepared,
+              spell.notes,
+            );
+          }
+          box.appendChild(list);
+        }
+
+        function showActions(box, sh) {
+          const attacks = rowsIn(sh.attacks);
+          const actions = rowsIn(sh.actions);
+          if (!(attacks.length || actions.length)) return;
+          const list = fold("Attacks and actions", true);
+          for (const attack of attacks) {
+            const { die, parts } = sheet5e.attackRoll(sh, attack);
+            const roll = formula(
+              die,
+              parts.map(({ value, label }) => [value, label]),
+            );
+            const note = [
+              attack.bonus && sheet5e.parseBonus(attack.bonus) == null
+                ? "To hit " + attack.bonus
+                : !parts.length
+                  ? "No bonus listed"
+                  : "",
+              attack.damage && "Damage " + attack.damage,
+              attack.notes,
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            list.appendChild(
+              rollLine(attack.name || "Attack", null, roll, false, note),
+            );
+          }
+          for (const action of actions) {
+            const guide = sheet5e.actionGuide(sh, action);
+            const row = entry(list, action.name || "Action", guide.instruction);
+            if (guide.effect) row.appendChild(h("div", "effect", guide.effect));
+            if (action.notes) row.appendChild(h("small", null, action.notes));
+            if (!guide.canRoll) continue;
+            // A roll is local to this reader. It never spends a slot, edits
+            // HP or submits the result to the table.
+            const rolls = draft.rolls;
+            const key = action.id + "." + action.formula;
+            const output = h("output", null, rolls.get(key));
+            const roll = button(null, "Roll healing", function () {
+              output.textContent = sheet5e.rollHealing(action) + " HP";
+              rolls.set(key, output.textContent);
+            });
+            roll.dataset.key = "roll." + key;
+            row.append(roll, output);
+          }
+          box.appendChild(list);
+        }
+
+        function tracker(pool, name, key) {
+          const controls = h("div", "tracker");
+          const used = num(pool.used, 0);
+          const max = num(pool.max, 0);
+          function adjust(label, delta) {
+            const b = button(null, label, function () {
+              edit(() => {
+                pool.used = clamp(used + delta, 0, max);
+              });
+            });
+            b.setAttribute(
+              "aria-label",
+              (delta > 0 ? "Spend " : "Restore ") + name,
+            );
+            b.dataset.key = key + "." + delta;
+            b.disabled = delta > 0 ? used >= max : used <= 0;
+            return b;
+          }
+          const remaining = h("output", null, max - used + "/" + max);
+          remaining.setAttribute("aria-label", name + " remaining");
+          controls.append(adjust("−", 1), remaining, adjust("+", -1));
+          return controls;
+        }
+
+        function showResources(box, sh) {
+          const resources = rowsIn(sh.resources);
+          const slots = sh.spellcasting.slots;
+          const pools = [];
+          for (let level = 1; level <= 9; level++) {
+            const row = slots[level];
+            if (isObj(row) && num(row.max, -1) >= 0) {
+              pools.push({
+                row,
+                name: ordinal(String(level)) + " level",
+                label: "Level " + level + " slot",
+              });
+            }
+          }
+          const pact = sh.spellcasting.pact;
+          if (isObj(pact))
+            pools.push({
+              row: pact,
+              name: "Pact Magic · Level " + pact.level,
+              label: "Pact slot",
+            });
+          if (!resources.length && !pools.length) return;
+          if (resources.length) {
+            const cardBox = card("Resources remaining");
+            const list = h("div", "rows");
+            for (const resource of resources) {
+              const line = h("div");
+              const name = resource.name || "Resource";
+              const text = h("span", "row-name", name);
+              text.appendChild(
+                h(
+                  "div",
+                  "row-note",
+                  resource.recovery === "short"
+                    ? "Short rest"
+                    : resource.recovery === "long"
+                      ? "Long rest"
+                      : "Manual",
+                ),
+              );
+              line.append(
+                text,
+                tracker(resource, name, "resources." + resource.id),
+              );
+              list.appendChild(line);
+            }
+            cardBox.appendChild(list);
+            box.appendChild(cardBox);
+          }
+          if (pools.length) {
+            const cardBox = card("Spell slots used");
+            const list = h("div", "rows");
+            for (const { row, name, label } of pools) {
+              const max = num(row.max, 0);
+              const used = num(row.used, 0);
+              const line = h("div");
+              const text = h("span", "row-name", name);
+              line.appendChild(text);
+              if (max <= 10) {
+                text.appendChild(
+                  h("div", "row-note", max - used + "/" + max + " remaining"),
+                );
+                if (max)
+                  line.appendChild(
+                    pips(
+                      "slot-pips",
+                      used,
+                      max,
+                      (v) =>
+                        edit(() => {
+                          row.used = v;
+                        }),
+                      label,
+                    ),
+                  );
+              } else {
+                text.appendChild(h("div", "row-note", "Remaining"));
+                line.appendChild(tracker(row, label, label));
+              }
+              list.appendChild(line);
+            }
+            cardBox.appendChild(list);
+            box.appendChild(cardBox);
+          }
+          const rest = h("div", "rest");
+          for (const kind of ["short", "long"]) {
+            const eligible = pools.filter(
+              ({ row }) => kind === "long" || row === pact,
+            );
+            if (
+              !eligible.length &&
+              !resources.some(
+                (r) => r.recovery === "short" || r.recovery === kind,
+              )
+            )
+              continue;
+            const reset = button(
+              null,
+              kind === "short" ? "Short rest" : "Long rest",
+              function () {
+                edit((s) => {
+                  if (Array.isArray(s.resources))
+                    s.resources = sheet5e.restResources(s.resources, kind);
+                  for (const { row } of eligible) if (row.used) row.used = 0;
+                });
+              },
+            );
+            reset.dataset.key = "rest." + kind;
+            rest.appendChild(reset);
+          }
+          if (rest.childElementCount) {
+            rest.setAttribute("role", "group");
+            rest.setAttribute(
+              "aria-label",
+              "Restore eligible resources and spell slots",
+            );
+            box.lastElementChild.appendChild(rest);
+          }
         }
 
         function paintSheet(box) {
@@ -3350,7 +3817,7 @@
           box.innerHTML = "";
           var sh = draft.sheet;
           var st = sh.status;
-          var level = clamp(num(sh.level, 1), 1, 20);
+          var level = sheet5e.characterLevel(sh);
 
           var head = h("div", "sheet-head");
           head.appendChild(
@@ -3359,7 +3826,7 @@
           head.appendChild(h("span", "save-state"));
           box.appendChild(head);
 
-          box.appendChild(rollCard(sh, level));
+          box.appendChild(abilityCard(sh));
 
           // Hit points and hit dice.
           var hp = card("Hit points");
@@ -3424,6 +3891,12 @@
           );
           hp.appendChild(hpFields);
           box.appendChild(hp);
+
+          showResources(box, sh);
+          showActions(box, sh);
+          showSpells(box, sh);
+          showDetails(box, sh);
+          box.appendChild(rollCard(sh, level));
 
           // Death saves, inspiration, exhaustion.
           var ds = st.deathSaves;
@@ -3532,50 +4005,6 @@
           conditions.appendChild(chips);
           box.appendChild(conditions);
 
-          // Spell slots, when the sheet has any.
-          var slots = sh.spellcasting.slots;
-          var levels = [];
-          for (var l = 1; l <= 9; l++) {
-            var row = slots[String(l)];
-            if (isObj(row) && num(row.max, 0) > 0) levels.push(String(l));
-          }
-          if (levels.length) {
-            var spells = card(
-              "Spell slots used",
-              button(null, "Long rest: restore", function () {
-                edit(function (s) {
-                  levels.forEach(function (lv) {
-                    s.spellcasting.slots[lv].used = 0;
-                  });
-                });
-              }),
-            );
-            var rows = h("div", "rows");
-            levels.forEach(function (lv) {
-              var r = slots[lv];
-              var max = num(r.max, 0);
-              var used = clamp(num(r.used, 0), 0, max);
-              var line = h("div");
-              line.appendChild(h("span", "row-name", ordinal(lv)));
-              line.appendChild(
-                pips(
-                  "",
-                  used,
-                  max,
-                  function (v) {
-                    edit(function (s) {
-                      s.spellcasting.slots[lv].used = v;
-                    });
-                  },
-                  "Level " + lv + " slot",
-                ),
-              );
-              rows.appendChild(line);
-            });
-            spells.appendChild(rows);
-            box.appendChild(spells);
-          }
-
           // Inventory: the owner adds, names, counts and drops items. Rows
           // are edited by index; every add or remove repaints, so an index
           // a row was painted with still points at that row.
@@ -3595,7 +4024,7 @@
               restoreFocus($("sheet"), "inventory." + id + ".name");
             }),
           );
-          var items = h("div", "rows");
+          var items = h("div", "rows items");
           sh.inventory.forEach(function (item, i) {
             if (!isObj(item)) return;
             var key = "inventory." + (item.id || i);
@@ -3695,6 +4124,38 @@
           if (draft.failed) {
             el.appendChild(document.createTextNode(draft.error || "Not saved"));
             if (draft.conflict) {
+              const fields = h("details");
+              fields.appendChild(h("summary", null, "Compare unsaved fields"));
+              for (const change of sheetPatch(current.base, current.sheet)
+                .changes) {
+                const path = change.path.join(".");
+                const row = h("div", null, path);
+                if (current.hostSheet) {
+                  const previous = change.path.reduce(
+                    (value, k) => value?.[k],
+                    current.hostSheet,
+                  );
+                  function describe(value) {
+                    if (!Array.isArray(value)) return String(value ?? "—");
+                    return value
+                      .map(function (item) {
+                        if (!isObj(item)) return item;
+                        const count =
+                          item.qty != null
+                            ? " × " + item.qty
+                            : " (" + (item.used ?? 0) + " used)";
+                        return (item.name || "Item") + count;
+                      })
+                      .join(", ");
+                  }
+                  row.append(
+                    h("div", null, "Yours · " + describe(change.value)),
+                    h("div", null, "Host · " + describe(previous)),
+                  );
+                }
+                fields.appendChild(row);
+              }
+              el.appendChild(fields);
               el.appendChild(
                 button(null, "Discard draft and reload", function () {
                   current.dirty = false;
@@ -3735,23 +4196,83 @@
           }
           if (!target.dirty || !state.token || target.conflict || target.saving)
             return;
-          // Save each character in order, even after its editor closes.
+          // Diff against the last acknowledged snapshot. Later taps remain
+          // in the live draft and are sent after this request succeeds.
+          const sent = clone(target.sheet);
+          let patch;
+          try {
+            patch = sheetPatch(target.base, sent);
+          } catch (error) {
+            target.failed = true;
+            target.error = "Could not prepare this edit. " + error.message;
+            if (target === draft) paintSaveState();
+            return;
+          }
+          if (!patch.changes.length) {
+            target.failed = target.dirty = false;
+            forgetInactiveSheet(target);
+            if (target === draft) paintSaveState();
+            return;
+          }
           var id = target.id;
+          let refreshed;
           target.dirty = false;
           target.saving = true;
           target.failed = false;
           if (target === draft) paintSaveState();
           api("/api/elements/" + id + "/sheet", {
-            method: "PUT",
+            method: "PATCH",
             headers: {
               "Content-Type": "application/json",
               "X-Base-Version": target.version,
             },
-            body: JSON.stringify(target.sheet),
+            body: JSON.stringify(patch),
             keepalive: keepalive === true,
           })
             .then(function (r) {
-              if (r.status === 409) throw new Error("CONFLICT");
+              if (r.status === 409) {
+                // Wi-Fi can drop after a successful write. A retry then has
+                // an old version even though the host already has the edit.
+                return json("/api/elements/" + id).then(function (latest) {
+                  if (sheetDrafts.get(id) !== target) return;
+                  target.hostSheet = latest.sheet;
+                  if (!latest.version || !latest.sheet)
+                    throw new Error("CONFLICT");
+                  const host = sheetParts(clone(latest.sheet), sent);
+                  const expected = clone(sent);
+                  // The host has committed the supplied legacy IDs. Only
+                  // ignore the marker when the actual IDs still match.
+                  const savedLists = listsOf(latest.sheet);
+                  listsOf(expected).forEach(function (rows, group) {
+                    if (!Array.isArray(rows)) return;
+                    rows.forEach(function (row, i) {
+                      if (row?.id && savedLists[group]?.[i]?.id === row.id)
+                        delete row._fromIndex;
+                    });
+                  });
+                  const different = sheetPatch(expected, host).changes;
+                  // Keep genuine conflicts for comparison. Do not rebase a
+                  // newer tap automatically if other host fields also moved.
+                  if (
+                    different.some(
+                      ({ path }) =>
+                        target.dirty ||
+                        patch.changes.some((change) =>
+                          path
+                            .slice(0, change.path.length)
+                            .every((k, i) => k === change.path[i]),
+                        ),
+                    )
+                  )
+                    throw new Error("CONFLICT");
+                  refreshed = host;
+                  return latest;
+                });
+              }
+              if (r.status === 404 || r.status === 405 || r.status === 501)
+                throw new Error(
+                  "Update the host and retry. Your draft is still here.",
+                );
               if (r.status === 403) throw new Error("DENIED");
               if (!r.ok) {
                 return r.json().then(
@@ -3772,13 +4293,20 @@
               // adopted at the next repaint; swapping the draft here would
               // leave the painted fields reading a stale object.
               if (sheetDrafts.get(id) !== target) return;
+              acceptSheetIds(sent, target.sheet, saved.sheet);
+              target.base = refreshed ?? sent;
+              if (refreshed && !target.dirty) target.sheet = clone(refreshed);
+              target.hostSheet = null;
               target.saving = false;
               target.version = saved.version;
               target.savedAt = Date.now();
               if (target.dirty) flushDraft(target);
               else {
                 forgetInactiveSheet(target);
-                if (target === draft) paintSaveState();
+                if (target === draft) {
+                  if (refreshed) paintSheet();
+                  else paintSaveState();
+                }
               }
             })
             .catch(function (e) {
@@ -3807,41 +4335,97 @@
         document.addEventListener("visibilitychange", function () {
           if (document.visibilityState === "hidden") {
             flushSheetDrafts(true);
-            flushNote(true);
+            flushNote(activeNote, true);
           }
         });
         window.addEventListener("pagehide", function () {
           flushSheetDrafts(true);
-          flushNote(true);
+          flushNote(activeNote, true);
         });
 
         // ---- Your notes -----------------------------------------------------
         // Anyone at the table can write a note. It becomes a file in the GM's
-        // campaign folder, named as the player's, and only its author (and
-        // the GM) sees it until they share it with the table. The author
+        // campaign folder. Sharing controls access on player devices. The author
         // edits it here: title, Markdown body and sharing, saved on their
         // own a moment after each change, like the sheet above.
-        var note = {
-          id: null,
-          name: "",
-          body: "",
-          shared: false,
-          version: null,
-          node: null,
-          dirty: false,
-          saving: false,
-          timer: null,
-          failed: false,
-          error: "",
-          savedAt: 0,
-          /** Notes the table said are not this player's after all. */
-          denied: {},
-        };
-        var noteStateTimer = null;
+        // Keep only the active editor and unfinished work. Each save and
+        // debounce belongs to one draft in the current table session.
+        var activeNote = null;
+        var noteDrafts = new Map();
+        var deniedNotes = new Set();
+
+        function updateNoteIdentity(playerId, playerName) {
+          // Pairing a guest under their current name retains their name-based
+          // notes. A paired player can also be renamed without changing IDs.
+          const samePlayer = state.playerId
+            ? state.playerId === playerId
+            : playerId &&
+              state.name.trim().toLowerCase() ===
+                playerName.trim().toLowerCase();
+          state.playerId = playerId;
+          state.name = playerName;
+          if (!samePlayer) resetNoteDrafts();
+          else {
+            for (const note of noteDrafts.values()) {
+              if (ownsNote(note)) continue;
+              clearTimeout(note.timer);
+              clearTimeout(note.stateTimer);
+              noteDrafts.delete(note.id);
+              if (activeNote === note) activeNote = null;
+            }
+          }
+          if (!activeNote && byId(state.openId)?.type === "note") clearReader();
+        }
+
+        function releaseActiveNote() {
+          const note = activeNote;
+          if (!note) return;
+          activeNote = null;
+          note.node = null;
+          clearTimeout(note.stateTimer);
+          flushNote(note);
+          if (!note.dirty && !note.pending) noteDrafts.delete(note.id);
+        }
+
+        function resetNoteDrafts() {
+          for (const note of noteDrafts.values()) {
+            clearTimeout(note.timer);
+            clearTimeout(note.stateTimer);
+          }
+          noteDrafts = new Map();
+          activeNote = null;
+          deniedNotes.clear();
+          closeNoteForm();
+          $("new-note-create").disabled = $("leave").disabled = false;
+          $("new-note-error").hidden = true;
+        }
+
+        async function leaveAfterNotes() {
+          const session = noteDrafts;
+          $("leave").disabled = true;
+          // Typing while the first request is pending can queue another edit.
+          for (;;) {
+            const pending = Array.from(session.values(), (note) =>
+              flushNote(note),
+            ).filter(Boolean);
+            if (!pending.length) break;
+            await Promise.all(pending);
+            if (session !== noteDrafts) return;
+          }
+          $("leave").disabled = false;
+          if (
+            Array.from(session.values()).some((note) => note.dirty) &&
+            !window.confirm(
+              "Some notes could not be saved. Leave and discard unsaved edits? Cancel to reopen the notes and retry.",
+            )
+          )
+            return;
+          leave();
+        }
 
         /** Whether the note names the joined player as its author. */
         function ownsNote(el) {
-          if (el.type !== "note" || note.denied[el.id]) return false;
+          if (el.type !== "note" || deniedNotes.has(el.id)) return false;
           if (typeof el.author !== "string") return false;
           var author = el.author.trim();
           if (!author) return false;
@@ -3851,30 +4435,23 @@
         }
 
         function renderNote(el) {
-          if (note.id !== el.id) {
-            flushNote();
-            note.id = el.id;
+          if (activeNote?.id !== el.id) releaseActiveNote();
+          const note = noteDrafts.get(el.id) || { id: el.id, type: el.type };
+          note.author = el.author;
+          activeNote = note;
+          noteDrafts.set(el.id, note);
+          if (!note.dirty && !note.pending) {
+            // A live refresh cannot advance the base of unsaved edits.
             note.name = el.name;
             note.body = el.body || "";
             note.shared = el.shared === true;
-            note.dirty = false;
-            note.saving = false;
-            note.failed = false;
-            note.savedAt = 0;
-            note.node = buildNoteEditor();
-          } else if (!note.dirty && !note.saving) {
-            // Nothing of ours in flight: the GM's copy is the newer one.
-            note.name = el.name;
-            note.body = el.body || "";
-            note.shared = el.shared === true;
+            note.version = el.version;
           }
-          // The version the next save starts from; if the GM edited the
-          // note meanwhile, the last save wins, as with a sheet.
-          note.version = el.version || null;
-          paintNoteFields();
-          paintNoteState();
+          if (!note.node) note.node = buildNoteEditor(note);
+          paintNoteFields(note);
+          paintNoteState(note);
           // A repaint mid-typing keeps the title as typed, not as last saved.
-          if (note.dirty) {
+          if (note.dirty || note.pending) {
             var heading = $("reader").querySelector("h1");
             if (heading) heading.textContent = note.name;
           }
@@ -3882,7 +4459,7 @@
         }
 
         /** The editor's DOM, kept across repaints so typing is never lost. */
-        function buildNoteEditor() {
+        function buildNoteEditor(note) {
           var box = h("section", "note-editor");
           var head = h("div", "sheet-head");
           head.appendChild(
@@ -3904,7 +4481,7 @@
             note.name = title.value;
             var heading = $("reader").querySelector("h1");
             if (heading) heading.textContent = title.value;
-            scheduleNote();
+            scheduleNote(note);
           };
           box.appendChild(title);
 
@@ -3915,15 +4492,15 @@
           body.setAttribute("data-key", "note.body");
           body.oninput = function () {
             note.body = body.value;
-            scheduleNote();
+            scheduleNote(note);
           };
           box.appendChild(body);
 
           var row = h("div", "note-row");
           var share = button(null, "", function () {
             note.shared = !note.shared;
-            paintNoteFields();
-            scheduleNote();
+            paintNoteFields(note);
+            scheduleNote(note);
           });
           share.setAttribute("data-key", "note.shared");
           share.className = "share";
@@ -3936,7 +4513,7 @@
           var ask = h("span", "confirm");
           ask.hidden = true;
           ask.appendChild(document.createTextNode("Delete this note?"));
-          ask.appendChild(button("danger", "Delete", deleteNote));
+          ask.appendChild(button("danger", "Delete", () => deleteNote(note)));
           ask.appendChild(
             button(null, "Keep", function () {
               ask.hidden = true;
@@ -3946,11 +4523,18 @@
           row.appendChild(del);
           row.appendChild(ask);
           box.appendChild(row);
+          box.appendChild(
+            h(
+              "small",
+              null,
+              "Sharing lets other players open this note on their devices. The GM can show it as a handout on TV even when sharing is off.",
+            ),
+          );
           return box;
         }
 
         /** Writes the draft into the fields, leaving a field being typed in alone. */
-        function paintNoteFields() {
+        function paintNoteFields(note) {
           if (!note.node) return;
           var title = note.node.querySelector('[data-key="note.name"]');
           var body = note.node.querySelector('[data-key="note.body"]');
@@ -3959,38 +4543,62 @@
           if (body && body.value !== note.body) body.value = note.body;
           if (share) {
             share.textContent = note.shared
-              ? "Shared with the table"
-              : "Only you and the GM";
+              ? "Player sharing on"
+              : "Player sharing off";
             share.classList.toggle("on", note.shared);
             share.setAttribute("aria-pressed", note.shared ? "true" : "false");
           }
         }
 
-        function paintNoteState() {
+        function paintNoteState(note) {
           var el = note.node && note.node.querySelector(".save-state");
           if (!el) return;
+          for (const field of note.node.querySelectorAll(
+            "input, textarea, button",
+          )) {
+            field.disabled =
+              !!note.deleting ||
+              (!!note.pending && field.classList.contains("danger"));
+          }
           el.innerHTML = "";
           el.classList.toggle("err", note.failed);
           if (note.failed) {
             el.appendChild(document.createTextNode(note.error || "Not saved"));
-            el.appendChild(button(null, "Retry", flushNote));
-          } else if (note.saving || note.dirty) {
-            el.textContent = "Saving…";
+            if (note.dirty) {
+              el.appendChild(
+                button(
+                  null,
+                  note.conflict ? "Keep mine" : "Retry",
+                  function () {
+                    if (note.conflict) note.version = note.conflict;
+                    note.conflict = null;
+                    note.failed = false;
+                    flushNote(note);
+                  },
+                ),
+              );
+            }
+          } else if (note.pending || note.dirty) {
+            el.textContent = note.deleting ? "Deleting…" : "Saving…";
           } else if (note.savedAt) {
             el.textContent = "Saved";
-            if (noteStateTimer) clearTimeout(noteStateTimer);
-            noteStateTimer = setTimeout(function () {
+            clearTimeout(note.stateTimer);
+            note.stateTimer = setTimeout(function () {
               note.savedAt = 0;
-              if (!note.saving && !note.dirty && !note.failed) paintNoteState();
+              if (!note.pending && !note.dirty && !note.failed)
+                paintNoteState(note);
             }, 2000);
           }
         }
 
-        function scheduleNote() {
+        function scheduleNote(note) {
           note.dirty = true;
-          if (note.timer) clearTimeout(note.timer);
-          note.timer = setTimeout(flushNote, SAVE_DELAY_MS);
-          paintNoteState();
+          // A fresh edit can retry a failed request with its original base.
+          // Overwriting a newer host version always needs explicit consent.
+          if (!note.conflict) note.failed = false;
+          clearTimeout(note.timer);
+          note.timer = setTimeout(() => flushNote(note), SAVE_DELAY_MS);
+          paintNoteState(note);
         }
 
         /** The table's answer to a note call, or its error as an Error. */
@@ -4013,75 +4621,111 @@
         }
 
         /** Sends the note now, as the app does after its own short pause. */
-        function flushNote(keepalive) {
-          if (note.timer) {
-            clearTimeout(note.timer);
-            note.timer = null;
-          }
-          if (!note.dirty || !note.id || !state.token) return;
-          if (note.saving) return;
-          var id = note.id;
-          note.dirty = false;
-          note.saving = true;
+        function flushNote(note, keepalive) {
+          if (!note || noteDrafts.get(note.id) !== note || !state.token) return;
+          clearTimeout(note.timer);
+          if (note.pending) return note.pending;
+          if (!note.dirty || note.conflict || (note.failed && !keepalive))
+            return;
           note.failed = false;
-          paintNoteState();
-          var input = { name: note.name, body: note.body, shared: note.shared };
+          const id = note.id;
+          note.dirty = false;
+          const input = {
+            name: note.name,
+            body: note.body,
+            shared: note.shared,
+          };
           if (note.version) input.baseVersion = note.version;
-          api("/api/notes/" + id, {
+          note.pending = api("/api/notes/" + id, {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(input),
             keepalive: keepalive === true,
+            signal: AbortSignal.timeout(15000),
           })
-            .then(noteResponse)
+            .then(async function (response) {
+              if (noteDrafts.get(id) !== note) return;
+              if (response.status !== 409) return noteResponse(response);
+              // If Wi-Fi dropped after the write, the host may already
+              // have this exact edit. Otherwise ask before overwriting it.
+              const latest = await json("/api/elements/" + id, {
+                signal: AbortSignal.timeout(15000),
+              });
+              if (noteDrafts.get(id) !== note) return;
+              if (!ownsNote(latest)) throw new Error("DENIED");
+              // Reading back the file includes the frontmatter separator
+              // and a final newline added by storage::frontmatter::join.
+              const body = input.body.replace(/^(?:\r?\n)+/, "");
+              const storedBody =
+                "\n" + body + (body && !body.endsWith("\n") ? "\n" : "");
+              if (
+                latest.name === input.name.trim() &&
+                (latest.body === input.body || latest.body === storedBody) &&
+                (latest.shared === true) === input.shared
+              )
+                return latest;
+              note.conflict = latest.version;
+              throw new Error(
+                "The GM changed this note. Keep mine replaces the host copy.",
+              );
+            })
             .then(function (saved) {
-              if (note.id !== id) return;
-              note.saving = false;
+              if (noteDrafts.get(id) !== note) return;
+              note.pending = null;
               note.savedAt = Date.now();
               if (saved && saved.version) note.version = saved.version;
-              if (note.dirty) flushNote();
-              else paintNoteState();
+              if (note.dirty) flushNote(note);
+              else if (activeNote === note) paintNoteState(note);
+              else noteDrafts.delete(id);
             })
             .catch(function (e) {
-              if (note.id !== id) return;
-              note.saving = false;
+              if (noteDrafts.get(id) !== note) return;
+              note.pending = null;
               if (e.message === "DENIED") {
-                note.denied[id] = true;
-                note.dirty = false;
+                deniedNotes.add(id);
+                noteDrafts.delete(id);
+                if (activeNote === note) releaseActiveNote();
                 if (state.openId === id) openElement(id, true);
                 return;
               }
               note.dirty = true;
               note.failed = true;
-              var why =
-                e.message === "Failed to fetch"
-                  ? "lost the GM"
-                  : /^conflict:/.test(e.message)
-                    ? "the GM changed it meanwhile; Retry saves your version"
-                    : e.message;
+              const why =
+                e.message === "Failed to fetch" ? "lost the GM" : e.message;
               note.error = "Could not save: " + why;
-              paintNoteState();
+              paintNoteState(note);
             });
+          paintNoteState(note);
+          return note.pending;
         }
 
-        function deleteNote() {
-          var id = note.id;
-          if (!id) return;
-          note.dirty = false;
-          if (note.timer) clearTimeout(note.timer);
-          api("/api/notes/" + id, { method: "DELETE" })
+        function deleteNote(note) {
+          if (activeNote !== note || note.pending) return;
+          const id = note.id;
+          clearTimeout(note.timer);
+          note.deleting = true;
+          note.failed = false;
+          note.pending = api("/api/notes/" + id, {
+            method: "DELETE",
+            signal: AbortSignal.timeout(15000),
+          })
             .then(noteResponse)
             .then(function () {
-              if (note.id === id) note.id = null;
+              if (noteDrafts.get(id) !== note) return;
+              noteDrafts.delete(id);
               if (state.openId === id) $("back").click();
             })
             .catch(function (e) {
+              if (noteDrafts.get(id) !== note) return;
+              note.pending = null;
+              note.deleting = false;
               note.failed = true;
               note.error =
                 "Could not delete: " +
                 (e.message === "DENIED" ? "it is not yours" : e.message);
-              paintNoteState();
+              paintNoteState(note);
             });
+          paintNoteState(note);
         }
 
         // A new note: the title first, since it names the GM's file.
@@ -4104,6 +4748,7 @@
           e.preventDefault();
           var name = $("new-note-title").value.trim();
           if (!name) return;
+          const session = noteDrafts;
           var create = $("new-note-create");
           create.disabled = true;
           api("/api/notes", {
@@ -4113,16 +4758,18 @@
           })
             .then(noteResponse)
             .then(function (created) {
+              if (session !== noteDrafts) return;
               closeNoteForm();
               openElement(created.id);
             })
             .catch(function (err) {
+              if (session !== noteDrafts) return;
               var box = $("new-note-error");
               box.textContent = "Could not create the note: " + err.message;
               box.hidden = false;
             })
             .finally(function () {
-              create.disabled = false;
+              if (session === noteDrafts) create.disabled = false;
             });
         });
 

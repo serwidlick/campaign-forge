@@ -1,3 +1,4 @@
+import { openTvCopy } from "./scene-harness.mjs";
 import assert from "node:assert/strict";
 
 // Sample the composited layer, including its mask and filters, rather than
@@ -90,14 +91,12 @@ export async function checkSceneFog({ page, open, button, canvas }) {
   assert.equal(await view.count(), 0);
   await button(/^Hill road/).click();
   await expectPlayers();
-  await button("Edit live").click();
-  await button("Stop live").waitFor();
+  await openTvCopy(page, button);
   await button("No fog", view).click();
   await canvas.getByText("GM only · No fog").waitFor();
   assert.deepEqual(await colours(canvas), original);
   await players.click();
   await expectPlayers();
-  await button("Stop live").click();
   assert.deepEqual(
     await page.evaluate(() =>
       window.actions.filter((c) => ["show", "updateLive"].includes(c.action)),

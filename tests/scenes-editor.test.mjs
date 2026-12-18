@@ -118,21 +118,25 @@ test("only a structured board can supply a turn order layer", async (t) => {
     assert.match((await read("initiative", bad)).error, /turn order board/);
 });
 
-test("a paged handout must be public and the only visible layer", () => {
+test("a paged handout can use a private page but must be the only visible layer", () => {
   const scene = { ...newScene(), items: [newItem("handout", "door")] };
   const page = { id: "door", name: "Door", shared: true };
   const sources = catalog([page], []);
   assert.deepEqual(pagedSource(scene, sources), { id: "door" });
   for (const audience of [null, "p", ["p"], [""], [0]]) {
-    assert.equal(
-      pagedSource(scene, catalog([{ ...page, audience }], [])),
-      undefined,
-    );
+    assert.deepEqual(pagedSource(scene, catalog([{ ...page, audience }], [])), {
+      id: "door",
+    });
   }
-  assert.equal(
+  assert.deepEqual(
     pagedSource(scene, catalog([{ ...page, shared: false }], [])),
+    { id: "door" },
+  );
+  assert.equal(
+    pagedSource(scene, catalog([{ ...page, fog: null }], [])),
     undefined,
   );
+  assert.equal(pagedSource(scene, catalog([], [])), undefined);
   scene.items.push(newItem("text"));
   assert.equal(pagedSource(scene, sources), undefined);
   scene.items[1].hidden = true;
@@ -816,7 +820,7 @@ test("a write across reconnect stays pending through a superseding folder read",
   assert.equal(editor.conflict, false);
 });
 
-test("staging a cue retires the previous output once and respects pending choices", async (t) => {
+test("staging a cue resets only its private preview and respects pending choices", async (t) => {
   const scenes = ["inn", "road"].map((id) => ({
     ...newScene(),
     id,
@@ -863,11 +867,11 @@ test("staging a cue retires the previous output once and respects pending choice
   status.busy = null;
   await act(() => session.stage(1));
   assert.equal(editor.scene.id, "road");
-  assert.deepEqual(calls.splice(0), ["stop", "close"]);
+  assert.deepEqual(calls.splice(0), ["close"]);
   await act(() => editor.patch({ name: "Private changes" }));
   await act(() => session.stage(1, true));
   assert.equal(session.preview.scene.name, "Private changes");
-  assert.deepEqual(calls.splice(0), ["stop", "close"]);
+  assert.deepEqual(calls.splice(0), ["close"]);
   let switching;
   await act(async () => {
     switching = session.stage(0);
@@ -876,7 +880,7 @@ test("staging a cue retires the previous output once and respects pending choice
     editor.prompt.resolve("stay");
     await switching;
   });
-  assert.deepEqual(calls, ["stop", "close"]);
+  assert.deepEqual(calls, ["close"]);
   assert.equal(session.preview, undefined);
   assert.equal(editor.scene.name, "Private changes");
   calls.length = 0;
@@ -887,7 +891,7 @@ test("staging a cue retires the previous output once and respects pending choice
     editor.prompt.resolve("save");
     await switching;
   });
-  assert.deepEqual(calls, ["stop", "close", "save", "list"]);
+  assert.deepEqual(calls, ["close", "save", "list"]);
   assert.equal(editor.scene.id, "inn");
   assert.equal(editor.library.scenes[1].revision, "two");
 });
@@ -1121,7 +1125,7 @@ test("an invalid field survives changes to the group and blocks a delayed live c
   await act(() => editor.navigate(scene));
   const [a, b] = scene.items;
   await act(() => editor.layers.toggle(b.id));
-  const accept = await editor.prepareLive(() =>
+  const accept = await editor.prepareCopy(() =>
     assert.fail("unexpected live reset"),
   );
   await act(() => editor.setInvalid(true));
@@ -1142,7 +1146,7 @@ test("a delayed live copy cannot replace newer edits, an undo or a picker", asyn
   });
   const incoming = newScene("full", "Live copy");
   const original = editor.scene;
-  const stale = await editor.prepareLive(() => {});
+  const stale = await editor.prepareCopy(() => {});
   await act(() => editor.patch({ name: "Unfinished" }));
   await act(async () => {
     assert.equal(stale(incoming), false);
@@ -1154,7 +1158,7 @@ test("a delayed live copy cannot replace newer edits, an undo or a picker", asyn
   await act(async () => {
     assert.equal(stale(incoming), false);
   });
-  const beforePicker = await editor.prepareLive(() => {});
+  const beforePicker = await editor.prepareCopy(() => {});
   await render({ modal: true });
   await act(async () => {
     assert.equal(beforePicker(incoming), false);
@@ -1162,11 +1166,11 @@ test("a delayed live copy cannot replace newer edits, an undo or a picker", asyn
   assert.equal(editor.scene, original);
   await render({ modal: false });
   await act(async () => {
-    const accept = await editor.prepareLive(() => {});
+    const accept = await editor.prepareCopy(() => {});
     assert.equal(accept(incoming), true);
   });
   assert.equal(editor.scene, incoming);
-  const afterUnmount = await editor.prepareLive(() => {});
+  const afterUnmount = await editor.prepareCopy(() => {});
   await render(null);
   assert.equal(afterUnmount(original), false);
 });
@@ -1232,7 +1236,7 @@ test("losing the last live copy while opening another TV protects the unsaved dr
   const original = editor.scene;
   await act(() => editor.confirm(original));
   assert.equal(editor.liveOnly, true);
-  const accept = await editor.prepareLive(() => {});
+  const accept = await editor.prepareCopy(() => {});
 
   // Another GM blanks Screen 1 while Screen 2 is still answering.
   await act(() => editor.confirm(null));
@@ -1242,7 +1246,7 @@ test("losing the last live copy while opening another TV protects the unsaved dr
   });
   assert.equal(editor.scene, original);
   assert.equal(editor.dirty, true);
-  assert.match(editor.error, /choose edit live again/i);
+  assert.match(editor.error, /choose open TV copy again/i);
 });
 
 test("discarding private edits resumes the confirmed picture without publishing the draft", async (t) => {
@@ -1275,10 +1279,7 @@ test("discarding private edits resumes the confirmed picture without publishing 
   const sent = [];
   const controller = createScreenController(async (request) => {
     sent.push(request);
-    if (request.action === "editLive")
-      return { ...status, live: incoming, liveProof: "eight" };
-    if (request.action === "updateLive")
-      return { ...status, revision: 9, liveProof: "nine" };
+    if (request.action === "readLive") return { ...status, live: incoming };
     return status;
   });
   await controller.poll();
@@ -1300,7 +1301,7 @@ test("discarding private edits resumes the confirmed picture without publishing 
   await act(() => change("Private draft"));
   let pending;
   await act(() => {
-    pending = controller.startLive(status, () => editor.prepareLive(() => {}));
+    pending = editor.prepareCopy(() => {});
   });
   assert.equal(editor.prompt.destructive, "Discard");
   assert.equal(sent.at(-1).action, "status");
@@ -1310,7 +1311,13 @@ test("discarding private edits resumes the confirmed picture without publishing 
   await controller.poll();
   await act(async () => {
     editor.prompt.resolve("discard");
-    await pending;
+    const open = await pending;
+    assert.ok(
+      open(await controller.live(status, status.screens[0]), {
+        epoch: status.epoch,
+        targets: status.screens,
+      }),
+    );
   });
   assert.equal(editor.scene.items[0].text, "On screen");
   assert.equal(editor.scene.revision, saved.revision);
@@ -1318,17 +1325,17 @@ test("discarding private edits resumes the confirmed picture without publishing 
   assert.equal(editor.past.length, 0);
   assert.equal(editor.liveOrigin, incoming);
   assert.equal(editor.live, incoming);
-  await controller.updateLive(editor.liveOrigin, editor.scene);
-  assert.equal(sent.at(-1).action, "editLive");
-  await act(() => change("New public edit"));
-  await controller.updateLive(editor.liveOrigin, editor.scene);
-  assert.equal(sent.at(-1).proof, "eight");
-  assert.equal(sent.at(-1).scene.items[0].text, "New public edit");
-  assert.equal(controller.state.getState().liveEdit.confirmed, editor.scene);
-  assert.equal(sent.filter((r) => r.action === "updateLive").length, 1);
+  assert.equal(sent.at(-1).action, "readLive");
+  await act(() => change("Another private edit"));
+  assert.equal(editor.scene.items[0].text, "Another private edit");
+  assert.equal(controller.state.getState().liveEdit, null);
+  assert.deepEqual(
+    sent.map((r) => r.action),
+    ["status", "status", "readLive"],
+  );
 });
 
-test("Save before Edit live keeps private notes on disk and protects the newer version", async (t) => {
+test("Saving before opening a TV copy keeps private notes on disk and protects the newer version", async (t) => {
   const incoming = { ...newScene(), id: "inn", revision: "old" };
   let disk = incoming;
   let editor, useScenes;
@@ -1356,7 +1363,7 @@ test("Save before Edit live keeps private notes on disk and protects the newer v
   await act(() => editor.patch({ notes: "New private notes" }));
   let pending;
   await act(() => {
-    pending = editor.prepareLive(() => {});
+    pending = editor.prepareCopy(() => {});
   });
   await act(async () => {
     editor.prompt.resolve("save");
@@ -1951,11 +1958,12 @@ test("draft and presentation checks share one lookup per source list and respect
   }
   assert.ok(reads <= pages.length, "should inspect each page at most once");
   const updated = catalog([{ ...pages.at(-1), shared: false }], []);
-  assert.equal(describe(page, updated).warning, "Private");
-  assert.equal(pagedSource(scene, updated), undefined);
+  assert.equal(describe(page, updated).warning, null);
+  assert.equal(describe(page, updated).source.publicLink, false);
+  assert.deepEqual(pagedSource(scene, updated), { id: "499" });
 });
 
-test("private and missing layers stay repairable by source ID and role", () => {
+test("direct campaign layers use IDs and remain separate from link and imported media permissions", () => {
   const sources = catalog(
     [
       {
@@ -1989,11 +1997,12 @@ test("private and missing layers stay repairable by source ID and role", () => {
     describe(newItem("map", "Renamed"), sources).warning,
     "Missing source",
   );
+  assert.equal(describe(newItem("portrait", "char"), sources).warning, null);
+  assert.equal(describe(newItem("handout", "bad"), sources).warning, null);
   assert.equal(
-    describe(newItem("portrait", "char"), sources).warning,
-    "Private",
+    describe(newItem("handout", "bad"), sources).source.publicLink,
+    false,
   );
-  assert.equal(describe(newItem("handout", "bad"), sources).warning, "Private");
   assert.equal(describe(newItem("image", "image"), sources).warning, "Private");
   assert.ok(
     references(

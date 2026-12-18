@@ -4,9 +4,11 @@ import type { ScreenSummary } from "@/lib/types";
 import { LiveTools } from "@/features/scenes/LiveTools";
 import { MarkSurface } from "@/features/scenes/MarkSurface";
 import { screenAudience } from "./screen-status";
+import { canAwaitScenePaint } from "./screen-tools";
 import type { Controller } from "./use-playback";
 
-function unavailable(s: ScreenSummary) {
+function unavailable(s: ScreenSummary, repainting = false) {
+  if (repainting && canAwaitScenePaint(s)) return;
   const name = "Screen " + s.target;
   if (s.pendingPlayback) return name + " is preparing a new Show.";
   if (
@@ -49,33 +51,46 @@ export function useMonitorTools(
   ]);
   const all = group === version;
   const target = all ? 0 : screen?.target;
-  // Leave Stop timer and its dismissal handlers mounted across our paint.
-  // No other gesture can start until the new preview has caught up.
-  const keepTimer =
-    (painting || previewing) && activeTool?.tool.kind === "timer";
+  // During our own redraw, keep selection, feedback and Stop controls in
+  // place. Starting a new gesture still requires the matching preview.
+  const repainting = painting || previewing;
   const blocked = screens.find(
     (s) =>
-      unavailable(s) ||
+      unavailable(s, repainting) ||
       !s.presentationId ||
       s.presentationId !== viewed?.presentationId,
   );
   const reason =
     screen && viewed && viewed.presentationId
-      ? (unavailable(viewed) ??
-        ((!ready && !keepTimer) ||
+      ? (unavailable(viewed, repainting) ??
+        ((!ready && !repainting) ||
         uncertain ||
         screen.revision !== viewed.revision ||
         screen.pairingRevision !== viewed.pairingRevision
           ? "Waiting for the live picture."
           : all && blocked
-            ? (unavailable(blocked) ??
+            ? (unavailable(blocked, repainting) ??
               "Screen " + blocked.target + " cannot join this tool.")
             : undefined))
       : "Live tools need a connected screen showing a scene.";
   const enabled = !reason && target !== undefined;
+  const retained =
+    enabled &&
+    (ready ||
+      activeTool?.tool.kind === "timer" ||
+      activeTool?.tool.kind === "pointer");
+  // Keep the toolbar in place while a new Show buffers or its picture
+  // catches up. A pending picture must never accept a gesture.
+  const refreshing =
+    viewed?.presentationId &&
+    !uncertain &&
+    !viewed.playback?.interrupted &&
+    (viewed.pendingPlayback ||
+      viewed.display === "sending" ||
+      (!ready && !unavailable(viewed)));
   useLayoutEffect(() => {
-    if (!enabled) controller.stopTool("monitor");
-  }, [controller, enabled]);
+    if (!retained) controller.stopTool("monitor");
+  }, [controller, retained]);
   const label = all ? "all screens" : "Screen " + screen?.target;
   const toolbar = screen && (
     <div className="@container/tools shrink-0">
@@ -84,6 +99,7 @@ export function useMonitorTools(
         {screens.length > 1 ? (
           <select
             aria-label="Tool destination"
+            disabled={enabled && !ready}
             className="h-8 w-34 rounded-md border border-ink-700 bg-ink-900 px-1 text-xs text-ink-200"
             value={all ? "all" : "one"}
             onChange={(event) => {
@@ -100,12 +116,13 @@ export function useMonitorTools(
         ) : (
           <span className="flex h-8 items-center">Tools on {label}</span>
         )}
-        {enabled || previewing ? (
-          <div className="contents" inert={!enabled}>
+        {enabled || previewing || refreshing ? (
+          <div className="contents inert:*:opacity-50" inert={!enabled}>
             <LiveTools
+              key={viewed?.presentationId}
               controller={controller}
               monitorTarget={target}
-              disableDrawing={!ready}
+              suspended={!ready}
               label={label}
               marks={
                 all ? screens.every((s) => s.tableMarks) : !!viewed?.tableMarks
@@ -122,11 +139,14 @@ export function useMonitorTools(
   );
   return {
     toolbar,
-    retainingTimer: enabled && keepTimer,
-    active: enabled && !!activeTool && activeTool.tool.kind !== "timer",
-    surface: enabled && ready && (
-      <MarkSurface controller={controller} source="monitor" />
+    active: retained && !!activeTool && activeTool.tool.kind !== "timer",
+    surface: retained && (
+      <MarkSurface
+        controller={controller}
+        source="monitor"
+        suspended={!ready}
+      />
     ),
-    feedback: enabled ? feedback : undefined,
+    feedback: retained ? feedback : undefined,
   };
 }

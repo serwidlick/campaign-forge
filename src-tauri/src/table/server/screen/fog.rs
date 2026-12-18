@@ -219,9 +219,7 @@ pub(super) fn command<G>(
         fields.insert("fog".into(), json!(mask));
     }
     fields.insert("shared".into(), json!(false));
-    let mut renewal = hub
-        .map(|hub| Renewal::reserve(hub, id, SourceChange::Fog))
-        .transpose()?;
+    let mut renewal = hub.map(|hub| Renewal::reserve(hub, id)).transpose()?;
     let saved = {
         let _seat = check()?;
         let session = if editing {
@@ -234,9 +232,13 @@ pub(super) fn command<G>(
     let mut updated = 0;
     if let Some(renewal) = &mut renewal {
         renewal.committed = true;
-        if op == Apply {
-            updated = renewal.refresh(state, &page, &saved, owner).len();
-        }
+        let change = match op {
+            Apply => SourceChange::ApplyFog,
+            // Before the first Apply, Make private changes only player access.
+            Private if !covered => SourceChange::Unchanged,
+            _ => SourceChange::Withdraw,
+        };
+        updated = renewal.refresh(state, &page, &saved, owner, change).len();
     }
     Ok(json!({"element":saved,"updated":updated}))
 }

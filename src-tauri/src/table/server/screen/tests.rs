@@ -482,7 +482,7 @@ async fn blanking_another_tv_interrupts_group_confirmation_immediately() {
         source_edits: Mutex::new(()),
         displays: Mutex::new(displays),
     };
-    let waiting = hub.confirm_update(sent, None, None);
+    let waiting = hub.confirm_update(sent, None, None, false);
     tokio::pin!(waiting);
     assert!(futures_util::poll!(&mut waiting).is_pending());
 
@@ -557,6 +557,11 @@ pub(super) fn picture_fixture() -> Presentation {
         occurrence: "test".into(),
         card_approvals: Default::default(),
         picture: Some(Arc::new(Picture {
+            date_labels: HashMap::new(),
+            show: Default::default(),
+            can_advance_day: false,
+            turn_rosters: HashMap::new(),
+            review_required: false,
             active_turn: None,
             motion_frame: false,
             geometry: share::scene::Geometry::default(),

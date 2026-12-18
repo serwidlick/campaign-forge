@@ -47,7 +47,6 @@ export function useSceneQueue(
   const [broken, setBroken] = useState<CuePlace>();
   const loading = editor.loading || editor.pending || switching;
   const { scenes, records } = editor.library;
-  const { thumbnailVersion } = editor;
   const data = useQueueData(editor.library);
   const { active, queue, missing } = data;
   const selected = broken?.playlistId === active ? broken : place;
@@ -67,8 +66,8 @@ export function useSceneQueue(
           current?.scene?.id !== editor.scene.id)));
 
   useLayoutEffect(() => {
-    share({ editor: { scenes, records, thumbnailVersion } });
-  }, [share, scenes, records, thumbnailVersion]);
+    share({ editor: { scenes, records } });
+  }, [share, scenes, records]);
   useLayoutEffect(() => () => share({ editor: undefined }), [share]);
 
   // Claim the request on arrival, before the initial library read. Waiting
@@ -123,7 +122,6 @@ export function useSceneQueue(
 
   function stop() {
     setPreview(undefined);
-    controller?.stopLive();
     controller?.closePanel();
   }
   function setInQueue(next: boolean) {
@@ -159,7 +157,7 @@ export function useSceneQueue(
     let scene = editor.scene;
     if (reuse) stop();
     else {
-      // Staging owns live teardown and the draft guard for a new document.
+      // Staging owns the preview reset and the draft guard for a new document.
       setPreview(undefined);
       const loaded = await editor.stage(entry.scene.id, (library) =>
         cueStillAvailable(entry, library, useCampaignStore.getState().elements),

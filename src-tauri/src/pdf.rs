@@ -10,6 +10,26 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use serde::Serialize;
 
+/// Local, transient input to the isolated character sheet worker. Keep
+/// source paths out of the LAN RPC registry and never store a PDF on preview.
+#[tauri::command]
+pub async fn character_pdf_bytes(source: String) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::io::Read;
+        let file = std::fs::File::open(source).map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        file.take(32 * 1024 * 1024 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        if !bytes.starts_with(b"%PDF-") || bytes.len() > 32 * 1024 * 1024 {
+            return Err("Select a character PDF up to 32 MiB.".into());
+        }
+        Ok(tauri::ipc::Response::new(bytes))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Hard ceiling on how much text one extraction returns, so a scanned
 /// thousand-page tome cannot wedge the webview. ~15 MB of UTF-8.
 const MAX_TOTAL_CHARS: usize = 15 * 1024 * 1024;

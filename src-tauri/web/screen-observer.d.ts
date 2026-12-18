@@ -31,7 +31,11 @@ export function observeDisplay(
   window: Window,
   options: DisplayOptions,
 ): {
-  update(output?: DisplayOutput, feedback?: unknown): void;
+  update(
+    output?: DisplayOutput,
+    feedback?: unknown,
+    monitor?: { presentation?: string | null; revision: number },
+  ): void;
   resize(): void;
   dispose(): void;
 };

@@ -1,4 +1,6 @@
 import { create } from "zustand";
+import { editSheet, previewSheetPatch } from "@/features/templates/sheet-save";
+import { readSheet5e, type Sheet5e } from "@/features/templates/dnd5e-model";
 import {
   sameTurn,
   sceneTurn,
@@ -8,12 +10,15 @@ import type { FogWrite } from "@/features/map/fog-model";
 
 import { rulesOf, type RulesId } from "@/features/templates/rulesets";
 import { templateFor } from "@/features/templates/templates";
+import { releaseCampaignAssets } from "@/lib/asset-cache";
 import { createDraftSave, type DraftFlush } from "@/lib/draft-save";
 import { forgetCampaign, rememberCampaign } from "@/lib/recent";
 import { errorMessage, storage, sceneCommand } from "@/lib/tauri";
 import {
   RESERVED_CAMPAIGN_KEYS,
   RESERVED_ELEMENT_KEYS,
+  characterRoleOf,
+  isCharacterRole,
   extraOf,
   isConflictError,
   type CampaignMeta,
@@ -34,6 +39,8 @@ interface Layout {
   paneIds: string[];
 }
 
+type NavigationResult = "main" | "pane" | "cancelled" | "failed";
+
 interface UnsavedSetting {
   key: string;
   retry: DraftFlush;
@@ -47,6 +54,8 @@ interface CampaignState {
   /** The element in the main column. */
   selectedId: string | null;
   selected: Element | null;
+  /** Successful explicit opens, including an already selected page behind another view. */
+  mainVisit: number;
   /** Elements open in side columns, left to right. */
   paneIds: string[];
   /** Full elements loaded for side columns, by id. */
@@ -71,6 +80,7 @@ interface CampaignState {
   /** True only after the ZIP has been saved for the current campaign. */
   backUp: () => Promise<boolean>;
   error: string | null;
+  failedNavigation: { id: string; pane: boolean; message: string } | null;
   /** Which view the bible screen opens on next time it mounts. The welcome
    *  screen's "Continue and host" sets it to "table" so the GM lands on the
    *  join code; the bible screen reads it once and clears it. */
@@ -99,11 +109,16 @@ interface CampaignState {
   closeCampaign: () => void;
 
   refreshElements: () => Promise<void>;
+  /** A different panel was explicitly chosen while a page was opening. */
+  cancelNavigation: () => void;
   /** Show an element in the main column. */
-  select: (id: string | null) => Promise<void>;
+  select: (id: string | null) => Promise<NavigationResult>;
   /** Open in a side column (`pane: true`) or the main column. */
-  navigate: (id: string, opts?: { pane?: boolean }) => Promise<void>;
-  openInPane: (id: string) => Promise<void>;
+  navigate: (
+    id: string,
+    opts?: { pane?: boolean },
+  ) => Promise<NavigationResult>;
+  openInPane: (id: string) => Promise<NavigationResult>;
   closePane: (id: string) => Promise<void>;
   /** Swap a side column with the main column. */
   promotePane: (id: string) => Promise<void>;
@@ -273,14 +288,83 @@ export function shownElement(
   return state.selected?.id === id ? state.selected : state.loaded[id];
 }
 
+// Saving replaces all frontmatter. Preserve untouched nulls from disk so
+// changing player access alone cannot invalidate a displayed scene.
+function editorFields(page: Element) {
+  return Object.fromEntries(
+    Object.entries(page).filter(
+      ([key, value]) => !RESERVED_ELEMENT_KEYS.has(key) && value !== undefined,
+    ),
+  );
+}
+
+// A sheet list patch replaces membership but includes only the changed cells
+// of each existing row. Replay cell edits on the host's latest order by ID.
+// Never interpret an absent row as an insertion, or replay stale indexes.
+function rebaseSheet(base: unknown, next: Sheet5e, latest: unknown) {
+  const patch = editSheet(base, next);
+  for (const change of patch.changes) {
+    if (!("value" in change) || !Array.isArray(change.value)) continue;
+    const rows = change.value;
+    if (rows.some((row) => row?._fromIndex !== undefined))
+      throw new Error(
+        "The legacy rows changed. Reload the saved sheet before editing them.",
+      );
+    const at = (sheet: unknown) =>
+      change.path.reduce<unknown>(
+        (v, key) => (v as Record<string, unknown> | undefined)?.[key],
+        sheet,
+      );
+    const before = at(base);
+    const after = at(latest);
+    if (JSON.stringify(before) === JSON.stringify(after)) continue;
+
+    const identified = (value: unknown): value is { id: string }[] =>
+      Array.isArray(value) &&
+      value.every((r) => typeof r?.id === "string" && r.id.trim()) &&
+      new Set(value.map((r) => r.id)).size === value.length;
+    const conflict = new Error(
+      "Both copies changed " +
+        change.path.join(".") +
+        ". Check your draft and reload the saved sheet before editing these rows.",
+    );
+    if (
+      !identified(before) ||
+      !identified(after) ||
+      before.length !== rows.length ||
+      before.some((r, i) => r.id !== rows[i]?.id)
+    )
+      throw conflict;
+    const edits = new Map(
+      rows.filter((r) => Object.keys(r).length > 1).map((r) => [r.id, r]),
+    );
+    change.value = after.map(({ id }) => {
+      const row = edits.get(id);
+      edits.delete(id);
+      return row ?? { id };
+    });
+    if (edits.size) throw conflict; // The host removed a locally edited row.
+  }
+  return previewSheetPatch(latest, patch);
+}
+
 export const useCampaignStore = create<CampaignState>((set, get) => {
   let settingsWrites = Promise.resolve(true);
   const settingsBatches = new WeakMap<CampaignMeta, { saved: CampaignMeta }>();
   const backgroundReads = new Map<string, symbol>();
   let metadataRead = 0;
+  let session = 0;
+  type PageRead = "reading" | "changed" | "deleted";
+  let pageReads = new Map<string, PageRead>();
+  const layoutReads = new Map<string, PageRead>();
+  let mainChoice = 0;
   const persistLayout = () => {
     const { campaign, selectedId, paneIds } = get();
     writeLayout(campaign, { selectedId, paneIds });
+  };
+  const persistSelection = () => {
+    mainChoice++;
+    persistLayout();
   };
 
   const shown = (id: string) => shownElement(get(), id);
@@ -310,8 +394,21 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
   // that write until it starts. A move or forced save changes the tail.
   const queuedEncounterSaves = new WeakSet<Promise<void>>();
 
-  /** Only "keep mine" may skip the version check. */
-  const writeShown = (id: string, force = false): Promise<void> => {
+  // A failed patch stays a patch. Keep its original raw base so a retry
+  // includes intervening keystrokes and cannot silently replace the file.
+  const pendingSheets = new Map<
+    string,
+    { base: unknown; next: Sheet5e; role?: "pc" | "npc" }
+  >();
+  // Only fields actually edited here may override a refreshed character.
+  const pendingPages = new Map<string, ElementPatch>();
+  /** Only "keep mine" may skip the version check for page edits. */
+  const writeShown = (
+    id: string,
+    force = false,
+    sheetOnly = false,
+  ): Promise<void> => {
+    const campaign = get().campaign;
     const encounter = !force && shown(id)?.type === "encounter";
     const tail = saveChains.get(id);
     if (encounter && tail && queuedEncounterSaves.has(tail)) return tail;
@@ -322,14 +419,59 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
         const current = shown(id);
         if (!current) return;
         if (!force && get().conflicts[id]) return;
+        let acknowledged: Element | undefined;
+        const pending = pendingSheets.get(id);
+        if (pending) {
+          if (!campaign || !current.version)
+            throw new Error(
+              "Refresh the character before saving a sheet edit.",
+            );
+          const patch = editSheet(pending.base, pending.next);
+          const baseVersion = current.version;
+          const saved = await storage.commitCharacter({
+            campaignId: campaign.id,
+            campaignPath: campaign.path,
+            id,
+            baseVersion,
+            patch,
+            role: pending.role,
+          });
+          acknowledged = saved;
+          const newest = pendingSheets.get(id);
+          if (newest === pending) pendingSheets.delete(id);
+          else if (newest) newest.base = saved.sheet;
+          // A role change can be queued independently while this request
+          // is in flight. Only acknowledge the sheet we sent.
+          applySaved(saved, newest === pending ? ["sheet"] : []);
+          if (!pendingPages.has(id)) failedWrites.delete(id);
+        }
+        if (sheetOnly) return;
+        const page = shown(id);
+        if (!page) return;
+        // Never let a newer, unvalidated sheet hitch a ride with a notes save.
+        const sent = pendingPages.get(id);
+        const extra = editorFields(page);
+        if (acknowledged && pendingSheets.has(id)) {
+          extra.sheet = acknowledged.sheet;
+          if (!sent || !("role" in sent)) {
+            if (acknowledged.role === undefined) delete extra.role;
+            else extra.role = acknowledged.role;
+          }
+        }
         const saved = await storage.saveElement({
-          id: current.id,
-          name: current.name,
-          tags: current.tags,
-          body: current.body,
-          extra: extraOf(current),
-          baseVersion: force ? undefined : current.version,
+          id: page.id,
+          name: page.name,
+          tags: page.tags,
+          body: page.body,
+          extra,
+          baseVersion: force ? undefined : page.version,
         });
+        const queued = pendingPages.get(id);
+        if (queued && sent) {
+          for (const key of Object.keys(sent))
+            if (queued[key] === sent[key]) delete queued[key];
+          if (!Object.keys(queued).length) pendingPages.delete(id);
+        }
         // Only the metadata can differ (updatedAt, links, version); keep the
         // body the user is typing.
         failedWrites.delete(id);
@@ -386,29 +528,182 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     }));
   };
 
-  /** Restore the remembered main selection and side columns for a campaign. */
-  const restoreLayout = async (campaign: CampaignMeta) => {
-    const ids = new Set(get().elements.map((e) => e.id));
-    const layout = readLayout(campaign);
-    const paneIds = layout.paneIds
-      .filter((id) => ids.has(id))
-      .slice(0, MAX_PANES);
-    set({ paneIds });
-    await Promise.all(paneIds.map((id) => loadPane(id)));
-    if (layout.selectedId && ids.has(layout.selectedId)) {
-      await get().select(layout.selectedId);
-    }
+  // Claim the request before waiting for drafts. An earlier read (or its
+  // error) must never replace a later choice, even when both target one ID.
+  const beginNavigation = (id?: string | null) => {
+    const request = new Map<string, PageRead>();
+    if (id) request.set(id, "reading");
+    pageReads = request;
+    const activeSession = session;
+    const { campaign, failedNavigation, error } = get();
+    if (failedNavigation)
+      set({
+        failedNavigation: null,
+        error: error === failedNavigation.message ? null : error,
+      });
+    return () =>
+      request === pageReads &&
+      (!id || request.get(id) !== "deleted") &&
+      activeSession === session &&
+      campaign?.id === get().campaign?.id &&
+      campaign?.path === get().campaign?.path;
   };
 
-  const loadPane = async (id: string) => {
-    try {
-      const element = await storage.readElement(id);
-      if (get().paneIds.includes(id)) {
-        set((s) => ({ loaded: { ...s.loaded, [id]: element } }));
-      }
-    } catch (err) {
-      set({ error: errorMessage(err) });
+  const readPage = async (id: string) => {
+    const page = await storage.readElement(id);
+    if (page.id !== id)
+      throw new Error("The requested page changed. Try again.");
+    return page;
+  };
+
+  const failedRead = (id: string, pane: boolean, err: unknown) => {
+    const message = errorMessage(err);
+    set({ error: message, failedNavigation: { id, pane, message } });
+  };
+
+  /** Read before replacing any editor. A slow read can span another edit,
+   * so drain again while all the original pages are still mounted. */
+  const openPage = async (
+    id: string | null,
+    beside: boolean,
+  ): Promise<NavigationResult> => {
+    const current = beginNavigation(id);
+    if (!(await flushOpenEditors()) || !current()) return "cancelled";
+    if (!id) {
+      set({ selectedId: null, selected: null });
+      persistSelection();
+      return "main";
     }
+    const { selectedId, paneIds, loaded } = get();
+    if (beside && selectedId === id) {
+      set((s) => ({ mainVisit: s.mainVisit + 1 }));
+      return "main";
+    }
+    if (beside && paneIds.includes(id) && loaded[id]) return "pane";
+    const before = shown(id);
+    let page: Element;
+    // A watcher event for an unopened target has no mounted editor to
+    // refresh. Repeat the read if it changed before we could display it.
+    for (;;) {
+      pageReads.set(id, "reading");
+      try {
+        page = await readPage(id);
+      } catch (err) {
+        if (!current()) return "cancelled";
+        if (pageReads.get(id) === "changed") continue;
+        failedRead(id, beside && !!get().selectedId, err);
+        return "failed";
+      }
+      if (!current() || !(await flushOpenEditors()) || !current())
+        return "cancelled";
+      if (pageReads.get(id) !== "changed") break;
+    }
+    const pane = beside && !!get().selectedId;
+    const latest = shown(id);
+    if (latest && latest !== before) page = latest;
+    const currentPanes = get().paneIds;
+    const others = currentPanes.filter((p) => p !== id);
+    const next = pane ? [...others, id].slice(-MAX_PANES) : others;
+    const pages = { ...get().loaded };
+    for (const old of currentPanes) if (!next.includes(old)) delete pages[old];
+    if (pane) pages[id] = page;
+    set({
+      ...(pane
+        ? {}
+        : { selectedId: id, selected: page, mainVisit: get().mainVisit + 1 }),
+      paneIds: next,
+      loaded: pages,
+    });
+    if (pane) persistLayout();
+    else persistSelection();
+    return pane ? "pane" : "main";
+  };
+
+  /** Restore only readable columns. A manual choice during startup wins. */
+  const restoreLayout = async (campaign: CampaignMeta) => {
+    const current = beginNavigation();
+    const opening = session;
+    const initialChoice = mainChoice;
+    const layout = readLayout(campaign);
+    await Promise.all([get().refreshElements(), get().refreshTrash()]);
+    if (opening !== session) return;
+    const ids = new Set(get().elements.map((e) => e.id));
+    const main = layout.selectedId;
+    const sides = [...new Set(layout.paneIds)]
+      .filter((id) => id !== main && ids.has(id))
+      .slice(0, MAX_PANES);
+    const targets = main && ids.has(main) ? [main, ...sides] : sides;
+    const results = new Map<string, PromiseSettledResult<Element>>();
+    let pending = targets;
+    while (pending.length) {
+      for (const id of pending) layoutReads.set(id, "reading");
+      const batch = await Promise.allSettled(pending.map(readPage));
+      if (opening !== session) return;
+      batch.forEach((result, index) => results.set(pending[index]!, result));
+      pending = targets.filter((id) => layoutReads.get(id) === "changed");
+    }
+    const loaded: Record<string, Element> = {};
+    let selected: Element | null = null;
+    for (const [id, result] of results) {
+      if (layoutReads.get(id) === "deleted") continue;
+      if (result.status === "rejected") {
+        if (current()) failedRead(id, id !== main, result.reason);
+      } else if (id === main) selected = result.value;
+      else loaded[id] = result.value;
+    }
+    layoutReads.clear();
+    if (initialChoice !== mainChoice) {
+      // A new choice supersedes the old main page, but unrelated saved
+      // columns can still finish loading. Keep the user's newer panes first
+      // in priority, including any edits made while restoration was pending.
+      const active = get();
+      const restored = sides.filter(
+        (id) =>
+          Object.hasOwn(loaded, id) &&
+          id !== active.selectedId &&
+          !active.paneIds.includes(id),
+      );
+      const paneIds = [...restored, ...active.paneIds].slice(-MAX_PANES);
+      const pages = { ...active.loaded };
+      for (const id of paneIds) pages[id] ??= loaded[id]!;
+      set({ paneIds, loaded: pages });
+      persistLayout();
+      return;
+    }
+    set({
+      selected,
+      selectedId: selected?.id ?? null,
+      loaded,
+      paneIds: sides.filter((id) => Object.hasOwn(loaded, id)),
+    });
+  };
+
+  // A local workspace and a remote GM session both resolve assets through
+  // storage.readAsset. Never carry a URL or a pending edit across that boundary.
+  const switchCampaign = (campaign: CampaignMeta | null) => {
+    releaseCampaignAssets();
+    failedWrites.clear();
+    pendingSheets.clear();
+    pendingPages.clear();
+    backgroundReads.clear();
+    layoutReads.clear();
+    const { error, failedNavigation } = get();
+    set({
+      campaign,
+      error: error === failedNavigation?.message ? null : error,
+      failedNavigation: null,
+      backupNotice: null,
+      elements: [],
+      trash: [],
+      selectedId: null,
+      selected: null,
+      paneIds: [],
+      loaded: {},
+      revisions: {},
+      conflicts: {},
+      saveStates: {},
+      unsavedSettings: [],
+    });
   };
 
   return {
@@ -417,6 +712,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     trash: [],
     selectedId: null,
     selected: null,
+    mainVisit: 0,
     paneIds: [],
     loaded: {},
     revisions: {},
@@ -427,18 +723,19 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     backingUp: false,
     backupNotice: null,
     error: null,
+    failedNavigation: null,
     landing: null,
 
     async restore() {
+      if (get().busy) return;
+      const opening = ++session;
       try {
         const campaign = await storage.getCampaign();
-        if (!campaign) return;
-        set({ campaign });
-        await get().refreshElements();
-        await get().refreshTrash();
+        if (!campaign || opening !== session) return;
+        switchCampaign(campaign);
         await restoreLayout(campaign);
       } catch (err) {
-        set({ error: errorMessage(err) });
+        if (opening === session) set({ error: errorMessage(err) });
       }
     },
 
@@ -460,6 +757,8 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     },
 
     async openCampaign(path, replacing) {
+      if (get().busy) return false;
+      const opening = ++session;
       set({ busy: true, error: null });
       try {
         const campaign = await storage.openCampaign(path);
@@ -467,23 +766,15 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           await forgetCampaign(replacing);
         }
         await rememberCampaign({ path: campaign.path, name: campaign.name });
-        set({
-          campaign,
-          selectedId: null,
-          selected: null,
-          paneIds: [],
-          loaded: {},
-          conflicts: {},
-        });
-        await get().refreshElements();
-        await get().refreshTrash();
+        if (opening !== session) return false;
+        switchCampaign(campaign);
         await restoreLayout(campaign);
-        return true;
+        return opening === session;
       } catch (err) {
-        set({ error: errorMessage(err) });
+        if (opening === session) set({ error: errorMessage(err) });
         return false;
       } finally {
-        set({ busy: false });
+        if (opening === session) set({ busy: false });
       }
     },
 
@@ -492,25 +783,19 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     },
 
     async createCampaign(path, name, system, rules) {
+      if (get().busy) return;
+      const opening = ++session;
       set({ busy: true, error: null });
       try {
         const campaign = await storage.createCampaign(path, name, system);
         await rememberCampaign({ path: campaign.path, name: campaign.name });
-        set({
-          campaign,
-          elements: [],
-          trash: [],
-          selectedId: null,
-          selected: null,
-          paneIds: [],
-          loaded: {},
-          conflicts: {},
-        });
+        if (opening !== session) return;
+        switchCampaign(campaign);
         if (rules) await get().updateCampaignSettings({ rules });
       } catch (err) {
-        set({ error: errorMessage(err) });
+        if (opening === session) set({ error: errorMessage(err) });
       } finally {
-        set({ busy: false });
+        if (opening === session) set({ busy: false });
       }
     },
 
@@ -549,81 +834,34 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     closeCampaign() {
       // The Rust side keeps its state until another campaign is opened; that
       // is fine because every command checks the open campaign explicitly.
-      failedWrites.clear();
-      set({
-        campaign: null,
-        backupNotice: null,
-        elements: [],
-        trash: [],
-        selectedId: null,
-        selected: null,
-        paneIds: [],
-        loaded: {},
-        conflicts: {},
-        saveStates: {},
-        unsavedSettings: [],
-      });
+      session++;
+      switchCampaign(null);
+      set({ busy: false });
     },
 
     async refreshElements() {
+      const activeSession = session;
       try {
         const elements = await storage.listElements();
-        set({ elements });
+        if (activeSession === session) set({ elements });
       } catch (err) {
-        set({ error: errorMessage(err) });
+        if (activeSession === session) set({ error: errorMessage(err) });
       }
     },
 
-    async select(id) {
-      if (!(await flushOpenEditors())) return;
-      if (!id) {
-        set({ selectedId: null, selected: null });
-        persistLayout();
-        return;
-      }
-      // An element promoted from a side column leaves that column.
-      set((s) => ({
-        selectedId: id,
-        paneIds: s.paneIds.filter((p) => p !== id),
-      }));
-      persistLayout();
-      try {
-        const selected = await storage.readElement(id);
-        // Ignore a stale response if the user has already moved on.
-        if (get().selectedId !== id) return;
-        if (!(await flushOpenEditors())) {
-          if (get().selectedId === id)
-            set({ selectedId: get().selected?.id ?? null });
-          return;
-        }
-        if (get().selectedId === id) set({ selected });
-      } catch (err) {
-        set({ error: errorMessage(err) });
-      }
+    cancelNavigation() {
+      beginNavigation();
     },
-
-    async navigate(id, opts) {
-      if (opts?.pane) await get().openInPane(id);
-      else await get().select(id);
-    },
-
-    async openInPane(id) {
-      if (!(await flushOpenEditors())) return;
-      const { selectedId, paneIds } = get();
-      // Already the main column, or already open beside: nothing to do.
-      if (selectedId === id || paneIds.includes(id)) return;
-      if (!selectedId) {
-        await get().select(id);
-        return;
-      }
-      const next = [...paneIds, id].slice(-MAX_PANES);
-      set({ paneIds: next });
-      persistLayout();
-      await loadPane(id);
-    },
+    select: (id) => openPage(id, false),
+    navigate: (id, opts) => openPage(id, opts?.pane ?? false),
+    openInPane: (id) => openPage(id, true),
 
     async closePane(id) {
-      if (!(await flushOpenEditors())) return;
+      const activeSession = session;
+      if (!(await flushOpenEditors()) || activeSession !== session) return;
+      if (!get().paneIds.includes(id)) return;
+      if (pageReads.has(id)) pageReads.set(id, "deleted");
+      if (layoutReads.has(id)) layoutReads.set(id, "deleted");
       set((s) => {
         const loaded = { ...s.loaded };
         delete loaded[id];
@@ -633,10 +871,12 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     },
 
     async promotePane(id) {
-      if (!(await flushOpenEditors())) return;
+      const current = beginNavigation();
+      if (!(await flushOpenEditors()) || !current()) return;
       const { selectedId, paneIds, loaded, selected } = get();
       if (!paneIds.includes(id)) return;
       const promoted = loaded[id];
+      if (!promoted) return;
       // Swap: the old main element takes the column the promoted one had.
       const nextPanes = paneIds
         .map((p) => (p === id ? selectedId : p))
@@ -646,23 +886,17 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       if (selectedId && selected) nextLoaded[selectedId] = selected;
       set({
         selectedId: id,
-        selected: promoted ?? null,
+        selected: promoted,
+        mainVisit: get().mainVisit + 1,
         paneIds: nextPanes,
         loaded: nextLoaded,
       });
-      persistLayout();
-      if (!promoted) {
-        try {
-          const element = await storage.readElement(id);
-          if (get().selectedId === id) set({ selected: element });
-        } catch (err) {
-          set({ error: errorMessage(err) });
-        }
-      }
+      persistSelection();
     },
 
     async createElement(kind, name, extra) {
-      if (!(await flushOpenEditors())) return null;
+      const current = beginNavigation();
+      if (!(await flushOpenEditors()) || !current()) return null;
       set({ error: null });
       try {
         // New elements start from the ruleset's template for their kind:
@@ -683,9 +917,9 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           });
         }
         await get().refreshElements();
-        if (await flushOpenEditors()) {
+        if (current() && (await flushOpenEditors()) && current()) {
           set({ selectedId: element.id, selected: element });
-          persistLayout();
+          persistSelection();
         }
         return element;
       } catch (err) {
@@ -694,10 +928,48 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       }
     },
 
-    async saveElement(id, patch) {
+    async saveElement(id, edits) {
       const current = shown(id);
       if (!current) return;
-      const next: Element = { ...current, ...patch };
+      // An explicit null edit clears a field. Record it as undefined in
+      // both the draft and pending patch so retries keep the removal.
+      // A malformed null audience must never turn into public access.
+      const patch = { ...edits };
+      for (const key of Object.keys(patch)) {
+        if (patch[key] === null && key !== "audience") patch[key] = undefined;
+      }
+      const retrySheet =
+        Object.keys(patch).length === 0 &&
+        pendingSheets.has(id) &&
+        !pendingPages.has(id);
+      const sheetEdit =
+        current.type === "character" &&
+        patch.sheet &&
+        Object.keys(patch).every((k) => k === "sheet" || k === "role")
+          ? editSheet(current.sheet, patch.sheet as Sheet5e)
+          : undefined;
+      if (sheetEdit) {
+        const prior = pendingSheets.get(id);
+        // A typed draft omits the legacy sheet.role. Its absence never
+        // implies the default NPC role on an existing PC.
+        const role = patch.role;
+        pendingSheets.set(id, {
+          base: prior ? prior.base : current.sheet,
+          next: patch.sheet as Sheet5e,
+          role:
+            isCharacterRole(role) && role !== characterRoleOf(current)
+              ? role
+              : prior?.role,
+        });
+      } else if (current.type === "character" && !retrySheet)
+        pendingPages.set(id, { ...pendingPages.get(id), ...patch });
+      const next: Element = {
+        ...current,
+        ...patch,
+        ...(sheetEdit
+          ? { sheet: previewSheetPatch(current.sheet, sheetEdit) }
+          : {}),
+      };
       // Optimistic update so typing never waits on disk. While a conflict is
       // open the edit stays in memory only, so "keep mine" still has it.
       set((st) => ({
@@ -705,7 +977,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
         loaded: st.loaded[id] ? { ...st.loaded, [id]: next } : st.loaded,
       }));
       if (get().conflicts[id]) return;
-      await writeShown(id);
+      await writeShown(id, false, !!sheetEdit || retrySheet);
     },
 
     async advanceEncounter(encounter, action) {
@@ -747,17 +1019,13 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
             throw new Error(
               "This turn is unavailable. Check the order in Encounters.",
             );
-          // A shortcut must preserve even null fields and hand-written rows.
-          const fields = Object.entries(current).filter(
-            ([key]) => !RESERVED_ELEMENT_KEYS.has(key),
-          );
           set((s) => ({ saveStates: { ...s.saveStates, [id]: "saving" } }));
           const saved = await storage.saveElement({
             id,
             name: current.name,
             tags: current.tags,
             body: current.body,
-            extra: { ...Object.fromEntries(fields), ...patch },
+            extra: { ...editorFields(current), ...patch },
             baseVersion: current.version,
           });
           if (
@@ -901,11 +1169,13 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     },
 
     async deleteElement(id) {
+      const activeSession = session;
       set({ error: null });
       try {
         // Trash contains the file on disk. Keep failed and conflicted drafts
         // open until the GM can save them or explicitly resolve a conflict.
         if (shown(id)) await flushOpenEditors();
+        if (activeSession !== session) return false;
         if (
           failedWrites.has(id) ||
           get().conflicts[id] ||
@@ -918,9 +1188,10 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           return false;
         }
         await storage.deleteElement(id);
+        if (activeSession !== session) return false;
+        if (pageReads.has(id)) pageReads.set(id, "deleted");
+        if (layoutReads.has(id)) layoutReads.set(id, "deleted");
         failedWrites.delete(id);
-        await get().refreshElements();
-        await get().refreshTrash();
         set((s) => {
           const loaded = { ...s.loaded };
           delete loaded[id];
@@ -938,31 +1209,34 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           };
         });
         persistLayout();
+        await Promise.all([get().refreshElements(), get().refreshTrash()]);
         return true;
       } catch (err) {
-        set({ error: errorMessage(err) });
+        if (activeSession === session) set({ error: errorMessage(err) });
         return false;
       }
     },
 
     async refreshTrash() {
+      const activeSession = session;
       try {
         const trash = await storage.listTrash();
-        set({ trash });
+        if (activeSession === session) set({ trash });
       } catch (err) {
-        set({ error: errorMessage(err) });
+        if (activeSession === session) set({ error: errorMessage(err) });
       }
     },
 
     async restoreElement(id) {
+      const current = beginNavigation();
       set({ error: null });
       try {
         const element = await storage.restoreElement(id);
         await get().refreshElements();
         await get().refreshTrash();
-        if (!(await flushOpenEditors())) return;
+        if (!current() || !(await flushOpenEditors()) || !current()) return;
         set({ selectedId: element.id, selected: element });
-        persistLayout();
+        persistSelection();
       } catch (err) {
         set({ error: errorMessage(err) });
       }
@@ -1072,19 +1346,30 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
 
     async applyDiskChanges(changes) {
       if (!get().campaign) return;
+      const activeSession = session;
+      const full = changes.listChanged && changes.campaignChanged;
+      for (const reads of [pageReads, layoutReads]) {
+        for (const [id, status] of reads) {
+          if (status === "reading" && (full || changes.elementIds.includes(id)))
+            reads.set(id, "changed");
+        }
+      }
       if (changes.campaignChanged) await get().reloadCampaignMeta();
+      if (session !== activeSession) return;
       if (changes.listChanged || changes.elementIds.length > 0) {
         // Names, tags and links in the list may have changed too.
         await get().refreshElements();
       }
       // A deletion or a restore elsewhere moves a file in or out of .trash/.
+      if (session !== activeSession) return;
       if (changes.listChanged) await get().refreshTrash();
+      if (session !== activeSession) return;
       const { selectedId, paneIds } = get();
       // A new socket or an expired change log sends DiskChanges::everything()
       // with no per-page IDs. Revalidate the main page and every side pane.
-      const full = changes.listChanged && changes.campaignChanged;
       const ids = full ? [selectedId, ...paneIds] : changes.elementIds;
       for (const id of ids) {
+        if (session !== activeSession) return;
         if (!id) continue;
         if (id !== selectedId && !paneIds.includes(id)) continue;
         // Our own save, echoed back by the host we work from: already shown.
@@ -1099,12 +1384,75 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     },
 
     async resolveConflict(id, keep) {
+      if (shown(id)?.type === "character") {
+        try {
+          // Keep autosaves paused until every editor has handed over its
+          // latest changes, including typing during the fresh read.
+          const latest = await storage.readElement(id);
+          if (!get().conflicts[id]) return;
+          if (
+            latest.id !== id ||
+            latest.type !== "character" ||
+            !latest.version
+          )
+            throw new Error(
+              "Reload the character before resolving this conflict.",
+            );
+          for (const flush of editorFlushes) flush();
+          const pending = pendingSheets.get(id);
+          let page = latest;
+          if (keep === "mine") {
+            page = { ...latest, ...pendingPages.get(id) };
+            if (pending) {
+              page.sheet = rebaseSheet(
+                pending.base,
+                pending.next,
+                latest.sheet,
+              );
+              if (pending.role && !pendingPages.get(id)?.role)
+                page.role = pending.role;
+              pendingSheets.set(id, {
+                ...pending,
+                base: latest.sheet,
+                next: readSheet5e(page.sheet)!,
+              });
+            }
+          } else {
+            pendingSheets.delete(id);
+            pendingPages.delete(id);
+            failedWrites.delete(id);
+          }
+          // Remount both the Markdown editor and the sheet from the same
+          // rebased page. Later edits must start with its data and version.
+          set((s) => {
+            const conflicts = { ...s.conflicts };
+            const saveStates = { ...s.saveStates };
+            delete conflicts[id];
+            delete saveStates[id];
+            return {
+              conflicts,
+              saveStates,
+              selected: s.selectedId === id ? page : s.selected,
+              loaded: s.loaded[id] ? { ...s.loaded, [id]: page } : s.loaded,
+              revisions: { ...s.revisions, [id]: (s.revisions[id] ?? 0) + 1 },
+            };
+          });
+          if (keep === "mine")
+            await writeShown(id, false, !pendingPages.has(id));
+          await get().refreshElements();
+        } catch (err) {
+          set({ error: errorMessage(err) });
+        }
+        return;
+      }
       set((s) => {
         const conflicts = { ...s.conflicts };
         delete conflicts[id];
         return { conflicts };
       });
       if (keep === "theirs") {
+        pendingSheets.delete(id);
+        pendingPages.delete(id);
         await get().reloadElement(id);
         failedWrites.delete(id);
       } else {
@@ -1174,7 +1522,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     },
 
     clearError() {
-      set({ error: null });
+      set({ error: null, failedNavigation: null });
     },
 
     setError(message) {

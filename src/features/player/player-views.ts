@@ -211,11 +211,11 @@ export function snippet(markdown: string, max = 320): string {
   return `${cut.slice(0, space > max / 2 ? space : max).trimEnd()}…`;
 }
 
-/** Hit points for a bar: current over max, when the sheet has both. */
+/** Keep the maximum available for display when current HP is unknown. */
 export function hitPoints(
   e: ElementSummary,
-): { current: number; max: number } | null {
+): { current: number | null; max: number } | null {
   const sheet = readSheet5e(e.sheet);
   if (!sheet || sheet.hp.max === null) return null;
-  return { current: sheet.hp.current ?? sheet.hp.max, max: sheet.hp.max };
+  return { current: sheet.hp.current, max: sheet.hp.max };
 }

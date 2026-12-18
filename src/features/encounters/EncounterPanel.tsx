@@ -152,17 +152,10 @@ export function EncounterPanel({ element }: { element: Element }) {
   const { status, round, turn, combatants } = data;
   const standing = combatants.filter((c) => !c.down).length;
   const selected = combatants.filter(shownOnScreen).length;
-  const publicPages = useMemo(
+  const linkedPages = useMemo(
     () =>
       new Set(
-        elements
-          .filter(
-            (page) =>
-              page.shared === true &&
-              audienceOf(page)?.length === 0 &&
-              !("fog" in page),
-          )
-          .map((page) => page.id),
+        elements.filter((page) => !("fog" in page)).map((page) => page.id),
       ),
     [elements],
   );
@@ -353,16 +346,10 @@ export function EncounterPanel({ element }: { element: Element }) {
 
       {combatants.length > 0 && (
         <p className="text-xs text-ink-400">
-          Tick <strong>Show on screen</strong> to use a combatant’s name on the
-          TV. Set a display name to use an alias. Seated players still see the
-          usual names, initiative and conditions in a shared encounter.
-          {selected > 0 &&
-            (element.shared !== true || audienceOf(element)?.length !== 0) && (
-              <span className="mt-1 block text-amber-300">
-                To show this turn order, share the encounter with everyone at
-                the table.
-              </span>
-            )}
+          To use an alias, enter a <strong>Display name</strong> before ticking{" "}
+          <strong>Show on screen</strong>. Ticking saves the name and can show
+          it on TV immediately, even for a private page. Seated players still
+          see the usual names in a shared encounter.
         </p>
       )}
       {combatants.length === 0 ? (
@@ -377,7 +364,7 @@ export function EncounterPanel({ element }: { element: Element }) {
             <CombatantRow
               key={c.id}
               combatant={c}
-              privateLink={c.element !== null && !publicPages.has(c.element)}
+              missingLink={c.element !== null && !linkedPages.has(c.element)}
               index={i}
               current={status === "running" && i === turn}
               isFirst={i === 0}
@@ -433,7 +420,7 @@ function StatusPill({ status }: { status: EncounterData["status"] }) {
 
 function CombatantRow({
   combatant: c,
-  privateLink,
+  missingLink,
   index,
   current,
   isFirst,
@@ -451,7 +438,7 @@ function CombatantRow({
   onOpen,
 }: {
   combatant: Combatant;
-  privateLink: boolean;
+  missingLink: boolean;
   index: number;
   current: boolean;
   isFirst: boolean;
@@ -473,16 +460,18 @@ function CombatantRow({
   const [initText, setInitText] = useState(
     c.initiative === null ? "" : String(c.initiative),
   );
-  const [hpText, setHpText] = useState(c.hp === null ? "" : String(c.hp));
+  // Only an edit can be a delta. A negative total left untouched on blur
+  // must not damage the combatant a second time.
+  const [hpDraft, setHpDraft] = useState<string | null>(null);
+  const hpText = hpDraft ?? String(c.hp ?? "");
   const [hpMaxText, setHpMaxText] = useState(
     c.hpMax === null ? "" : String(c.hpMax),
   );
   const [acText, setAcText] = useState(c.ac === null ? "" : String(c.ac));
-  // A "+5" or "-7" commits as the resulting total; show that, not the delta.
   const [shownHp, setShownHp] = useState(c.hp);
   if (shownHp !== c.hp) {
     setShownHp(c.hp);
-    setHpText(c.hp === null ? "" : String(c.hp));
+    setHpDraft(null);
   }
 
   function commitInt(
@@ -496,17 +485,23 @@ function CombatantRow({
     if (value !== c[key]) onChange({ [key]: value }, "immediate");
   }
 
+  const needsStart = c.hp === null && /^[+-]/.test(hpText.trim());
   function commitHp() {
-    const value = applyHpInput(c.hp, hpText);
-    setHpText(value === null ? "" : String(value));
+    if (hpDraft === null || needsStart) return;
+    const value = applyHpInput(c.hp, hpDraft);
+    setHpDraft(null);
     if (value !== c.hp) onChange({ hp: value }, "immediate");
   }
 
   const show = shownOnScreen(c);
-  // Clear the published label when hidden. Keep it locally for a quick undo.
-  const [lastAlias, setLastAlias] = useState("");
+  // Keep an unticked alias local, including the last one for a quick undo.
+  // Publish it with the checkbox so a live TV never flashes the usual name.
+  const [draftAlias, setDraftAlias] = useState<string | null>(null);
   const alias =
-    typeof c.screenName === "string" && c.screenName.trim() ? c.screenName : "";
+    (show ? null : draftAlias) ??
+    (typeof c.screenName === "string" && c.screenName.trim()
+      ? c.screenName
+      : "");
   const label = alias.trim() || c.name.trim();
   const restricted =
     (c.hidden !== undefined && c.hidden !== false) ||
@@ -514,8 +509,8 @@ function CombatantRow({
     audienceOf({ audience: c.audience })?.length !== 0;
   const issue = restricted
     ? "This combatant is hidden or restricted and won’t appear on the TV."
-    : privateLink
-      ? "The linked page is missing or isn’t shared with everyone."
+    : missingLink
+      ? "The linked page is missing or protected."
       : !label || [...label].length > 64
         ? "Enter a display name of 1 to 64 characters."
         : null;
@@ -616,7 +611,8 @@ function CombatantRow({
           HP
           <input
             value={hpText}
-            onChange={(e) => setHpText(e.target.value)}
+            aria-invalid={needsStart}
+            onChange={(e) => setHpDraft(e.target.value)}
             onBlur={commitHp}
             onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
             inputMode="numeric"
@@ -696,6 +692,12 @@ function CombatantRow({
         </button>
       </div>
 
+      {needsStart && (
+        <p role="alert" className="mt-1 text-xs text-amber-200">
+          Enter current HP before adding healing or damage.
+        </p>
+      )}
+
       {/* ---- Conditions and notes ---------------------------------------- */}
       <div className="mt-1.5 ml-[4.75rem] flex flex-wrap items-center gap-1.5">
         {c.conditions.map((cond) => (
@@ -746,6 +748,22 @@ function CombatantRow({
         />
       </div>
       <div className="mt-1.5 ml-[4.75rem] flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+        <label className="flex min-w-0 flex-wrap items-center gap-1.5 text-ink-400">
+          Display name (optional)
+          <input
+            aria-label={"Display name for " + c.name}
+            placeholder={c.name}
+            maxLength={64}
+            value={alias}
+            onChange={(event) => {
+              const value = event.target.value;
+              const screenName = value.trim() ? value : "";
+              if (show) onChange({ screenName });
+              else setDraftAlias(screenName);
+            }}
+            className="w-40 min-w-0 max-w-full rounded-md border border-ink-700 bg-ink-950 px-2 py-1 text-ink-100 outline-none placeholder:text-ink-400 focus:border-ember-500"
+          />
+        </label>
         <label className="flex cursor-pointer items-center gap-1.5 text-ink-200">
           <input
             type="checkbox"
@@ -754,34 +772,17 @@ function CombatantRow({
             checked={show}
             onChange={(event) => {
               const checked = event.target.checked;
-              if (!checked) setLastAlias(alias);
+              setDraftAlias(checked ? null : alias);
               onChange(
                 {
                   showOnScreen: checked,
-                  screenName: checked ? alias || lastAlias : "",
+                  screenName: checked ? alias : "",
                 },
                 "immediate",
               );
             }}
           />
           Show on screen
-        </label>
-        <label className="flex min-w-0 flex-wrap items-center gap-1.5 text-ink-400">
-          Display name (optional)
-          <input
-            aria-label={"Display name for " + c.name}
-            placeholder={c.name}
-            maxLength={64}
-            disabled={!show}
-            value={show ? alias : alias || lastAlias}
-            onChange={(event) =>
-              onChange({
-                showOnScreen: true,
-                screenName: event.target.value.trim() ? event.target.value : "",
-              })
-            }
-            className="w-40 min-w-0 max-w-full rounded-md border border-ink-700 bg-ink-950 px-2 py-1 text-ink-100 outline-none placeholder:text-ink-400 focus:border-ember-500 disabled:opacity-50"
-          />
         </label>
         {show && issue && <span className="text-amber-300">{issue}</span>}
       </div>

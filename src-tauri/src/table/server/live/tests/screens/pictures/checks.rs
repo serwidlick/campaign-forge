@@ -145,7 +145,7 @@ async fn rejected_battle_resize_keeps_both_receipts_until_zoom_corrects_the_grid
     table.close().await;
 }
 
-fn battle_scene(table: &Table) -> (Element, Value) {
+pub(super) fn battle_scene(table: &Table) -> (Element, Value) {
     let state = table.app.state::<AppState>();
     let path = "assets/maps/arena.png";
     let file = table._folder.path().join(path);
@@ -296,7 +296,7 @@ async fn withdrawing_a_battle_source_while_resizing_invalidates_the_pending_rece
     assert_ne!(pending["revision"], original["revision"]);
     assert!(frame(&table, &tv, &pending).await.status().is_success());
     // The TV has downloaded the new frame but has not acknowledged it.
-    encounter.meta.extra.insert("shared".into(), json!(false));
+    encounter.meta.extra.remove("battle");
     save_source(&table, encounter).await;
     let late = poll_media(&table, &tv, pending["revision"].as_u64()).await;
     assert_eq!(late["state"], "blank");

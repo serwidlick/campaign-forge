@@ -61,8 +61,8 @@ export function needsMarkdownSource(body: string): boolean {
       // Decoding a literal marker can turn text into a list or heading.
       (token.type === "escape" && !RICH_TEXT_ESCAPES.includes(token.text)) ||
       (token.type === "text" && LOSSY_REFERENCE.test(token.raw)) ||
-      // The host recognises headings at column zero with a space after
-      // the hashes. Rewriting other forms can move the Players know section.
+      // Preserve unusual headings verbatim so an edit elsewhere cannot
+      // change how the host identifies the public section.
       (token.type === "heading" &&
         (!/^#{1,6}(?: |\n|$)/.test(token.raw) ||
           /#[ \t]+#+\s*$/.test(token.raw))) ||

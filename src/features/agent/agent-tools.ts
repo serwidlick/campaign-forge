@@ -11,6 +11,8 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 
+import { rulesOf } from "@/features/templates/rulesets";
+import { sheetPatch } from "@/lib/sheet-edits.js";
 import { storage } from "@/lib/tauri";
 import {
   ELEMENT_KINDS,
@@ -20,7 +22,7 @@ import {
   extraOf,
   type ElementSummary,
 } from "@/lib/types";
-import { useCampaignStore } from "@/stores/campaign-store";
+import { flushOpenEditors, useCampaignStore } from "@/stores/campaign-store";
 
 import type { Permission } from "./agent-settings";
 
@@ -191,6 +193,7 @@ const readElement: AgentTool = {
       `# ${e.name}`,
       `kind: ${e.type}`,
       `id: ${e.id}`,
+      e.type === "character" && e.version ? `version: ${e.version}` : null,
       `link: ${elementHref(e.id)}`,
       e.tags.length ? `tags: ${e.tags.join(", ")}` : null,
       Object.keys(fields).length
@@ -277,6 +280,20 @@ const readDocument: AgentTool = {
 
 const FieldsSchema = z.record(z.string(), z.unknown()).optional();
 
+const GM_CHARACTER_FIELDS = new Set([
+  "id",
+  "type",
+  "owner",
+  "role",
+  "audience",
+  "shared",
+]);
+function changesCharacterControls(fields: z.infer<typeof FieldsSchema>) {
+  return Object.keys(fields ?? {}).some((key) => GM_CHARACTER_FIELDS.has(key));
+}
+const GM_ONLY =
+  "INVALID_INPUT: Use the character editor for assignment, role and sharing.";
+
 const CreateInput = z.object({
   kind: KIND_ENUM,
   name: z.string().min(1).max(200),
@@ -290,7 +307,7 @@ const createElement: AgentTool = {
   definition: {
     name: "create_element",
     description:
-      "Create a new element. Give it a kind, a name, and optionally a Markdown body, tags and kind-specific fields (for a session: arc, number, date, status, beats; see read_element on an existing one for the shape). Link other elements in the body as [Name](cf://element/<id>). Returns the new id.",
+      "Create a new element. Give it a kind, a name, and optionally a Markdown body, tags and kind-specific fields (for a session: arc, number, date, status, beats; see read_element on an existing one for the shape). Link other elements in the body as [Name](cf://element/<id>). Returns the new id. For character sheets use the 5e character sheet review in Import a PDF. Leave character ownership, role and sharing to the GM. This tool cannot create a sheet.",
     input_schema: {
       type: "object",
       properties: {
@@ -312,11 +329,15 @@ const createElement: AgentTool = {
     const parsed = CreateInput.safeParse(raw);
     if (!parsed.success) return invalid(parsed.error);
     const { kind, name, body, tags, fields } = parsed.data;
+    if (fields && Object.hasOwn(fields, "sheet")) return REVIEW_SHEET;
+    if (kind === "character" && changesCharacterControls(fields))
+      return GM_ONLY;
     const created = await storage.createElement(kind, name, fields);
     let final = created;
     if (body !== undefined || tags !== undefined) {
       final = await storage.saveElement({
         id: created.id,
+        baseVersion: created.version,
         name: created.name,
         tags: tags ?? created.tags,
         body: body ?? created.body,
@@ -330,9 +351,60 @@ const createElement: AgentTool = {
 
 // ---- Put (update) ----------------------------------------------------------
 
+const REVIEW_SHEET =
+  "INVALID_INPUT: Open Import a PDF and choose 5e character sheet for character creation or repair. Use the sheet editor to change lists or other unsupported fields.";
+
+// Only accept explicit leaf edits. Lists need stable identities and reviewed
+// deletions, and class or species changes also affect other values.
+const hpNumber = z.int().min(0).max(1_000_000).nullable();
+const textField = z
+  .string()
+  .max(65_536)
+  .refine((s) => !s.includes("\0"));
+const ability = z.enum(["str", "dex", "con", "int", "wis", "cha"]);
+const SheetEdit = z
+  .strictObject({
+    background: textField,
+    alignment: textField,
+    speed: textField,
+    senses: textField,
+    languages: textField,
+    ac: hpNumber,
+    abilities: z.partialRecord(ability, z.int().min(1).max(30)),
+    hp: z
+      .strictObject({ current: hpNumber, max: hpNumber, temp: hpNumber })
+      .partial(),
+    personality: z
+      .strictObject({
+        traits: textField,
+        ideals: textField,
+        bonds: textField,
+        flaws: textField,
+      })
+      .partial(),
+    currency: z.partialRecord(
+      z.enum(["cp", "sp", "ep", "gp", "pp"]),
+      z.int().min(0).max(1_000_000_000),
+    ),
+    spellcasting: z.strictObject({ ability: ability.or(z.literal("")) }),
+    status: z
+      .strictObject({
+        inspiration: z.boolean(),
+        exhaustion: z.int().min(0).max(6),
+        hitDiceUsed: z.int().min(0).max(20),
+        deathSaves: z.partialRecord(
+          z.enum(["successes", "failures"]),
+          z.int().min(0).max(3),
+        ),
+      })
+      .partial(),
+  })
+  .partial();
+
 const UpdateInput = z
-  .object({
+  .strictObject({
     id: z.string().min(1),
+    baseVersion: z.string().min(1).optional(),
     name: z.string().min(1).max(200).optional(),
     tags: z.array(z.string()).optional(),
     body: z.string().optional(),
@@ -343,16 +415,79 @@ const UpdateInput = z
     message: "give either body (replace) or append, not both",
   });
 
+async function updateSheet(input: z.infer<typeof UpdateInput>) {
+  const { id, baseVersion, fields, name, tags, body, append } = input;
+  if (!baseVersion)
+    return "INVALID_INPUT: Read the character first and send its version as baseVersion.";
+  if (
+    !fields ||
+    Object.keys(fields).length !== 1 ||
+    [name, tags, body, append].some((value) => value !== undefined)
+  ) {
+    return "INVALID_INPUT: A sheet edit must contain only id, baseVersion and fields.sheet.";
+  }
+  const parsed = SheetEdit.safeParse(fields.sheet);
+  if (!parsed.success) return REVIEW_SHEET;
+  // Both inputs are partial. Starting from an empty object ensures only
+  // supplied leaves are sent, including explicit zero and null.
+  const patch = sheetPatch({}, parsed.data);
+  if (
+    !patch.changes.length ||
+    patch.changes.some(
+      (c) =>
+        !("value" in c) || (c.value !== null && typeof c.value === "object"),
+    )
+  ) {
+    return "INVALID_INPUT: Include a value for each sheet field you want to change.";
+  }
+  const { campaign } = useCampaignStore.getState();
+  if (!campaign || rulesOf(campaign) !== "dnd5e")
+    return "INVALID_INPUT: Open a D&D 5e campaign first.";
+  if (!(await flushOpenEditors()))
+    return "The sheet was not updated. Resolve unsaved editor changes first.";
+  const existing = await storage.readElement(id);
+  if (
+    existing.type !== "character" ||
+    !existing.sheet ||
+    typeof existing.sheet !== "object" ||
+    Array.isArray(existing.sheet)
+  )
+    return REVIEW_SHEET;
+  if (existing.version !== baseVersion)
+    return "CONFLICT: Read the latest character and review changed values with the GM.";
+  const saved = await storage.commitCharacter({
+    campaignId: campaign.id,
+    campaignPath: campaign.path,
+    id,
+    baseVersion,
+    patch,
+  });
+  const store = useCampaignStore.getState();
+  if (
+    store.campaign?.id === campaign.id &&
+    store.campaign.path === campaign.path
+  ) {
+    await store.refreshElements();
+    await store.reloadElement(id, true);
+  }
+  return `Updated character "${saved.name}" · ${elementHref(saved.id)} · changed sheet ${patch.changes.map((c) => c.path.join(".")).join(", ")}`;
+}
+
 const updateElement: AgentTool = {
   permission: "update",
   definition: {
     name: "update_element",
     description:
-      "Change an existing element. Any of: name, tags (replaces the list), body (replaces the whole Markdown body), append (adds Markdown at the end, preferred for notes), fields (merged into the kind-specific fields; set a field to null to remove it). Read the element first so you do not overwrite what the GM wrote.",
+      "Change an existing element. Any of: name, tags (replaces the list), body (replaces the whole Markdown body), append (adds Markdown at the end, preferred for notes), fields (merged into the kind-specific fields; set a field to null to remove it). Read the element first so you do not overwrite what the GM wrote. For every character edit, include the version from read_element as baseVersion and leave role, ownership and sharing to the GM. To change a 5e character sheet, supply only id, baseVersion from read_element, and fields.sheet with the individual values to change. Use the sheet editor for lists.",
     input_schema: {
       type: "object",
       properties: {
         id: { type: "string" },
+        baseVersion: {
+          type: "string",
+          description:
+            "Required for characters. Copy version from read_element.",
+        },
         name: { type: "string" },
         tags: { type: "array", items: { type: "string" } },
         body: { type: "string", description: "New Markdown body (replaces)." },
@@ -374,7 +509,19 @@ const updateElement: AgentTool = {
     const parsed = UpdateInput.safeParse(raw);
     if (!parsed.success) return invalid(parsed.error);
     const { id, name, tags, body, append, fields } = parsed.data;
+    if (fields && Object.hasOwn(fields, "sheet"))
+      return updateSheet(parsed.data);
     const existing = await storage.readElement(id);
+    if (existing.type === "character") {
+      if (changesCharacterControls(fields)) return GM_ONLY;
+      if (!parsed.data.baseVersion)
+        return "INVALID_INPUT: Read the character first and send its version as baseVersion.";
+    }
+    if (
+      parsed.data.baseVersion !== undefined &&
+      parsed.data.baseVersion !== existing.version
+    )
+      return "CONFLICT: Read the latest element and review changed values with the GM.";
 
     const nextBody =
       body !== undefined
@@ -390,6 +537,7 @@ const updateElement: AgentTool = {
 
     const saved = await storage.saveElement({
       id,
+      baseVersion: existing.version,
       name: name ?? existing.name,
       tags: tags ?? existing.tags,
       body: nextBody,

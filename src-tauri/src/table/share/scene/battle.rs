@@ -1,10 +1,9 @@
 //! An encounter's battle map on a screen: the map picture with its grid and
 //! one token per public combatant.
 //!
-//! A screen is stricter than a seated player. The encounter and its map must
-//! both be shared with everyone, and a fogged map is refused. A token shows a
-//! letter only for a combatant ticked Show on screen; every other public
-//! combatant is a plain disc. Portraits are never drawn.
+//! The GM selects the encounter and its map for the screen independently
+//! of page sharing. Fogged maps are refused. Only combatants ticked Show on
+//! screen can have a letter on their token. Portraits are never drawn.
 use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Rect, Transform};
 
 use super::super::battle as rules;
@@ -21,6 +20,8 @@ const INK: u32 = 0x0e_0f_13;
 
 #[derive(Serialize)]
 struct Token {
+    #[serde(skip)]
+    row: usize,
     cell: [i64; 2],
     initial: Option<String>,
     party: bool,
@@ -39,6 +40,19 @@ pub(super) struct Board {
 }
 
 impl Board {
+    pub(super) fn show_turn(&mut self, encounter: &Element, turn: usize) {
+        if let Some(rows) = encounter
+            .meta
+            .extra
+            .get("combatants")
+            .and_then(Value::as_array)
+        {
+            for token in &mut self.tokens {
+                token.acting = rules::shares_turn(rows, turn, token.row);
+            }
+        }
+    }
+
     pub(super) fn cell_px(&self, canvas: [u32; 2], item: &SceneItem) -> f32 {
         let scale = raster::fit_scale(item, self.map, raster::frame_size(canvas, item));
         (self.size * scale) as f32
@@ -107,30 +121,23 @@ impl Sources {
     }
 
     fn battle_sources(&self, id: &str, hash: &mut Sha256) -> Result<(&str, Board), String> {
-        let version = self.public_version(id)?.ok_or(PRIVATE)?;
-        let element = self.selected.get(id).ok_or(PRIVATE)?;
+        let element = self.scene_page(id)?;
         if element.meta.kind != "encounter" {
-            return Err("Choose a public encounter.".into());
+            return Err("Choose an encounter.".into());
         }
-        bind(hash, &(id, version))?;
+        bind(hash, &(id, scene_revision(element)?))?;
         let data = &element.meta.extra;
         let map_id = data
             .get("battle")
             .and_then(|battle| battle.get("map"))
             .and_then(Value::as_str)
             .ok_or("In Encounters, choose a battle map for this encounter.")?;
-        let map = self
-            .selected
-            .get(map_id)
-            .filter(|page| page.meta.kind == "map")
-            .ok_or("This battle map is missing. Choose another map in Encounters.")?;
+        let map = self.scene_page(map_id)?;
+        if map.meta.kind != "map" {
+            return Err("Choose a battle map in Encounters.".into());
+        }
         if map.meta.extra.contains_key("fog") {
             return Err("Choose a battle map without fog of war in Encounters.".into());
-        }
-        if self.public_version(map_id)?.is_none() {
-            return Err(
-                "Share this encounter's battle map with everyone to show it on a screen.".into(),
-            );
         }
         if map
             .meta
@@ -176,22 +183,20 @@ impl Sources {
             let mut party = false;
             if let Some(link) = row.get("element").filter(|v| !v.is_null()) {
                 let link = link.as_str().unwrap_or("");
-                if self.public_version(link)?.is_none() {
+                let Some(is_character) = self.combatant_link(link)? else {
                     continue;
-                }
+                };
                 // Whether the token appears depends on this link, and so does
                 // which side it is drawn on.
                 bind(hash, &link)?;
-                party = self
-                    .public_links
-                    .get(&link.to_ascii_lowercase())
-                    .is_some_and(|page| page.is_character);
+                party = is_character;
             }
             let initial = initiative::display_name(row)
                 .filter(|name| text::valid_caption(name))
                 .and_then(|name| name.chars().find(|c| c.is_alphanumeric()))
                 .map(|c| c.to_uppercase().collect());
             board.tokens.push(Token {
+                row: index,
                 cell,
                 initial,
                 party,

@@ -142,6 +142,7 @@ export async function checkMaps(browser) {
       await open(width);
       await button("Fog of war").click();
       await surface.waitFor();
+      await page.getByText(/Use Blank to clear the TV/).waitFor();
       if (process.env.CF_SCENE_SHOTS)
         await page.screenshot({
           path: "src-tauri/target/fog-" + width + ".png",
@@ -258,6 +259,9 @@ export async function checkMaps(browser) {
       );
       await button("Fog of war").click();
       await button("Turn off fog").click();
+      await page
+        .getByText(/Showing it in a scene or sharing it again/)
+        .waitFor();
       await button("Turn off and make private").click();
       await page.waitForFunction(
         () => !window.current().fog && window.current().shared === false,

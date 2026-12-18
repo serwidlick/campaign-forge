@@ -2,13 +2,13 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Clock,
   LoaderCircle,
-  Pencil,
+  Play,
   X,
 } from "lucide-react";
 import { useId, useRef, useState, type MouseEvent } from "react";
 import { PlaylistSelect } from "@/features/scenes/PlaylistSelect";
-import { SceneThumbnail } from "@/features/scenes/SceneThumbnail";
 import { useRevealRow } from "@/features/scenes/use-reveal-row";
 import { cueUnchanged, type QueueEntry } from "@/features/scenes/cue-list";
 import { toolButton } from "./NowPlayingParts";
@@ -35,7 +35,7 @@ function action(entry: QueueEntry, cue: ShowCue) {
   if (entry.missing) return entry.missing + " · " + entry.name;
   return cue.targets
     ? "Show " + entry.name + " on " + screenNames(cue.targets)
-    : "Open " + entry.name + " privately in the editor";
+    : "Choose a playing scene or show one from Scenes first.";
 }
 
 /** The second click of a double click lands on the button's next scene
@@ -135,7 +135,6 @@ export function PlayOrderNav({ order, cue, disabled }: OrderControls) {
   );
 }
 
-// A GM-only saved thumbnail. Only the large on-screen picture accepts map gestures.
 function UpNext({ order }: { order: PlayOrder }) {
   const next =
     order.position < 0 ? undefined : order.queue?.[order.position + 1];
@@ -155,13 +154,6 @@ function UpNext({ order }: { order: PlayOrder }) {
       aria-label="Up next"
       className="flex h-9 min-w-0 flex-1 items-center gap-2 @min-[58rem]/now:h-14 @min-[58rem]/now:flex-none"
     >
-      {next.scene && !next.missing && (
-        <SceneThumbnail
-          scene={next.scene}
-          revision={order.thumbnailVersion}
-          size="flex h-9 w-14 @min-[58rem]/now:h-12 @min-[58rem]/now:w-20"
-        />
-      )}
       <div className="min-w-0">
         <div
           className={
@@ -186,8 +178,8 @@ function UpNext({ order }: { order: PlayOrder }) {
   );
 }
 
-/** A visible Show action sends the saved scene. The pencil opens the same
- * occurrence for private editing, including its notes on a repeated visit. */
+/** A queue row has one action. Only the marker and colour change during a
+ * switch so the name always wraps at the same width. */
 function OrderRow({
   entry,
   index,
@@ -197,86 +189,90 @@ function OrderRow({
 }: OrderControls & { entry: QueueEntry; index: number }) {
   const name = index + 1 + ". " + entry.name;
   const current = index === order.position;
+  const live = index === order.livePosition && !!cue.targets;
+  const requested = current && order.requested;
   const sending = cue.showing?.cue.id === entry.cue.id;
-  const unavailable = disabled || !!entry.missing;
   const title = action(entry, cue);
-  const open = () => order.openInScenes(entry);
   return (
     <li
-      className={
-        "flex items-center gap-1 rounded-[7px] p-1 " +
-        (current ? "bg-ember-500/15 text-ember-300" : "text-ink-200")
-      }
+      aria-current={current ? "step" : undefined}
+      data-live={live || undefined}
+      data-requested={requested || undefined}
     >
       <button
         type="button"
-        aria-current={current ? "true" : undefined}
-        aria-busy={sending}
-        aria-label={name + " · " + title}
-        disabled={unavailable}
+        className={
+          "grid min-h-10 w-full grid-cols-[minmax(0,1fr)_1rem] items-center gap-1.5 rounded-[7px] px-2.5 py-1.5 text-left disabled:cursor-not-allowed " +
+          (live
+            ? "bg-emerald-400/10 text-emerald-200 enabled:hover:bg-emerald-400/15"
+            : requested
+              ? "bg-ember-500/10 text-ember-200 enabled:hover:bg-ember-500/15"
+              : "text-ink-200 enabled:hover:bg-ink-800 disabled:text-ink-400")
+        }
         title={title}
-        className="flex min-h-8 min-w-0 flex-1 items-center justify-between gap-1.5 rounded px-1.5 py-1 text-left enabled:hover:bg-ink-800 disabled:cursor-not-allowed disabled:text-ink-400"
-        onClick={(e) => {
-          if (!once(e)) return;
-          if (cue.targets) void cue.show(entry);
-          else open();
+        aria-label={cue.targets && !entry.missing ? name + " · " + title : name}
+        aria-description={requested ? "Requested" : live ? "Live" : undefined}
+        aria-busy={sending}
+        disabled={disabled || !cue.targets || !!entry.missing}
+        onClick={(event) => {
+          if (once(event)) void cue.show(entry);
         }}
       >
-        <span className="min-w-0">
-          <span data-cue-name className="block break-words">
-            {name}
-          </span>
+        <span className="min-w-0 break-words">
+          <span data-cue-name>{name}</span>
           {entry.missing && entry.missing !== entry.name && (
-            <span className="block text-[11px] text-amber-300">
+            <span className="block text-xs text-amber-300">
               {entry.missing}
             </span>
           )}
         </span>
-        {!entry.missing && (
-          <span className="relative shrink-0 text-xs font-medium text-ember-300">
-            <span className={sending ? "invisible" : undefined}>
-              {cue.targets ? "Show" : "Open"}
-            </span>
-            {sending && (
-              <LoaderCircle
-                size={14}
-                aria-hidden
-                className="absolute inset-0 m-auto motion-safe:animate-spin"
-              />
-            )}
-          </span>
-        )}
+        {sending ? (
+          <LoaderCircle
+            size={14}
+            aria-hidden
+            className="motion-safe:animate-spin"
+          />
+        ) : requested ? (
+          <Clock size={14} aria-hidden className="text-ember-300" />
+        ) : live ? (
+          <Play
+            size={13}
+            aria-hidden
+            className="fill-current text-emerald-300"
+          />
+        ) : null}
       </button>
-      {cue.targets && !entry.missing && (
-        <button
-          type="button"
-          title="Open in editor"
-          aria-label={"Open in editor · " + name}
-          disabled={unavailable}
-          className="grid size-8 shrink-0 place-items-center rounded text-ink-300 enabled:hover:bg-ink-800 enabled:hover:text-ink-100 disabled:opacity-40"
-          onClick={open}
-        >
-          <Pencil size={14} aria-hidden />
-        </button>
-      )}
     </li>
   );
 }
 
 /** Narrow dialogs fold the same list above the picture. Keep the next
- * thumbnail and the live controls in sight while the list is closed. */
+ * scene name and the live controls in sight while the list is closed. */
 export function PlayOrderRail(props: OrderControls) {
   const { order, cue, disabled } = props;
   const { queue, position, active, missing } = order;
   const [expanded, setExpanded] = useState(false);
   const listId = useId();
+  const toggle = useRef<HTMLButtonElement>(null);
   const rows = useRef<HTMLOListElement>(null);
   const list = useRevealRow(position, queue?.[position]?.cue.id, rows);
   if (!queue) return null;
   return (
     <nav
       aria-label="Play order"
-      className="col-span-full flex min-h-0 min-w-0 flex-col gap-2 border-b border-ink-800 bg-ink-900/50 px-3 py-2 @min-[58rem]/now:col-auto @min-[58rem]/now:border-r @min-[58rem]/now:border-b-0 @min-[58rem]/now:py-4"
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && expanded && toggle.current?.offsetWidth) {
+          e.preventDefault();
+          e.stopPropagation();
+          setExpanded(false);
+          toggle.current.focus();
+        }
+      }}
+      onBlur={(e) => {
+        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget))
+          setExpanded(false);
+      }}
+      className="relative col-span-full flex min-h-0 min-w-0 flex-col gap-2 border-b border-ink-800 bg-ink-900/50 px-3 py-2 @min-[58rem]/now:col-auto @min-[58rem]/now:border-r @min-[58rem]/now:border-b-0 @min-[58rem]/now:py-4"
     >
       <div className="flex min-h-9 min-w-0 items-center gap-3 @min-[58rem]/now:flex-col @min-[58rem]/now:items-stretch">
         <h3 className="hidden font-semibold text-ink-100 @min-[58rem]/now:block">
@@ -284,6 +280,7 @@ export function PlayOrderRail(props: OrderControls) {
         </h3>
         <button
           type="button"
+          ref={toggle}
           aria-expanded={expanded}
           aria-controls={listId}
           className="flex h-8 shrink-0 items-center gap-1.5 rounded-[7px] border border-ink-700 px-2.5 hover:bg-ink-800 @min-[58rem]/now:hidden"
@@ -302,7 +299,7 @@ export function PlayOrderRail(props: OrderControls) {
         id={listId}
         className={
           (expanded ? "flex" : "hidden") +
-          " min-h-0 flex-1 flex-col gap-2 @min-[58rem]/now:flex"
+          " min-h-0 flex-1 flex-col gap-2 @min-[58rem]/now:flex now-queue-panel"
         }
       >
         <PlaylistSelect
@@ -338,7 +335,7 @@ export function PlayOrderRail(props: OrderControls) {
         )}
         <div
           ref={list}
-          className="relative max-h-[25dvh] min-h-0 overflow-y-auto overscroll-contain @min-[58rem]/now:max-h-none"
+          className="relative max-h-[25dvh] min-h-0 overflow-y-auto overscroll-contain [scrollbar-gutter:stable] @min-[58rem]/now:max-h-none"
         >
           <ol ref={rows} className="space-y-1">
             {queue.map((entry, index) => (
