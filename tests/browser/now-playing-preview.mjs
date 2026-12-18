@@ -183,6 +183,77 @@ export async function checkNowPlayingPreview({ open, page, button }) {
   await checkRemoteMapDrag({ open, page, button, panel });
   await checkTransparentDrag({ open, page, button, panel });
   await checkDelayedMap({ open, page, button, panel });
+  await checkBattleCamera({ open, page, button, panel });
+}
+
+async function checkBattleCamera({ open, page, button, panel }) {
+  const query = "watch&playingControls&camera&items";
+  const controls = panel.getByRole("region", { name: "Scene controls" });
+  const monitor = panel.locator("[data-screen-monitor]");
+  const local = monitor.frameLocator("iframe").locator("[data-local-map] img");
+  const battle = button(/^Battle map · /, monitor);
+  const camera = panel.getByRole("group", { name: "Battle map view" });
+  const zoom = button("Zoom in", camera);
+  const edits = () =>
+    page.evaluate(() =>
+      window.actions
+        .filter((a) => ["editLive", "updateLive"].includes(a.action))
+        .map((a) => [a.action, a.scene?.items.at(-1).view.zoom]),
+    );
+
+  await open(1280, query + "&smallGrid");
+  await button("Now playing").click();
+  await camera.getByText("1.3×").waitFor();
+  await page.evaluate(() => {
+    window.beforeLiveReceipt = () =>
+      new Promise((resolve) => {
+        window.rejectGrid = () => {
+          delete window.beforeLiveReceipt;
+          resolve();
+        };
+      });
+  });
+  await button("Zoom out", camera).click();
+  await page.waitForFunction(() => !!window.rejectGrid);
+  await local.waitFor();
+  assert.ok(await button("Reveal", controls).isDisabled());
+  // Even a valid camera queued behind the bad frame depends on its receipt.
+  await zoom.click();
+  await zoom.click();
+  await camera.getByText("1.6×").waitFor();
+  await page.evaluate(() => window.rejectGrid());
+  await controls.getByText(/Enlarge the battle map frame/).waitFor();
+  await local.waitFor({ state: "detached" });
+  await camera.getByText("1.3×").waitFor();
+  assert.ok(await button("Reveal", controls).isEnabled());
+  assert.deepEqual(await edits(), [
+    ["editLive", undefined],
+    ["updateLive", 1],
+  ]);
+
+  // A fresh gesture gets a new proof and starts at the approved zoom.
+  await zoom.click();
+  await panel.locator('[data-revision="9"][data-paint="ready"]').waitFor();
+  assert.deepEqual(await edits(), [
+    ["editLive", undefined],
+    ["updateLive", 1],
+    ["editLive", undefined],
+    ["updateLive", 1.25 ** 2],
+  ]);
+
+  await open(1280, query + "&oldControls");
+  await button("Now playing").click();
+  await panel.locator('[data-screen-monitor][data-paint="ready"]').waitFor();
+  await battle.waitFor();
+  assert.ok(await battle.isDisabled());
+  assert.equal(await camera.count(), 0);
+  await battle.hover();
+  await page.mouse.wheel(0, -400);
+  await battle.dblclick({ force: true });
+  assert.deepEqual(await edits(), []);
+  console.log(
+    "A rejected battle zoom restores the TV camera and older hosts receive no gestures",
+  );
 }
 
 // When opening outside Scenes, the queue and the map can both arrive

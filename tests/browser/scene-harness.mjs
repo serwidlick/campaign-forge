@@ -1,5 +1,28 @@
 import { launchBrowser, mount } from "./harness.mjs";
 
+// Recover the host's current layout without asking for a live edit proof.
+export async function openTvCopy(page, button) {
+  const reads = await page.evaluate(
+    () => window.actions.filter((a) => a.action === "readLive").length,
+  );
+  const copy = button("Open TV copy");
+  await copy.click();
+  await page.waitForFunction(
+    (n) => window.actions.filter((a) => a.action === "readLive").length > n,
+    reads,
+  );
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll("button")].some(
+      (b) =>
+        b.textContent.trim() === "Open TV copy" &&
+        b.getAttribute("aria-busy") === "false",
+    ),
+  );
+  await page.waitForFunction(
+    () => !window.controller.state.getState().liveEdit,
+  );
+}
+
 export async function launchScenes() {
   const platform =
     'export const inTauri=new URLSearchParams(location.search).has("media"),isMobile=false,pickFile=async()=>undefined;';
@@ -15,6 +38,7 @@ export async function launchScenes() {
    readAsset:async path=>window.readAsset(path),
    readElement:async id=>structuredClone(id==="encounter" ? window.encounterFile : window.sessionFile),
    saveElement:async input=>window.saveEncounter(input),
+   updateCampaign:async input=>{window.calendarSaves=(window.calendarSaves??0)+1;window.savedSettings=input;return {id:input.campaignId,...input.extra}},
    onFilesChanged:async callback=>{
      const listener=event=>callback(event.detail);
      window.addEventListener("fixture-change",listener);

@@ -14,7 +14,8 @@ pub(crate) struct Geometry {
     // Host-only index. Receivers get only the active ring's public geometry.
     pub(crate) highlights: super::HashMap<String, super::Arc<Value>>,
     // Link visibility can change during a redraw. The GM's reviewed
-    // handouts, dates and battle map settings must remain identical.
+    // handouts and battle grids must remain identical. Date labels are
+    // checked separately so a versioned calendar edit can refresh them.
     pub(crate) map_links: super::HashSet<String>,
     pub(crate) reviewed: [u8; 32],
 }

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { cuePlace, type QueueEntry } from "@/features/scenes/cue-list";
 import { useQueueData } from "@/features/scenes/use-queue-data";
 import { readSceneLibrary } from "@/features/scenes/library/read-library";
-import { errorMessage } from "@/lib/tauri";
+import { errorMessage, storage } from "@/lib/tauri";
 import type { ScreenStatus } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
 import {
@@ -12,7 +12,7 @@ import {
   type QueueLibrary,
 } from "@/stores/scene-queue-store";
 
-/** Outside Scenes, read the saved library once for this dialog. Only
+/** Outside Scenes, keep the saved library current while this dialog is open. Only
  * cue identities and the playlist choice travel between pages. */
 export function usePlayOrder({
   playingSceneId,
@@ -20,6 +20,7 @@ export function usePlayOrder({
   targets,
   openScenes,
   close,
+  protect,
 }: {
   playingSceneId?: string;
   status: ScreenStatus | null;
@@ -27,6 +28,7 @@ export function usePlayOrder({
   /** Opens Scenes through its usual guards; false when a guard refuses. */
   openScenes?: () => Promise<boolean>;
   close: () => void;
+  protect: (action: () => void) => void;
 }) {
   const campaignId = useCampaignStore((s) => s.campaign?.id);
   const editor = useSceneQueueStore((s) => s.editor);
@@ -39,14 +41,28 @@ export function usePlayOrder({
   const reading = !editor && !!openScenes;
   useEffect(() => {
     if (!reading || !campaignId) return;
-    let current = true;
-    readSceneLibrary(campaignId, true).then(
-      ({ scenes, records }) =>
-        current && setRead({ campaignId, library: { scenes, records } }),
-      (e) => current && setRead({ campaignId, error: errorMessage(e) }),
-    );
+    let active = true;
+    let revision = 0;
+    function refresh() {
+      const ticket = ++revision;
+      readSceneLibrary(campaignId, true).then(
+        ({ scenes, records }) =>
+          active &&
+          ticket === revision &&
+          setRead({ campaignId: campaignId!, library: { scenes, records } }),
+        (e) =>
+          active &&
+          ticket === revision &&
+          setRead({ campaignId: campaignId!, error: errorMessage(e) }),
+      );
+    }
+    const stop = storage.onFilesChanged((changes) => {
+      if (active && changes.scenesChanged) refresh();
+    });
+    refresh();
     return () => {
-      current = false;
+      active = false;
+      void stop.then((unlisten) => unlisten());
     };
   }, [reading, campaignId]);
   const local = reading && read?.campaignId === campaignId ? read : undefined;
@@ -70,12 +86,14 @@ export function usePlayOrder({
       ? library?.scenes.find((scene) => scene.id === playingSceneId)
       : undefined);
 
-  async function requestEditor(request: EditorRequest) {
-    if (!editor && !openScenes) return;
-    close();
-    if (openScenes && !(await openScenes())) return;
-    if (campaignId === useCampaignStore.getState().campaign?.id)
-      useSceneQueueStore.setState({ request });
+  function requestEditor(request: EditorRequest) {
+    protect(async () => {
+      if (!editor && !openScenes) return;
+      close();
+      if (openScenes && !(await openScenes())) return;
+      if (campaignId === useCampaignStore.getState().campaign?.id)
+        useSceneQueueStore.setState({ request });
+    });
   }
   function openInScenes(entry: QueueEntry) {
     if (!entry.missing && entry.scene) return requestEditor(cuePlace(entry));

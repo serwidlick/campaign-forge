@@ -24,14 +24,7 @@ import {
   type Scene,
 } from "../model";
 
-// Only the letterboxing depends on the display. Match integer dimensions
-// exactly so nearby aspect ratios still get separate previews.
-function aspectRatio([width, height]: [number, number]) {
-  let a = width;
-  let b = height;
-  while (b) [a, b] = [b, a % b];
-  return width / a + "/" + height / a;
-}
+import { aspectRatio } from "./use-preview-ready";
 
 function previewGroups(canvas: Scene["canvas"], targets?: ScreenSummary[]) {
   const groups = new Map<
@@ -65,7 +58,10 @@ function PrivateDisplay(props: ComponentProps<typeof PlayerDisplay>) {
     <>
       <PlayerDisplay
         {...props}
-        onStatus={(state) => setUnavailable(state === "unavailable")}
+        onStatus={(state, bounds, current, plane) => {
+          setUnavailable(state === "unavailable");
+          props.onStatus?.(state, bounds, current, plane);
+        }}
       />
       {unavailable && (
         <p
@@ -127,7 +123,7 @@ export function PreviewFrames({
   poster,
   fade = false,
   targets,
-  live,
+  report,
 }: {
   scene: Scene;
   library: Library;
@@ -135,9 +131,9 @@ export function PreviewFrames({
   poster?: boolean;
   fade?: boolean;
   targets?: ScreenSummary[];
-  live?: boolean;
+  report?: (ratio: string, ready: boolean) => void;
 }) {
-  const rehearsal = usePreviewTrials(scene, live);
+  const rehearsal = usePreviewTrials(scene);
   const { active, pending, problem, toggle, visual } = rehearsal;
   const groups = scene.visualCueGroups?.length
     ? scene.visualCueGroups
@@ -152,12 +148,12 @@ export function PreviewFrames({
     media: NonNullable<typeof media>;
     starts: ReadonlyMap<string, number>;
   }>();
-  if (trial && (trial.media !== media || live)) setTrial(undefined);
-  const starts = !live && trial?.media === media ? trial?.starts : undefined;
+  if (trial && trial.media !== media) setTrial(undefined);
+  const starts = trial?.media === media ? trial?.starts : undefined;
   const automatic = media?.tracks.filter((track) => !track.manual) ?? [];
   const playing = automatic.some((track) => starts?.has(track.id));
   function change(ids: string[], play: boolean) {
-    if (!media || live) return;
+    if (!media) return;
     const next = new Map(starts);
     const at = Math.floor(now());
     for (const id of ids) {
@@ -206,6 +202,14 @@ export function PreviewFrames({
                       : "Public frame at " + ratio
                 }
                 output={output}
+                onStatus={(state) =>
+                  report?.(
+                    ratio,
+                    state === "ready" &&
+                      !video?.missing.length &&
+                      (!!poster || !!video || !visibleVideos(scene).length),
+                  )
+                }
                 onVisualFailure={rehearsal.failed}
                 localVideo={media?.localVideo}
                 now={now}
@@ -241,7 +245,7 @@ export function PreviewFrames({
           choose First frame only.
         </p>
       )}
-      {media && !live && (
+      {media && (
         <section aria-label="Preview videos" className="space-y-1 text-xs">
           <p className="text-ink-300">Video rehearsal · private and muted</p>
           {!!automatic.length && (
@@ -337,7 +341,6 @@ export function PreviewFrames({
                     {group.mode === "together" && (
                       <button
                         type="button"
-                        disabled={live}
                         aria-pressed={!!started}
                         aria-label={
                           (started ? "Stop " : "Try all in ") + group.name
@@ -357,7 +360,6 @@ export function PreviewFrames({
                       <button
                         type="button"
                         key={cue.id}
-                        disabled={live}
                         aria-pressed={running}
                         onClick={() => toggle(cue)}
                         className="max-w-full rounded-md border border-ink-700 px-2.5 py-2 text-xs break-words hover:border-ember-400 aria-pressed:border-ember-400 aria-pressed:bg-ember-500/15 aria-pressed:text-ember-300 disabled:opacity-50"

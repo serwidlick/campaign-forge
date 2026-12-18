@@ -1,3 +1,4 @@
+import { openTvCopy } from "./scene-harness.mjs";
 import assert from "node:assert/strict";
 
 export async function checkEditorLayout({ page, open, button, canvas }) {
@@ -37,15 +38,9 @@ export async function checkEditorLayout({ page, open, button, canvas }) {
     await button("Zoom in").waitFor();
     assert.deepEqual(await layout(), start, "Map controls at " + width);
     await button("Arrange").click();
-    await button("Edit live").click();
-    await button("Stop live").waitFor();
-    assert.deepEqual(
-      await layout(),
-      start,
-      "Entering live editing at " + width,
-    );
-    await button("Stop live").click();
-    await button("Edit live").waitFor();
+    await openTvCopy(page, button);
+    assert.deepEqual(await layout(), start, "Opening a TV copy at " + width);
+    assert.equal(await button("Edit live").count(), 0);
 
     await open(width, "media");
     assert.deepEqual(await toolbar(), tools, "No map at " + width);

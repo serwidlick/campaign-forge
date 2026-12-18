@@ -3,6 +3,7 @@ import {
   ChevronLeft,
   ChevronRight,
   LoaderCircle,
+  Eye,
   Pencil,
   X,
 } from "lucide-react";
@@ -11,6 +12,7 @@ import { PlaylistSelect } from "@/features/scenes/PlaylistSelect";
 import { SceneThumbnail } from "@/features/scenes/SceneThumbnail";
 import { useRevealRow } from "@/features/scenes/use-reveal-row";
 import { cueUnchanged, type QueueEntry } from "@/features/scenes/cue-list";
+import { SwitchReview } from "./SwitchReview";
 import { toolButton } from "./NowPlayingParts";
 import type { PlayOrder } from "./use-play-order";
 import { screenNames } from "./now-playing-screens";
@@ -44,6 +46,8 @@ const once = (event: MouseEvent) => event.detail < 2;
 
 /** Offer the editor only while the refused cue is still available. */
 export function CueWarning({ order, cue, disabled }: OrderControls) {
+  if (cue.reviewing)
+    return <SwitchReview controller={cue.controller} review={cue.reviewing} />;
   if (!cue.refused) return null;
   const { entry, reason } = cue.refused;
   const available = order.queue && cueUnchanged(order.queue, entry);
@@ -129,7 +133,10 @@ export function PlayOrderNav({ order, cue, disabled }: OrderControls) {
       </span>
       {step(1)}
       <span role="status" className="sr-only">
-        {cue.showing && "Showing " + cue.showing.name + "…"}
+        {cue.showing &&
+          (cue.inspecting ? "Previewing " : "Showing ") +
+            cue.showing.name +
+            "…"}
       </span>
     </div>
   );
@@ -247,6 +254,20 @@ function OrderRow({
           </span>
         )}
       </button>
+      {cue.targets && !entry.missing && (
+        <button
+          type="button"
+          title="Private preview"
+          aria-label={"Private preview · " + name}
+          disabled={unavailable}
+          className="grid size-8 shrink-0 place-items-center rounded text-ink-300 enabled:hover:bg-ink-800 enabled:hover:text-ink-100 disabled:opacity-40"
+          onClick={(e) => {
+            if (once(e)) void cue.show(entry, true);
+          }}
+        >
+          <Eye size={15} aria-hidden />
+        </button>
+      )}
       {cue.targets && !entry.missing && (
         <button
           type="button"

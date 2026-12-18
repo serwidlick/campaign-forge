@@ -123,7 +123,6 @@ export function useSceneQueue(
 
   function stop() {
     setPreview(undefined);
-    controller?.stopLive();
     controller?.closePanel();
   }
   function setInQueue(next: boolean) {
@@ -159,7 +158,7 @@ export function useSceneQueue(
     let scene = editor.scene;
     if (reuse) stop();
     else {
-      // Staging owns live teardown and the draft guard for a new document.
+      // Staging owns the preview reset and the draft guard for a new document.
       setPreview(undefined);
       const loaded = await editor.stage(entry.scene.id, (library) =>
         cueStillAvailable(entry, library, useCampaignStore.getState().elements),

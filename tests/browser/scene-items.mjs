@@ -1,3 +1,4 @@
+import { openTvCopy } from "./scene-harness.mjs";
 import assert from "node:assert/strict";
 
 export async function checkSceneItems({ page, open, button, canvas }) {
@@ -25,20 +26,21 @@ export async function checkSceneItems({ page, open, button, canvas }) {
   );
   // Folded, Background still says the turn board is transparent.
   assert.match(await summary(/^Background/).innerText(), /Transparent/);
-  await button("Start encounter", inspector).click();
+  assert.equal(await button("Start encounter", inspector).count(), 0);
+  await page.evaluate(() => window.fixtureTurn("start"));
   await inspector.getByText(/Now .*Mira/).waitFor();
-  assert.ok(await button("Previous turn", inspector).isDisabled());
-  await button("Next turn", inspector).click();
+  assert.equal(await button("Previous turn", inspector).count(), 0);
+  await page.evaluate(() => window.fixtureTurn("next"));
   await inspector.getByText(/Now .*Masked rider/).waitFor();
   assert.equal(await order.getByText("NOW", { exact: true }).count(), 1);
   assert.doesNotMatch(
     await canvas.textContent(),
     /Secret identity|Hidden ambush|GM plans|Round/,
   );
-  await button("Next turn", inspector).click();
+  await page.evaluate(() => window.fixtureTurn("next"));
   await inspector.getByText("No public turn").waitFor();
   assert.equal(await order.getByText("NOW", { exact: true }).count(), 0);
-  await button("Previous turn", inspector).click();
+  await page.evaluate(() => window.fixtureTurn("previous"));
   await inspector.getByText(/Now .*Masked rider/).waitFor();
   assert.equal(await page.evaluate(() => window.encounterFile.turn), 1);
   const reads = await page.evaluate(() => window.turnReads);
@@ -63,13 +65,14 @@ export async function checkSceneItems({ page, open, button, canvas }) {
   );
 
   await open(897, "items&privateSources", 720);
-  await button("Edit live").click();
-  await button("Stop live").waitFor();
+  await openTvCopy(page, button);
   await select("Turn order", "At the harbour");
-  await inspector.getByText(/Stop live to run turns/).waitFor();
+  await inspector.getByText(/Run turns in Now playing/).waitFor();
   assert.equal(await button("Start encounter", inspector).count(), 0);
-  await button("Stop live").click();
-  await button("Start encounter", inspector).waitFor();
+  assert.equal(
+    await page.evaluate(() => window.encounterFile.status),
+    "planned",
+  );
   assert.equal(
     await inspector.evaluate((el) => el.scrollWidth - el.clientWidth),
     0,

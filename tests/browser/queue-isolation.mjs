@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 export async function checkQueueIsolation(fixture) {
   const controls = queueControls(fixture);
   await checkDestinations(controls);
+  await checkRequiredPreview(controls);
+  await checkDeletedCopy(controls);
+  await checkSwitchRecovery(controls);
   await checkPrivatePlace(controls);
   await checkPlayingOutsidePlaylist(controls);
   await checkChangedCues(controls);
@@ -115,7 +118,13 @@ async function checkDestinations({
   await choose.selectOption({ label: "Hill road · Screen 1" });
   await current("1. Hill road");
   assert.equal(await panel.getByText(/not saved as a scene/).count(), 0);
+  const review = page.getByRole("dialog", {
+    name: /Private preview for Screen/,
+  });
   await button("Show next · Last ferry", panel).click();
+  await review.getByText(/Replacing Screen 1 removes the last/).waitFor();
+  assert.equal(await review.getByText(/Replacing Screen 2/).count(), 0);
+  await button("Show without saving", review).click();
   await current("2. Last ferry");
   assert.equal(
     await page.evaluate(
@@ -126,6 +135,8 @@ async function checkDestinations({
   await choose.selectOption({ label: "Hill road · Screen 2" });
   await current("1. Hill road");
   await button(/^3\. Map and guide/, rail).click();
+  await review.getByText(/Replacing Screen 2 removes the last/).waitFor();
+  await button("Show without saving", review).click();
   await current("3. Map and guide");
   assert.deepEqual(
     (await sent()).map((a) => [a.action, a.target]),
@@ -461,6 +472,29 @@ async function checkBufferedRepeat({
   );
   await current("1. Hill road");
   await button("Cancel switch on Screen 1", panel).waitFor();
+  for (const name of [
+    "Pause scene",
+    "All channels",
+    /^Door creak/,
+    /^Show next/,
+  ])
+    assert.ok(await button(name, panel).isDisabled(), String(name));
+  assert.ok(await panel.getByLabel("Music volume").isDisabled());
+  await more.press("Alt+1");
+  assert.equal(
+    await page.evaluate(() =>
+      window.actions.some((c) => c.action === "playback"),
+    ),
+    false,
+    "No shortcuts during an outgoing handover",
+  );
+  for (const name of [
+    "Cancel switch on Screen 1",
+    "Blank Screen 1",
+    "Stop all audio",
+    "Mute Screen 1",
+  ])
+    assert.ok(await button(name, panel).isEnabled(), name);
   assert.deepEqual(
     await more.boundingBox(),
     speaker,
@@ -479,7 +513,291 @@ async function checkBufferedRepeat({
   );
   assert.equal(command.playback.id, "play-road");
   assert.equal(command.target, 0);
+  // Buffer again while All channels is already open. Per-screen commands
+  // and the outgoing group must stay disabled until the handover commits.
+  await button("All channels", panel).click();
+  const channels = panel.getByRole("region", { name: "All channels" });
+  const restart = button("Restart", channels);
+  await restart.click({ trial: true });
+  await page.evaluate(() => {
+    delete window.commitShow;
+    window.bufferShow = true;
+  });
+  await button("Show next · Last ferry", panel).click();
+  await page.waitForFunction(
+    () => !!window.commitShow && !window.controller.state.getState().busy,
+  );
+  assert.ok(await restart.isDisabled());
+  assert.ok(await channels.getByLabel("Playback group or screen").isDisabled());
+  await button("Back to scene", channels).press("Alt+1");
+  assert.equal(
+    await page.evaluate(
+      () => window.actions.filter((a) => a.action === "playback").length,
+    ),
+    1,
+  );
+  await page.evaluate(() => window.commitShow());
+  await current("3. Last ferry");
+  await button("Restart", channels).click({ trial: true });
   console.log(
     "A buffered repeat follows its own playback and keeps the mixer on both TVs",
+  );
+}
+
+async function checkDeletedCopy({
+  page,
+  open,
+  button,
+  query,
+  now,
+  playing,
+  panel,
+  sent,
+}) {
+  await open(1280, query);
+  await playing();
+  await page.evaluate(() => {
+    for (const target of [1, 2])
+      window.changeVisualSeat(target, { variant: "one-copy" });
+    return window.controller.poll();
+  });
+  await now();
+  await button("Save as new scene", panel).click();
+  await button(
+    "Save copy",
+    page.getByRole("dialog", { name: "Save as new scene" }),
+  ).click();
+  await button("Save another copy", panel).waitFor();
+  await page.evaluate(() => {
+    const project = window.project;
+    window.project = async (request) => {
+      const result = await project(request);
+      if (request.action === "list")
+        result.scenes = result.scenes.filter(
+          (s) => s.id !== window.lastSavedScene.id,
+        );
+      return result;
+    };
+    window.dispatchEvent(
+      new CustomEvent("fixture-change", {
+        detail: { scenesChanged: true, sceneFilesOnly: true, elementIds: [] },
+      }),
+    );
+  });
+  await button("Save as new scene", panel).waitFor();
+  await button("Show next · Last ferry", panel).click();
+  const review = page.getByRole("dialog", {
+    name: /Private preview for Screen/,
+  });
+  await review.getByText(/last live copy/).waitFor();
+  assert.equal((await sent()).filter((c) => c.action === "show").length, 0);
+  await button("Cancel", review).click();
+}
+
+async function checkRequiredPreview({
+  page,
+  open,
+  button,
+  query,
+  panel,
+  now,
+  playing,
+  sent,
+}) {
+  await open(1280, query);
+  await playing();
+  await now();
+  await page.evaluate(() => {
+    window.previewFrame = {
+      data: "bm90LWEtcG5n",
+      wholeBody: true,
+      proof: "approved",
+    };
+  });
+  await button("Show next · Last ferry", panel).click();
+  const review = page.getByRole("dialog", {
+    name: /Private preview for Screen/,
+  });
+  await review.getByText("Private preview unavailable").waitFor();
+  const show = button("Show on Screen 1 and 2", review);
+  await page.waitForTimeout(550);
+  assert.ok(
+    await show.isDisabled(),
+    "An undecodable private handout cannot be sent",
+  );
+  await button("Cancel", review).click();
+  await page.evaluate(async () => {
+    delete window.previewFrame;
+    window.changeVisualSeat(2, { dimensions: [700, 1100] });
+    await window.controller.poll();
+    // The renderer decodes in the iframe's window. Hold just one aspect
+    // ratio, leaving the other one ready for the whole double-tap delay.
+    let count = 0;
+    document.addEventListener(
+      "load",
+      ({ target }) => {
+        if (
+          !(target instanceof HTMLIFrameElement) ||
+          target.title !== "Public frame" ||
+          ++count !== 2
+        )
+          return;
+        const proto = target.contentWindow.Image.prototype;
+        const decode = proto.decode;
+        proto.decode = async function () {
+          await decode.call(this);
+          await new Promise((done) => {
+            window.releasePreviewFrame = done;
+          });
+        };
+      },
+      true,
+    );
+  });
+  await button("Private preview · 2. Last ferry", panel).click();
+  await page.waitForFunction(() => !!window.releasePreviewFrame);
+  await page.waitForTimeout(550);
+  assert.ok(await show.isDisabled(), "All distinct aspect ratios must paint");
+  await page.evaluate(() => window.releasePreviewFrame());
+  await show.click({ trial: true });
+  assert.equal((await sent()).filter((a) => a.action === "show").length, 0);
+  await button("Cancel", review).click();
+}
+
+async function checkSwitchRecovery({
+  page,
+  open,
+  button,
+  query,
+  panel,
+  rail,
+  now,
+  playing,
+  current,
+  sent,
+}) {
+  await open(1280, query);
+  await playing();
+  await now();
+  const preview = button("Private preview · 2. Last ferry", rail);
+  const review = page.getByRole("dialog", {
+    name: /Private preview for Screen/,
+  });
+  const send = button("Show on Screen 1 and 2", review);
+  // Native taps on adjacent controls can both report detail=1.
+  const { x, y, width, height } = await preview.boundingBox();
+  await page.touchscreen.tap(x + width / 2, y + height / 2);
+  await review.waitFor();
+  await page.touchscreen.tap(x + width / 2, y + height / 2);
+  await review.waitFor();
+  assert.equal((await sent()).filter((c) => c.action === "show").length, 0);
+  await button("Cancel", review).click();
+  await review.waitFor({ state: "detached" });
+  await page.waitForFunction(
+    () => document.activeElement?.title === "Private preview",
+  );
+
+  await page.evaluate(() => {
+    const clock = {
+      id: "clock",
+      number: 1,
+      durationMs: 90000,
+      remainingMs: 41000,
+      untilMs: null,
+    };
+    for (const target of [1, 2])
+      window.changeVisualSeat(target, {
+        variant: "same",
+        countdowns: [clock],
+        countdownSeq: 2,
+      });
+    return window.controller.poll();
+  });
+  await button("Show next · Last ferry", panel).click();
+  await review
+    .getByText(/Replacing Screen 1 and 2 removes the last live copy/)
+    .waitFor();
+  assert.equal(await review.getByText(/last live copy/).count(), 1);
+  await review.getByText(/Screen 2 · Countdown 1.*paused/).waitFor();
+  await page.evaluate(() => {
+    window.changeVisualSeat(1, { countdownSeq: 3 });
+    return window.controller.poll();
+  });
+  await review
+    .getByRole("alert")
+    .filter({ hasText: /changed/ })
+    .waitFor();
+  assert.ok(await button("Show without saving", review).isDisabled());
+  await button("Cancel", review).click();
+  await review.waitFor({ state: "detached" });
+
+  await page.evaluate(() => {
+    for (const target of [1, 2])
+      window.changeVisualSeat(target, { countdowns: [], countdownSeq: 4 });
+    return window.controller.poll();
+  });
+  await button("Show next · Last ferry", panel).click();
+  await button("Save as new scene", review).click();
+  const save = page.getByRole("dialog", { name: "Save as new scene" });
+  await save.getByLabel("Scene name").fill("Saved at the bridge");
+  const saveButton = button("Save copy", save);
+  await page.evaluate(() => {
+    const project = window.project;
+    window.project = async (request) => {
+      if (request.action === "save") {
+        window.project = project;
+        throw Error("Disk unavailable");
+      }
+      return project(request);
+    };
+  });
+  await saveButton.click();
+  await save.getByText("Disk unavailable").waitFor();
+  assert.equal((await sent()).filter((c) => c.action === "show").length, 0);
+
+  // After a lost reply, the marker alone cannot prove that a recovered
+  // file still holds the confirmed picture. Re-read before any retry.
+  await page.evaluate(() => {
+    const project = window.project;
+    window.savedCopies = 0;
+    window.project = async (request) => {
+      const reply = await project(request);
+      if (request.action === "save") {
+        window.savedCopies++;
+        if (window.savedCopies === 1) {
+          window.lastSavedScene.items = window.lastSavedScene.items.map(
+            (item) => ({ ...item, text: "A different caption" }),
+          );
+          window.lastSavedScene.revision = "another-gm";
+        }
+        throw Error("Save reply lost " + window.savedCopies);
+      }
+      return reply;
+    };
+  });
+  await saveButton.click();
+  await save.getByText("Save reply lost 1").waitFor();
+  await saveButton.click();
+  await save.getByText(/earlier copy changed/).waitFor();
+  assert.equal(await page.evaluate(() => window.savedCopies), 1);
+  assert.equal((await sent()).filter((c) => c.action === "show").length, 0);
+  await saveButton.click();
+  await save.getByText("Save reply lost 2").waitFor();
+  await saveButton.click();
+  await save.waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => window.savedCopies), 2);
+  await send.waitFor();
+  const copy = await page.evaluate(() => window.lastSavedScene);
+  assert.notEqual(copy.id, "road");
+  assert.equal(copy.name, "Saved at the bridge");
+  assert.equal((await sent()).filter((c) => c.action === "show").length, 0);
+  await send.click();
+  await current("2. Last ferry");
+  assert.deepEqual(
+    (await sent()).map((c) => c.action),
+    ["preview", "preview", "preview", "preview", "show"],
+  );
+  console.log(
+    "A private preview cannot double-tap to publish. Clock changes renew consent and a verified save requests fresh approval.",
   );
 }

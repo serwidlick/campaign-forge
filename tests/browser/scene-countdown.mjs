@@ -36,6 +36,7 @@ export async function checkCountdowns({ open, page, button, canvas }) {
   });
   await button("Now playing").click();
   const panel = page.getByRole("dialog", { name: "Now playing" });
+  await panel.getByLabel("Playing scene").selectOption({ index: 1 });
   const group = panel.getByRole("group", { name: "Countdown 1" });
   const digits = panel
     .frameLocator("[data-screen-monitor] iframe")
@@ -64,7 +65,13 @@ export async function checkCountdowns({ open, page, button, canvas }) {
   await command("Start", 0, "start");
   await page.evaluate(() => window.showClock(1, true, 90000));
   await digits.filter({ hasText: /01:2\d/ }).waitFor();
+  await panel
+    .getByLabel("Viewing screen")
+    .selectOption({ label: "Viewing Screen 3" });
   await command("Pause", 1, "pause");
+  await panel
+    .getByLabel("Viewing screen")
+    .selectOption({ label: "Viewing Screen 1" });
   await page.evaluate(() => window.showClock(2, false, 83400));
   await digits.filter({ hasText: "01:24" }).waitFor();
   await command("Resume", 2, "start");
@@ -181,6 +188,7 @@ export async function checkCountdowns({ open, page, button, canvas }) {
     await window.controller.poll();
   }, saved);
   await button("Now playing").click();
+  await panel.getByLabel("Playing scene").selectOption({ index: 1 });
   await panel.getByRole("group", { name: "Countdown 3" }).waitFor();
   assert.equal(await group.count(), 0);
   await button(

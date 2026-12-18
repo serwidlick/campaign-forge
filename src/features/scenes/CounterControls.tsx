@@ -12,7 +12,6 @@ type Controls = {
   item: SceneItem;
   change: (patch: Partial<SceneItem>, merge?: boolean | string) => void;
   endBurst?: () => void;
-  live: boolean;
 };
 
 function Progress({ item, change, endBurst }: Controls) {
@@ -89,7 +88,7 @@ function Progress({ item, change, endBurst }: Controls) {
   );
 }
 
-function Dice({ item, change, live }: Controls) {
+function Dice({ item, change }: Controls) {
   const [sides, setSides] = useState(item.dice?.sides ?? 20);
   const [count, setCount] = useState(item.dice?.values.length ?? 1);
   // An unchosen result never enters the scene, draft history or host commands.
@@ -161,7 +160,7 @@ function Dice({ item, change, live }: Controls) {
               setRoll(undefined);
             }}
           >
-            {live ? "Show result live" : "Use result in scene"}
+            Use result in scene
           </button>
         </div>
       )}

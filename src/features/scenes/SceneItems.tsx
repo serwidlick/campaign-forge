@@ -186,7 +186,6 @@ export function Position({
 // A select-all followed by Delete is an intermediate editing state.
 function Caption({
   item,
-  live,
   restore,
   change,
   inputRef,
@@ -195,7 +194,6 @@ function Caption({
   item: SceneItem;
   change: (s: string) => void;
   restore?: string;
-  live: boolean;
   inputRef?: Ref<HTMLTextAreaElement>;
   endBurst?: () => void;
 }) {
@@ -239,7 +237,7 @@ function Caption({
         }}
         onChange={(event) => {
           const value = event.target.value;
-          if (!value.trim() && !live) {
+          if (!value.trim()) {
             setEmpty(value);
             return;
           }
@@ -267,10 +265,6 @@ function Caption({
 export function Inspector({
   identities,
   canvas,
-  offline,
-  live,
-  checkingMap,
-  cancelCheck,
   camera,
   items,
   navigation,
@@ -289,10 +283,6 @@ export function Inspector({
   endBurst,
 }: {
   canvas: Scene["canvas"];
-  offline: boolean;
-  live: boolean;
-  checkingMap?: SceneItem;
-  cancelCheck: () => void;
   camera?: (item: SceneItem) => ReactNode;
   inputRef?: Ref<HTMLTextAreaElement>;
   invalid?: (value: boolean) => void;
@@ -412,12 +402,10 @@ export function Inspector({
                 item={item}
                 change={change}
                 endBurst={endBurst}
-                live={live && !item.hidden}
               />
             ) : item.kind === "text" ? (
               <Caption
                 key={"caption-" + item.id}
-                live={live}
                 restore={restoreText?.(item.id)}
                 item={item}
                 endBurst={endBurst}
@@ -479,17 +467,13 @@ export function Inspector({
                 canvas={canvas}
                 source={info.source}
                 reader={navigation.reader}
-                offline={offline}
-                live={live}
               />
             )}
             {(item.kind === "handout" || item.kind === "text") &&
               !item.hidden && (
                 <p className="text-xs text-ink-400">
                   {pageReason ??
-                    (live
-                      ? "Stop live to preview pages."
-                      : "Choose More ways to preview → Preview as pages.")}
+                    "Choose More ways to preview → Preview as pages."}
                 </p>
               )}
             <LayerBackground
@@ -501,14 +485,7 @@ export function Inspector({
               <MapVisibility
                 key={"marks-" + item.id + item.sourceId}
                 value={item.annotations}
-                pending={
-                  checkingMap?.id === item.id &&
-                  checkingMap.sourceId === item.sourceId
-                    ? checkingMap.annotations
-                    : undefined
-                }
                 onChange={(annotations) => change({ annotations })}
-                cancelCheck={cancelCheck}
                 hidden={navigation.hiddenMarks}
               />
             )}

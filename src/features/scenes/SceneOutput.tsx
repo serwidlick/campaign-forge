@@ -1,5 +1,6 @@
-import { LiveTools } from "./LiveTools";
-import { Play, Settings2, Square } from "lucide-react";
+import { ClockLoss } from "@/features/table/SaveLiveScene";
+import { switchLoss } from "@/features/table/now-playing-screens";
+import { Play, Settings2 } from "lucide-react";
 import {
   useContext,
   useEffect,
@@ -11,18 +12,20 @@ import {
 } from "react";
 
 import { Button } from "@/components/Button";
+import { displayLabel } from "@/features/table/screen-controller";
 import {
-  displayLabel,
-  LostLiveCopy,
-  type PrepareLive,
-} from "@/features/table/screen-controller";
+  sameDisplays,
+  sameRevision,
+  screenAudience,
+  samePaint,
+  type ScreenReceipt,
+} from "@/features/table/screen-status";
 import { errorMessage } from "@/lib/tauri";
 import type { PagedScreenSource, PlaybackRouting } from "@/lib/types";
 
 import {
   hasSceneMedia,
   hasSceneOutput,
-  samePicture,
   visibleVideos,
   type Library,
   type Scene,
@@ -34,19 +37,14 @@ import {
   singleScreenRoute,
 } from "./playback-routing";
 import { Audition } from "./MediaPreview";
+import { usePreviewReady } from "./presentation/use-preview-ready";
 import { PreviewFrames } from "./presentation/PreviewFrames";
 import { PreviewPages } from "./presentation/PreviewPages";
 import {
   DestinationControls,
   PreviewControl,
 } from "./presentation/DestinationControls";
-import {
-  CompactLiveStatus,
-  EditLiveButton,
-  LiveStatus,
-} from "./presentation/LiveStatus";
 import { useScreenReceipts, type LiveDraft } from "./use-screen-receipts";
-import { useLiveFrames } from "./use-live-frames";
 import type { CheckState } from "./scene-checks";
 import { useScenePreview } from "./use-scene-preview";
 import { destinationKey, displayRows, type DisplayRow } from "./display-status";
@@ -65,19 +63,19 @@ type Props = LiveDraft & {
   cue?: QueueEntry;
   cuePreview?: CuePreview;
   clearCuePreview: () => void;
-  moving: boolean;
   scene: Scene;
   pageSource?: PagedScreenSource;
   pageReason?: string;
   checks?: CheckState;
-  compact?: boolean;
   blocked?: boolean;
   library: Library;
   saved: boolean;
   onStatus: (rows: DisplayRow[]) => void;
-  onEditLive: PrepareLive;
+  prepareCopy: () => Promise<
+    ((scene: Scene, receipt: ScreenReceipt) => boolean) | undefined
+  >;
   onMissingCopy: () => void;
-  onSaveCopy: (scene: Scene) => Promise<boolean>;
+  onCopySaved: () => void;
 };
 type Connection = NonNullable<React.ContextType<typeof SceneScreens>>;
 
@@ -90,23 +88,20 @@ function Output({
   cue,
   cuePreview,
   clearCuePreview,
-  moving,
   scene,
   pageSource,
   pageReason,
   checks,
-  compact,
   blocked,
   library,
   saved,
   liveOnly,
   liveBase,
-  liveOrigin,
-  onEditLive,
+  prepareCopy,
   onConfirmed,
   onLost,
   onMissingCopy,
-  onSaveCopy,
+  onCopySaved,
   onStatus,
   connection,
 }: Props & { connection: Connection }) {
@@ -123,7 +118,6 @@ function Output({
   } = useScreenReceipts(controller, scene, {
     liveOnly,
     liveBase,
-    liveOrigin,
     onConfirmed,
     onLost,
   });
@@ -135,8 +129,6 @@ function Output({
     checkPreviousScreen,
     previousTargets,
   } = state;
-  const liveEdit =
-    state.liveEdit?.destination === undefined ? state.liveEdit : null;
   const [opening, setOpening] = useState(false);
   const [routingFor, setRoutingFor] = useState<{
     scene: Scene;
@@ -155,9 +147,12 @@ function Output({
   const [dismissedWarning, setDismissedWarning] = useState<string>();
   const actionTrigger = useRef<HTMLButtonElement | null>(null);
   const previewButton = useRef<HTMLButtonElement>(null);
-  const liveStatus = useRef<HTMLDivElement>(null);
-  const { request, dismiss, frame, approved, pages, preparing, problem } =
+  const { request, dismiss, frame, approved, pages, preparing, problem, loss } =
     useScenePreview(controller, scene, library, pageSource, offline);
+  const paint = usePreviewReady(approved, targets);
+  const ready = !!pages || paint.ready;
+  const changes =
+    approved && status && switchLoss(status, status.target)?.key !== loss;
   const label =
     status?.target === 0 ? "all screens" : "Screen " + status?.target;
   const disabled =
@@ -189,52 +184,20 @@ function Output({
     [scene, routing],
   );
   const failure = problem || liveError || error;
-  const retrying = uncertain && !liveEdit && !offline && !failure;
-  const toolError =
-    liveEdit && state.toolError?.source === "edit" && state.toolError.message;
-
+  const retrying = uncertain && !offline && !failure;
   // A slow request can blur its disabled button before showModal runs.
-  // Live replaces Edit live, so focus the new status when it succeeds.
   useLayoutEffect(() => {
     if (frame || disabled || !actionTrigger.current) return;
     if (document.activeElement === document.body)
-      (liveStatus.current ?? actionTrigger.current).focus({
+      actionTrigger.current.focus({
         preventScroll: true,
       });
     actionTrigger.current = null;
-  }, [frame, disabled, failure, liveEdit?.origin]);
+  }, [frame, disabled, failure]);
 
   useEffect(() => {
     onStatus(displayRows(status, uncertain, sending));
   }, [onStatus, status, uncertain, sending]);
-
-  const unsent =
-    liveEdit &&
-    (checks?.problem ||
-      checks?.issues[0]?.message ||
-      (checks?.layouts.some((l) => l.wholeBody)
-        ? "Review the whole handout privately before showing."
-        : undefined) ||
-      (!status?.sceneChecks
-        ? "Update the host before editing these layers live."
-        : undefined));
-  const notice =
-    unsent || error
-      ? "Not sent"
-      : checks?.pending
-        ? "Not sent · Checking layers…"
-        : undefined;
-  const held =
-    liveEdit && notice && !samePicture(scene, liveEdit.confirmed)
-      ? notice
-      : undefined;
-  useLiveFrames(
-    controller,
-    liveOrigin && liveEdit?.origin === liveOrigin ? liveOrigin : undefined,
-    scene,
-    moving,
-    !!unsent || !!checks?.pending,
-  );
 
   function review(trigger: HTMLButtonElement, asPages = false) {
     if (asPages && (!pageSource || !connected)) return;
@@ -267,24 +230,63 @@ function Output({
     void request(connected && (asPages || canSend) ? status : null, asPages);
   }
 
-  async function edit(trigger: HTMLButtonElement) {
-    if (!status) return;
-    if (!status.sceneChecks || !library.sceneChecks) {
-      setLiveError(
-        "Update the host and reopen Scenes to edit live. The current display is unchanged.",
-      );
-      return;
-    }
+  const first = targets[0];
+  const canRead =
+    first &&
+    targets.every(
+      (t) =>
+        t.display === "showing" &&
+        t.sceneId != null &&
+        t.sceneId === first.sceneId &&
+        !t.pendingPlayback &&
+        (targets.length === 1 ||
+          (!!first.presentationId &&
+            first.presentationId === t.presentationId &&
+            first.variant === t.variant)),
+    );
+  async function recover(trigger: HTMLButtonElement) {
+    if (!status || !first || !canRead || disabled) return;
     actionTrigger.current = trigger;
     dismiss();
     setLiveError("");
     setOpening(true);
     try {
-      const copy = await controller.startLive(status, onEditLive, protection);
-      if (copy) opened(copy);
+      const open = await prepareCopy();
+      if (!open) return;
+      const copy = await controller.live(status, first);
+      // The outgoing draft may have lost its last spare while the host
+      // read the other TV. A successful Save already protects that draft.
+      if (protection && !(await controller.recoverable(protection))) {
+        onMissingCopy();
+        return;
+      }
+      const current = controller.state.getState();
+      const latest = current.status;
+      if (
+        !latest ||
+        current.busy ||
+        current.uncertain ||
+        !sameRevision(status, latest) ||
+        !sameDisplays(status, latest) ||
+        !screenAudience(latest).targets.every(
+          (t) =>
+            t.display === "showing" &&
+            !t.pendingPlayback &&
+            targets.some(
+              (before) =>
+                samePaint(before, t) &&
+                before.presentationId === t.presentationId &&
+                before.variant === t.variant,
+            ),
+        ) ||
+        copy.id !== first.sceneId
+      )
+        throw new Error(
+          "The picture changed. Check the destination and open the TV copy again.",
+        );
+      if (open(copy, { epoch: status.epoch, targets })) opened(copy);
     } catch (err) {
-      if (err instanceof LostLiveCopy) onMissingCopy();
-      else setLiveError(errorMessage(err));
+      setLiveError(errorMessage(err));
     } finally {
       setOpening(false);
     }
@@ -294,10 +296,12 @@ function Output({
     if (
       !status ||
       !approved ||
+      !ready ||
       !(pages ? connected : canSend) ||
       (!pages && invalidPicture) ||
       disabled ||
       stale ||
+      changes ||
       controller.state.getState().preview !== approved
     )
       return;
@@ -328,7 +332,6 @@ function Output({
     clearCuePreview();
     if (
       cue.scene !== scene ||
-      liveEdit ||
       !previewButton.current ||
       document.querySelector("dialog[open]")
     )
@@ -370,50 +373,17 @@ function Output({
       }}
       className="relative flex max-h-[45%] min-h-0 shrink-0 flex-col border-t border-ink-800 bg-ink-950 text-xs text-ink-200"
     >
-      {unsent && (
-        <p role="status" className="px-4 py-1 text-amber-200">
-          Not sent · {unsent}
-        </p>
-      )}
-      {compact && liveEdit && (
-        <CompactLiveStatus
-          label={label}
-          sending={sending}
-          held={held}
-          stop={controller.stopLive}
-        />
-      )}
-      <div
-        className={
-          (compact && liveEdit ? "@max-[56rem]:hidden " : "") +
-          "overflow-auto px-4 @max-[28rem]:px-2"
-        }
-      >
+      <div className="overflow-auto px-4 @max-[28rem]:px-2">
         {/* Reserve the same destination and action rows through pairing,
           selection and retries so the canvas above keeps its dimensions.
           Blank lives in the safety group at the top, in every mode. */}
         <div className="grid min-w-0 grid-cols-1 items-center gap-x-3 gap-y-1 @min-[56rem]:grid-cols-[minmax(0,1fr)_auto]">
-          {liveEdit ? (
-            <LiveStatus
-              ref={liveStatus}
-              label={label}
-              sending={sending}
-              held={held}
-              moving={status?.motionFrame}
-            />
-          ) : (
-            <DestinationControls
-              connection={connection}
-              status={status}
-              disabled={disabled}
-            />
-          )}
-          <div
-            className={
-              "flex min-h-[42px] min-w-0 items-center justify-end gap-2 @max-[26rem]:gap-x-1 @max-[20rem]:flex-wrap @min-[56rem]:min-h-[50px] " +
-              (liveEdit ? "" : "@min-[56rem]:w-[19rem]")
-            }
-          >
+          <DestinationControls
+            connection={connection}
+            status={status}
+            disabled={disabled}
+          />
+          <div className="flex min-h-[42px] min-w-0 items-center justify-end gap-2 @max-[26rem]:gap-x-1 @max-[20rem]:flex-wrap @min-[56rem]:min-h-[50px] @min-[56rem]:w-[19rem]">
             <div className="flex min-h-8.5 min-w-0 items-center justify-end gap-2 @max-[20rem]:basis-full">
               {retrying && (
                 <span
@@ -444,57 +414,50 @@ function Output({
                   </span>
                 </span>
               )}
-              {liveEdit ? (
-                <LiveTools
-                  controller={controller}
-                  label={label}
-                  marks={!!status?.tableMarks}
-                />
-              ) : canSend ? (
-                <EditLiveButton
-                  status={status}
-                  targets={targets}
-                  label={label}
+              {canSend && canRead && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-8 shrink-0 text-[13px]"
+                  title={`Open “${first.title || "Untitled scene"}” from ${label} privately`}
                   disabled={disabled}
-                  opening={opening}
-                  retrying={retrying}
-                  edit={edit}
-                />
-              ) : null}
+                  aria-busy={opening}
+                  onClick={(event) => void recover(event.currentTarget)}
+                >
+                  Open TV copy
+                </Button>
+              )}
+              {canSend &&
+                !canRead &&
+                targets.length > 1 &&
+                targets.some(
+                  (t) => t.display === "showing" && t.sceneId != null,
+                ) && (
+                  <span className="line-clamp-2 text-ink-300">
+                    Select one TV to open its copy.
+                  </span>
+                )}
             </div>
-            {liveEdit ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-8 w-[125px] shrink-0 justify-center rounded-[7px] text-[13px] text-red-200 ring-1 ring-red-400/50 ring-inset @max-[26rem]:w-[109px] @max-[24rem]:w-19 @max-[24rem]:gap-1 @max-[24rem]:px-1"
-                onClick={() => controller.stopLive()}
-              >
-                <Square size={13} /> Stop live
-              </Button>
-            ) : (
-              <PreviewControl
-                ref={previewButton}
-                destination={canSend ? label : undefined}
-                busy={preparing === "preview"}
-                disabled={previewDisabled}
-                pages={
-                  pageSource && connected
-                    ? { busy: preparing === "pages", disabled }
-                    : undefined
-                }
-                pagesReason={
-                  pageReason ??
-                  (!connected
-                    ? "Connect a screen to preview pages."
-                    : undefined)
-                }
-                review={review}
-              />
-            )}
+            <PreviewControl
+              ref={previewButton}
+              destination={canSend ? label : undefined}
+              busy={preparing === "preview"}
+              disabled={previewDisabled}
+              pages={
+                pageSource && connected
+                  ? { busy: preparing === "pages", disabled }
+                  : undefined
+              }
+              pagesReason={
+                pageReason ??
+                (!connected ? "Connect a screen to preview pages." : undefined)
+              }
+              review={review}
+            />
           </div>
         </div>
       </div>
-      {!frame && (checkPreviousScreen || warn || failure || toolError) && (
+      {!frame && (checkPreviousScreen || warn || failure) && (
         <div className="absolute right-3 bottom-full z-10 mb-2 flex max-h-[40dvh] max-w-[min(28rem,calc(100%-1.5rem))] flex-col items-end gap-2 overflow-auto overscroll-contain">
           {checkPreviousScreen && (
             <p
@@ -521,16 +484,6 @@ function Output({
               message={changedPicture}
               dismissLabel="Dismiss live copy warning"
               dismiss={() => setDismissedWarning(warningKey)}
-            />
-          )}
-          {toolError && (
-            <SceneAlert
-              inline
-              tone="warning"
-              message={toolError}
-              dismiss={() =>
-                controller.state.setState({ toolError: undefined })
-              }
             />
           )}
           {failure && (
@@ -566,7 +519,7 @@ function Output({
           }}
         />
       )}
-      {frame && (frame.data || pages) && (
+      {frame && (
         <SceneDialog
           wide
           title={approved ? "Private preview for " + label : "Private preview"}
@@ -576,18 +529,20 @@ function Output({
             <div className="min-w-0 flex-[3_1_30rem] space-y-3">
               {pages ? (
                 <PreviewPages pages={pages} targets={targets} />
+              ) : frame.data ? (
+                <PreviewFrames
+                  report={paint.report}
+                  scene={scene}
+                  library={library}
+                  data={frame.data}
+                  fade={fade}
+                  poster={routing?.poster}
+                  targets={approved ? targets : undefined}
+                />
               ) : (
-                frame.data && (
-                  <PreviewFrames
-                    live={!!liveEdit}
-                    scene={scene}
-                    library={library}
-                    data={frame.data}
-                    fade={fade}
-                    poster={routing?.poster}
-                    targets={approved ? targets : undefined}
-                  />
-                )
+                <p role="alert" className="text-amber-200">
+                  Private preview unavailable. Go back and try again.
+                </p>
               )}
             </div>
             <div className="min-w-0 flex-[1_1_14rem] space-y-3">
@@ -629,6 +584,12 @@ function Output({
               )}
               {approved ? (
                 <>
+                  {targets.some((s) => s.presentationId) && (
+                    <p className="text-xs text-amber-200">
+                      Showing this scene starts a new presentation. Playback,
+                      cues and countdowns reset.
+                    </p>
+                  )}
                   <p className="text-xs text-ink-300">Currently on screen</p>
                   {targets.map((s) => (
                     <div
@@ -693,14 +654,27 @@ function Output({
                     support fades.
                   </p>
                 ))}
+              {approved && (
+                <ClockLoss screens={targets} controller={controller} />
+              )}
               {approved && status && (
                 <LiveCopies
                   key={approved.proof}
                   status={status}
                   controller={controller}
                   disabled={disabled}
-                  saveCopy={onSaveCopy}
+                  onSaved={() => {
+                    // Newly written copies require a fresh review. Keep the draft private.
+                    dismiss();
+                    onCopySaved();
+                  }}
                 />
+              )}
+              {changes && (
+                <p role="alert" className="text-amber-200">
+                  The clocks or available copies changed. Preview again before
+                  showing.
+                </p>
               )}
               {stale && (
                 <p role="alert" className="text-amber-200">
@@ -721,7 +695,13 @@ function Output({
             </Button>
             {approved ? (
               <Button
-                disabled={disabled || !!stale || (!pages && invalidPicture)}
+                disabled={
+                  !ready ||
+                  disabled ||
+                  !!changes ||
+                  !!stale ||
+                  (!pages && invalidPicture)
+                }
                 onClick={() => void show()}
               >
                 <Play size={15} />

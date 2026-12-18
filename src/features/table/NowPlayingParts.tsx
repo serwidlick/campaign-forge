@@ -371,7 +371,13 @@ export function SceneMix({
 }
 
 /** Every cue of the playing scene, numbered for Alt+1 to 9. */
-export function CueList({ live }: { live: SceneTarget }) {
+export function CueList({
+  live,
+  switching,
+}: {
+  live: SceneTarget;
+  switching: boolean;
+}) {
   const { state, mixes, send, playback } = live;
   const id = useId();
   if (!state?.cues.length) return null;
@@ -383,7 +389,7 @@ export function CueList({ live }: { live: SceneTarget }) {
       </h3>
       <fieldset
         className="flex min-w-0 flex-col gap-2"
-        disabled={playback.blocked || playback.sending}
+        disabled={switching || playback.blocked || playback.sending}
       >
         {state.cues.map((t, i) => {
           const label = channelLabel(mixes[0]!, t);

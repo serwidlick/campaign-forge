@@ -533,3 +533,62 @@ for (const kind of ["pointer", "timer"]) {
     },
   );
 }
+
+// A control can inherit the timer only with the new grant for this frame.
+// A caption is a reviewed change even when every source ID stays identical.
+for (const outcome of ["accepted", "no grant", "caption"]) {
+  test(
+    "timer authority across a Now playing change · " + outcome,
+    async (t) => {
+      const { controller, commands, scene, screens, status, tick, refresh } =
+        host(t, (cmd) => {
+          if (cmd.action !== "updateLive") return;
+          for (const screen of screens) screen.revision++;
+          return {
+            ...status(0),
+            liveProof: "next",
+            toolProof: outcome === "accepted" ? "rotated" : undefined,
+          };
+        });
+      const item =
+        outcome === "caption"
+          ? { kind: "text", id: "item", rect: [0, 0, 1, 1], text: "Old" }
+          : {
+              kind: "progress",
+              id: "item",
+              rect: [0, 0, 1, 1],
+              progress: { value: 2, total: 6 },
+            };
+      scene.items = [item];
+      for (const screen of screens) screen.sceneControls = true;
+      refresh();
+      const timer = { kind: "timer", until: performance.now() + 3000 };
+      controller.setTool(timer, 1);
+      await settle();
+      await controller.startLive(status(), async () => () => true, undefined, {
+        target: 0,
+      });
+      await tick(1000);
+      const next =
+        outcome === "caption"
+          ? { ...item, text: "Changed" }
+          : { ...item, progress: { value: 3, total: 6 } };
+      await controller.updateLive(
+        scene,
+        { ...scene, items: [next] },
+        false,
+        outcome === "caption" ? "review" : undefined,
+      );
+      const cmd = commands.findLast((c) => c.action === "updateLive");
+      assert.equal(cmd.sceneControls, true);
+      assert.equal(cmd.timer?.target, outcome === "caption" ? undefined : 1);
+      assert.equal(
+        controller.state.getState().activeTool?.tool,
+        outcome === "accepted" ? timer : undefined,
+      );
+      assert.equal(commands.filter((c) => c.action === "beginTool").length, 1);
+      await tick(2000);
+      assert.equal(controller.state.getState().activeTool, undefined);
+    },
+  );
+}

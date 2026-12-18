@@ -1,3 +1,4 @@
+import { openTvCopy } from "./scene-harness.mjs";
 import assert from "node:assert/strict";
 
 export async function checkSceneQueue({ page, open, button, canvas }) {
@@ -100,8 +101,7 @@ export async function checkSceneQueue({ page, open, button, canvas }) {
   await button("Undo").click();
   await button("Screen 1", screens).click();
   await button("Preview for Screen 1").waitFor();
-  await button("Edit live").click();
-  await button("Stop live").waitFor();
+  await openTvCopy(page, button);
   await button("Old road", canvas).waitFor();
   assert.equal(await page.getByText(/Cue changed/).count(), 0);
   await previewFerry.click();

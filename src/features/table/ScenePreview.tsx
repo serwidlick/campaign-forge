@@ -13,8 +13,8 @@ import {
 } from "./PlayerDisplay";
 import { screenNames } from "./now-playing-screens";
 import { displayLabel, liveRestriction } from "./screen-status";
-import { useLiveMap } from "./use-live-map";
-import { useLivePicture, useScreenOutput } from "./use-live-picture";
+import type { useLiveMap } from "./use-live-map";
+import { useScreenOutput } from "./use-live-picture";
 import { useMonitorTools } from "./use-monitor-tools";
 import type { Controller } from "./use-playback";
 
@@ -72,11 +72,17 @@ export function ScenePreview({
   screen,
   status,
   targets,
+  map,
+  failed,
+  blocked,
 }: {
   controller: Controller;
   status: ScreenStatus;
   screen: ScreenSummary;
   targets?: number[];
+  map: ReturnType<typeof useLiveMap>;
+  failed: boolean;
+  blocked: boolean;
 }) {
   const uncertain = useStore(controller.state, (s) => s.uncertain);
   const updating = useStore(controller.state, (s) => s.busy === "updateLive");
@@ -87,12 +93,7 @@ export function ScenePreview({
     screen,
     !offline,
   );
-  const { layout, failed } = useLivePicture(
-    controller,
-    screen,
-    updating ? undefined : reply,
-    offline,
-  );
+  const layout = map.confirmed;
   const output = reply?.expired ? undefined : reply?.output;
   const prepared =
     !!output?.frame &&
@@ -121,23 +122,7 @@ export function ScenePreview({
   // Map movement retains its existing presentation audience. Selecting a
   // different TV to inspect never changes the command destination.
   const selected = targets?.includes(screen.target) ? targets : undefined;
-  const recipients = status.screens?.filter((s) =>
-    selected?.includes(s.target),
-  );
-  const map = useLiveMap({
-    controller,
-    targets: selected,
-    base: layout?.scene,
-    offline,
-    scope: JSON.stringify(
-      recipients?.map((s) => [
-        s.target,
-        s.pairingRevision,
-        s.presentationId,
-        s.dimensions,
-      ]),
-    ),
-  });
+
   // Only one live request can be in flight. A watch beyond that revision
   // belongs to a different change, even if the Show itself hasn't changed.
   const ownCamera =
@@ -195,20 +180,24 @@ export function ScenePreview({
       target: selected.length > 1 ? 0 : selected[0]!,
     });
   const mapHint = map.foreign
-    ? "Editing live in Scenes · the map here is view-only."
+    ? "Wait for the current screen operation to finish."
     : !selected
       ? "Choose the playing scene for this screen to move its map."
       : restriction;
   // The live grant already covers this camera. Consecutive drags and wheel
   // turns can share it while the monitor fetches the matching raster.
   const disabled =
-    !!mapHint || tools.active || (!ownCamera && (!confirmed || !layout));
+    !!mapHint ||
+    blocked ||
+    map.applying ||
+    tools.active ||
+    (!ownCamera && (!confirmed || !layout || layout.id !== screen.sceneId));
   const update = (next: Parameters<typeof map.change>[0], more?: boolean) => {
     if (!disabled) void map.change(next, more);
   };
   const { scene, item } = map;
   const hasMap = scene?.items.some(
-    (i) => i.kind === "map" && !i.hidden && !i.locked,
+    (i) => (i.kind === "map" || i.kind === "battle") && !i.hidden && !i.locked,
   );
   const notice =
     previewing && !slow
@@ -262,7 +251,7 @@ export function ScenePreview({
             className="absolute overflow-hidden"
             style={paint.bounds}
           >
-            {scene && hasMap && (
+            {selected && scene && hasMap && (
               <MapSurface
                 scene={scene}
                 plane={paint.plane}
@@ -280,7 +269,7 @@ export function ScenePreview({
             {tools.surface}
           </div>
         )}
-        {(notice || map.problem) && (
+        {(notice || (selected && map.problem)) && (
           <div className="pointer-events-none absolute inset-x-2 top-2 z-20 mx-auto w-fit max-w-[calc(100%-1rem)] rounded bg-ink-950/95 px-2 py-1 text-xs text-ink-200">
             {notice && <p role="status">{notice}</p>}
             {map.problem && (

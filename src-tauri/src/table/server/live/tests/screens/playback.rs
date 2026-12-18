@@ -1083,3 +1083,50 @@ async fn prepared_audio_over_the_lan_matches_the_reviewed_bytes() {
     assert_eq!(cursor, expected.len());
     table.close().await;
 }
+
+#[tokio::test]
+async fn pending_group_switch_blocks_old_mix_actions_but_keeps_calibration_and_emergency_stop() {
+    let table = plain_table().await;
+    let host = &table.served;
+    let state = table.app.state::<AppState>();
+    let (clip, cut, _) = clips::test_playback_clip(&state);
+    let mut scene = save_mix(&state, &clip, &cut);
+    scene["audioGroups"][0]["mode"] = json!("cues");
+    scene["tracks"][0]["kind"] = json!("effect");
+    scene["tracks"][0]["loop"] = json!(false);
+    let first = connect(&table, 1).await;
+    let _second = connect(&table, 2).await;
+    let active = begin(&table, &first, &scene, 1).await;
+    let pending = command(host, review(&table, &scene, 0, 0).await)
+        .await
+        .unwrap();
+    assert!(pending["screens"][0]["pendingPlayback"]["id"].is_string());
+    for op in ["pause", "trigger"] {
+        let input = json!({"action":"playback","target":1,"playback":{
+            "op":op,"id":active["id"],"seq":active["seq"],"trackId":scene["tracks"][0]["id"]
+        }});
+        let result = command(host, input).await;
+        assert!(result.unwrap_err().contains("switch"));
+    }
+    let calibrated = command(
+        host,
+        json!({"action":"playback","target":1,"playback":{"op":"calibrate","value":0.25}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(calibrated["calibration"]["volume"], 0.25);
+    assert_eq!(
+        calibrated["pendingPlayback"]["id"],
+        pending["screens"][0]["pendingPlayback"]["id"]
+    );
+    let stopped = command(host, json!({"action":"stopAudio"})).await.unwrap();
+    assert_eq!(stopped["playback"]["stopped"], true);
+    assert!(
+        stopped["screens"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["pendingPlayback"].is_null())
+    );
+    table.close().await;
+}

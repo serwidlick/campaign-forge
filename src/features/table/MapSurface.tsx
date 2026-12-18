@@ -94,7 +94,7 @@ function MapLayer({
   const { layer } = useLayer(
     navigation.reader,
     campaign,
-    "map",
+    item.kind === "battle" ? "battle" : "map",
     source,
     item.annotations,
   );
@@ -290,14 +290,17 @@ export function MapSurface(
   return (
     <div ref={canvas} className="absolute inset-0 overflow-hidden">
       {scene.items.map((item) => {
-        if (item.kind !== "map" || item.hidden) return null;
+        if ((item.kind !== "map" && item.kind !== "battle") || item.hidden)
+          return null;
         const { source, label, warning } = describe(item, sources);
         const allowed = !disabled && !warning && !item.locked;
         return (
           <button
             key={item.id}
             type="button"
-            aria-label={"Map · " + label}
+            aria-label={
+              (item.kind === "battle" ? "Battle map · " : "Map · ") + label
+            }
             aria-pressed={item.id === selected}
             ref={item === activeMap ? wheelTarget : undefined}
             title={allowed ? label + " · Drag to pan, scroll to zoom" : label}

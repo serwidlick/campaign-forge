@@ -856,7 +856,7 @@ async function mountCanvas(t, map = false) {
         draft = edit(draft, { items: [item] }, merge);
       },
     });
-    canvas = find(view, "onPointerMoveCapture");
+    canvas = find(view, "data-scene-canvas");
     canvas.ref.current = surface;
     button = find(view, "onPointerMove");
     if (button.ref) button.ref.current = target;
@@ -1043,7 +1043,7 @@ test("drag updates coalesce per frame, preserve a distinct release, and undo tog
   assert.equal(c.reads, 1);
 });
 
-test("live cursor follows the canvas, including captured drags beyond its edges, and clears on cancellation", async (t) => {
+test("private canvas ignores a legacy pointer callback even when a drag is cancelled outside the frame", async (t) => {
   const c = await mountCanvas(t);
   c.pointer("Move", 500, 245);
   c.pointer("Down", 100, 20);
@@ -1053,16 +1053,7 @@ test("live cursor follows the canvas, including captured drags beyond its edges,
   c.pointer("Cancel", 500, 245);
   c.pointer("Move", 300, 20);
   c.pointer("Leave", 300, 20);
-  assert.deepEqual(c.points, [
-    [0.5, 0.5],
-    [0, 0],
-    null,
-    [1, 1],
-    null,
-    null,
-    [0.25, 0],
-    null,
-  ]);
+  assert.deepEqual(c.points, []);
   await c.frame();
   assert.deepEqual(c.updates, []);
 });

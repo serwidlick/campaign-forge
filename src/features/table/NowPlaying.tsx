@@ -23,7 +23,10 @@ import {
 } from "./NowPlayingParts";
 import { CueWarning, PlayOrderNav, PlayOrderRail } from "./PlayOrder";
 import { ScenePreview } from "./ScenePreview";
-import { LiveCountdowns } from "./LiveCountdowns";
+import { SceneControls } from "./SceneControls";
+import { CampaignRefresh } from "./CampaignActions";
+import { usePrivateRolls, useRunningScene } from "./use-running-scene";
+import { choice } from "@/features/scenes/scene-style";
 import { screenNames } from "./now-playing-screens";
 import { usePlayOrder } from "./use-play-order";
 import {
@@ -43,10 +46,12 @@ function SceneChoice({
   live,
   disabled,
   view,
+  protect,
 }: {
   live: SceneTarget;
   disabled: boolean;
   view: (screen: ScreenSummary) => void;
+  protect: (action: () => void, nextKey?: string) => void;
 }) {
   const { scenes } = live.playback;
   return (
@@ -58,8 +63,11 @@ function SceneChoice({
         disabled={disabled}
         onChange={(e) => {
           const choice = scenes.find((o) => o.key === e.target.value);
-          live.choose(e.target.value);
-          if (choice?.picture[0]) view(choice.picture[0]);
+          if (choice)
+            protect(() => {
+              live.choose(choice.key);
+              if (choice.picture[0]) view(choice.picture[0]);
+            }, choice.key);
         }}
       >
         {!live.target && (
@@ -92,13 +100,23 @@ export function NowPlayingDialog({
   const toolError = useStore(playback.controller.state, (s) =>
     s.toolError?.source === "monitor" ? s.toolError.message : undefined,
   );
-  const cue = useShowCue(live);
+  const dice = usePrivateRolls(live);
+  const cue = useShowCue(live, dice.pending);
+  const leave = () => dice.protect(close);
   const displayed = cue.outgoing ?? live;
+  const switching =
+    !!cue.showing ||
+    !!cue.outgoing ||
+    !!displayed.target?.picture.some(
+      (s) => s.pendingPlayback || s.display === "sending",
+    );
+  const running = useRunningScene(live, switching);
   const order = usePlayOrder({
     playingSceneId: cue.sceneId,
     targets: cue.targets,
     status: playback.status,
     openScenes,
+    protect: dice.protect,
     close,
   });
   const [view, setView] = useState<"scene" | "channels">("scene");
@@ -135,7 +153,12 @@ export function NowPlayingDialog({
   const controls = {
     order,
     cue,
-    disabled: playback.blocked || playback.sending || !!cue.showing,
+    disabled:
+      playback.blocked ||
+      playback.sending ||
+      switching ||
+      running.saving ||
+      !!running.map.queued,
   };
   const { scenes } = displayed.playback;
   const choosing =
@@ -143,9 +166,6 @@ export function NowPlayingDialog({
   const viewed = playback.screens.find(
     (s) => displayKey(status.epoch, s) === watched,
   );
-  const clockScreen =
-    cue.outgoing?.target?.picture.find((s) => s.target === viewed?.target) ??
-    viewed;
   const expanded = large && view === "scene" && !!viewed;
   const onScreens = cue.targets;
   const destination = onScreens && "On " + screenNames(onScreens);
@@ -167,8 +187,8 @@ export function NowPlayingDialog({
           : "now-playing w-[min(calc(100vw-2rem),70rem)] h-[90dvh] min-[48rem]:h-[min(90dvh,40rem)]"
       }
       headerClassName="min-h-[46px] gap-x-2 gap-y-1.5 px-2 py-2 sm:gap-x-3 sm:px-4"
-      close={close}
-      onDismiss={expanded ? () => setLarge(false) : close}
+      close={leave}
+      onDismiss={expanded ? () => setLarge(false) : leave}
       // Alt+1 to 9 anywhere in the dialog, in either view: the cues listed
       // on the right, for every screen playing the scene.
       onKeyDown={(event) => {
@@ -177,7 +197,7 @@ export function NowPlayingDialog({
           setLarge(false);
           return;
         }
-        if (!event.defaultPrevented) live.shortcut(event);
+        if (!event.defaultPrevented && !controls.disabled) live.shortcut(event);
       }}
       lead={
         <div className="order-last flex min-h-[29px] min-w-0 basis-full items-center gap-2 min-[60rem]:order-none min-[60rem]:basis-0 min-[60rem]:grow">
@@ -210,11 +230,38 @@ export function NowPlayingDialog({
         </div>
       }
     >
+      {dice.leaving && (
+        <SceneDialog title="Discard private rolls?" close={dice.stay}>
+          <p>
+            The dice you haven't shown will be lost. Published results will stay
+            on screen.
+          </p>
+          <div className="flex justify-end gap-3">
+            <button className={choice} data-scene-focus onClick={dice.stay}>
+              Cancel
+            </button>
+            <button
+              className={choice + " bg-ember-500/15 text-ember-300"}
+              onClick={dice.leave}
+            >
+              Discard rolls
+            </button>
+          </div>
+        </SceneDialog>
+      )}
       <div className="relative z-20 h-0 shrink-0">
         <div
           ref={setAlerts}
           className="absolute inset-x-2 top-2 mx-auto flex max-h-[30dvh] w-fit max-w-[min(30rem,calc(100%-1rem))] flex-col items-center gap-2 overflow-y-auto overscroll-contain"
         >
+          {running.refresh && <CampaignRefresh live={live} run={running} />}
+          {!target && running.info && (
+            <SceneAlert
+              inline
+              message={running.info}
+              dismiss={() => running.setInfo("")}
+            />
+          )}
           {error && (
             <SceneAlert
               inline
@@ -271,6 +318,7 @@ export function NowPlayingDialog({
             {choosing && (
               <SceneChoice
                 live={displayed}
+                protect={dice.protect}
                 disabled={controls.disabled}
                 view={(screen) => watch(displayKey(status.epoch, screen))}
               />
@@ -282,6 +330,7 @@ export function NowPlayingDialog({
                   live={displayed}
                   back={() => show("scene")}
                   backRef={back}
+                  switching={switching}
                 />
               </div>
             ) : playback.screens.length ? (
@@ -321,7 +370,7 @@ export function NowPlayingDialog({
                         aria-label="Open in Scenes"
                         title="Open the saved scene in Scenes"
                         className="grid size-7 shrink-0 place-items-center rounded text-ink-300 enabled:hover:bg-ink-800 enabled:hover:text-ink-100 disabled:opacity-40"
-                        disabled={!!cue.showing}
+                        disabled={switching}
                         onClick={order.openPlaying}
                       >
                         <Pencil size={14} aria-hidden />
@@ -349,7 +398,10 @@ export function NowPlayingDialog({
                     controller={controller}
                     status={status}
                     screen={viewed}
-                    targets={cue.outgoing ? undefined : cue.targets}
+                    targets={cue.outgoing ? undefined : running.targets}
+                    map={running.map}
+                    failed={running.failed}
+                    blocked={running.disabled || !!running.restriction}
                   />
                 ) : (
                   <p role="status">
@@ -362,7 +414,7 @@ export function NowPlayingDialog({
                     key={target?.key}
                     live={displayed}
                     compact={expanded}
-                    switching={!!cue.outgoing}
+                    switching={switching}
                   />
                 )}
               </>
@@ -395,28 +447,25 @@ export function NowPlayingDialog({
               className="relative flex min-w-0 flex-col gap-3.5 @min-[46rem]/now:min-h-[min(15rem,100%)] @min-[46rem]/now:flex-1 @min-[46rem]/now:overflow-y-auto"
               inert={!!cue.outgoing}
             >
+              {target && (
+                <SceneControls
+                  key={target.key}
+                  live={displayed}
+                  dice={dice}
+                  running={running}
+                  switching={switching}
+                  watch={(screen) => watch(displayKey(status.epoch, screen))}
+                />
+              )}
               <VisualCueControls
                 key={status.epoch}
                 alerts={alerts}
                 live={displayed}
-                switching={!!cue.showing}
+                switching={switching}
               />
-              {view === "scene" &&
-              clockScreen?.countdowns?.length &&
-              clockScreen.presentationId ? (
-                <LiveCountdowns
-                  key={clockScreen.presentationId}
-                  controller={controller}
-                  epoch={status.epoch}
-                  screens={displayed.playback.screens.filter(
-                    (s) => s.presentationId === clockScreen.presentationId,
-                  )}
-                  disabled={controls.disabled}
-                  setError={playback.setError}
-                />
-              ) : null}
+
               <div className="mt-auto shrink-0 empty:hidden">
-                <CueList live={displayed} />
+                <CueList live={displayed} switching={switching} />
               </div>
             </div>
             <div
@@ -433,7 +482,7 @@ export function NowPlayingDialog({
                 {view === "scene" && playing && (
                   <button
                     ref={channelsLink}
-                    disabled={!!cue.outgoing}
+                    disabled={switching}
                     type="button"
                     className="rounded text-xs text-ink-300 underline-offset-2 hover:text-ink-100 hover:underline"
                     onClick={() => show("channels")}
@@ -474,7 +523,8 @@ export function NowPlaying({
   const presenting =
     playing.length > 0 ||
     screens.some(
-      (s) => (s.sceneId || s.visualCues?.length) && s.display === "showing",
+      (s) =>
+        (s.sceneId != null || s.visualCues?.length) && s.display === "showing",
     );
   const idle = !presenting && !hasSpeakers && !pending && !failed;
   const indicator = !status
@@ -485,7 +535,7 @@ export function NowPlaying({
         ? "Buffering…"
         : idle
           ? "Nothing is playing on a screen"
-          : "Scene queue, live mix and speaker settings";
+          : "Scene controls, queue, live mix and speakers";
   const icon = failed ? (
     <TriangleAlert size={14} className="text-amber-300" />
   ) : pending ? (

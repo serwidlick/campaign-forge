@@ -311,7 +311,7 @@ impl Displays {
 }
 
 impl ScreenHub {
-    // Keep only this GM's exact timer on a camera-only revision. The
+    // Keep only this GM's exact timer across camera moves and counter changes. The
     // original sample and ownership deadlines continue through the paint.
     pub(super) fn carry_timer(
         &self,
@@ -329,7 +329,10 @@ impl ScreenHub {
         let (old, binding) = self
             .confirmed_picture(displays, slots, timer.target, owner)
             .ok()?;
-        if !old.camera_only(item.picture.as_deref()?) {
+        if !matches!(
+            old.change(item.picture.as_deref()?),
+            Some(change::Change::Camera | change::Change::Value)
+        ) {
             return None;
         }
         let mut kept = Vec::with_capacity(slots.len());
@@ -598,6 +601,7 @@ mod tests {
         check_camera_timer("map", false);
         check_camera_timer("battle", false);
         check_camera_timer("battle", true);
+        check_camera_timer("progress", true);
     }
 
     fn check_camera_timer(kind: &str, mixed: bool) {
@@ -630,6 +634,15 @@ mod tests {
                 }))
                 .unwrap(),
             );
+            if kind == "progress" {
+                let counter = picture.scene.items.last_mut().unwrap();
+                counter.source_id = None;
+                counter.view = None;
+                counter.progress = Some(scenes::Progress {
+                    value: (x * 10.) as u16,
+                    total: 10,
+                });
+            }
             item
         };
         let mut displays = Displays::new(now);

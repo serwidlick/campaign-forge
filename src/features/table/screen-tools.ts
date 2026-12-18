@@ -40,21 +40,6 @@ function followsRedraw(entry: Activation, destination?: number) {
   );
 }
 
-// Now playing changes only the camera, unless the GM follows a map link.
-function sameMaps(before: Scene, after: Scene) {
-  return (
-    before.items.length === after.items.length &&
-    before.items.every((item, i) => {
-      const next = after.items[i]!;
-      return (
-        item.id === next.id &&
-        item.kind === next.kind &&
-        item.sourceId === next.sourceId
-      );
-    })
-  );
-}
-
 function sameShow(a: ScreenStatus, b: ScreenStatus) {
   return (
     sameDisplays(a, b) &&
@@ -126,6 +111,34 @@ export function createLiveTools({ state, send }: ScreenSession) {
     state.setState({ activeTool: undefined });
   }
 
+  // Never carry a tool grant across a reveal, a changed source or a
+  // different layout. Counter commands only replace one foreground item.
+  function valueChange(before: Scene, after: Scene) {
+    if (
+      !state.getState().status?.sceneControls ||
+      before.items.length !== after.items.length
+    )
+      return false;
+    const changed = before.items.filter((item, i) => item !== after.items[i]);
+    const current = changed[0];
+    if (changed.length !== 1 || !current || current.hidden || current.locked)
+      return false;
+    const next = after.items[before.items.indexOf(current)]!;
+    if (
+      current.kind === "progress" &&
+      next.progress?.total === (current.progress?.total ?? 6)
+    )
+      return (
+        JSON.stringify({ ...current, progress: next.progress }) ===
+        JSON.stringify(next)
+      );
+    if (current.kind === "dice")
+      return (
+        JSON.stringify({ ...current, dice: next.dice }) === JSON.stringify(next)
+      );
+    return false;
+  }
+
   // Keep the grant private to the activation that requested the move. Stop,
   // expiry or a changed audience can win while the host waits for paint.
   function timerForUpdate(before: Scene, after: Scene, destination?: number) {
@@ -136,7 +149,7 @@ export function createLiveTools({ state, send }: ScreenSession) {
       !entry.link ||
       Math.min(entry.tool.until, entry.expires) <= performance.now() ||
       !followsRedraw(entry, destination) ||
-      !cameraOnly(before, after)
+      (!cameraOnly(before, after) && !valueChange(before, after))
     )
       return;
     const { target, proof } = entry.link;
@@ -337,12 +350,14 @@ export function createLiveTools({ state, send }: ScreenSession) {
         previous.liveEdit.proof === liveEdit.proof ||
         !followsRedraw(entry, liveEdit.destination) ||
         (!editing &&
-          !sameMaps(previous.liveEdit.confirmed, liveEdit.confirmed)) ||
+          !cameraOnly(previous.liveEdit.confirmed, liveEdit.confirmed) &&
+          !valueChange(previous.liveEdit.confirmed, liveEdit.confirmed)) ||
         (entry.tool.kind !== "pointer" && entry.tool.kind !== "timer")
       )
         return stopTool();
       if (entry.expires <= performance.now() || (!entry.link && !entry.resume))
         return stopTool();
+      if (!editing && seen.sceneControls && !entry.rotated) return stopTool();
       if (entry.rotated) {
         const link = entry.rotated;
         if (link.epoch !== seen.epoch || link.revision !== seen.revision)

@@ -52,9 +52,21 @@ pub(crate) mod visual;
 
 pub(crate) use geometry::{Geometry, movement};
 
+// Captured with the rendered picture for the GM only. An approved battle
+// or a running turn board may currently have no public combatants.
+#[derive(Clone, Serialize)]
+pub(crate) struct RunningRoster {
+    names: Vec<String>,
+    current: Option<usize>,
+}
+pub(crate) type TurnRosters = HashMap<String, RunningRoster>;
+
 pub(crate) struct Rendered {
     /// Public roster position from the exact projection used to draw the board.
     pub active_turn: Option<usize>,
+    pub date_labels: HashMap<String, String>,
+    pub turn_rosters: TurnRosters,
+    pub review_required: bool,
     pub(crate) geometry: Geometry,
     pub thumbnail: Vec<u8>,
     /// The approved video backdrop before interactive layers are painted.
@@ -573,6 +585,9 @@ pub(crate) fn render_at(
         canvas.data_mut().fill(0);
     }
     let Resolved {
+        date_labels,
+        turn_rosters,
+        review_required,
         hash,
         whole_body,
         geometry,
@@ -610,6 +625,9 @@ pub(crate) fn render_at(
         std::sync::atomic::Ordering::Relaxed,
     );
     Ok(Rendered {
+        date_labels,
+        turn_rosters,
+        review_required,
         active_turn,
         geometry,
         thumbnail,
@@ -710,6 +728,9 @@ pub(crate) fn prior_to_source_edit(
 }
 
 struct Resolved {
+    turn_rosters: TurnRosters,
+    date_labels: HashMap<String, String>,
+    review_required: bool,
     hash: Sha256,
     whole_body: bool,
     geometry: Geometry,
@@ -752,15 +773,53 @@ fn scene_sources(
 fn resolve_sources(
     state: &AppState,
     scene: &Scene,
-    mut canvas: Option<&mut tiny_skia::Pixmap>,
+    canvas: Option<&mut tiny_skia::Pixmap>,
     previous: Option<(&Element, &str)>,
     order: TurnOrder,
 ) -> Result<Resolved, RenderError> {
-    let sources = scene_sources(state, scene, previous)?;
+    resolve_with(
+        state,
+        scene,
+        canvas,
+        scene_sources(state, scene, previous)?,
+        order,
+    )
+}
+
+// Renew only the calendar output the GM changed. Reconstruct the old
+// proof with the old calendar and all other sources as they are now.
+pub(crate) fn prior_to_calendar_edit(
+    state: &AppState,
+    scene: &Scene,
+    previous: &Value,
+    saved: &Value,
+    proof: &str,
+) -> bool {
+    let Ok(mut sources) = scene_sources(state, scene, None) else {
+        return false;
+    };
+    if sources.calendar.as_ref() != Some(saved) {
+        return false;
+    }
+    sources.calendar = Some(previous.clone());
+    resolve_with(state, scene, None, sources, TurnOrder::OnScreen).is_ok_and(|resolved| {
+        scene_proof(resolved.hash, scene).is_ok_and(|current| current == proof)
+    })
+}
+
+fn resolve_with(
+    state: &AppState,
+    scene: &Scene,
+    mut canvas: Option<&mut tiny_skia::Pixmap>,
+    sources: Sources,
+    order: TurnOrder,
+) -> Result<Resolved, RenderError> {
     let mut hash = Sha256::new();
     let mut reviewed = Sha256::new();
     let mut geometry = Geometry::default();
     let mut active_turn = None;
+    let mut date_labels = HashMap::new();
+    let mut turn_rosters = TurnRosters::new();
     if scene.still {
         posters(state, scene, canvas.as_deref_mut(), Some(&mut hash))?;
     }
@@ -804,6 +863,21 @@ fn resolve_sources(
             Ok::<_, RenderError>(())
         };
         let id = item.source_id.as_deref().unwrap_or_default();
+        // Keep this read-only projection separate from the permission to
+        // publish a new initiative layer, which still requires visible names.
+        if tile.is_some()
+            && matches!(item.kind.as_str(), "initiative" | "battle")
+            && !turn_rosters.contains_key(id)
+            && let Ok(roster) = sources.initiative(id, &mut Sha256::new(), TurnOrder::OnScreen)
+        {
+            turn_rosters.insert(
+                id.to_owned(),
+                RunningRoster {
+                    names: roster.names.into_iter().map(str::to_owned).collect(),
+                    current: roster.current,
+                },
+            );
+        }
         let layer = match item.kind.as_str() {
             "countdown" => {
                 checks::countdown(scene.canvas, item).map_err(RenderError::Rejected)?;
@@ -825,7 +899,7 @@ fn resolve_sources(
                 if item.kind == "date" {
                     bind(&mut hash, &message)?;
                     if tile.is_some() {
-                        bind(&mut reviewed, &message)?;
+                        date_labels.insert(item.id.clone(), message.clone());
                     }
                 }
                 if let Some(t) = tile.as_mut() {
@@ -949,7 +1023,30 @@ fn resolve_sources(
     {
         active_turn = None;
     }
+    // A queue shortcut must not silently publish a previously unavailable
+    // layer. The underlying page stays private, including on older scenes
+    // whose combatants used to depend on character sharing.
+    let private = |id: &str| sources.public_version(id).ok().flatten().is_none();
+    let review_required = sources.selected.values().any(|page| {
+        private(&page.meta.id)
+            || (page.meta.kind == "encounter"
+                && page
+                    .meta
+                    .extra
+                    .get("combatants")
+                    .and_then(Value::as_array)
+                    .is_some_and(|rows| {
+                        rows.iter().any(|row| {
+                            row.get("element")
+                                .and_then(Value::as_str)
+                                .is_some_and(private)
+                        })
+                    }))
+    }) || scene.visual_cues.iter().any(|cue| cue.kind == "portrait");
     Ok(Resolved {
+        date_labels,
+        turn_rosters,
+        review_required,
         hash,
         whole_body,
         geometry,

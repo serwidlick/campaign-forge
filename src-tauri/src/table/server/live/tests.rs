@@ -441,6 +441,7 @@ async fn scene_call(
         "list_elements" => Ok(Json(json!(
             s.app.state::<AppState>().list_elements().unwrap()
         ))),
+        "patch_campaign" => screen::remote_patch(s, &headers, who, call.args).await,
         "save_element" => screen::remote_save(s, &headers, who, call.args).await,
         _ => Err(ApiError(
             StatusCode::BAD_REQUEST,

@@ -4,7 +4,6 @@ import {
   Film,
   ImagePlus,
   Lock,
-  Radio,
   Search,
 } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
@@ -84,7 +83,6 @@ export function ItemPicker({
   close,
   pictures,
   problem,
-  live,
   video,
   videoReason,
   full,
@@ -92,7 +90,6 @@ export function ItemPicker({
 }: {
   pdf?: { campaignId: string; refresh: () => Promise<void> };
   problem?: string;
-  live?: boolean;
   item?: SceneItem;
   sources: Sources;
   reader: ReturnType<typeof createLayerReader>;
@@ -113,20 +110,11 @@ export function ItemPicker({
     : "Add item";
   const videoOnly = full && !item;
   const slot = item && emptySlot(item);
-  const broadcasting = live && !item?.hidden;
   return (
     <SceneDialog title={pickerTitle} close={close}>
       {problem && (
         <p role="alert" className="text-amber-200">
           {problem}
-        </p>
-      )}
-      {broadcasting && (
-        <p className="flex items-center gap-2 text-xs text-red-200">
-          <Radio size={14} className="shrink-0" />
-          {kind === "text"
-            ? "Choosing Add sends this caption live."
-            : "Selecting a source updates the live scene."}
         </p>
       )}
       <div className="flex flex-col gap-3 sm:flex-row">
@@ -192,13 +180,13 @@ export function ItemPicker({
         ) : (
           <div className="flex min-h-72 min-w-0 flex-1 flex-col gap-2">
             {kind === "pdf" ? (
-              pdf && !live ? (
+              pdf ? (
                 <Suspense fallback={<p role="status">Opening PDF reader…</p>}>
                   <PdfPagePicker {...pdf} onAdd={(id) => choose("image", id)} />
                 </Suspense>
               ) : (
                 <p className="text-sm text-ink-300">
-                  Import a PDF page on the campaign computer outside Edit live.
+                  Import a PDF page on the campaign computer.
                 </p>
               )
             ) : isWidget(kind) ? (
@@ -219,9 +207,7 @@ export function ItemPicker({
                     }[kind]
                   }
                 </p>
-                <Button onClick={() => choose(kind)}>
-                  {broadcasting ? "Add live" : "Add"}
-                </Button>
+                <Button onClick={() => choose(kind)}>Add</Button>
               </div>
             ) : kind === "text" ? (
               <>
@@ -261,7 +247,6 @@ export function ItemPicker({
                 kind={kind}
                 entries={sources[kind]}
                 currentId={item?.kind === kind ? item.sourceId : undefined}
-                broadcasting={broadcasting}
                 pictures={pictures}
                 keepFraming={keepFraming}
                 setKeepFraming={setKeepFraming}
@@ -309,7 +294,6 @@ function SourcePicker({
   kind,
   entries,
   currentId,
-  broadcasting,
   pictures,
   select,
 }: {
@@ -318,7 +302,6 @@ function SourcePicker({
   reader: ReturnType<typeof createLayerReader>;
   entries: Sources[keyof Sources];
   currentId?: string | null;
-  broadcasting?: boolean;
   pictures: () => void;
   select: (id: string) => void;
   keepFraming: boolean;
@@ -385,7 +368,6 @@ function SourcePicker({
             <button
               key={source.id}
               type="button"
-              disabled={broadcasting && !source.available}
               aria-current={current}
               className="flex w-full items-center gap-2 border-b border-ink-800 px-2.5 py-2.5 text-left last:border-0 hover:bg-ink-800 disabled:cursor-not-allowed disabled:opacity-55 aria-[current=true]:bg-ember-500/10"
               onPointerEnter={() => setPreview(source.id)}

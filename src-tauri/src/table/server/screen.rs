@@ -4,6 +4,7 @@ use super::*;
 use crate::storage::scenes::{self, Scene};
 use uuid::Uuid;
 
+mod change;
 mod countdown;
 mod delivery;
 mod displays;
@@ -25,8 +26,8 @@ pub(super) use media::remote_library;
 pub(super) use observer::remote_watch;
 pub(in crate::table) use observer::{Watch, read_asset, watch_screen};
 use pointer::Pointer;
-pub(super) use source_save::remote_save;
-pub(in crate::table) use source_save::{save_scene_source, source_save_candidate};
+pub(in crate::table) use source_save::{patch_campaign, save_scene_source, source_save_candidate};
+pub(super) use source_save::{remote_patch, remote_save};
 #[cfg(test)]
 mod tests;
 use displays::Displays;
@@ -53,8 +54,10 @@ enum Action {
     Deny,
     Preview,
     Show,
+    PreviewLive,
     EditLive,
     ReadLive,
+    RetryPaint,
     UpdateLive,
     BeginTool,
     Countdown,
@@ -72,6 +75,10 @@ enum Action {
 
 #[derive(Deserialize)]
 pub struct Command {
+    #[serde(default, rename = "sceneControls")]
+    scene_controls: bool,
+    #[serde(rename = "reviewProof")]
+    review_proof: Option<String>,
     #[serde(default, rename = "sceneChecks")]
     scene_checks: bool,
     #[serde(rename = "presentationId")]
@@ -118,6 +125,7 @@ enum Phase {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
+    scene_controls: bool,
     scene_checks: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     edit_rejected: Option<share::scene::ItemIssue>,
@@ -153,6 +161,12 @@ struct LastPaint {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Summary {
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    date_labels: HashMap<String, String>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    turn_rosters: share::scene::TurnRosters,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    encounter_ids: Vec<String>,
     #[serde(flatten)]
     visual: visual::Summary,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -176,6 +190,8 @@ struct Summary {
     variant: Option<String>,
     last_confirmed: Option<String>,
     failed: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    retry_paint: bool,
     target: usize,
     revision: u64,
     phase: Phase,
@@ -188,6 +204,7 @@ struct Summary {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Preview {
+    review_required: bool,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     current: HashMap<usize, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -514,6 +531,18 @@ impl Session {
         let picture = self.item.as_ref().and_then(|p| p.picture.as_ref());
         Summary {
             visual: self.visual_summary(),
+            encounter_ids: picture
+                .into_iter()
+                .flat_map(|p| &p.scene.items)
+                .filter(|layer| {
+                    !layer.hidden && matches!(layer.kind.as_str(), "battle" | "initiative")
+                })
+                .filter_map(|layer| layer.source_id.clone())
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+            date_labels: picture.map(|p| p.date_labels.clone()).unwrap_or_default(),
+            turn_rosters: picture.map(|p| p.turn_rosters.clone()).unwrap_or_default(),
             countdowns: self.countdowns.clocks.clone(),
             countdown_seq: (!self.countdowns.clocks.is_empty()).then_some(self.countdowns.seq),
             sound_test: self.sound_test.state,
@@ -532,6 +561,7 @@ impl Session {
             variant: picture.and_then(|p| p.variant()).map(str::to_owned),
             last_confirmed: self.last_confirmed.clone(),
             failed: self.failed,
+            retry_paint: self.can_retry_paint(),
             target,
             revision: self.revision,
             phase: self.phase,
@@ -704,6 +734,9 @@ impl ScreenHub {
         ) {
             return self.open_live(state, owner.as_ref(), &cmd, target);
         }
+        if matches!(cmd.action, Action::RetryPaint) {
+            return self.retry_paint(state, owner.as_ref(), &cmd, target);
+        }
         if matches!(cmd.action, Action::Playback | Action::StopAudio) {
             return self.control_playback(state, owner.as_ref(), &cmd, target);
         }
@@ -716,7 +749,9 @@ impl ScreenHub {
         if matches!(cmd.action, Action::Pointer) {
             return self.update_pointer(state, &cmd, target, owner.as_ref());
         }
-        let updating = matches!(cmd.action, Action::UpdateLive);
+        let inspecting = matches!(cmd.action, Action::PreviewLive);
+        let updating = inspecting || matches!(cmd.action, Action::UpdateLive);
+        let scoped = inspecting || (updating && cmd.scene_controls);
         if !updating
             && cmd.routing.poster
             && let Some(scene) = &mut cmd.scene
@@ -728,7 +763,7 @@ impl ScreenHub {
         }
         if !matches!(
             cmd.action,
-            Action::Preview | Action::Show | Action::UpdateLive
+            Action::Preview | Action::Show | Action::PreviewLive | Action::UpdateLive
         ) {
             let version = state.version();
             let disconnect = matches!(cmd.action, Action::Disconnect);
@@ -816,6 +851,7 @@ impl ScreenHub {
             playback::Plan::resolve(state, cmd.scene.as_ref(), &cmd.routing)?
         };
         let mut picture = None;
+        let mut change = None;
         let mut data = None;
         let card_approvals = Arc::new(
             cmd.scene
@@ -828,6 +864,14 @@ impl ScreenHub {
             (None, None, Some(scene)) => {
                 let (frame, whole_body, fingerprint) = if let Some((old, proof, moving)) = previous
                 {
+                    if scoped {
+                        change = Some(change::classify(&old.scene, scene).ok_or(
+                            "This edit changes the layout. Preview the scene and choose Show.",
+                        )?);
+                        if cmd.moving && change != Some(change::Change::Camera) {
+                            return Err(STALE.into());
+                        }
+                    }
                     let result =
                         match Picture::prepare_live(state, scene, &old.scene, &proof, moving) {
                             Ok(frame) => frame,
@@ -869,7 +913,7 @@ impl ScreenHub {
                 } else {
                     Picture::prepare(state, scene)?
                 };
-                if matches!(cmd.action, Action::Preview) {
+                if inspecting || matches!(cmd.action, Action::Preview) {
                     data = Some(BASE64_STANDARD.encode(&frame.png));
                 }
                 picture = Some(Arc::new(frame));
@@ -906,6 +950,46 @@ impl ScreenHub {
             {
                 return Err(STALE.into());
             }
+            let review_required = picture.as_ref().is_some_and(|p| p.review_required);
+            // Bind the approved player image to this exact live grant. A clock
+            // started by a second GM cannot be silently lost during a hide.
+            if inspecting
+                || change == Some(change::Change::Review)
+                || cmd.review_proof.is_some() && scoped
+            {
+                let clocks: Vec<_> = slots
+                    .iter()
+                    .map(|&i| {
+                        let state = &displays.slots[i].countdowns;
+                        (state.seq, &state.clocks)
+                    })
+                    .collect();
+                let binding = serde_json::to_vec(&(
+                    "previewLive",
+                    &cmd.proof,
+                    picture.as_ref().map(|p| &p.digest),
+                    &fingerprint,
+                    clocks,
+                ))
+                .map_err(|e| e.to_string())?;
+                let proof = format!("{:x}", Sha256::digest(binding));
+                if inspecting {
+                    let mut status = displays.status(&self.epoch, target);
+                    status.preview = Some(Preview {
+                        current: HashMap::new(),
+                        data,
+                        title,
+                        text,
+                        whole_body,
+                        proof,
+                        review_required,
+                    });
+                    return Ok(status);
+                }
+                if cmd.review_proof.as_ref() != Some(&proof) {
+                    return Err("The live picture changed. Preview this change again.".into());
+                }
+            }
             if !updating {
                 if let Some(plan) = &plan {
                     plan.check_targets(displays, &slots, now)?;
@@ -922,6 +1006,7 @@ impl ScreenHub {
                             s.revision,
                             cmd.scene.as_ref().and(s.dimensions),
                             displays.last_copy(i, target),
+                            (s.countdowns.seq, &s.countdowns.clocks),
                             s.playback.binding(),
                         )
                     })
@@ -931,6 +1016,7 @@ impl ScreenHub {
                     &self.campaign,
                     picture.as_ref().map(|p| &p.digest),
                     displays.removals,
+                    review_required,
                     target,
                     cmd.revision,
                     audience,
@@ -954,6 +1040,7 @@ impl ScreenHub {
                         })
                         .collect();
                     status.preview = Some(Preview {
+                        review_required,
                         current,
                         data,
                         title,
@@ -1010,7 +1097,7 @@ impl ScreenHub {
                         .card_approvals
                         .clone();
                 }
-                displays.slots[i].present(&item, updating, now);
+                displays.slots[i].present_frame(&item, updating, scoped, now);
                 displays.slots[i].fade = fade;
             }
             if let Some(timer) = timer {
@@ -1030,6 +1117,7 @@ pub(in crate::table) async fn control<R: tauri::Runtime>(
     crate::table::require_playback(cmd.editor.playback_revision)?;
     let received = Instant::now();
     let update = matches!(cmd.action, Action::UpdateLive);
+    let scoped = cmd.scene_controls;
     let timer = cmd.timer.clone();
     let worker = hub.clone();
     let caller = owner.clone();
@@ -1046,7 +1134,7 @@ pub(in crate::table) async fn control<R: tauri::Runtime>(
         // A rejected draft never issued a frame or changed the timer.
         status
     } else {
-        hub.confirm_update(status, owner.as_ref(), timer.as_ref())
+        hub.confirm_update(status, owner.as_ref(), timer.as_ref(), scoped)
             .await?
     };
     // A remote GM may have been revoked while awaiting the TV receipts.

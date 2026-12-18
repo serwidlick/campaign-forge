@@ -632,6 +632,7 @@ export type ScreenRequest = { target: number } & (
   | { action: "stopAudio"; epoch: string }
   | { action: "status" }
   | { action: "cancelShow"; epoch: string; revision: number }
+  | { action: "retryPaint"; epoch: string; revision: number }
   | ({ epoch: string; revision: number } & (
       | {
           action: "open" | "cancel" | "allow" | "deny" | "blank" | "testSound";
@@ -640,7 +641,7 @@ export type ScreenRequest = { target: number } & (
       | ({ action: "preview" } & ScreenSource)
       | ({ action: "show"; proof: string; fade?: boolean } & ScreenSource)
       | { action: "page"; page: number }
-      | { action: "editLive" }
+      | { action: "editLive"; sceneControls?: boolean }
       | { action: "beginTool"; tool: TableMark["kind"] | "pointer" }
       | { action: "readLive" }
       | {
@@ -654,7 +655,9 @@ export type ScreenRequest = { target: number } & (
           color?: string;
         }
       | {
-          action: "updateLive";
+          action: "updateLive" | "previewLive";
+          sceneControls?: boolean;
+          reviewProof?: string;
           sceneChecks?: boolean;
           scene: Scene;
           proof: string;
@@ -666,6 +669,10 @@ export type ScreenRequest = { target: number } & (
 );
 
 export interface ScreenSummary {
+  encounterIds?: string[];
+  turnRosters?: Record<string, { names: string[]; current: number | null }>;
+  retryPaint?: boolean;
+  dateLabels?: Record<string, string>;
   countdownSeq?: number;
   countdowns?: {
     id: string;
@@ -775,6 +782,7 @@ export interface ScreenSummary {
 }
 
 export interface ScreenStatus extends ScreenSummary {
+  sceneControls?: boolean;
   sceneChecks?: boolean;
   editRejected?: SceneLayerIssue;
   nowMs?: number;
@@ -785,6 +793,7 @@ export interface ScreenStatus extends ScreenSummary {
   expiredTargets: number[];
   /** Only the controller asking for a preview gets its private copy. */
   preview?: {
+    reviewRequired?: boolean;
     title: string;
     text: string;
     wholeBody: boolean;

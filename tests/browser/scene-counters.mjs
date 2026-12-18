@@ -1,3 +1,4 @@
+import { openTvCopy } from "./scene-harness.mjs";
 import assert from "node:assert/strict";
 
 export async function checkCounters({ page, open, button, canvas }) {
@@ -87,76 +88,51 @@ export async function checkCounters({ page, open, button, canvas }) {
   );
   await button("Clear result", inspector).click();
   await canvas.getByText("Ready to roll").waitFor();
-  // Rehearsing a roll in Edit live must not publish it. Follow it with a
-  // normal scene edit so any queued or debounced send would also be visible.
+  // A private roll stays off the TV even if the GM changes the frame and
+  // presents the draft. Only the explicitly applied result may be sent.
   await open(1400);
-  await button("Edit live").click();
-  await button("Stop live").waitFor();
-  await button("Add item").click();
-  await button("Dice result", dialog).click();
-  await button("Add live", dialog).click();
-  await page.waitForFunction(() =>
-    window.actions.some(
-      (c) =>
-        c.action === "updateLive" &&
-        c.scene.items.some((i) => i.kind === "dice"),
-    ),
-  );
+  await openTvCopy(page, button);
+  await add("Dice result");
   await button("Roll privately", inspector).click();
   const firstRoll = await inspector.getByText(/^Private · /).innerText();
   await button("Side panel", inspector).click();
-  await page.waitForFunction(() =>
-    window.actions.some(
-      (c) =>
-        c.action === "updateLive" &&
-        c.scene.items.some((i) => i.kind === "dice" && i.rect[0] > 0.6),
-    ),
-  );
+  await button("Preview for Screen 1").click();
+  await button(/^(Update|Show) on Screen 1/, dialog).click();
+  await dialog.waitFor({ state: "hidden" });
+  const shows = () =>
+    page.evaluate(() =>
+      window.actions
+        .filter((c) => c.action === "show")
+        .map((c) => c.scene.items),
+    );
+  const [first] = await shows();
+  assert.ok(first.some((i) => i.kind === "dice" && i.rect[0] > 0.6));
+  assert.equal(first.find((i) => i.kind === "dice").dice, undefined);
+  await button("Use result in scene", inspector).click();
+  await add("Progress tracker");
+  await button("Increase progress", inspector).click();
+  assert.equal((await shows()).length, 1);
   assert.equal(
     await page.evaluate(() =>
-      window.actions.some((c) =>
-        c.scene?.items?.some((i) => i.kind === "dice" && i.dice),
-      ),
+      window.actions.some((c) => ["editLive", "updateLive"].includes(c.action)),
     ),
     false,
   );
-  await button("Show result live", inspector).click();
-  await page.waitForFunction(() =>
-    window.actions.some(
-      (c) =>
-        c.action === "updateLive" &&
-        c.scene.items.some((i) => i.kind === "dice" && i.dice),
-    ),
-  );
+  await button("Preview for Screen 1").click();
+  await button(/^(Update|Show) on Screen 1/, dialog).click();
+  await dialog.waitFor({ state: "hidden" });
+  const [, second] = await shows();
   assert.equal(
-    await page.evaluate(
-      () =>
-        window.actions
-          .filter((c) => c.action === "updateLive")
-          .at(-1)
-          .scene.items.find((i) => i.kind === "dice").dice.values[0],
-    ),
+    second.find((i) => i.kind === "dice").dice.values[0],
     Number(firstRoll.split(" = ")[1]),
   );
-  await button("Add item").click();
-  await button("Progress tracker", dialog).click();
-  await button("Add live", dialog).click();
-  await button("Increase progress", inspector).click();
-  await page.waitForFunction(() =>
-    window.actions.some(
-      (c) =>
-        c.action === "updateLive" &&
-        c.scene.items.some(
-          (i) => i.kind === "progress" && i.progress.value === 1,
-        ),
-    ),
-  );
-
+  assert.equal(second.find((i) => i.kind === "progress").progress.value, 1);
   await open(1280, "media&items");
   await button("Add item").click();
   await button("Turn order", dialog).click();
   await button("At the harbour", dialog).click();
-  await button("Start encounter", inspector).click();
+  assert.equal(await button("Start encounter", inspector).count(), 0);
+  await page.evaluate(() => window.fixtureTurn("start"));
   const board = button("At the harbour", canvas);
   const compact = inspector.getByLabel(/Compact · current/);
   const warning = inspector.getByText(/^Small on TV/);
@@ -176,14 +152,14 @@ export async function checkCounters({ page, open, button, canvas }) {
   await warning.waitFor();
   await compact.check();
   await warning.waitFor({ state: "hidden" });
-  await button("Next turn", inspector).click();
+  await page.evaluate(() => window.fixtureTurn("next"));
   await board.getByText("Tavi", { exact: true }).waitFor();
   assert.doesNotMatch(await board.textContent(), /Mira|Scout/);
   // A shallower frame needs a warning even in compact mode. The next
   // turn is private, so the canvas then shows just the heading.
   await height.fill("8");
   await warning.waitFor();
-  await button("Next turn", inspector).click();
+  await page.evaluate(() => window.fixtureTurn("next"));
   await board.getByText("Turn order", { exact: true }).waitFor();
   await inspector.getByText("4 public", { exact: true }).waitFor();
   assert.ok(await warning.isHidden());

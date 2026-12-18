@@ -8,7 +8,7 @@ A scene is a reusable arrangement of content for a shared display. A GM can prep
 
 [Preparing and switching scenes](../playing-at-the-table.md#prepare-and-switch-scenes) works from the GM workspace. For [direct presentation](screen-mode.md#show-a-map-or-image-directly), choose **Show on screen…** on a map or portrait, or place an approved picture in an empty scene. This opens a private draft. You can present it without saving, or choose **Save scene** to reuse the layout.
 
-The GM can present selected content from a private or restricted page without granting players access to it. Check older scenes and playlists before showing them. Use **Edit live** to hide a layer or **Blank** to clear the TV. [Fog, indirect links and imported media](README.md#public-content-rules) retain their own checks.
+The GM can present selected content from a private or restricted page without granting players access to it. Check older scenes and playlists before showing them. Use **Now playing → Scene controls** to hide a layer or **Blank** to clear the TV. [Fog, indirect links and imported media](README.md#public-content-rules) retain their own checks.
 
 ## One evening at the table
 
@@ -21,16 +21,16 @@ The GM can present selected content from a private or restricted page without gr
 | Choose **Show on Screen 1**                                                                      | Same map and framing, now with the captain | Letter               |
 | Save a copy of the inn if needed, then open **Cellar** privately                                 | Inn and captain                            | Letter               |
 | Preview **Cellar** for **All screens**, then show it                                             | Cellar entrance                            | Cellar entrance      |
-| Blank Screen 2, select Screen 1, choose **Edit live** and zoom in                                | Close-up of the staircase                  | Blank                |
+| Blank Screen 2, select Screen 1, choose **Now playing** and zoom in                              | Close-up of the staircase                  | Blank                |
 
 ## Build a scene before play
 
 1. Open **Scenes** in the GM workspace, or choose **Go to scene editor** after pairing in **Manage screens**. The searchable library shows layout thumbnails, reference warnings and an **On screen** indicator. You can create, duplicate, rename, reorder and delete scenes offline.
 2. Choose **New scene**, give it a private name and pick **Blank**, **Full screen**, **Map + side panel**, **Split view**, **Character introduction**, **Encounter**, **Video** on the desktop host or a saved template. Choose landscape or portrait and select **Prepare scene**.
-3. Add up to 16 layers. Select **Add item** for a **Map**, **Image**, **Portrait**, **Handout**, **Turn order**, **Battle map**, **Text**, **Countdown**, **Progress tracker**, **World date** or **Dice result** item, or drag a source from **Campaign sources**. On the desktop holding the campaign, **PDF page** creates an approved Image from a cropped page and **Video** adds a background track. Leave Edit live and make room among the 16 shared audio and video tracks to add one. Import and approve loose artwork in [Media](../playing-at-the-table.md#import-and-preview-media) on the host or **Pictures** as a remote GM. Add a text layer for any caption players should see.
+3. Add up to 16 layers. Select **Add item** for a **Map**, **Image**, **Portrait**, **Handout**, **Turn order**, **Battle map**, **Text**, **Countdown**, **Progress tracker**, **World date** or **Dice result** item, or drag a source from **Campaign sources**. On the desktop holding the campaign, **PDF page** creates an approved Image from a cropped page and **Video** adds a background track. Make room among the 16 shared audio and video tracks to add one. Import and approve loose artwork in [Media](../playing-at-the-table.md#import-and-preview-media) on the host or **Pictures** as a remote GM. Add a text layer for any caption players should see.
 4. In **Arrange**, drag, resize, align, lock, hide or reorder layers. Expand **Position & size** to enter percentages or **Image fit** to choose **Fit** or **Fill · crop**. Use the arrow keys to move a layer, Alt with arrows to resize and **Undo** or **Redo** to step through edits. **Transparent** lets lower layers show through empty space and transparent pixels. A [turn board](../encounters.md#turn-order-on-a-tv) placed over other content starts transparent.
 5. Switch to **Interact** to [explore a map](../playing-at-the-table.md#explore-a-map-in-a-scene) inside its frame. Pan, zoom, reset the view or follow a shared pin or territory into a nested map. Going back restores the parent view. Linked pages open privately. New maps include shared annotations by default. Each layer controls **Pins**, **Routes** and **Territories** independently in the editor and on screens.
-6. Check the picture in preview. A draft may retain missing or protected sources, but every visible item must pass the host's checks before presentation. Hidden items contribute no pixels or labels. For a text-only display, leave a single **Text** clue of up to 2,000 characters or a **Handout** visible and choose **Preview as pages**.
+6. Check the picture in preview. A draft may retain missing or protected sources, but every visible item must pass the host's checks before presentation. Hidden items contribute no pixels or labels. For a text-only display, leave a single **Text** clue of up to 2,000 characters or a reviewed **Handout** visible and choose **Preview as pages**.
 7. Choose **Save scene** to keep the layout. Open **Scene actions** and choose **Duplicate scene** for a separate copy. Leaving with unsaved edits offers **Save**, **Discard** or **Stay**. A failed save or file conflict keeps the draft available.
 
 The wide editor shows **Library** or **Queue** on the left, the canvas in the centre and the inspector on the right. Narrow screens offer **Library**, **Queue**, **Scene**, **Audio** where available and **Inspector**. Each Inspector section folds independently. Folding a section leaves the canvas, edit history and live output unchanged. The destination strip below the editor keeps its height as screens connect, disconnect or change selection. Until a destination is selected, **Private preview** leaves every display alone.
@@ -51,32 +51,32 @@ Library | Queue    The Lantern Inn · Scene | Audio     Selected item
 [New scene]        [Save scene]                         [Solid] [Transparent]
 
 Destination   (x) Screen 1   ( ) Screen 2   ( ) All screens    [Add screen]
-              [Edit live]   [Blank]   [Blank all]   [Preview for Screen 1]
+              [Open TV copy]   [Blank]   [Blank all]   [Preview for Screen 1]
 ```
 
 ## Run and swap during play
 
-Choose how players should see the change. Private preview lets you check the finished result before sending it. **Edit live** sends visible changes as you type, drag or swap an item.
+Choose how players should see the change. Private preview lets you check the finished result before sending it. Use [Now playing](now-playing-controls.md) for changes during play. Typing, dragging and swapping sources in Scenes stay private.
 
 | Control                        | Result                                                                                                                                                                     |
 | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Library entry or **Open next** | Open the layout privately. Switching scenes ends live editing and leaves the displayed pictures in place.                                                                  |
+| Library entry or **Open next** | Open the layout privately. Switching drafts leaves the displayed pictures in place.                                                                                        |
 | **Preview for Screen 1**       | Check the public picture, destination and current content. Changing the draft, artwork or destination invalidates the preview.                                             |
 | **Show on Screen 1**           | Send the approved picture to that TV. Other screens and player spotlights stay unchanged.                                                                                  |
 | **Show on all screens**        | Replace the full picture on each reviewed TV. Check each receipt separately. Newly paired TVs start blank.                                                                 |
-| **Edit live**                  | Open the selected TV's confirmed scene. For **All screens**, every selected TV must confirm the same composition. A red **Live** indicator identifies the destination.     |
+| **Open TV copy**               | Recover the selected TV's confirmed scene privately. For **All screens**, every selected TV must be showing the same presentation.                                         |
 | **Swap item**                  | Keep the layer's frame, background and stacking position. Reset the new source to **Fit** and clear the previous map view. Other layers keep their framing.                |
 | **Show pointer**               | Show a coloured cursor on the selected screens. Moving off the canvas hides it. Choose **Pointer on** to turn it off. Every live session starts with the pointer off.      |
-| **Stop live**                  | Leave the last confirmed picture on screen and return to private editing. Preview later edits and choose **Update on Screen 1** if the same live version is still there.   |
+| **Now playing**                | Operate a confirmed scene. Closing controls leaves playback and the last frame on the TV.                                                                                  |
 | **Blank** or **Blank all**     | Cancel pending presentation and clear the selected TV or all displays. Pairings and saved layouts remain. **Disconnect** and **Replace screen** are in **Manage screens**. |
 
-**Live only** means the confirmed layout differs from the saved scene. It can be recovered through **Edit live** while still on a TV. Before replacing the last live copy in preview, use **Save as new scene** to preserve it. **Blank** acts immediately. The [recovery guard](scene-workflows.md#1a-protect-the-last-live-copy) checks the exact confirmed copy before switching. A TV still loading the picture cannot protect a draft. A whole-body handout permits private recovery without starting live edits.
+**Live only** means the confirmed layout differs from the saved scene. It can be recovered through **Open TV copy** while still on a TV. Before replacing the last live copy in preview, use **Save as new scene** to preserve it. **Blank** acts immediately. The [recovery guard](scene-workflows.md#1a-protect-the-last-live-copy) checks the exact confirmed copy before switching. A TV still loading the picture cannot protect a draft. A whole-body handout permits private recovery without starting live edits.
 
 Saving a newer layout privately can make the displayed version the last copy of the original. The [screen controls](screen-mode.md#available-on-development) recheck the save-copy offer before **Show**, **Replace screen** and **Disconnect**. If the last copy changes after preview, preview again before showing the replacement. Wait for a second TV to confirm the picture before relying on it as a spare. Emergency **Blank** always takes priority.
 
-When entering **Edit live** with unsaved changes, **Discard** opens the confirmed picture, **Save** keeps the private draft on disk first and **Stay** keeps it open privately. A handout that would expose its entire body still requires private preview and an explicit **Show**.
+When entering **Open TV copy** with unsaved changes, **Discard** opens the confirmed picture, **Save** keeps the private draft on disk first and **Stay** keeps it open privately. A handout that would expose its entire body still requires private preview and an explicit **Show**.
 
-The controller sends one live update at a time and keeps the latest pending edit. The host waits for every selected TV to paint. A different set of screens, a resized target or an unconfirmed update stops publication and leaves queued edits private. The receiver can smooth eligible moves and map changes between approved frames. Replacements and clears take effect in a single step.
+The controller sends one live update at a time and keeps discrete actions in order. Camera motion can be coalesced. The host waits for every selected TV to paint. A changed audience, a resized target or an unconfirmed update stops publication and leaves queued edits private. The receiver can smooth eligible moves and map changes between approved frames. Replacements and clears take effect in a single step.
 
 A failed preview leaves the current authorised picture alone. The TV checks a replacement before drawing it. A failed decode or expired permission clears that display. Check **Last confirmed** while a change is pending. If one TV fails after a group presentation, select that TV and preview again. Successful TVs keep their pictures.
 

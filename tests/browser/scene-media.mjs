@@ -1,3 +1,4 @@
+import { openTvCopy } from "./scene-harness.mjs";
 import assert from "node:assert/strict";
 import { checkQueueIsolation } from "./queue-isolation.mjs";
 import { checkVideoTrial } from "./scene-video.mjs";
@@ -1564,17 +1565,12 @@ export async function checkSceneMedia({ page, open, button }) {
   await checkBuiltInSounds({ page, open, button });
   await checkCueLoopRange({ page, open, button });
 
-  // Live drawing and pointer tools require the canvas. Entering live
-  // from the mixer must restore Scene and keep it active until Stop live.
+  // Opening a TV copy resets the workspace to a private Scene.
   await open(1280, "media");
   const audioTab = page.getByRole("tab", { name: "Audio", exact: true });
   await audioTab.click();
-  await button("Edit live").click();
-  await button("Stop live").waitFor();
-  assert.equal(await audioTab.isDisabled(), true);
+  await openTvCopy(page, button);
   await page.locator("[data-scene-canvas]").waitFor();
-  await button("Stop live").click();
-  await button("Edit live").waitFor();
   assert.ok(await audioTab.isEnabled());
 
   await open(1280, "media");
@@ -2230,7 +2226,7 @@ async function checkVideoLayers({
   );
 }
 
-async function checkNowPlaying({ page, open, button }) {
+export async function checkNowPlaying({ page, open, button }) {
   const panel = page.getByRole("dialog", { name: "Now playing" });
   // The scene view controls every screen playing the scene. One screen at a
   // time, each channel, restart, seek and take over are in All channels.
@@ -2695,8 +2691,20 @@ async function checkNowPlaying({ page, open, button }) {
     .waitFor();
   assert.equal(await page.getByText("Hill road · Saved").count(), 2);
   assert.equal(await button("Edit live").count(), 0);
-  // A staged or buffering cue must never retarget the running mix.
+  // Keep the outgoing settings visible and inert while controls for the
+  // physical speaker, switch cancellation and emergency Blank remain usable.
   await button("Now playing").click();
+  assert.ok(await live.isDisabled());
+  assert.ok(await button("All channels", panel).isDisabled());
+  assert.ok(await button("Pause scene", panel).isDisabled());
+  const beforeShortcut = await command();
+  await button("More for Screen 1", panel).click();
+  await button("More for Screen 1", panel).press("Alt+1");
+  assert.deepEqual(await command(), beforeShortcut);
+  assert.ok(await button("Blank Screen 1", panel).isEnabled());
+  assert.ok(await button("Mute Screen 1", panel).isEnabled());
+  await button("Cancel switch on Screen 1", panel).click();
+  assert.equal((await command()).playback.op, "cancel");
   await live.press("ArrowLeft");
   const running = await command();
   assert.equal(running.target, 0);
@@ -3063,7 +3071,7 @@ async function checkPlaybackStability({ page, open, button }) {
 
 // The host can publish its new picture before Show returns, or keep the
 // old picture and buffer playback. Neither should reflow the dialog.
-async function checkSceneSwitchLayout({ page, open, button }) {
+export async function checkSceneSwitchLayout({ page, open, button }) {
   const panel = page.getByRole("dialog", { name: "Now playing" });
   const next = button(/^Show next/, panel);
   const previous = button(/^Show previous/, panel);
@@ -3080,7 +3088,7 @@ async function checkSceneSwitchLayout({ page, open, button }) {
         button("More for Screen 1", panel),
       ].map((control) => control.boundingBox()),
     );
-  for (const width of [1280, 850, 390]) {
+  for (const width of [1280, 850, 390, 320]) {
     await open(
       width,
       "watch&media&mix&audioGroups&visuals&weather&layered&cueLibrary",
@@ -3254,7 +3262,7 @@ async function checkNowPlayingScroll({ page, open, button }) {
 
 // Previous, Next and the play order rows show a saved scene on the screens
 // playing the dialog's scene, through the same preview and show as Scenes.
-async function checkPlayOrder({ page, open, button }) {
+export async function checkPlayOrder({ page, open, button }) {
   const panel = page.getByRole("dialog", { name: "Now playing" });
   const rail = panel.getByRole("navigation", { name: "Play order" });
   const queue = page.getByRole("group", { name: "Scene queue" });
@@ -3346,12 +3354,15 @@ async function checkPlayOrder({ page, open, button }) {
   assert.equal(show.proof, "reviewed", "Show carries the host's proof");
   assert.equal(show.target, 0, "Both screens playing the scene");
   assert.equal(preview.target, 0);
-  // A double click sends one show, even over a live copy.
+  // A double click must still pause before replacing a live copy.
   await page.evaluate(() => {
     window.changeVisualSeat(1, { variant: "changed" });
     return window.controller.poll();
   });
   await button("Show previous · Last ferry", panel).dblclick();
+  await review.getByText(/last live copy/).waitFor();
+  assert.equal(await shows(), 1, "Double-click does not accept a warning");
+  await button("Show without saving", review).click();
   await current("2. Last ferry");
   await panel.getByText("2 of 3", { exact: true }).waitFor();
   assert.equal(await shows(), 2, "A double click shows once");
@@ -3415,7 +3426,7 @@ async function checkPlayOrder({ page, open, button }) {
     .waitFor();
   assert.equal(await shows(), 3, "Staging never presents");
   console.log(
-    "Now playing replaces live copies in one step and refuses changed screens",
+    "Now playing checks live copies before switching and refuses changed screens",
   );
   // An unsaved draft in Scenes stays as it is; the saved scene is shown.
   const name = page.getByLabel("Scene name · GM only");
@@ -3532,8 +3543,8 @@ async function checkPlayOrder({ page, open, button }) {
 }
 
 // A map on the Now playing preview moves on the players' screens straight
-// away, through Edit live. Opening the dialog starts nothing.
-async function checkLiveMap({ page, open, button }) {
+// away. Opening the dialog starts nothing.
+export async function checkLiveMap({ page, open, button }) {
   const panel = page.getByRole("dialog", { name: "Now playing" });
   const map = panel.getByRole("button", { name: "Map · The coast" });
   const shots = process.env.CF_NOW_PLAYING_SHOTS;
@@ -3597,7 +3608,15 @@ async function checkLiveMap({ page, open, button }) {
   await map.waitFor();
   const beforeRefusal = await map.boundingBox();
   await drag(-80);
-  await panel.getByText(/First frame only/).waitFor();
+  await panel
+    .locator("[data-screen-monitor]")
+    .locator("..")
+    .getByText(/First frame only/)
+    .waitFor();
+  await panel
+    .getByRole("region", { name: "Scene controls" })
+    .getByText(/First frame only/)
+    .waitFor();
   assert.ok(await map.isDisabled());
   assert.deepEqual(
     await map.boundingBox(),
@@ -3731,13 +3750,18 @@ async function checkLiveMap({ page, open, button }) {
   console.log(
     "Now playing moves and follows a map live from its first drag, and releases it on close",
   );
-  // Next replaces the moved picture directly, both on reopening and during
+  // Next protects the moved picture, both on reopening and during
   // this dialog's own map session.
   const showFerry = async () => {
     const shows = () => sent(["preview", "show"]);
     const before = (await shows()).length;
     assert.equal(await unsaved.count(), 0);
     await button("Show next · Last ferry", panel).click();
+    const review = page.getByRole("dialog", {
+      name: /Private preview for Screen/,
+    });
+    await review.getByText(/last live copy/).waitFor();
+    await button("Show without saving", review).click();
     await panel.getByText("2 of 3", { exact: true }).waitFor();
     assert.deepEqual(
       (await shows()).slice(before).map((a) => [a.action, a.target]),
@@ -3764,23 +3788,24 @@ async function checkLiveMap({ page, open, button }) {
   );
   await showFerry();
   await button("Close", panel).click();
-  console.log("Next replaces a moved map without an unsaved-copy prompt");
-  // Scenes editing live: the dialog's map is view-only and sends nothing.
+  console.log("Next checks the unsaved map before switching");
+  // A private TV copy never owns a link to the map in Now playing.
   await open(1280, query);
   await page.evaluate(() =>
     window.setPlaying("road", { 1: "shared", 2: "shared" }),
   );
-  await button("Edit live").click();
-  await button("Stop live").waitFor();
+  await openTvCopy(page, button);
   const editor = (await sent(live)).length;
   await button("Now playing").click();
-  await panel.getByText("Editing live in Scenes").waitFor();
-  assert.ok(await map.isDisabled());
-  assert.equal(await button("Zoom in", panel).count(), 0);
-  await map.dispatchEvent("pointerdown", { button: 0, pointerId: 1 });
-  await page.waitForTimeout(300);
-  assert.equal((await sent(live)).length, editor, "View-only sends nothing");
-  if (shots) await page.screenshot({ path: shots + "/view-only.png" });
+  await map.waitFor();
+  assert.ok(await map.isEnabled());
+  await button("Zoom in", panel).waitFor();
+  assert.equal(
+    (await sent(live)).length,
+    editor,
+    "Opening controls sends nothing",
+  );
+  if (shots) await page.screenshot({ path: shots + "/private-copy.png" });
   await button("Close", panel).click();
-  console.log("Now playing leaves Scenes' live session alone");
+  console.log("Private TV copies leave Now playing in control");
 }

@@ -102,12 +102,30 @@ export function quickShowRoute(
   library: Library,
 ) {
   const route = defaultRoute();
-  const channels = targets.filter((s) => s.playback).map((s) => s.target);
+  const channels = targets
+    .filter((s) => s.playback && s.playback.hasAudio !== false)
+    .map((s) => s.target);
   if (channels.length && channels.length < targets.length) {
     if (channels.length === 1) route.audioTarget = channels[0]!;
     else {
       for (const track of audioTracks(scene, false))
         route.tracks[track.id] = channels;
+    }
+  }
+  // A repeat can preserve an exact split mix, including tracks heard on
+  // only one of several speakers. Restrict by track ID, never by title.
+  if (
+    channels.length > 1 &&
+    targets.every((s) => !s.playback || s.playback.sceneId === scene.id)
+  ) {
+    for (const t of audioTracks(scene, false)) {
+      const receiving = targets
+        .filter((s) =>
+          s.playback?.tracks?.some((old) => old.id === t.id && old.hasAudio),
+        )
+        .map((s) => s.target);
+      if (receiving.length && receiving.length < channels.length)
+        route.tracks[t.id] = receiving;
     }
   }
   const { unavailable, missingCopy } = playbackOptions(
@@ -137,4 +155,32 @@ export function singleScreenRoute(
   if (previous && tracks.some((t) => !audible(previous, t.id, screen.target)))
     return;
   return route;
+}
+
+/** A silent still has no continuing sound route. For a different scene with
+ * previously split tracks the GM must review how each new track is routed. */
+export function needsRouteReview(
+  scene: Scene,
+  targets: ScreenSummary[],
+  route: PlaybackRouting,
+) {
+  const tracks = audioTracks(scene, route.poster);
+  if (!tracks.length) return false;
+  const speakers = targets.filter((s) =>
+    tracks.some((t) => audible(route, t.id, s.target)),
+  );
+  const signatures = new Set<string>();
+  for (const { playback, target } of speakers) {
+    if (!playback?.hasAudio) return true;
+    const ids = playback.tracks.filter((t) => t.hasAudio).map((t) => t.id);
+    if (playback.sceneId === scene.id) {
+      if (
+        tracks.some((t) => audible(route, t.id, target) && !ids.includes(t.id))
+      )
+        return true;
+    } else {
+      signatures.add(JSON.stringify(ids.sort()));
+    }
+  }
+  return signatures.size > 1;
 }

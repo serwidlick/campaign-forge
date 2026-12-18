@@ -1,69 +1,58 @@
-import { useStore } from "zustand";
-import { Button } from "@/components/Button";
+import { useVerifiedCopies } from "@/features/table/use-verified-copies";
+import { screenNames } from "@/features/table/now-playing-screens";
+import { SaveLiveScene } from "@/features/table/SaveLiveScene";
 import {
   lastLiveCopies,
   type createScreenController,
 } from "@/features/table/screen-controller";
-import { sceneCommand } from "@/lib/tauri";
-import type { ScreenStatus, ScreenSummary } from "@/lib/types";
-import { useCampaignStore } from "@/stores/campaign-store";
-import { duplicate, type Scene } from "./model";
+import type { ScreenStatus } from "@/lib/types";
+import {
+  confirmedLiveCopy,
+  screenAudience,
+} from "@/features/table/screen-status";
 
 export function LiveCopies({
   status,
   controller,
   disabled,
-  saveCopy,
+  onSaved,
 }: {
   status: ScreenStatus;
   controller: ReturnType<typeof createScreenController>;
   disabled: boolean;
-  saveCopy?: (scene: Scene) => Promise<boolean>;
+  onSaved?: () => void;
 }) {
-  const campaignId = useCampaignStore((s) => s.campaign?.id);
-  const saving = useStore(controller.state, (s) => s.busy === "preserve");
-  const saved = useStore(controller.state, (s) => s.preserved);
-
-  async function save(s: ScreenSummary) {
-    if (!s.variant || !campaignId) return;
-    await controller.preserve(status, s, async (copy) => {
-      if (saveCopy) return saveCopy(copy);
-      await sceneCommand({
-        action: "save",
-        campaignId,
-        scene: duplicate(copy, copy.order + 1),
-      });
-      return true;
-    });
-  }
-
+  const { targets } = screenAudience(status);
+  const saved = useVerifiedCopies(controller);
   return (
     <>
-      {lastLiveCopies(status).map((s) => (
-        <div key={s.target} className="text-amber-200">
-          {s.variant && saved.includes(s.variant) ? (
-            <span role="status" className="text-green-300">
-              A copy of “{s.title}” was saved to Scenes this session.
-            </span>
-          ) : (
-            <>
-              Replacing Screen {s.target} will remove the last live copy of “
-              {s.title}”.
-            </>
-          )}
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={disabled || saving || s.display !== "showing"}
-            onClick={() => void save(s)}
-          >
-            {s.variant && saved.includes(s.variant)
-              ? "Save another copy"
-              : "Save as new scene"}
-          </Button>
-        </div>
-      ))}
-      {saving && <span role="status">Saving live copy…</span>}
+      {lastLiveCopies(status).map((s) => {
+        const group = targets.filter((t) => t.variant === s.variant);
+        const sources = group.filter(confirmedLiveCopy);
+        return (
+          <div key={s.target} className="text-amber-200">
+            <p>
+              Replacing{" "}
+              {screenNames(
+                (sources.length ? sources : group).map((t) => t.target),
+              )}{" "}
+              will remove the last live copy of “{s.title}”.
+            </p>
+            {s.variant && saved.includes(s.variant) && (
+              <span role="status" className="text-green-300">
+                A copy of “{s.title}” was saved to Scenes this session.
+              </span>
+            )}
+            <SaveLiveScene
+              controller={controller}
+              screens={group}
+              verified={saved}
+              disabled={disabled}
+              onSaved={onSaved}
+            />
+          </div>
+        );
+      })}
     </>
   );
 }

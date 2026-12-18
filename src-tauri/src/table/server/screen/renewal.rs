@@ -8,6 +8,7 @@ use crate::storage::Element;
 pub(super) enum SourceChange {
     Unchanged,
     Redraw,
+    Date,
     ApplyFog,
     Withdraw,
 }
@@ -90,7 +91,9 @@ impl Redraw {
         let (mut picture, _, proof) = Picture::after_source_edit(state, &old.scene).ok()?;
         // A pin or turn update must not approve a new handout label,
         // event countdown or battle grid in another layer of the scene.
-        if old.geometry.reviewed != picture.geometry.reviewed {
+        if old.geometry.reviewed != picture.geometry.reviewed
+            || (change != SourceChange::Date && old.date_labels != picture.date_labels)
+        {
             return None;
         }
         let keep_frame = change != SourceChange::ApplyFog && picture.digest == old.digest;
@@ -124,7 +127,7 @@ impl Redraw {
             proof,
             keep_frame,
             turn_changed,
-            keep_visuals: turn_changed || battle_redraw,
+            keep_visuals: turn_changed || battle_redraw || saved.meta.kind == "event",
         })
     }
 }
@@ -220,10 +223,18 @@ impl<'a> Renewal<'a> {
     }
 
     pub fn reserve(hub: &'a ScreenHub, id: &str) -> Result<Self, String> {
+        Self::reserve_matching(hub, Some(id))
+    }
+
+    pub fn reserve_calendar(hub: &'a ScreenHub) -> Result<Self, String> {
+        Self::reserve_matching(hub, None)
+    }
+
+    fn reserve_matching(hub: &'a ScreenHub, source: Option<&str>) -> Result<Self, String> {
         // Each save proves its predecessor against the other sources on disk.
         // Avoid interleaving two such writes, without holding the display lock.
         let edit = hub.source_edits.lock().map_err(|_| ENDED)?;
-        let key = id.to_ascii_lowercase();
+        let key = source.map(str::to_ascii_lowercase);
         let copies = hub.change(|displays, _| {
             if displays.stopped {
                 return Err(ENDED.into());
@@ -235,13 +246,25 @@ impl<'a> Renewal<'a> {
                     continue;
                 };
                 let direct = picture.scene.items.iter().any(|layer| {
-                    matches!(
-                        layer.kind.as_str(),
-                        "map" | "initiative" | "battle" | "handout" | "portrait"
-                    ) && !layer.hidden
-                        && layer.source_id.as_deref() == Some(id)
+                    !layer.hidden
+                        && match source {
+                            Some(id) => {
+                                matches!(
+                                    layer.kind.as_str(),
+                                    "map"
+                                        | "initiative"
+                                        | "battle"
+                                        | "handout"
+                                        | "portrait"
+                                        | "date"
+                                ) && layer.source_id.as_deref() == Some(id)
+                            }
+                            None => layer.kind == "date",
+                        }
                 });
-                let map_link = picture.geometry.map_links.contains(&key);
+                let map_link = key
+                    .as_ref()
+                    .is_some_and(|id| picture.geometry.map_links.contains(id));
                 if !direct && !map_link {
                     continue;
                 }
@@ -271,11 +294,15 @@ impl<'a> Renewal<'a> {
     // A page may be selected directly on one TV and supply an indirect
     // map detail on another. Release unaffected copies, including any
     // paint in flight, before attempting a redraw.
-    fn retain_changed(&mut self, change: SourceChange, access_changed: bool) {
+    fn retain_changed(&mut self, change: SourceChange, access_changed: bool, unreviewed_pin: bool) {
         let _ = self.hub.change(|displays, _| {
             self.copies.retain(|copy| {
                 let screen = &mut displays.slots[copy.slot];
                 if !copy.current(screen) {
+                    return false;
+                }
+                if copy.map_link && unreviewed_pin {
+                    screen.fail();
                     return false;
                 }
                 if copy.direct && change == SourceChange::Withdraw {
@@ -306,10 +333,57 @@ impl<'a> Renewal<'a> {
         let access_changed = self.copies.iter().any(|copy| copy.map_link)
             && share::scene::map_link_visible(state, &previous.meta)
                 != share::scene::map_link_visible(state, &saved.meta);
-        self.retain_changed(change, access_changed);
+        // Changing access on its own can refresh a shared marker. A turn
+        // save must not double as approval for a new pin or linked caption.
+        let unreviewed_pin = saved.meta.kind == "encounter"
+            && change != SourceChange::Unchanged
+            && (access_changed || previous.meta.name != saved.meta.name)
+            && share::scene::map_link_visible(state, &saved.meta);
+        self.retain_changed(change, access_changed, unreviewed_pin);
         if self.copies.is_empty() {
             return Vec::new();
         }
+        self.refresh_with(state, caller, |old, proof| {
+            Redraw::prepare(state, old, proof, previous, saved, change)
+        })
+    }
+
+    pub fn refresh_calendar(
+        &self,
+        state: &AppState,
+        previous: &Value,
+        saved: &Value,
+        caller: Option<&Controller>,
+    ) -> Vec<PendingPaint> {
+        self.refresh_with(state, caller, |old, original| {
+            let (mut picture, _, proof) = Picture::after_source_edit(state, &old.scene).ok()?;
+            if old.geometry.reviewed != picture.geometry.reviewed
+                || !share::scene::prior_to_calendar_edit(
+                    state, &old.scene, previous, saved, original,
+                )
+            {
+                return None;
+            }
+            let keep_frame = picture.digest == old.digest;
+            if keep_frame {
+                picture.approved_sources.clone_from(&old.approved_sources);
+            }
+            Some(Redraw {
+                picture: Arc::new(picture),
+                proof,
+                keep_frame,
+                turn_changed: false,
+                keep_visuals: true,
+            })
+        })
+    }
+
+    fn refresh_with(
+        &self,
+        state: &AppState,
+        caller: Option<&Controller>,
+        prepare: impl Fn(&Picture, &str) -> Option<Redraw>,
+    ) -> Vec<PendingPaint> {
         let mut paints = Vec::new();
         let mut cue_at = None;
         // An unrelated save can invalidate a scan. Retry from disk with the
@@ -336,7 +410,7 @@ impl<'a> Renewal<'a> {
                     if state.version() != epoch || self.hub.check_campaign(state).is_err() {
                         return None;
                     }
-                    Redraw::prepare(state, old, &copy.item.fingerprint, previous, saved, change)
+                    prepare(old, &copy.item.fingerprint)
                 });
                 if let Some(redraw) = redraw
                     && let Ok(Some(paint)) =
@@ -433,7 +507,7 @@ impl Drop for Renewal<'_> {
                     continue;
                 }
                 if self.committed {
-                    s.clear();
+                    s.fail();
                 } else {
                     s.revealing = false;
                     s.changed.send_replace(());

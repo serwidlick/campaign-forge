@@ -113,11 +113,8 @@ pub fn get_campaign(state: State<'_, AppState>) -> CommandResult<Option<Campaign
 }
 
 #[tauri::command]
-pub fn patch_campaign(
-    state: State<'_, AppState>,
-    input: CampaignPatch,
-) -> CommandResult<CampaignMeta> {
-    state.patch_campaign(input).map_err(to_command_error)
+pub async fn patch_campaign(app: AppHandle, input: CampaignPatch) -> CommandResult<CampaignMeta> {
+    crate::table::patch_campaign(app, input).await
 }
 
 #[tauri::command]

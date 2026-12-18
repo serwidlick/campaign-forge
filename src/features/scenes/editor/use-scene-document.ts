@@ -46,8 +46,7 @@ export function useSceneDocument(
     setLive(next);
     if (next) setLost(null);
   }, []);
-  // A link belongs to this opening of the editor. Reopening a library entry
-  // (even one with the same id) must never resume publication.
+  // A recovered copy is still a private draft. Keep its source for conflict and caption recovery.
   const [liveOrigin, setLiveOrigin] = useState<Scene | null>(null);
   const busy = useRef(false);
   const editing = useSceneDraft(initial, busy);
@@ -80,7 +79,7 @@ export function useSceneDocument(
   // confirmed or saved draft must remain navigable after disconnection.
   // Offline, the normal unsaved-draft dialog still requires an explicit
   // discard and save remains disabled until the host can check the text.
-  const captionBase = live ?? draft.saved ?? liveOrigin;
+  const captionBase = draft.saved ?? live ?? liveOrigin;
   const unsentCaption =
     !offline &&
     dirty &&
@@ -222,6 +221,7 @@ export function useSceneDocument(
       ...editing.controls,
       checks,
       captionProblem,
+      captionBase,
       invalid,
       saved,
       live,
@@ -250,8 +250,6 @@ export function useSceneDocument(
       variant: async (name: string) =>
         !invalid &&
         !!(await save({ ...duplicate(scene, endOrder), name }, true)),
-      saveCopy: async (variant: Scene) =>
-        !!(await save(duplicate(variant, endOrder), true)),
       confirm,
       loseCopy: useCallback(
         (previous: Scene) => {

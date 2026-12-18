@@ -26,6 +26,42 @@ fn page(state: &AppState, kind: &str, extra: Value) -> Element {
         .unwrap()
 }
 
+#[test]
+fn scene_revision_matches_the_saved_body_without_ignoring_markdown_changes() {
+    let (_dir, state) = campaign();
+    let mut page = page(&state, "encounter", json!({"shared":true}));
+    for body in [
+        "GM notes",
+        "\n\nGM notes\n",
+        "\r\n\n\r## Players know\nGM only",
+        "Two spaces  \r\nnext line\n\n",
+    ] {
+        let saved = state
+            .save_element(SaveElementInput {
+                id: page.meta.id,
+                name: page.meta.name,
+                tags: page.meta.tags,
+                body: body.into(),
+                extra: None,
+                base_version: Some(page.version),
+            })
+            .unwrap();
+        page = state.read_element(&saved.meta.id).unwrap();
+        assert_eq!(
+            scene_revision(&saved).unwrap(),
+            scene_revision(&page).unwrap()
+        );
+    }
+    assert_eq!(page.body, "\nTwo spaces  \r\nnext line\n\n");
+    let before = scene_revision(&page).unwrap();
+    page.body.pop();
+    assert_ne!(scene_revision(&page).unwrap(), before);
+    page.body = "\r## Players know\nGM only".into();
+    let private = scene_revision(&page).unwrap();
+    page.body.remove(0);
+    assert_ne!(scene_revision(&page).unwrap(), private);
+}
+
 fn item(kind: &str, id: &str) -> SceneItem {
     SceneItem {
         id: Uuid::new_v4().to_string(),

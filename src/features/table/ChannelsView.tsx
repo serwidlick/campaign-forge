@@ -214,10 +214,12 @@ export function ChannelsView({
   live,
   back,
   backRef,
+  switching,
 }: {
   live: SceneTarget;
   back: () => void;
   backRef: Ref<HTMLButtonElement>;
+  switching: boolean;
 }) {
   const { target, playback } = live;
   const choices = target
@@ -272,7 +274,7 @@ export function ChannelsView({
           send={send}
           single={single}
           listed={live.state?.cues.map((t) => t.id) ?? []}
-          disabled={playback.blocked || playback.sending}
+          disabled={switching || playback.blocked || playback.sending}
           picker={
             choices.length > 1 && (
               <label className="flex min-w-0 items-center gap-2 text-ink-300">
@@ -281,7 +283,7 @@ export function ChannelsView({
                   aria-label="Playback group or screen"
                   className="h-7 min-w-0 rounded-[7px] border border-ink-700 bg-ink-950 px-2 text-ink-100"
                   value={choice?.key ?? ""}
-                  disabled={playback.blocked || playback.sending}
+                  disabled={switching || playback.blocked || playback.sending}
                   onChange={(e) => {
                     playback.setError("");
                     select(e.target.value);
