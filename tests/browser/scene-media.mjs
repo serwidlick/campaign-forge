@@ -2082,6 +2082,7 @@ export async function checkSceneMedia({ page, open, button }) {
   await checkNowPlayingLayout({ page, open, button });
   await checkMixerScroll({ page, open, button });
   await checkPlaybackStability({ page, open, button });
+  await checkSceneSwitchLayout({ page, open, button });
   await checkNowPlayingScroll({ page, open, button });
   await checkPlayOrder({ page, open, button });
   await checkQueueIsolation({ page, open, button });
@@ -3056,6 +3057,134 @@ async function checkPlaybackStability({ page, open, button }) {
     assert.deepEqual(await first.boundingBox(), level);
     assert.ok(await first.isDisabled());
     assert.ok(await button("Take over playback", channels).isEnabled());
+    await button("Close", panel).click();
+  }
+}
+
+// The host can publish its new picture before Show returns, or keep the
+// old picture and buffer playback. Neither should reflow the dialog.
+async function checkSceneSwitchLayout({ page, open, button }) {
+  const panel = page.getByRole("dialog", { name: "Now playing" });
+  const next = button(/^Show next/, panel);
+  const previous = button(/^Show previous/, panel);
+  const pause = button("Pause scene", panel);
+  const layout = () =>
+    Promise.all(
+      [
+        previous,
+        next,
+        panel.getByLabel("Viewing screen"),
+        button("Open in Scenes", panel),
+        panel.locator("[data-screen-monitor]"),
+        panel.getByLabel("Live table tools"),
+        button("More for Screen 1", panel),
+      ].map((control) => control.boundingBox()),
+    );
+  for (const width of [1280, 850, 390]) {
+    await open(
+      width,
+      "watch&media&mix&audioGroups&visuals&weather&layered&cueLibrary",
+      width < 1000 ? 1100 : 820,
+    );
+    await page.evaluate(async () => {
+      await window.setPlaying("road");
+      const controller = window.controller;
+      const mixes = controller.state
+        .getState()
+        .status.screens.map((s) => s.playback);
+      window.onShowSeat = (seat, id) => {
+        const playback =
+          id === "ferry"
+            ? undefined
+            : {
+                ...mixes[seat.target - 1],
+                id: "play-" + id,
+                sceneId: id,
+                name: seat.title,
+              };
+        return {
+          ...seat,
+          playback,
+          mediaShow: playback?.id,
+          countdowns: playback
+            ? []
+            : [
+                {
+                  id: "clock",
+                  number: 1,
+                  durationMs: 50000,
+                  remainingMs: 50000,
+                  untilMs: null,
+                },
+              ],
+        };
+      };
+      const run = controller.run;
+      controller.run = async (...args) => {
+        const status = await run(...args);
+        if (args[1].action === "show" && !window.bufferShow)
+          await new Promise((resolve) => (window.releaseShow = resolve));
+        return status;
+      };
+    });
+    await button("Now playing").click();
+    await pause.waitFor();
+    await panel.getByText("1 of 3", { exact: true }).waitFor();
+    if (width === 850) await button("Expand preview", panel).click();
+    const before = await layout();
+    assert.ok(before.every(Boolean));
+    const step = async (control, position) => {
+      await control.click();
+      await page.waitForFunction(() => !!window.releaseShow);
+      assert.equal(await panel.getByLabel("Playing scene").count(), 0);
+      assert.ok(await next.isDisabled());
+      if (position === 2) assert.ok(await pause.isDisabled());
+      assert.deepEqual(await layout(), before, "Waiting for Show at " + width);
+      await page.evaluate(() => {
+        window.releaseShow();
+        delete window.releaseShow;
+      });
+      await panel.getByText(position + " of 3", { exact: true }).waitFor();
+      assert.deepEqual(await layout(), before, "Switched scene at " + width);
+    };
+    await step(next, 2);
+    assert.equal(await pause.count(), 0);
+    await panel.getByRole("group", { name: "Countdown 1" }).waitFor();
+    await step(next, 3);
+    assert.ok(await pause.isEnabled());
+    await step(previous, 2);
+    await page.evaluate(() => (window.bufferShow = true));
+    await previous.click();
+    await page.waitForFunction(() => !!window.commitShow);
+    assert.ok(
+      await panel
+        .getByLabel("Live table tools")
+        .evaluate((bar) => !!bar.closest("[inert]")),
+      "Tools stay visible but cannot act on a buffering picture",
+    );
+    assert.deepEqual(await layout(), before, "Buffering playback at " + width);
+    await page.evaluate(() => window.commitShow());
+    await panel.getByText("1 of 3", { exact: true }).waitFor();
+    assert.deepEqual(await layout(), before);
+    assert.ok(await pause.isEnabled());
+    if (width === 1280) {
+      // This time both scenes have a mix. Stay in the detailed mixer
+      // while the controller reports a different playback ID.
+      await page.evaluate(() => delete window.onShowSeat);
+      await button("All channels", panel).click();
+      const channels = panel.getByRole("region", { name: "All channels" });
+      const back = button("Back to scene", channels);
+      const initial = await back.boundingBox();
+      await next.click();
+      await page.waitForFunction(() => !!window.releaseShow);
+      assert.ok(await channels.evaluate((el) => !!el.closest("[inert]")));
+      assert.deepEqual(await back.boundingBox(), initial);
+      await page.evaluate(() => window.releaseShow());
+      await panel.getByText("2 of 3", { exact: true }).waitFor();
+      assert.deepEqual(await back.boundingBox(), initial);
+      await back.click();
+      await pause.waitFor();
+    }
     await button("Close", panel).click();
   }
 }

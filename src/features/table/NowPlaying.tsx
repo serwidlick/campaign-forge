@@ -93,6 +93,7 @@ export function NowPlayingDialog({
     s.toolError?.source === "monitor" ? s.toolError.message : undefined,
   );
   const cue = useShowCue(live);
+  const displayed = cue.outgoing ?? live;
   const order = usePlayOrder({
     playingSceneId: cue.sceneId,
     targets: cue.targets,
@@ -113,7 +114,8 @@ export function NowPlayingDialog({
   });
   // Changing the playing scene can take the GM from a mixer to a still.
   // Show the picture and its controls instead of an empty channel picker.
-  if (view === "channels" && !live.target?.playback) setView("scene");
+  if (view === "channels" && !displayed.target?.playback && !cue.following)
+    setView("scene");
   const back = useRef<HTMLButtonElement>(null);
   const channelsLink = useRef<HTMLButtonElement>(null);
   const moved = useRef(false);
@@ -126,21 +128,24 @@ export function NowPlayingDialog({
     moved.current = true;
     setView(next);
   };
-  const { controller, status, scenes, pending, hasSpeakers, notice, error } =
-    playback;
+  const { controller, status, pending, hasSpeakers, notice, error } = playback;
   if (!status) return null;
-  const { target } = live;
+  const { target } = displayed;
   const playing = target?.playback;
   const controls = {
     order,
     cue,
     disabled: playback.blocked || playback.sending || !!cue.showing,
   };
+  const { scenes } = displayed.playback;
   const choosing =
-    scenes.length > 1 || (!!scenes.length && !!live.chosen && !target);
+    scenes.length > 1 || (!!scenes.length && !!displayed.chosen && !target);
   const viewed = playback.screens.find(
     (s) => displayKey(status.epoch, s) === watched,
   );
+  const clockScreen =
+    cue.outgoing?.target?.picture.find((s) => s.target === viewed?.target) ??
+    viewed;
   const expanded = large && view === "scene" && !!viewed;
   const onScreens = cue.targets;
   const destination = onScreens && "On " + screenNames(onScreens);
@@ -236,15 +241,22 @@ export function NowPlayingDialog({
           ))}
         </div>
       </div>
-      <div className="@container/now relative min-h-0 flex-1 overflow-y-auto">
+      <div
+        className={
+          "@container/now relative min-h-0 flex-1 overflow-y-auto " +
+          (expanded
+            ? "max-[62rem]:[scrollbar-gutter:stable]"
+            : "max-[48rem]:[scrollbar-gutter:stable]")
+        }
+      >
         <div
           className={
             expanded
-              ? "grid h-full grid-cols-1 grid-rows-[1fr_auto] @min-[60rem]/now:grid-cols-[minmax(0,1fr)_19.75rem] @min-[60rem]/now:grid-rows-1"
+              ? "grid h-full grid-cols-1 grid-rows-[auto_1fr] @min-[60rem]/now:grid-cols-[minmax(0,1fr)_19.75rem] @min-[60rem]/now:grid-rows-1"
               : "grid min-h-full @min-[46rem]/now:h-full @min-[46rem]/now:grid-cols-[minmax(0,1fr)_19.75rem]" +
                 (order.queue
-                  ? " @max-[46rem]/now:grid-rows-[auto_1fr_auto] @min-[46rem]/now:grid-rows-[auto_minmax(min(12rem,40%),1fr)] @min-[58rem]/now:grid-cols-[14rem_minmax(0,1fr)_19.75rem] @min-[58rem]/now:grid-rows-1"
-                  : " @max-[46rem]/now:grid-rows-[1fr_auto]")
+                  ? " @max-[46rem]/now:grid-rows-[auto_auto_1fr] @min-[46rem]/now:grid-rows-[auto_minmax(min(12rem,40%),1fr)] @min-[58rem]/now:grid-cols-[14rem_minmax(0,1fr)_19.75rem] @min-[58rem]/now:grid-rows-1"
+                  : " @max-[46rem]/now:grid-rows-[auto_1fr]")
           }
         >
           {!expanded && <PlayOrderRail {...controls} />}
@@ -258,18 +270,20 @@ export function NowPlayingDialog({
           >
             {choosing && (
               <SceneChoice
-                live={live}
+                live={displayed}
                 disabled={controls.disabled}
                 view={(screen) => watch(displayKey(status.epoch, screen))}
               />
             )}
             {view === "channels" ? (
-              <ChannelsView
-                key={target?.key}
-                live={live}
-                back={() => show("scene")}
-                backRef={back}
-              />
+              <div className="contents" inert={!!cue.outgoing}>
+                <ChannelsView
+                  key={target?.key}
+                  live={displayed}
+                  back={() => show("scene")}
+                  backRef={back}
+                />
+              </div>
             ) : playback.screens.length ? (
               <>
                 <div className="@container/monitor flex min-h-8 min-w-0 items-center gap-1.5">
@@ -293,7 +307,7 @@ export function NowPlayingDialog({
                       );
                     })}
                   </select>
-                  <h3 className="min-w-0 truncate font-serif text-base font-bold leading-tight text-ink-100">
+                  <h3 className="min-w-0 flex-1 truncate font-serif text-base font-bold leading-tight text-ink-100">
                     {viewed &&
                       (viewed.title ??
                         viewed.playback?.name ??
@@ -335,7 +349,7 @@ export function NowPlayingDialog({
                     controller={controller}
                     status={status}
                     screen={viewed}
-                    targets={cue.targets}
+                    targets={cue.outgoing ? undefined : cue.targets}
                   />
                 ) : (
                   <p role="status">
@@ -343,30 +357,13 @@ export function NowPlayingDialog({
                     viewing.
                   </p>
                 )}
-                {viewed?.countdowns?.length && viewed.presentationId ? (
-                  <LiveCountdowns
-                    key={viewed.presentationId}
-                    controller={controller}
-                    epoch={status.epoch}
-                    screens={playback.screens.filter(
-                      (s) => s.presentationId === viewed.presentationId,
-                    )}
-                    disabled={controls.disabled}
-                    setError={playback.setError}
+                {(target || (viewed?.sceneId && !viewed.playback)) && (
+                  <SceneMix
+                    key={target?.key}
+                    live={displayed}
+                    compact={expanded}
+                    switching={!!cue.outgoing}
                   />
-                ) : null}
-                {playing ? (
-                  <SceneMix live={live} compact={expanded} />
-                ) : (
-                  viewed?.sceneId &&
-                  !viewed.playback &&
-                  !expanded && (
-                    <p className="text-xs text-ink-400">
-                      This scene has no audio or video to mix.
-                      {hasSpeakers &&
-                        " You can still adjust each screen’s speaker settings."}
-                    </p>
-                  )
                 )}
               </>
             ) : (
@@ -388,24 +385,55 @@ export function NowPlayingDialog({
               pane +
               " gap-3.5 border-ink-800 bg-ink-900 p-4 " +
               (expanded
-                ? "@max-[60rem]/now:border-t @min-[60rem]/now:border-l"
+                ? "@max-[60rem]/now:border-t @min-[60rem]/now:border-l @min-[46rem]/now:@max-[60rem]/now:grid @min-[46rem]/now:@max-[60rem]/now:grid-cols-2 @min-[46rem]/now:@max-[60rem]/now:items-start"
                 : "@max-[46rem]/now:border-t @min-[46rem]/now:border-l")
             }
           >
-            <VisualCueControls
-              key={status.epoch}
-              alerts={alerts}
-              live={live}
-              switching={!!cue.showing}
-            />
-            <CueList live={live} />
-            <div className="mt-auto flex flex-col gap-2.5 border-t border-ink-800 pt-3.5 first:border-0 first:pt-0">
+            {/* Only the cue list changes height between scenes. On wide screens
+                it scrolls above the speakers. In a stack, put speakers first. */}
+            <div
+              className="relative flex min-w-0 flex-col gap-3.5 @min-[46rem]/now:min-h-[min(15rem,100%)] @min-[46rem]/now:flex-1 @min-[46rem]/now:overflow-y-auto"
+              inert={!!cue.outgoing}
+            >
+              <VisualCueControls
+                key={status.epoch}
+                alerts={alerts}
+                live={displayed}
+                switching={!!cue.showing}
+              />
+              {view === "scene" &&
+              clockScreen?.countdowns?.length &&
+              clockScreen.presentationId ? (
+                <LiveCountdowns
+                  key={clockScreen.presentationId}
+                  controller={controller}
+                  epoch={status.epoch}
+                  screens={displayed.playback.screens.filter(
+                    (s) => s.presentationId === clockScreen.presentationId,
+                  )}
+                  disabled={controls.disabled}
+                  setError={playback.setError}
+                />
+              ) : null}
+              <div className="mt-auto shrink-0 empty:hidden">
+                <CueList live={displayed} />
+              </div>
+            </div>
+            <div
+              className={
+                "flex shrink-0 flex-col gap-2.5 border-ink-800 @max-[46rem]/now:order-first " +
+                (expanded
+                  ? "@min-[60rem]/now:border-t @min-[60rem]/now:pt-3.5"
+                  : "@min-[46rem]/now:border-t @min-[46rem]/now:pt-3.5")
+              }
+            >
               <ScreenList playback={playback} />
               {/* The speaker rows stay put when the link transfers focus to Back. */}
               <div className="flex h-4">
                 {view === "scene" && playing && (
                   <button
                     ref={channelsLink}
+                    disabled={!!cue.outgoing}
                     type="button"
                     className="rounded text-xs text-ink-300 underline-offset-2 hover:text-ink-100 hover:underline"
                     onClick={() => show("channels")}

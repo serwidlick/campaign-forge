@@ -253,18 +253,45 @@ function SoundtrackCells({ live }: { live: SceneTarget }) {
 export function SceneMix({
   live,
   compact,
+  switching,
 }: {
   live: SceneTarget;
   compact?: boolean;
+  switching?: boolean;
 }) {
   const { state, mixes, send, playback } = live;
-  if (!state) return null;
+  // A still keeps the same footprint as a playing scene. The transport
+  // uses two rows if Pause and Live volume cannot fit side by side.
+  const transport = "[--transport:62px] @min-[22.5rem]/mix:[--transport:41px]";
+  if (!state) {
+    return (
+      <div className="@container/mix min-w-0 shrink-0 rounded-[9px] border border-ink-800">
+        <div
+          className={
+            transport +
+            " flex flex-col items-center justify-center gap-1 px-3 text-center text-xs text-ink-300 " +
+            (compact ? "h-(--transport)" : "h-[calc(7rem+var(--transport))]")
+          }
+        >
+          {!compact && (
+            <VolumeX aria-hidden size={18} className="mb-1 text-ink-400" />
+          )}
+          <p>This scene has no audio or video to mix.</p>
+          {!compact && playback.hasSpeakers && (
+            <p className="text-ink-400">
+              You can still adjust each screen’s speaker settings.
+            </p>
+          )}
+        </div>
+      </div>
+    );
+  }
   const { stopped, paused, speakers, interrupted } = state;
   return (
     <fieldset
       aria-label="Scene volumes"
       className="@container/mix min-w-0 flex-none overflow-hidden rounded-[9px] border border-ink-700 bg-ink-900"
-      disabled={playback.blocked || playback.sending}
+      disabled={switching || playback.blocked || playback.sending}
     >
       {!compact && (
         // Leave room for a native scrollbar without moving the preview
@@ -274,7 +301,7 @@ export function SceneMix({
           className="min-w-0 [&[disabled]]:opacity-50"
         >
           {/* Contain the sliders' absolutely positioned screen reader labels too. */}
-          <div className="relative flex min-h-28 snap-x snap-mandatory overflow-x-auto overflow-y-hidden overscroll-x-contain empty:hidden">
+          <div className="peer relative flex h-28 snap-x snap-mandatory overflow-x-auto overflow-y-hidden overscroll-x-contain empty:hidden">
             {sharedGroups(mixes).map(({ group, copies }) => (
               <GroupCell
                 key={group.id}
@@ -286,9 +313,17 @@ export function SceneMix({
             ))}
             <SoundtrackCells live={live} />
           </div>
+          <p className="hidden h-28 items-center justify-center text-xs text-ink-400 peer-empty:flex">
+            No shared audio channels.
+          </p>
         </fieldset>
       )}
-      <div className="flex min-h-10 flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-ink-800 px-3.5 py-1.5">
+      <div
+        className={
+          transport +
+          " flex h-(--transport) flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-ink-800 px-3.5 py-1.5"
+        }
+      >
         {interrupted ? (
           <button
             type="button"

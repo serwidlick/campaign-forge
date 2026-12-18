@@ -73,6 +73,15 @@ export function useMonitorTools(
             : undefined))
       : "Live tools need a connected screen showing a scene.";
   const enabled = !reason && target !== undefined;
+  // Keep the toolbar in place while a new Show buffers or its picture
+  // catches up. A pending picture must never accept a gesture.
+  const refreshing =
+    viewed?.presentationId &&
+    !uncertain &&
+    !viewed.playback?.interrupted &&
+    (viewed.pendingPlayback ||
+      viewed.display === "sending" ||
+      (!ready && !unavailable(viewed)));
   useLayoutEffect(() => {
     if (!enabled) controller.stopTool("monitor");
   }, [controller, enabled]);
@@ -100,9 +109,10 @@ export function useMonitorTools(
         ) : (
           <span className="flex h-8 items-center">Tools on {label}</span>
         )}
-        {enabled || previewing ? (
-          <div className="contents" inert={!enabled}>
+        {enabled || previewing || refreshing ? (
+          <div className="contents inert:*:opacity-50" inert={!enabled}>
             <LiveTools
+              key={viewed?.presentationId}
               controller={controller}
               monitorTarget={target}
               disableDrawing={!ready}

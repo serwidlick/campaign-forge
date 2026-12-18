@@ -224,7 +224,7 @@ export function ScenePreview({
   return (
     // A narrow monitor needs 9rem for the picture, 2rem for map controls,
     // two tool rows (70px) and two gaps (12px), even with a 16:9 aspect.
-    <div className="relative flex min-h-[16.125rem] min-w-0 flex-1 flex-col gap-1.5 @max-[46rem]/now:aspect-video @max-[46rem]/now:flex-auto">
+    <div className="relative flex min-h-[16.125rem] min-w-0 flex-1 flex-col gap-1.5 @max-[60rem]/now:aspect-video @max-[60rem]/now:flex-auto">
       <div
         className="relative min-h-36 flex-1 overflow-hidden rounded-sm bg-black"
         data-screen-monitor={screen.target}

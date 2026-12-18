@@ -1410,6 +1410,12 @@ const controller = (window.controller = createScreenController(
                   : null,
             },
       );
+      // A host can replace a mix with a still or introduce new channels
+      // in the same receipt as the picture change.
+      if (cmd.action === "show" && window.onShowSeat)
+        seats = seats.map((seat, i) =>
+          seat === previous[i] ? seat : window.onShowSeat(seat, current.id),
+        );
       if (cmd.action === "updateLive" && window.beforeLiveReceipt)
         await window.beforeLiveReceipt(cmd);
       // A coordinated media Show keeps the prior playback until every

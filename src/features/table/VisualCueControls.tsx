@@ -500,7 +500,10 @@ function VisualPanel({
     ? "Stop all weather on " + destination(weatherScreens)
     : "Stop all weather";
   return (
-    <section aria-label="Visual cues" className="flex min-w-0 flex-col gap-2">
+    <section
+      aria-label="Visual cues"
+      className="flex min-w-0 shrink-0 flex-col gap-2"
+    >
       <VisualWarnings
         alerts={alerts}
         delivery={delivery}

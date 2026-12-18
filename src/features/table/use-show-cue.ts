@@ -15,7 +15,10 @@ export function useShowCue(live: SceneTarget) {
   const { controller, status } = live.playback;
   const offline = useContext(SceneScreens)?.offline;
   const campaignId = useCampaignStore((s) => s.campaign?.id);
-  const [showing, setShowing] = useState<QueueEntry>();
+  const [showing, setShowing] = useState<{
+    entry: QueueEntry;
+    from: SceneTarget;
+  }>();
   const [refused, setRefused] = useState<Refusal & { entry: QueueEntry }>();
   const [shown, setShown] = useState<CueAudience & { from: string }>();
   const flight = useRef(false);
@@ -78,7 +81,7 @@ export function useShowCue(live: SceneTarget) {
     if (flight.current || entry.missing || !anchor) return;
     flight.current = true;
     setRefused(undefined);
-    setShowing(entry);
+    setShowing({ entry, from: live });
     // The flush before a preview blurs the focused control.
     const trigger = document.activeElement;
     try {
@@ -106,13 +109,25 @@ export function useShowCue(live: SceneTarget) {
     }
   }
 
+  // The controller can publish the new picture before presentCue returns
+  // its receipt. Keep the outgoing controls for display only. The guards
+  // above and all new commands still require the current live target.
+  const outgoing =
+    !target &&
+    showing?.from.chosen === live.chosen &&
+    showing.from.playback.status?.epoch === status?.epoch
+      ? showing.from
+      : undefined;
   return {
     /** The scene the play order is placed on. */
-    sceneId: anchor?.sceneId,
-    targets: anchor?.targets,
+    sceneId: anchor?.sceneId ?? outgoing?.target?.sceneId,
+    targets: anchor?.targets ?? outgoing?.target?.targets,
     /** The scene on those screens has no media, so nothing to mix. */
     silent: !!anchor && !target?.playback,
-    showing,
+    /** The new target is selected on the next render. */
+    following: !!following,
+    showing: showing?.entry,
+    outgoing,
     refused,
     dismiss: () => setRefused(undefined),
     show,

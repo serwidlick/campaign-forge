@@ -55,9 +55,10 @@ export function LiveCountdowns({
   return (
     <fieldset
       disabled={disabled || sending || waiting}
-      className="min-w-0 space-y-1 text-xs"
+      aria-busy={waiting}
+      className="min-w-0 shrink-0 space-y-1 text-xs"
     >
-      <legend className="mb-1 font-medium text-ink-300">
+      <legend className="mb-1 max-w-full truncate font-medium text-ink-300">
         {clocks?.length === 1 ? "Countdown" : "Countdowns"} ·{" "}
         {screenNames(screens.map((s) => s.target))}
       </legend>
@@ -87,7 +88,7 @@ export function LiveCountdowns({
             </span>
             <button
               type="button"
-              className={choice + " text-ember-300"}
+              className={choice + " w-16 justify-center text-ember-300"}
               onClick={() => void apply(clock.id, active ? "pause" : "start")}
             >
               {label}
@@ -104,7 +105,7 @@ export function LiveCountdowns({
         );
       })}
       {waiting && (
-        <p role="status" className="text-amber-200">
+        <p role="status" className="sr-only">
           Waiting for the screens to confirm this picture.
         </p>
       )}
