@@ -175,7 +175,7 @@ fn turn_board_warns_about_an_omitted_active_name_then_restores_it_after_a_save()
     names[24]["showOnScreen"] = json!(false);
     names.insert(
         0,
-        json!({"id":"hidden","name":"Private","showOnScreen":true,"element":restricted.meta.id}),
+        json!({"id":"hidden","name":"Private","showOnScreen":true,"hidden":true,"element":restricted.meta.id}),
     );
     let mut encounter = page(
         &state,

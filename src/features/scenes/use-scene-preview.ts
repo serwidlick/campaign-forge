@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useState } from "react";
 import { useStore } from "zustand";
+import { switchLoss } from "@/features/table/now-playing-screens";
 
 import type { createScreenController } from "@/features/table/screen-controller";
 import { errorMessage, sceneCommand, storage } from "@/lib/tauri";
@@ -18,6 +19,8 @@ type Review = {
   scene: Scene;
   revision: string;
   source?: ScreenSource;
+  loss?: string;
+  savedCopy?: boolean;
   privateCopy?: Render;
 };
 
@@ -96,7 +99,12 @@ export function useScenePreview(
     if (!review) return;
     let active = true;
     const unlisten = storage.onFilesChanged((changes) => {
-      if (!active || !changesPreview(changes, review.scene)) return;
+      if (!active) return;
+      const recheck =
+        review.savedCopy &&
+        changes.scenesChanged &&
+        controller.state.getState().busy !== "preserve";
+      if (!recheck && !changesPreview(changes, review.scene)) return;
       if (review.source) controller.dismissPreview(review.source);
       setResult(changed);
     });
@@ -120,7 +128,17 @@ export function useScenePreview(
     } else if (status) {
       source = { scene, ...(routing && { routing }) };
     }
-    const next = { scene, source, revision: previewRevision(scene, library) };
+    const loss = status && switchLoss(status, status.target);
+    const saved = controller.state.getState().preserved;
+    const next = {
+      scene,
+      source,
+      loss: loss?.key,
+      savedCopy: loss?.copies.some(
+        (s) => s.variant && saved.includes(s.variant),
+      ),
+      revision: previewRevision(scene, library),
+    };
     setResult(next);
     if (status && source) {
       await controller.run(status, { action: "preview", source });
@@ -151,6 +169,7 @@ export function useScenePreview(
           ? "pages"
           : "preview"
         : null,
+    loss: review?.loss,
     frame: approved ?? review?.privateCopy,
     approved,
     pages,

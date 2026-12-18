@@ -1,5 +1,5 @@
 import type { ScreenStatus, ScreenSummary } from "@/lib/types";
-import { commandStatus, screenAudience } from "./screen-status";
+import { commandStatus, screenAudience, lastLiveCopies } from "./screen-status";
 
 export const sameTargets = (a: number[], b: number[]) =>
   a.length === b.length && a.every((n) => b.includes(n));
@@ -103,7 +103,7 @@ export function destinationFor(status: ScreenStatus, targets: number[]) {
 }
 
 /** Pin a Show to the same screens and playback through the host preview.
- * A live layout's save status has no bearing on a Now playing switch. */
+ * Check outgoing copy and clock losses separately via switchLoss. */
 export function showSnapshot(status: ScreenStatus | null, targets: number[]) {
   if (!status) return;
   const destination = destinationFor(status, targets);
@@ -129,8 +129,55 @@ export function showSnapshot(status: ScreenStatus | null, targets: number[]) {
       s.playback?.id,
       s.playback?.sceneId,
       s.playback?.revision,
+      s.playback?.hasAudio,
+      s.playback?.tracks
+        ?.filter((t) => t.hasAudio)
+        .map((t) => t.id)
+        .sort(),
       s.pendingPlayback?.id,
     ]),
   ]);
   return { key, destination, audience };
+}
+
+/** Recheck immediately before dispatch. A countdown's deadline is stable
+ * through ticks. A pause, resume or reset changes its sequence. */
+export function switchLoss(
+  status: ScreenStatus,
+  destination: number,
+  pendingRoll?: string,
+) {
+  const directed = commandStatus(status, destination);
+  if (!directed) return;
+  const { targets } = screenAudience(directed);
+  const copies = lastLiveCopies(directed);
+  const key = JSON.stringify([
+    copies.map((s) => s.variant),
+    targets.map((s) => [
+      s.target,
+      s.variant,
+      s.countdownSeq,
+      s.countdowns?.map((c) => [
+        c.id,
+        c.durationMs,
+        c.untilMs,
+        c.untilMs == null ? c.remainingMs : undefined,
+      ]),
+    ]),
+    pendingRoll,
+  ]);
+  return { copies, key, pending: !!pendingRoll };
+}
+
+export function clocksAtRisk(screens: ScreenSummary[], now?: number | null) {
+  return screens.flatMap(
+    (s) =>
+      s.countdowns
+        ?.filter((c) =>
+          c.untilMs == null
+            ? c.remainingMs > 0 && c.remainingMs < c.durationMs
+            : now == null || c.untilMs > now,
+        )
+        .map((c) => ({ ...c, target: s.target })) ?? [],
+  );
 }

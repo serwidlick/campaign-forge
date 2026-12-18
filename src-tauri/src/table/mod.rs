@@ -508,6 +508,22 @@ pub fn table_host_status(table: State<'_, TableState>) -> CommandResult<Option<H
     table.host_status()
 }
 
+pub(crate) async fn patch_campaign(
+    app: AppHandle,
+    input: crate::storage::CampaignPatch,
+) -> CommandResult<crate::storage::CampaignMeta> {
+    if input.extra.contains_key("calendar") {
+        let table = app.state::<TableState>();
+        let hub = lock(&table.host)?.as_ref().map(|host| host.screen.clone());
+        if let Some(hub) = hub {
+            return server::screen::patch_campaign(app, hub, None, input).await;
+        }
+    }
+    app.state::<AppState>()
+        .patch_campaign(input)
+        .map_err(|e| e.to_string())
+}
+
 pub(crate) async fn save_element(
     app: AppHandle,
     input: SaveElementInput,

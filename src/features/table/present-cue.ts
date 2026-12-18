@@ -2,23 +2,34 @@ import { cueStillAvailable, type QueueEntry } from "@/features/scenes/cue-list";
 import {
   hasSceneMedia,
   hasSceneOutput,
+  type Library,
   type Scene,
 } from "@/features/scenes/model";
-import { quickShowRoute } from "@/features/scenes/playback-routing";
+import {
+  needsRouteReview,
+  quickShowRoute,
+} from "@/features/scenes/playback-routing";
 import { changesPreview } from "@/features/scenes/use-scene-preview";
 import { readSceneLibrary } from "@/features/scenes/library/read-library";
 import { errorMessage, storage } from "@/lib/tauri";
-import type { ElementSummary, ScreenSource, ScreenStatus } from "@/lib/types";
+import type {
+  ElementSummary,
+  ScreenSource,
+  ScreenStatus,
+  ScreenSummary,
+  PlaybackRouting,
+} from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
 import { recordShownCue } from "@/stores/scene-queue-store";
 import {
   screenNames,
+  switchLoss,
+  clocksAtRisk,
   showSnapshot,
   stillPlaying,
   type CueAudience,
 } from "./now-playing-screens";
 import { presentedMediaId } from "./screen-status";
-import type { ShowScope } from "./screen-session";
 import type { Controller } from "./use-playback";
 
 export type Refusal = { reason: string };
@@ -29,6 +40,9 @@ type Request = {
   audience: CueAudience;
   /** The dialog is still open on its original campaign and audience. */
   current: () => boolean;
+  pendingRoll: () => string | undefined;
+  inspect: boolean;
+  review: (preview: CueReview) => Promise<Decision>;
 };
 
 const cueChanged = {
@@ -58,7 +72,7 @@ function planShow({ controller, audience, entry, current }: Request):
     };
   if (seen.liveEdit && seen.liveEdit.destination === undefined)
     return {
-      reason: "A screen is being edited live in Scenes. Stop live there first.",
+      reason: "Wait for the current picture change to finish, then try again.",
     };
   if (seen.busy)
     return { reason: "The screens are busy. Try again in a moment." };
@@ -71,6 +85,10 @@ function planShow({ controller, audience, entry, current }: Request):
       reason: `Scenes shows a scene on one screen or on every screen, and this scene plays on ${screenNames(targets)} only. Open ${name} in Scenes to choose where it goes.`,
     };
   const { audience: group } = snapshot;
+  if (!seen.status.sceneControls && group.some((s) => s.countdowns?.length))
+    return {
+      reason: "Update the host to check the clocks before switching scenes.",
+    };
   if (group.some((s) => s.pendingPlayback))
     return {
       reason: "A screen is still switching scenes. Try again when it is ready.",
@@ -83,84 +101,62 @@ function planShow({ controller, audience, entry, current }: Request):
   return { snapshot, mapEdit: seen.liveEdit?.origin };
 }
 
-async function previewAndShow(
-  controller: Controller,
-  source: ScreenSource,
-  scope: ShowScope,
-  available: () => boolean,
-  name: string,
-): Promise<ScreenStatus | Refusal> {
-  const before = controller.state.getState();
-  if (!before.status || before.busy || !scope.valid())
-    return screensChanged(name);
-  await controller.run(before.status, { action: "preview", source }, scope);
-  const reviewed = controller.state.getState();
-  if (!available()) return cueChanged;
-  if (reviewed.preview?.source !== source)
-    return { reason: reviewed.error ?? `${name} was not shown.` };
-  if (reviewed.preview.wholeBody)
-    return {
-      reason:
-        "A handout would show its whole body. Open it in Scenes and review the private preview before choosing Show.",
-    };
-  if (!reviewed.status || !scope.valid()) return screensChanged(name);
-  const next = await controller.run(
-    reviewed.status,
-    { action: "show", fade: false },
-    scope,
-  );
-  if (!next) {
-    if (!available()) return cueChanged;
-    return {
-      reason:
-        controller.state.getState().error ??
-        `${name} was not shown. Check the screens before trying again.`,
-    };
-  }
-  return next;
-}
+export type CueReview = {
+  scene: Scene;
+  library: Library;
+  preview: NonNullable<ScreenStatus["preview"]>;
+  targets: ScreenSummary[];
+  routing?: PlaybackRouting;
+  routeChange: boolean;
+  copies: ScreenSummary[];
+  pendingRoll: boolean;
+  resetting: boolean;
+  valid: () => boolean;
+};
 
-/** Present the saved cue through the normal host preview and Show commands.
- * A successful reply may still be buffering. Only the receiver's playback
- * ID can move the mixer and the queue to the new occurrence. */
+export type Decision = "cancel" | "refresh" | "show";
+
+/** Inspect a saved occurrence without taking the editor's preview slot.
+ * Both quick Show and deliberate review use that exact approval. */
 export async function presentCue(
   request: Request,
-): Promise<Refusal | { shown: CueAudience }> {
+): Promise<
+  Refusal | { shown: CueAudience } | { decision: "cancel" | "refresh" }
+> {
   const plan = planShow(request);
   if ("reason" in plan) return plan;
-  const { controller, entry, audience, current } = request;
+  const { controller, entry, audience, current, pendingRoll } = request;
   const { destination, audience: group, key } = plan.snapshot;
   const { name } = entry;
   const { targets } = audience;
   const campaignId = useCampaignStore.getState().campaign?.id;
-  function sameAudience() {
+  const { mapEdit } = plan;
+  const before = controller.state.getState().status!;
+  const loss = switchLoss(before, destination, pendingRoll())!;
+  function sameAudience(reply?: ScreenStatus) {
     const state = controller.state.getState();
+    const status = reply ?? state.status;
     return (
       current() &&
+      !!status &&
       !state.uncertain &&
-      !state.liveEdit &&
-      stillPlaying(state.status, audience) &&
-      showSnapshot(state.status, targets)?.key === key
+      (!state.liveEdit || state.liveEdit.origin === mapEdit) &&
+      stillPlaying(status, audience) &&
+      showSnapshot(status, targets)?.key === key &&
+      switchLoss(status, destination, pendingRoll())?.key === loss.key
     );
-  }
-  // Only a map edit started by this dialog may be ended here.
-  if (plan.mapEdit) {
-    controller.stopLive(plan.mapEdit);
-    if (controller.state.getState().uncertain) await controller.poll();
-    if (!sameAudience()) return screensChanged(name);
   }
 
   let scene: Scene | undefined;
   let stale = false;
   let staleCue = false;
   let unlisten: (() => void) | undefined;
-  let source: ScreenSource | undefined;
   try {
-    // Subscribe before reading. A playlist save identifies only the folder,
-    // and a linked beat need not appear in any layer of the scene.
+    // A linked beat need not appear in any layer of the scene. A scene
+    // library event can replace a scene even in the default play order.
     unlisten = await storage.onFilesChanged((changes) => {
       if (
-        (entry.playlistId && changes.scenesChanged) ||
+        changes.scenesChanged ||
         (entry.cue.sessionId &&
           changes.elementIds.includes(entry.cue.sessionId))
       )
@@ -177,8 +173,7 @@ export async function presentCue(
     scene = library.scenes.find((s) => s.id === entry.cue.sceneId);
     if (!scene)
       return { reason: `${name} is no longer saved. Nothing was shown.` };
-    // Preview and Show each flush pending edits. Recheck linked beats only
-    // when the campaign snapshot changes, but always honor file events.
+    if (entry.scene?.revision !== scene.revision) return cueChanged;
     let checked: ElementSummary[] | undefined;
     function available() {
       if (staleCue) return false;
@@ -191,7 +186,8 @@ export async function presentCue(
     if (!available()) return cueChanged;
     if (!hasSceneOutput(scene))
       return { reason: `${name} has no visible layers or audio to show.` };
-    source = { scene };
+    const source: ScreenSource = { scene };
+    let routeChange = false;
     if (hasSceneMedia(scene)) {
       const routing = quickShowRoute(scene, group, library);
       if (!routing)
@@ -199,22 +195,73 @@ export async function presentCue(
           reason: `${name} needs playback settings for these screens. Open it in Scenes to choose them.`,
         };
       source.routing = routing;
+      routeChange = needsRouteReview(scene, group, routing);
     }
 
-    // The controller checks this again after each asynchronous save, just
-    // before sending the command. Never reuse another request's preview.
-    const scope = {
-      target: destination,
-      valid: () => !stale && sameAudience() && available(),
-    };
-    const next = await previewAndShow(
-      controller,
+    const valid = (reply?: ScreenStatus) =>
+      !stale && sameAudience(reply) && available();
+    if (!valid()) return screensChanged(name);
+    const preview = await controller.inspect(
+      before,
       source,
-      scope,
-      available,
-      name,
+      destination,
+      valid,
     );
-    if ("reason" in next) return next;
+    if (!valid()) return available() ? screensChanged(name) : cueChanged;
+    const copies = loss.copies.filter(
+      (s) => !controller.isSaved(s.variant!, library.scenes),
+    );
+    const resetting =
+      clocksAtRisk(group, controller.hostNow(before.epoch)).length > 0;
+    if (
+      request.inspect ||
+      routeChange ||
+      preview.reviewRequired ||
+      preview.wholeBody ||
+      copies.length ||
+      loss.pending ||
+      resetting
+    ) {
+      if (!preview.data)
+        return {
+          reason: preview.wholeBody
+            ? "Review the whole handout privately in Scenes before choosing Show."
+            : "The host did not return a private picture. Preview in Scenes before choosing Show.",
+        };
+      const decision = await request.review({
+        scene,
+        library,
+        preview,
+        targets: group,
+        routing: source.routing,
+        routeChange,
+        copies,
+        pendingRoll: loss.pending,
+        resetting,
+        valid,
+      });
+      if (decision !== "show") return { decision };
+    }
+    if (!valid()) return available() ? screensChanged(name) : cueChanged;
+    const state = controller.state.getState();
+    if (!state.status || state.busy) return screensChanged(name);
+    const next = await controller.run(
+      state.status,
+      { action: "show", fade: false },
+      {
+        target: destination,
+        valid,
+        approval: { source, proof: preview.proof },
+      },
+    );
+    if (!next) {
+      if (!available()) return cueChanged;
+      return {
+        reason:
+          controller.state.getState().error ??
+          `${name} was not shown. Check the screens before trying again.`,
+      };
+    }
     if (campaignId !== useCampaignStore.getState().campaign?.id)
       return screensChanged(name);
     recordShownCue(entry, targets, next);
@@ -231,9 +278,11 @@ export async function presentCue(
       },
     };
   } catch (err) {
+    if (staleCue) return cueChanged;
+    if (!sameAudience() || errorMessage(err).startsWith("The screens changed."))
+      return screensChanged(name);
     return { reason: errorMessage(err) };
   } finally {
-    if (source) controller.dismissPreview(source);
     unlisten?.();
   }
 }

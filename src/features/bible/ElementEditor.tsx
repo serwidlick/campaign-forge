@@ -388,9 +388,13 @@ export function ElementEditor({ element, panel }: Props) {
             title={
               audience === null
                 ? "Choose recipients below before sharing."
-                : shared
-                  ? "Players can see this. Click to make it private."
-                  : "Private to you. Click to share it with players."
+                : protectedMap
+                  ? shared
+                    ? "Stop sharing the revealed map with players and screens."
+                    : "Share the revealed map with the selected players."
+                  : shared
+                    ? "Stop sharing this page on player devices. Manage TV displays in Scenes."
+                    : "Share this page on player devices. You can also show it in Scenes while it stays private."
             }
             className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors ${
               shared

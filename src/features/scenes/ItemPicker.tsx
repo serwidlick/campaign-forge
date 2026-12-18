@@ -4,7 +4,6 @@ import {
   Film,
   ImagePlus,
   Lock,
-  Radio,
   Search,
 } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
@@ -37,7 +36,7 @@ const PdfPagePicker = lazy(async () => ({
 const sourceInfo = {
   map: {
     heading: "Maps",
-    hint: "Choose a map with artwork. Set the camera and visible details in the inspector.",
+    hint: "Choose a map with artwork. Only shared details appear. Fogged maps need a published reveal for everyone.",
   },
   image: {
     heading: "Pictures",
@@ -45,11 +44,11 @@ const sourceInfo = {
   },
   portrait: {
     heading: "Portraits",
-    hint: "Add a portrait to a campaign page to use its artwork here.",
+    hint: "A portrait shows the artwork only. The page can stay private.",
   },
   handout: {
     heading: "Campaign pages",
-    hint: "Handouts use the Players know section. Without it, the entire page body needs a private preview.",
+    hint: "The TV shows the page title and Players know section, even for private pages. Without that section, review the entire body before showing it.",
   },
   initiative: {
     heading: "Encounters",
@@ -57,7 +56,7 @@ const sourceInfo = {
       <>
         In <strong>Encounters → Turn order</strong>, tick{" "}
         <strong>Show on screen</strong> for each name. Optional display names
-        only affect TVs. Share the encounter and linked pages with everyone.
+        only affect TVs. The encounter and linked pages can stay private.
       </>
     ),
   },
@@ -66,9 +65,8 @@ const sourceInfo = {
     hint: (
       <>
         In <strong>Encounters → Battle map</strong>, choose a map with a grid
-        and place the tokens. Share the encounter and its map with everyone. A
-        token shows a letter only for names ticked{" "}
-        <strong>Show on screen</strong>.
+        without fog and place the tokens. A token shows a letter only for names
+        ticked <strong>Show on screen</strong>.
       </>
     ),
   },
@@ -85,7 +83,6 @@ export function ItemPicker({
   close,
   pictures,
   problem,
-  live,
   video,
   videoReason,
   full,
@@ -93,7 +90,6 @@ export function ItemPicker({
 }: {
   pdf?: { campaignId: string; refresh: () => Promise<void> };
   problem?: string;
-  live?: boolean;
   item?: SceneItem;
   sources: Sources;
   reader: ReturnType<typeof createLayerReader>;
@@ -114,20 +110,11 @@ export function ItemPicker({
     : "Add item";
   const videoOnly = full && !item;
   const slot = item && emptySlot(item);
-  const broadcasting = live && !item?.hidden;
   return (
     <SceneDialog title={pickerTitle} close={close}>
       {problem && (
         <p role="alert" className="text-amber-200">
           {problem}
-        </p>
-      )}
-      {broadcasting && (
-        <p className="flex items-center gap-2 text-xs text-red-200">
-          <Radio size={14} className="shrink-0" />
-          {kind === "text"
-            ? "Choosing Add sends this caption live."
-            : "Selecting a source updates the live scene."}
         </p>
       )}
       <div className="flex flex-col gap-3 sm:flex-row">
@@ -193,13 +180,13 @@ export function ItemPicker({
         ) : (
           <div className="flex min-h-72 min-w-0 flex-1 flex-col gap-2">
             {kind === "pdf" ? (
-              pdf && !live ? (
+              pdf ? (
                 <Suspense fallback={<p role="status">Opening PDF reader…</p>}>
                   <PdfPagePicker {...pdf} onAdd={(id) => choose("image", id)} />
                 </Suspense>
               ) : (
                 <p className="text-sm text-ink-300">
-                  Import a PDF page on the campaign computer outside Edit live.
+                  Import a PDF page on the campaign computer.
                 </p>
               )
             ) : isWidget(kind) ? (
@@ -215,14 +202,12 @@ export function ItemPicker({
                         "Set a public label and target. Advance or reset the counter from the inspector during play.",
                       countdown:
                         "Save a timer above the scene. Set its duration here, then start, pause or reset it in Now playing.",
-                      date: "Show today in your campaign calendar or count days to a shared event. Choose the event in the inspector.",
+                      date: "Show today in your campaign calendar or count days to an event. Choose the event in the inspector.",
                       dice: "Roll privately in the inspector. Only the dice and total you explicitly choose will appear in the scene.",
                     }[kind]
                   }
                 </p>
-                <Button onClick={() => choose(kind)}>
-                  {broadcasting ? "Add live" : "Add"}
-                </Button>
+                <Button onClick={() => choose(kind)}>Add</Button>
               </div>
             ) : kind === "text" ? (
               <>
@@ -262,7 +247,6 @@ export function ItemPicker({
                 kind={kind}
                 entries={sources[kind]}
                 currentId={item?.kind === kind ? item.sourceId : undefined}
-                broadcasting={broadcasting}
                 pictures={pictures}
                 keepFraming={keepFraming}
                 setKeepFraming={setKeepFraming}
@@ -310,7 +294,6 @@ function SourcePicker({
   kind,
   entries,
   currentId,
-  broadcasting,
   pictures,
   select,
 }: {
@@ -319,18 +302,17 @@ function SourcePicker({
   reader: ReturnType<typeof createLayerReader>;
   entries: Sources[keyof Sources];
   currentId?: string | null;
-  broadcasting?: boolean;
   pictures: () => void;
   select: (id: string) => void;
   keepFraming: boolean;
   setKeepFraming: (keep: boolean) => void;
 }) {
   const [search, setSearch] = useState("");
-  const [hidePrivate, setHidePrivate] = useState(false);
+  const [hideUnavailable, setHideUnavailable] = useState(false);
   const [preview, setPreview] = useState(currentId);
-  const hasPrivate = entries.some((source) => !source.available);
+  const hasUnavailable = entries.some((source) => !source.available);
   const list = searchByName(
-    hidePrivate ? entries.filter((source) => source.available) : entries,
+    hideUnavailable ? entries.filter((source) => source.available) : entries,
     search,
   );
   const picture = kind === "image" || kind === "portrait";
@@ -342,15 +324,15 @@ function SourcePicker({
         <span className={title} aria-live="polite">
           {sourceInfo[kind].heading} · {list.length}
         </span>
-        {hasPrivate && (
+        {hasUnavailable && (
           <label className="flex items-center gap-1.5 text-xs text-ink-300">
             <input
               type="checkbox"
               className="accent-ember-400"
-              checked={hidePrivate}
-              onChange={(e) => setHidePrivate(e.target.checked)}
+              checked={hideUnavailable}
+              onChange={(e) => setHideUnavailable(e.target.checked)}
             />
-            Hide private
+            Hide unavailable
           </label>
         )}
       </div>
@@ -375,8 +357,8 @@ function SourcePicker({
             <LayerIcon kind={kind} />
             {search.trim()
               ? "No matches"
-              : hidePrivate && hasPrivate
-                ? "All sources are private"
+              : hideUnavailable && hasUnavailable
+                ? "No sources available for screens"
                 : "No " + sourceInfo[kind].heading.toLowerCase() + " yet"}
           </div>
         )}
@@ -386,7 +368,6 @@ function SourcePicker({
             <button
               key={source.id}
               type="button"
-              disabled={broadcasting && !source.available}
               aria-current={current}
               className="flex w-full items-center gap-2 border-b border-ink-800 px-2.5 py-2.5 text-left last:border-0 hover:bg-ink-800 disabled:cursor-not-allowed disabled:opacity-55 aria-[current=true]:bg-ember-500/10"
               onPointerEnter={() => setPreview(source.id)}
@@ -400,7 +381,7 @@ function SourcePicker({
               {!source.available && (
                 <span className="flex items-center gap-1 text-xs text-amber-300">
                   <Lock size={12} />
-                  Private
+                  {kind === "image" ? "Private" : "Protected"}
                 </span>
               )}
               {current && (
@@ -453,9 +434,9 @@ function SourcePicker({
         </Button>
       )}
       <p className="text-xs text-ink-300">{sourceInfo[kind].hint}</p>
-      {hasPrivate && !hidePrivate && (
+      {hasUnavailable && !hideUnavailable && (
         <p className="text-xs text-amber-300">
-          Private items are for drafts only.
+          Locked items are for drafts only.
         </p>
       )}
     </>

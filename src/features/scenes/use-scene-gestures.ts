@@ -47,7 +47,6 @@ export interface EditorActions {
   moveFrames: (items: SceneItem[], merge: boolean) => void;
   swap: (item: SceneItem) => void;
   editingText: (item: SceneItem) => void;
-  onPoint?: (point: [number, number] | null) => void;
 }
 
 // One input implementation for the editor and the GM's transparent map
@@ -78,7 +77,6 @@ export function useSceneGestures(
     group = [],
     videoEditing,
     selectedVideo,
-    onPoint,
     backgrounds = [],
   } = editor ?? {};
   const [guides, setGuides] = useState<Guides>({});
@@ -98,7 +96,9 @@ export function useSceneGestures(
         (item) =>
           item.id === selected &&
           !item.hidden &&
-          (editor ? hasCamera(item) : item.kind === "map") &&
+          (editor
+            ? hasCamera(item)
+            : item.kind === "map" || item.kind === "battle") &&
           !item.locked,
       )
     : undefined;
@@ -166,20 +166,6 @@ export function useSceneGestures(
     interacting,
     editor,
   ]);
-
-  function point(event: PointerEvent<HTMLDivElement>) {
-    if (!onPoint || !event.isPrimary) return;
-    const g = gesture.current;
-    const bounds =
-      g?.pointer === event.pointerId
-        ? g.canvasBounds
-        : event.currentTarget.getBoundingClientRect();
-    const x = (event.clientX - bounds.left) / bounds.width;
-    const y = (event.clientY - bounds.top) / bounds.height;
-    // Pointer capture continues outside the canvas. Never clamp to the edge
-    // or send viewport coordinates from the GM's surrounding controls.
-    onPoint(x >= 0 && x <= 1 && y >= 0 && y <= 1 ? [x, y] : null);
-  }
 
   function begin(
     event: PointerEvent<HTMLButtonElement>,
@@ -449,5 +435,5 @@ export function useSceneGestures(
     );
     if (next !== activeMap) update(next);
   }
-  return { guides, button, canvas, wheelTarget, activeMap, point, zoomTo };
+  return { guides, button, canvas, wheelTarget, activeMap, zoomTo };
 }

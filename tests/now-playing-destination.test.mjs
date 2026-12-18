@@ -8,7 +8,7 @@ import { mount } from "./react-probe.mjs";
 const { createScreenController } = await loadModule(
   "/src/features/table/screen-controller.ts",
 );
-const { showSnapshot } = await loadModule(
+const { showSnapshot, switchLoss, clocksAtRisk } = await loadModule(
   "/src/features/table/now-playing-screens.ts",
 );
 
@@ -342,11 +342,11 @@ async function mountMap(
   { base = scene, liveScene = base, before, checkLayer } = {},
 ) {
   const { controller, commands } = table(1, { liveScene, before });
-  let useLiveMap, view;
-  await mount(
+  let useLiveMap, view, setRoadSharing;
+  const render = await mount(
     t,
-    () => {
-      view = useLiveMap({ controller, targets: [1, 2], base });
+    ({ offline = false }) => {
+      view = useLiveMap({ controller, targets: [1, 2], base, offline });
     },
     async () => {
       mockIPC(
@@ -359,6 +359,12 @@ async function mountMap(
         "/src/stores/campaign-store.ts",
       ]);
       useLiveMap = maps.useLiveMap;
+      setRoadSharing = (shared) =>
+        useCampaignStore.setState(({ elements }) => ({
+          elements: elements.map((page) =>
+            page.id === "road" ? { ...page, shared } : page,
+          ),
+        }));
       useCampaignStore.setState({
         elements: ["road", "hill"].map((id) => ({
           type: "map",
@@ -371,6 +377,8 @@ async function mountMap(
     },
   );
   return {
+    setRoadSharing,
+    render,
     change: (next, continuing) => view.change(next, continuing),
     select: (id) => view.select(id),
     map: () => view.item,
@@ -389,6 +397,19 @@ async function mountMap(
 const zoom = { ...map, view: { zoom: 2, center: [0.5, 0.5] } };
 const hill = { ...map, id: "second", sourceId: "hill", rect: [0.5, 0, 0.5, 1] };
 const split = { ...scene, items: [map, hill] };
+
+test("the live map keeps its camera and editing session when page sharing changes", async (t) => {
+  const view = await mountMap(t);
+  await act(() => view.change(zoom));
+  const active = view.live().origin;
+  for (const shared of [false, true]) {
+    await act(() => view.setRoadSharing(shared));
+    assert.deepEqual(view.map(), zoom);
+    assert.equal(view.live().origin, active);
+  }
+  assert.equal(view.entries(), 1);
+  assert.deepEqual(view.frames(), [zoom]);
+});
 
 test("a first drag on another map and subsequent gestures share one delayed live entry", async (t) => {
   const started = Promise.withResolvers();
@@ -516,6 +537,30 @@ test("a delayed live map link cannot overwrite a newer map movement", async (t) 
   assert.deepEqual(view.frames(), [zoom]);
 });
 
+test("a delayed map link cannot publish underneath a private queue preview", async (t) => {
+  const started = Promise.withResolvers();
+  const check = Promise.withResolvers();
+  const view = await mountMap(t, {
+    checkLayer() {
+      started.resolve();
+      return check.promise;
+    },
+  });
+  let pending;
+  await act(async () => {
+    pending = view.change({ ...map, sourceId: "hill" });
+    await started.promise;
+  });
+  await view.render({ offline: true });
+  await view.render({ offline: false });
+  await act(async () => {
+    check.resolve({ wholeBody: false });
+    await pending;
+  });
+  assert.deepEqual(view.frames(), []);
+  assert.equal(view.map().sourceId, "road");
+});
+
 test("a disconnected slot or empty selection cannot become a Show destination", () => {
   const { snapshot, screens } = table();
   screens[0].phase = "pairing";
@@ -561,4 +606,111 @@ test("a Show stays tied to the selected playback, pairings and revisions", () =>
     assert.notEqual(receipt().key, before.key);
     screens[0] = old;
   }
+});
+
+test("private inspection leaves the editor's approval and the active control session alone", async () => {
+  const { controller, run, status, commands } = table(1);
+  await run(preview);
+  const approval = controller.state.getState().preview;
+  const active = {
+    origin: scene,
+    confirmed: scene,
+    proof: "active",
+    destination: 0,
+  };
+  controller.state.setState({ liveEdit: active });
+  const privatePreview = await controller.inspect(
+    status(),
+    { scene: { ...scene, id: "another" } },
+    0,
+  );
+  assert.equal(privatePreview.proof, "approved");
+  assert.equal(controller.state.getState().preview, approval);
+  assert.equal(controller.state.getState().liveEdit, active);
+  assert.deepEqual(
+    commands.map((c) => [c.action, c.target]),
+    [
+      ["preview", 1],
+      ["preview", 0],
+    ],
+  );
+});
+
+test("Blank immediately retires a private preview racing the host reply", async () => {
+  const ready = Promise.withResolvers();
+  const { controller, status, commands } = table(1, {
+    before: (cmd) => (cmd.action === "preview" ? ready.promise : undefined),
+  });
+  const pending = controller.inspect(status(), preview.source, 0);
+  await controller.blank(status(), 0);
+  ready.resolve();
+  await assert.rejects(pending, /changed/);
+  assert.deepEqual(
+    commands.filter((c) => c.action !== "status").map((c) => c.action),
+    ["preview", "blank"],
+  );
+});
+
+test("loss checks use outgoing recipients, confirmed spares and pending roll identity", () => {
+  const { screens, snapshot } = table(1);
+  for (const screen of screens) screen.variant = "copy";
+  const inspect = (target, roll) => switchLoss(snapshot(), target, roll);
+  assert.equal(inspect(1).copies.length, 0);
+  assert.equal(inspect(0).copies.length, 1);
+  const original = inspect(1).key;
+  screens[1].pendingPlayback = { id: "next" };
+  assert.equal(
+    inspect(1).copies.length,
+    1,
+    "a buffering spare is about to be replaced",
+  );
+  assert.notEqual(inspect(1).key, original);
+  delete screens[1].pendingPlayback;
+  screens[1].background = true;
+  assert.equal(
+    inspect(1).copies.length,
+    1,
+    "a background TV is no confirmed spare",
+  );
+  delete screens[1].background;
+  screens[1].display = "sending";
+  assert.equal(inspect(1).copies[0].target, 1);
+  assert.notEqual(inspect(1).key, original);
+  assert.notEqual(inspect(1, "roll-one").key, inspect(1, "roll-two").key);
+  screens[1].variant = "other";
+  assert.equal(inspect(0).copies.length, 2);
+});
+
+test("clock approval survives ticking but changes on pause, reset and clock replacement", () => {
+  const { screens, snapshot } = table(1);
+  const clock = {
+    id: "clock",
+    number: 1,
+    durationMs: 60000,
+    remainingMs: 60000,
+    untilMs: null,
+  };
+  screens[0].countdowns = [clock];
+  const key = () => switchLoss(snapshot(), 0).key;
+  const idle = key();
+  assert.equal(clocksAtRisk(screens, 300).length, 0);
+  clock.untilMs = 60300;
+  screens[0].countdownSeq = 1;
+  const running = key();
+  assert.notEqual(running, idle);
+  assert.equal(clocksAtRisk(screens, 300).length, 1);
+  clock.remainingMs = 55000;
+  assert.equal(key(), running);
+  assert.equal(clocksAtRisk(screens, 60300).length, 0);
+  clock.untilMs = null;
+  const paused = key();
+  assert.notEqual(paused, running);
+  assert.equal(clocksAtRisk(screens, 60300).length, 1);
+  clock.id = "new";
+  assert.notEqual(key(), paused);
+  clock.id = "clock";
+  screens[0].countdownSeq++;
+  assert.notEqual(key(), paused);
+  clock.remainingMs = clock.durationMs;
+  assert.equal(clocksAtRisk(screens, 60300).length, 0);
 });

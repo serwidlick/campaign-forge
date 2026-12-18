@@ -26,3 +26,5 @@ Events, sessions and journal entries each have a date picker that uses your mont
 ## Events
 
 An **Event** is something that happened or will happen in the world: a battle, a coronation, an eclipse. It has a start date, an optional end date and a body. Share one and players see it with its dates.
+
+Select a dated event in a scene’s [World date](playing-at-the-table.md#track-progress-dates-and-dice) layer to show its name and the days remaining or elapsed. The event page can stay private. Check the name for spoilers before showing the scene.

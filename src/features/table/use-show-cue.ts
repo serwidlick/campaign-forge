@@ -7,20 +7,34 @@ import {
   stillPlaying,
   type CueAudience,
 } from "./now-playing-screens";
-import { presentCue, type Refusal } from "./present-cue";
+import {
+  presentCue,
+  type CueReview,
+  type Decision,
+  type Refusal,
+} from "./present-cue";
 import type { SceneTarget } from "./use-scene-target";
 
 /** Track the live picture independently from the editor's private cue. */
-export function useShowCue(live: SceneTarget) {
+export function useShowCue(
+  live: SceneTarget,
+  pendingRoll: () => string | undefined = () => undefined,
+) {
   const { controller, status } = live.playback;
   const offline = useContext(SceneScreens)?.offline;
   const campaignId = useCampaignStore((s) => s.campaign?.id);
   const [showing, setShowing] = useState<{
     entry: QueueEntry;
     from: SceneTarget;
+    inspect: boolean;
   }>();
   const [refused, setRefused] = useState<Refusal & { entry: QueueEntry }>();
   const [shown, setShown] = useState<CueAudience & { from: string }>();
+  const [reviewing, setReview] = useState<{
+    preview: CueReview;
+    finish: (answer: Decision) => void;
+  }>();
+  const cancelReview = useRef<() => void>(undefined);
   const flight = useRef(false);
   const open = useRef(true);
   const selection = useRef(0);
@@ -28,6 +42,7 @@ export function useShowCue(live: SceneTarget) {
     open.current = true;
     return () => {
       open.current = false;
+      cancelReview.current?.();
     };
   }, []);
 
@@ -75,30 +90,56 @@ export function useShowCue(live: SceneTarget) {
   ]);
   useLayoutEffect(() => {
     selection.current++;
+    cancelReview.current?.();
   }, [choice]);
 
-  async function show(entry: QueueEntry) {
+  async function show(entry: QueueEntry, inspect = false) {
     if (flight.current || entry.missing || !anchor) return;
     flight.current = true;
     setRefused(undefined);
-    setShowing({ entry, from: live });
+    setShowing({ entry, from: live, inspect });
     // The flush before a preview blurs the focused control.
     const trigger = document.activeElement;
     try {
       const ticket = selection.current;
-      const result = await presentCue({
-        controller,
-        entry,
-        audience: anchor,
-        current: () =>
-          open.current &&
-          !offline &&
-          ticket === selection.current &&
-          campaignId === useCampaignStore.getState().campaign?.id,
-      });
-      if (!open.current) return;
-      if ("shown" in result) setShown({ ...result.shown, from: live.chosen });
-      else setRefused({ entry, ...result });
+      // Saving a live variant changes the library. Re-read the cue and
+      // ask for fresh approval even when all losses have been resolved.
+      while (open.current && ticket === selection.current) {
+        const result = await presentCue({
+          controller,
+          inspect,
+          pendingRoll,
+          review: (preview) =>
+            new Promise<Decision>((resolve) => {
+              if (!open.current || ticket !== selection.current)
+                return resolve("cancel");
+              function finish(answer: Decision) {
+                if (cancelReview.current !== cancel) return;
+                cancelReview.current = undefined;
+                if (open.current) setReview(undefined);
+                resolve(answer);
+              }
+              const cancel = () => finish("cancel");
+              cancelReview.current = cancel;
+              setReview({ preview, finish });
+            }),
+          entry,
+          audience: anchor,
+          current: () =>
+            open.current &&
+            !offline &&
+            ticket === selection.current &&
+            campaignId === useCampaignStore.getState().campaign?.id,
+        });
+        if (!open.current) return;
+        if ("shown" in result) setShown({ ...result.shown, from: live.chosen });
+        else if ("reason" in result) setRefused({ entry, ...result });
+        else if (result.decision === "refresh") {
+          inspect = true;
+          continue;
+        }
+        break;
+      }
     } finally {
       flight.current = false;
       if (open.current) {
@@ -127,7 +168,10 @@ export function useShowCue(live: SceneTarget) {
     /** The new target is selected on the next render. */
     following: !!following,
     showing: showing?.entry,
+    inspecting: showing?.inspect,
     outgoing,
+    reviewing,
+    controller,
     refused,
     dismiss: () => setRefused(undefined),
     show,

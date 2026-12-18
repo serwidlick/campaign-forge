@@ -34,7 +34,6 @@ type Selection = {
 
 export function useVisualCues(
   editor: ReturnType<typeof useScenes>,
-  broadcasting: boolean,
   sources: Sources,
   trackEditing: boolean,
 ) {
@@ -51,8 +50,9 @@ export function useVisualCues(
     intent?: "edit" | "save" | "create";
   }>();
   const available = isCurrentLibrary(library);
-  const enabled = !broadcasting && available;
-  const index = enabled ? cues.findIndex(({ id }) => id === selection?.id) : -1;
+  const index = available
+    ? cues.findIndex(({ id }) => id === selection?.id)
+    : -1;
   const cue = cues[index];
   if (selection && !cue) select(undefined);
   const full = cues.length >= maxVisualCues;
@@ -68,7 +68,7 @@ export function useVisualCues(
   );
   if (
     browser &&
-    (!enabled ||
+    (!available ||
       browser.campaignId !== campaignId ||
       browser.scene !== scene ||
       browser.current !== cue)
@@ -312,7 +312,7 @@ export function useVisualCues(
       </div>
     </div>
   );
-  const gallery = browser && enabled && (
+  const gallery = browser && available && (
     <EffectBrowser
       destination={{
         scene,
@@ -329,8 +329,7 @@ export function useVisualCues(
             editor.pending ||
             editor.loading ||
             editor.conflict ||
-            editor.offline ||
-            broadcasting
+            editor.offline
           )
             return;
           if (cue) change(next);

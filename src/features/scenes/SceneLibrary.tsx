@@ -207,7 +207,7 @@ export function NewScene({
                 {sources.initiative.map((entry) => (
                   <option key={entry.id} value={entry.id}>
                     {entry.name}
-                    {entry.available ? "" : " · Private"}
+                    {entry.available ? "" : " · Protected"}
                   </option>
                 ))}
               </select>
@@ -239,7 +239,7 @@ export function NewScene({
                   supported={!!library.sceneChecks}
                 />
                 <p className="text-xs text-ink-400">
-                  You can fix sharing and layout issues in the private draft.
+                  The encounter, map and character pages can stay private.
                 </p>
               </>
             )}
@@ -676,7 +676,10 @@ export function SceneLibrary({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <p className="text-ink-400">Click or drag onto the canvas.</p>
+        <p className="text-ink-400">
+          Click or drag onto the canvas. Showing a scene leaves page sharing
+          unchanged.
+        </p>
         {sourcesOpen && (kind === "battle" || kind === "initiative") && (
           <SourceReadiness
             kind={kind}
@@ -704,7 +707,9 @@ export function SceneLibrary({
               {source.name}
             </span>
             {!source.available && (
-              <span className="text-amber-300">Private</span>
+              <span className="text-amber-300">
+                {kind === "image" ? "Private" : "Protected"}
+              </span>
             )}
           </button>
         ))}

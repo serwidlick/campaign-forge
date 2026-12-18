@@ -698,6 +698,45 @@ test("a late group playback reply refreshes the selected screen without replacin
   assert.equal(controller.state.getState().preview.source, source);
 });
 
+test("a late playback command cannot mutate a buffering presentation", async () => {
+  const group = multi(1).screens.map((s) => ({
+    ...s,
+    display: "showing",
+    presentationId: "shared",
+    playback: { id: "old", seq: 2 },
+  }));
+  const before = multi(1, group);
+  const now = multi(1, [
+    group[0],
+    { ...group[1], pendingPlayback: { id: "new" } },
+  ]);
+  const sent = [];
+  const controller = createScreenController(async (input) => {
+    if (input.action !== "status") sent.push(input.playback.op);
+    return now;
+  });
+  await controller.poll();
+  await assert.rejects(
+    controller.playback(before, group[0], { op: "level", value: 0.2 }),
+    /finish switching/,
+  );
+  await assert.rejects(
+    controller.playback(
+      before,
+      group[0],
+      { op: "trigger", trackId: "door" },
+      group,
+    ),
+    /finish switching/,
+  );
+  await controller.playback(now, now.screens[1], { op: "cancel", id: "new" });
+  await controller.playback(now, now.screens[0], {
+    op: "calibrate",
+    muted: true,
+  });
+  assert.deepEqual(sent, ["cancel", "calibrate"]);
+});
+
 test("playback cannot span two presentations or infer one from the media ID", async () => {
   const seen = multi(1);
   const controller = createScreenController(async () => seen);

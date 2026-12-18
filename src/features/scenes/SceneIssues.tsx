@@ -79,7 +79,7 @@ function LayerIssue({
       <p className="break-words">
         {identities.get(item.id)?.title ?? label} ·{" "}
         {problem ||
-          "Preview then Show. Add a Players know section for live editing."}
+          "Preview then Show. Add a Players know section for Now playing controls."}
       </p>
       {open &&
         item.sourceId &&

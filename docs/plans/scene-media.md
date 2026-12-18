@@ -137,7 +137,7 @@ The [presenter](../../src-tauri/src/table/server/screen/live_edit.rs) can replac
 
 Start the proposed 10-second readiness limit when the host accepts Show. It never extends display permission. If a pairing changes or the last spare copy disappears before the switch, cancel the group change and repeat Preview. While playing, compare progress against the host timeline and correct drift. A [background screen](screen-mode.md#failure-and-recovery) keeps its current players while the host continues to approve playback. On loss of permission, disconnect, page exit or freeze, discard affected playback and pending work. Reconnecting never starts sound automatically.
 
-**Who controls playback.** Authorised desktop and remote GMs can see and adjust the live presentation. Recheck the presenter and acting GM for playback changes. Make takeover explicit and reject commands from an earlier controller after takeover. **Stop live** ends editing and leaves playback running.
+**Who controls playback.** Authorised desktop and remote GMs can see and adjust the live presentation. Recheck the presenter and acting GM for playback changes. Make takeover explicit and reject commands from an earlier controller after takeover. Closing Now playing leaves playback running.
 
 **Emergency controls.** Any authorised GM can interrupt a pending switch, including from a modal. **Stop all audio** silences every output and cancels pending sounds, loops and fades while leaving visuals in place. **Blank** clears picture and sound for the chosen TV. **Blank all** clears every presentation. Keep **Clear unconfirmed** until both have stopped or report **Expired** if permission lapses without confirmation.
 

@@ -82,18 +82,18 @@ Keep the [public content rules](README.md#public-content-rules). Rust owns file 
 
 Each row is an acceptance test. Use the controls appropriate to that content. Check keyboard and touch, preview and public output, undo and reopen. Stages 1–4 supply the core fixes. Complete the remaining work one row at a time.
 
-| Item       | Content control                               | Frame and layout                             | Explain visibility                                   | During play                                                 |
-| ---------- | --------------------------------------------- | -------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------------------- |
-| Map        | Keep camera, links and bookmarks              | Reset restores the intended crop             | Explain fog and shared details                       | Two rapid camera moves keep the timer deadline              |
-| Battle map | Pan and zoom approved artwork                 | Enlarge a small grid without shifting tokens | Explain grid, missing map and token limits           | Move the camera in Edit live while a turn changes           |
-| Turn order | Choose the encounter and preview public names | Offer a paired Encounter layout              | Explain empty or restricted rosters                  | Advance outside Edit live and highlight only eligible turns |
-| Image      | Drag focus or move it with keys               | Keep or reset framing on replacement         | Use approved thumbnails and offer Relink             | Recheck a swap and remove revoked art                       |
-| Portrait   | Frame a face from the linked page             | Clamp focus after an aspect change           | Explain missing or private portraits                 | Replace the portrait without exposing page text             |
-| Video      | Rehearse manual and automatic clips           | Offer full, side and inset presets           | Distinguish missing copy, unavailable host and codec | Verify independent playback and first-frame routing         |
-| Text       | Keep unsent input editable                    | Report wrapping and effective alignment      | Explain invalid text or overflow in place            | Correct a caption without ending the show                   |
-| Handout    | Inspect the public excerpt                    | Offer pages when the body will not fit       | Flag whole-body review before Show                   | Require fresh approval for changed whole-body content       |
+| Item       | Content control                               | Frame and layout                             | Explain visibility                                   | During play                                              |
+| ---------- | --------------------------------------------- | -------------------------------------------- | ---------------------------------------------------- | -------------------------------------------------------- |
+| Map        | Keep camera, links and bookmarks              | Reset restores the intended crop             | Explain fog and shared details                       | Two rapid camera moves keep the timer deadline           |
+| Battle map | Pan and zoom approved artwork                 | Enlarge a small grid without shifting tokens | Explain grid, missing map and token limits           | Move the camera in Now playing while a turn changes      |
+| Turn order | Choose the encounter and preview public names | Offer a paired Encounter layout              | Explain empty or restricted rosters                  | Advance in Now playing and highlight only eligible turns |
+| Image      | Drag focus or move it with keys               | Keep or reset framing on replacement         | Use approved thumbnails and offer Relink             | Recheck a swap and remove revoked art                    |
+| Portrait   | Frame a face from the linked page             | Clamp focus after an aspect change           | Explain missing or private portraits                 | Replace the portrait without exposing page text          |
+| Video      | Rehearse manual and automatic clips           | Offer full, side and inset presets           | Distinguish missing copy, unavailable host and codec | Verify independent playback and first-frame routing      |
+| Text       | Keep unsent input editable                    | Report wrapping and effective alignment      | Explain invalid text or overflow in place            | Correct a caption without ending the show                |
+| Handout    | Inspect the public excerpt                    | Offer pages when the body will not fit       | Flag whole-body review before Show                   | Require fresh approval for changed whole-body content    |
 
-- **Encounter layout** starts a new private draft through the unsaved-change guard. Choose one encounter, show readiness for both items and allow either alone. Place both side by side or stack in portrait as one undoable change. Use one combined check, since [single-source requests](../../src/features/scenes/use-live-sources.ts) supersede one another. Cancel or fail without a partial insertion. Keep encounter advancement separate from scene undo and disabled during Edit live.
+- **Encounter layout** starts a new private draft through the unsaved-change guard. Choose one encounter, show readiness for both items and allow either alone. Place both side by side or stack in portrait as one undoable change. Use one [combined check](../../src/features/scenes/scene-checks.ts). Cancel or fail without a partial insertion. Keep encounter advancement separate from scene undo and run it from Now playing or Encounters.
 - **Image and Portrait** share [picture controls](../../src/features/scenes/PictureControls.tsx) for direct focus and keyboard equivalents. Test swaps between tall and wide sources and explicit Reset. [Video presets](../../src/features/scenes/VideoInspector.tsx) must preserve track ID, audio links, order, locks, poster time and cue timing on undo and save.
 - **Now playing** keeps [its existing map controls](../../src/features/table/use-live-map.ts). Battle camera controls in Now playing are a separate extension after Scenes passes. They require approved encounter geometry, destination checks and live-session ownership. Do not route them through private map navigation.
 
@@ -134,7 +134,7 @@ Displays check for dropped video frames every half second. Healthy playback keep
 
 ### Implementation review of PR #110
 
-- A delayed timer grant is now released if Stop live interrupts a pan. Discard and queued Undo clear a rejection when they restore the confirmed frame. Blank invalidates pending corrections.
+- A delayed timer grant is now released if closing the controls interrupts a pan. Discard and queued Undo clear a rejection when they restore the confirmed frame. Blank invalidates pending corrections.
 - When both host renderers are busy, a live draft retries with a capped delay. The status distinguishes unsent changes from confirmed frames. Moving a frame can reuse the last fit check while its rounded pixel size stays the same. Resizing still requires a fresh fit check before the new size can reach a display.
 - The follow-up replaced the initial hidden-layer alignment restriction with persistent Auto. A battle warning offers **Open map** when the linked map exists in the GM’s campaign.
 - Editors connected to older hosts keep the update guidance and block operations that depend on the new checks. An older host can omit an undersized grid without warning. A running show stays in place.

@@ -1,6 +1,13 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useStore } from "zustand";
 import {
+  cameraOnly as isCameraOnly,
   catalog,
   describe,
   newScene,
@@ -20,6 +27,12 @@ import {
 import { liveRestriction } from "./screen-status";
 import type { Controller } from "./use-playback";
 
+import { applyChange, type SceneChange } from "./scene-change";
+type Review = {
+  preview: Awaited<ReturnType<Controller["previewLive"]>>;
+  grant: NonNullable<ReturnType<Controller["state"]["getState"]>["liveEdit"]>;
+};
+type Step = { change: SceneChange; review?: Review; done?: () => void };
 const none = newScene("blank", "");
 
 /** The selected movable map, or the topmost eligible map on first open. */
@@ -32,7 +45,7 @@ export function movableMap(
   for (let index = scene.items.length - 1; index >= 0; index--) {
     const item = scene.items[index]!;
     if (
-      item.kind === "map" &&
+      (item.kind === "map" || item.kind === "battle") &&
       (id === undefined || item.id === id) &&
       !item.hidden &&
       !item.locked &&
@@ -58,14 +71,7 @@ const withCamera = (scene: Scene, next: SceneItem): Scene => ({
   items: scene.items.map((i) => (i.id === next.id ? camera(i, next) : i)),
 });
 
-/**
- * Moving the map on the screens from Now playing. It is Edit live, started
- * by the GM's first pan, zoom or link: `editLive` returns the scene on the
- * screens with its proof, and every change is an `updateLive` frame that the
- * host renders through its public renderer and checks against that proof.
- * The preview follows the pointer at once and settles on the host's picture.
- * Scenes' own live session always wins: the map is view-only while it runs.
- */
+/** One picture session for the preview camera and Now playing controls. */
 export function useLiveMap({
   controller,
   targets,
@@ -121,7 +127,6 @@ export function useLiveMap({
   }
 
   const active = !!origin && liveEdit?.origin === origin;
-  /** Scenes is editing live. Never run a second session or take it over. */
   const foreign = !!liveEdit && liveEdit.destination === undefined;
   // Stopped, lost or replaced: drop the local copy and show the host's.
   if (origin && !active && !starting) {
@@ -131,19 +136,200 @@ export function useLiveMap({
     const error = controller.state.getState().error;
     if (error) setProblem(error);
   }
-  const scene = local ?? base;
+  const scene = local ?? (active ? liveEdit.confirmed : base);
   // Only moving the camera on an existing source can run ahead of the TV.
   // Following a map link still needs a fresh, approved picture.
   const reference = active ? liveEdit.confirmed : starting ? base : undefined;
-  const cameraOnly =
-    !!local &&
-    !!reference &&
-    local.items.every(
-      (item, i) => item.sourceId === reference.items[i]?.sourceId,
-    );
+  const cameraOnly = !!local && !!reference && isCameraOnly(reference, local);
   const item =
     selected === null ? undefined : movableMap(scene, sources, selected);
   const targetKey = [...(targets ?? [])].sort((a, b) => a - b).join(",");
+
+  // Keep discrete button presses in order. The camera path may coalesce
+  // motion, but must settle to a confirmed full frame before each step.
+  const busy = useStore(controller.state, (state) => state.busy);
+  // React can render an external controller receipt before it processes
+  // setState from the preceding promise. Consume each head synchronously.
+  const waiting = useRef<Step[]>([]);
+  const [steps, setSteps] = useState<Step[]>([]);
+  function replaceSteps(next: Step[]) {
+    waiting.current = next;
+    setSteps(next);
+  }
+  const executing = useRef(false);
+  const requesting = useRef(false);
+  const [applying, setApplying] = useState(false);
+  const confirmed = active ? liveEdit.confirmed : base;
+  const pendingCamera =
+    !!local && !!reference && !samePicture(local, reference);
+
+  // A rejected frame or a lost live grant ends the entire gesture.
+  // Ignore subsequent samples until the GM starts a fresh one.
+  useLayoutEffect(() => {
+    if (acquired.current && liveEdit?.origin !== acquired.current) {
+      acquired.current = undefined;
+      refused.current = true;
+      pending.current.clear();
+      link.current = null;
+    }
+  }, [liveEdit]);
+
+  // Source approval can finish after the GM opens a private preview.
+  // Retire the old request even if the same Show remains selected.
+  useLayoutEffect(() => {
+    if (offline) {
+      link.current = null;
+      pending.current.clear();
+    }
+  }, [offline]);
+
+  function cancelSteps(message?: string) {
+    replaceSteps([]);
+    if (message) setProblem(message);
+  }
+
+  function submit(change: SceneChange, review?: Review, done?: () => void) {
+    const signal = lifetime.current?.signal;
+    if (
+      !signal ||
+      signal.aborted ||
+      offline ||
+      !confirmed ||
+      !controller.state.getState().status?.sceneControls
+    )
+      return;
+    setProblem(undefined);
+    link.current = null;
+    requesting.current = true;
+    replaceSteps([...waiting.current, { change, review, done }]);
+    void ensure(signal).then((ok) => {
+      if (signal.aborted) return;
+      requesting.current = false;
+      if (!ok) cancelSteps();
+    });
+  }
+
+  async function review(change: SceneChange) {
+    const signal = lifetime.current?.signal;
+    const changed = new Error(
+      "The picture changed. Check it before previewing.",
+    );
+    if (
+      !signal ||
+      signal.aborted ||
+      offline ||
+      busy ||
+      moving ||
+      steps.length ||
+      !confirmed
+    )
+      throw changed;
+    link.current = null;
+    requesting.current = true;
+    try {
+      if (!(await ensure(signal)) || signal.aborted) throw changed;
+      const own = ownSession();
+      const grant = controller.state.getState().liveEdit;
+      if (!own || !grant || !samePicture(confirmed, grant.confirmed))
+        throw changed;
+      const next = applyChange(grant.confirmed, change);
+      const preview = await controller.previewLive(own, next);
+      if (signal.aborted || own !== ownSession()) throw changed;
+      return { preview, grant, next };
+    } finally {
+      requesting.current = false;
+    }
+  }
+
+  const dispatchStep = useEffectEvent(() => {
+    const signal = lifetime.current?.signal;
+    const step = waiting.current[0];
+    if (
+      !step ||
+      step !== steps[0] ||
+      !signal ||
+      signal.aborted ||
+      executing.current ||
+      starting ||
+      moving
+    )
+      return;
+    const current = controller.state.getState();
+    if (current.busy === "updateLive") return;
+    const own = ownSession();
+    const grant = current.liveEdit;
+    if (
+      !own ||
+      !grant ||
+      offline ||
+      current.uncertain ||
+      current.busy ||
+      !current.status?.sceneControls ||
+      (step.review && step.review.grant !== grant)
+    ) {
+      cancelSteps(
+        (current.error ?? "The screens changed.") +
+          " Unsent changes were cancelled.",
+      );
+      return;
+    }
+    if (local && !samePicture(local, grant.confirmed)) {
+      cancelSteps(
+        current.error ?? "The camera did not settle. Check the screens.",
+      );
+      setLocal(undefined);
+      return;
+    }
+    let next: Scene;
+    try {
+      next = applyChange(grant.confirmed, step.change);
+    } catch (err) {
+      cancelSteps(errorMessage(err));
+      return;
+    }
+    setLocal(undefined);
+    executing.current = true;
+    setApplying(true);
+    const send =
+      samePicture(next, grant.confirmed) && !step.review
+        ? Promise.resolve(true)
+        : controller.updateLive(own, next, false, step.review?.preview.proof);
+    void send.then((ok) => {
+      if (signal.aborted) return;
+      executing.current = false;
+      setApplying(false);
+      if (ok && own === ownSession()) {
+        step.done?.();
+        replaceSteps(waiting.current.slice(1));
+      } else {
+        const message =
+          controller.state.getState().error ??
+          "Check the screens before trying again.";
+        cancelSteps(
+          message +
+            (waiting.current.length > 1 ? " Remaining steps cancelled." : ""),
+        );
+      }
+    });
+  });
+
+  // Let the camera's layout effect send its final full frame first. Only
+  // dispatch after the controller has adopted that frame and its proof.
+  useLayoutEffect(() => {
+    if (!steps.length || moving || starting || busy) return;
+    let current = true;
+    queueMicrotask(() => {
+      if (current) dispatchStep();
+    });
+    return () => {
+      current = false;
+    };
+  }, [steps, moving, starting, liveEdit, busy, local, offline, scope]);
+
+  function release() {
+    const own = ownSession();
+    if (own) controller.stopLive(own);
+  }
 
   // Release only this dialog's session: on close and when the screens it
   // addresses change. The screens keep what they show; nothing is reverted.
@@ -154,6 +340,9 @@ export function useLiveMap({
     return () => {
       current.abort();
       start.current = null;
+      executing.current = requesting.current = false;
+      replaceSteps([]);
+      setApplying(false);
       movements.clear();
       link.current = null;
       refused.current = false;
@@ -166,9 +355,14 @@ export function useLiveMap({
       acquired.current = undefined;
       if (own) controller.stopLive(own);
     };
-  }, [controller, targetKey, scope]);
+  }, [controller, targetKey, scope, campaignId]);
 
-  useLiveFrames(controller, active ? origin : undefined, local ?? none, moving);
+  useLiveFrames(
+    controller,
+    active && local ? origin : undefined,
+    local ?? none,
+    moving,
+  );
 
   function select(id?: string) {
     if (id !== undefined && !movableMap(scene, sources, id)) return;
@@ -188,17 +382,19 @@ export function useLiveMap({
 
   async function begin(signal: AbortSignal): Promise<boolean> {
     const changed =
-      "The screens showing this scene changed. The map did not move.";
+      "The screens showing this scene changed. Check the picture and try again.";
     const state = controller.state.getState();
     const seen = state.status;
     if (!seen || !targets?.length || state.uncertain || offline)
       return refuse(
         "The screens are not confirmed. Check them before moving the map.",
       );
+    if (!seen.sceneControls && requesting.current)
+      return refuse("Update the host to use scene controls.");
     if (!base) return refuse(changed);
     if (state.liveEdit)
       return refuse(
-        "A screen is being edited live in Scenes. Stop live there first.",
+        "Another screen operation is in progress. Try again in a moment.",
       );
     if (state.busy)
       return refuse("The screens are busy. Try again in a moment.");
@@ -221,7 +417,12 @@ export function useLiveMap({
         if (after[index]?.id !== id || !movableMap(live, sources, id))
           return false;
       }
-      return touched.size > 0;
+      if (
+        requesting.current &&
+        JSON.stringify(live.items) !== JSON.stringify(base.items)
+      )
+        return false;
+      return touched.size > 0 || requesting.current;
     };
     try {
       const live = await controller.startLive(
@@ -242,7 +443,8 @@ export function useLiveMap({
         return false;
       }
       if (!live) {
-        if (!pending.current.size && !link.current) return false;
+        if (!pending.current.size && !link.current && !requesting.current)
+          return false;
         return refuse(changed);
       }
       acquired.current = live;
@@ -280,10 +482,22 @@ export function useLiveMap({
   async function change(next: SceneItem, continuing = false) {
     const signal = lifetime.current?.signal;
     if (!signal || signal.aborted) return;
-    if (foreign || offline || !scene) return;
+    if (
+      foreign ||
+      offline ||
+      !scene ||
+      executing.current ||
+      (steps.length && !continuing)
+    )
+      return;
     // Pointer-down can select another map before React renders that choice.
     const target = movableMap(scene, sources, next.id);
     if (!target) return;
+    if (
+      target.kind === "battle" &&
+      !controller.state.getState().status?.sceneControls
+    )
+      return;
     if (continuing && refused.current) return;
     refused.current = false;
     setSelected(next.id);
@@ -296,15 +510,19 @@ export function useLiveMap({
       return;
     }
     // Following a link shows another map. The host checks that layer
-    // first, inside the live session, as Scenes does before a live swap.
+    // first and validates the approved source again at dispatch.
     link.current = next;
     if (!(await ensure(signal)) || link.current !== next) return;
     const own = ownSession();
     if (!own) return;
-    const layer = movableMap(own, sources, next.id);
+    const grant = controller.state.getState().liveEdit;
+    const layer = movableMap(grant?.confirmed, sources, next.id);
     if (!layer) return;
     const current = () =>
-      !signal.aborted && link.current === next && own === ownSession();
+      !signal.aborted &&
+      link.current === next &&
+      own === ownSession() &&
+      controller.state.getState().liveEdit === grant;
     const linked = camera(layer, next);
     const { label, warning } = describe(linked, sources);
     if (warning) return void setProblem(label + " · " + warning);
@@ -323,7 +541,9 @@ export function useLiveMap({
       if (!current()) return;
       return void setProblem(errorMessage(err));
     }
-    apply(own, next);
+    const latest = controller.state.getState().liveEdit;
+    if (latest?.origin === own && !executing.current)
+      apply(latest.confirmed, next);
   }
 
   const navigation = useSceneMap(
@@ -339,7 +559,25 @@ export function useLiveMap({
   return {
     scene,
     cameraOnly,
-    pendingCamera: cameraOnly && !samePicture(local, reference),
+    pendingCamera: cameraOnly && pendingCamera,
+    review,
+    submit,
+    release,
+    confirmed,
+    applying,
+    queued: steps.length,
+    // Project the button bounds only. The value shown is always confirmed.
+    progressLimit(item: SceneItem) {
+      const { value, total } = item.progress ?? { value: 0, total: 6 };
+      return steps.reduce((n, { change }) => {
+        if (change.kind !== "progress" || change.id !== item.id) return n;
+        return change.step === "reset"
+          ? 0
+          : Math.max(0, Math.min(total, n + change.step));
+      }, value);
+    },
+    unsettled: !!(busy || moving || starting || steps.length || pendingCamera),
+    dismiss: () => setProblem(undefined),
     item,
     select,
     sources,

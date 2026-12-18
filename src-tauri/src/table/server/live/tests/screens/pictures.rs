@@ -1,5 +1,6 @@
 use super::*;
 mod checks;
+mod controls;
 mod countdown;
 mod encounter_save;
 mod fog;

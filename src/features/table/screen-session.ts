@@ -17,7 +17,12 @@ import {
   type ScreenSnapshot,
 } from "./screen-status";
 
-export type ShowScope = { target: number; valid: () => boolean };
+export type ShowScope = {
+  target: number;
+  valid: () => boolean;
+  /** Approval privately inspected in Now playing, independent of Scenes. */
+  approval?: { source: ScreenSource; proof: string };
+};
 type Preview = NonNullable<ScreenStatus["preview"]> & {
   source: ScreenSource;
   scope?: ShowScope;
@@ -28,6 +33,7 @@ export type Command = Exclude<
     action:
       | "status"
       | "cancelShow"
+      | "retryPaint"
       | "pointer"
       | "beginTool"
       | "countdown"
@@ -55,6 +61,8 @@ interface ScreenState extends ScreenSnapshot {
   liveEdit: {
     /** A map in Now playing owns its destination independently of Scenes. */
     destination?: number;
+    /** Only the receipt that split this TV from its previous Show. */
+    splitFrom?: string;
     origin: Scene;
     confirmed: Scene;
     proof: string;
@@ -223,7 +231,10 @@ export function createScreenSession(
         ((!!current.preview || !!current.liveEdit) &&
           !sameDisplays(before, now));
       const lostLink =
-        current.liveEdit && (changed || now?.display !== "showing");
+        current.liveEdit &&
+        (changed ||
+          now?.display !== "showing" ||
+          (before?.sceneControls && !now.sceneControls));
       // Only reopen for the immediately following clear or expiry. A new
       // session, another GM's action or a failed poll cancels replacement.
       const reopen =
@@ -253,7 +264,7 @@ export function createScreenSession(
         ...(lostLink && {
           liveEdit: null,
           error:
-            "Live editing stopped because the screen changed. Your draft is private.",
+            "The screen changed. Check its current picture before continuing.",
         }),
       });
       if (
@@ -273,7 +284,7 @@ export function createScreenSession(
           liveEdit: null,
           ...(state.getState().liveEdit && {
             error:
-              "Live editing stopped because the connection was interrupted. Check the screen before editing live again.",
+              "The connection was interrupted. Check the screens before continuing.",
           }),
         });
       }

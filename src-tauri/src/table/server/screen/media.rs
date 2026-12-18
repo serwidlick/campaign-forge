@@ -8,6 +8,9 @@ pub(super) const BUSY: &str = "The host is rendering two pictures. Try again in 
 
 pub(super) struct Picture {
     pub active_turn: Option<usize>,
+    pub date_labels: HashMap<String, String>,
+    pub turn_rosters: share::scene::TurnRosters,
+    pub review_required: bool,
     pub thumbnail: String,
     pub video_poster: Option<String>,
     pub motion_frame: bool,
@@ -161,6 +164,9 @@ impl Picture {
             Self {
                 scene: scene.clone(),
                 active_turn: output.active_turn,
+                date_labels: output.date_labels,
+                turn_rosters: output.turn_rosters,
+                review_required: output.review_required,
                 motion_frame,
                 geometry: output.geometry,
                 whole_body: output.whole_body,

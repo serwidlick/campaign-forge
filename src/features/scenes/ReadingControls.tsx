@@ -1,7 +1,4 @@
-import { ChevronLeft, ChevronRight, Play } from "lucide-react";
-import { memo, useState } from "react";
-import { sceneTurn, type TurnAction } from "@/features/encounters/scene-turn";
-import { errorMessage } from "@/lib/tauri";
+import { memo } from "react";
 import { useCampaignStore } from "@/stores/campaign-store";
 import {
   type createLayerReader,
@@ -12,7 +9,6 @@ import {
 import { InspectorSection } from "./InspectorSection";
 import type { Scene, SceneItem, Source } from "./model";
 import { frames } from "./placement";
-import { choice } from "./scene-style";
 import { turnGrid } from "./turn-board";
 
 const layouts = [
@@ -25,22 +21,15 @@ const layouts = [
 const EncounterControls = memo(function EncounterControls({
   id,
   board,
-  disabled,
-  live,
   checking,
 }: {
   id: string;
   board?: TurnBoard;
-  disabled: boolean;
-  live: boolean;
   checking: boolean;
 }) {
   const encounter = useCampaignStore((s) =>
     s.elements.find((e) => e.id === id && e.type === "encounter"),
   );
-  const advance = useCampaignStore((s) => s.advanceEncounter);
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState("");
   if (!encounter) return null;
 
   const running = encounter.status === "running";
@@ -59,19 +48,6 @@ const EncounterControls = memo(function EncounterControls({
     if (checking) return "Checking turn…";
     return "Turn unavailable";
   }
-  const action = running ? "next" : "start";
-  async function step(direction: TurnAction) {
-    if (!encounter || busy || disabled || live) return;
-    setBusy(true);
-    setProblem("");
-    try {
-      await advance(encounter, direction);
-    } catch (error) {
-      setProblem(errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
-  }
   return (
     <InspectorSection label="Encounter" value={round} initiallyOpen>
       <div className="space-y-1 rounded-md bg-ink-950 px-2.5 py-2">
@@ -89,53 +65,11 @@ const EncounterControls = memo(function EncounterControls({
           </p>
         )}
       </div>
-      {!done && !live && (
-        <div className="flex gap-1.5">
-          {running && (
-            <button
-              type="button"
-              className={choice + " border border-ink-700"}
-              aria-label="Previous turn"
-              title="Previous turn"
-              disabled={disabled || busy || !sceneTurn(encounter, "previous")}
-              onClick={() => void step("previous")}
-            >
-              <ChevronLeft size={15} />
-            </button>
-          )}
-          <button
-            type="button"
-            className={
-              choice +
-              " flex-1 bg-ember-500/15 text-ember-300! hover:bg-ember-500/25"
-            }
-            disabled={disabled || busy || !sceneTurn(encounter, action)}
-            onClick={() => void step(action)}
-          >
-            {running ? (
-              <>
-                Next turn <ChevronRight size={15} />
-              </>
-            ) : (
-              <>
-                <Play size={14} /> Start encounter
-              </>
-            )}
-          </button>
-        </div>
-      )}
       <p className="text-[11px] leading-snug text-ink-400">
         {done
           ? "Reset in Encounters to run again."
-          : live
-            ? "Choose Stop live to run turns. The scene stays on screen."
-            : "Saves the encounter and updates all screens showing it."}
+          : "Run turns in Now playing or Encounters. Changes affect every TV showing this encounter."}
       </p>
-      {problem && (
-        <p role="alert" className="break-words text-amber-300">
-          {problem}
-        </p>
-      )}
     </InspectorSection>
   );
 });
@@ -145,15 +79,11 @@ export function ReadingControls({
   canvas,
   source,
   reader,
-  offline,
-  live,
 }: {
   item: SceneItem;
   canvas: Scene["canvas"];
   source?: Source;
   reader: ReturnType<typeof createLayerReader>;
-  offline: boolean;
-  live: boolean;
 }) {
   const campaign = useCampaignStore((s) => s.campaign?.id);
   const turns = item.kind === "initiative";
@@ -184,13 +114,7 @@ export function ReadingControls({
   return (
     <>
       {turns && source?.available && !item.hidden && (
-        <EncounterControls
-          id={source.id}
-          board={board}
-          checking={!layer}
-          live={live}
-          disabled={offline || !board}
-        />
+        <EncounterControls id={source.id} board={board} checking={!layer} />
       )}
       {item.kind === "handout" && page && (
         <InspectorSection

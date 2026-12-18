@@ -49,12 +49,15 @@ fn portrait_cards_bind_the_reviewed_public_pixels_and_omit_all_source_metadata()
     // A replaced file is still public but the earlier Show did not approve it.
     fs::write(&file, bytes()).unwrap();
     assert!(render().is_err());
-    assert_ne!(&visual_approval(&state, &scene, &cue).unwrap(), proof);
+    let replacement = visual_approval(&state, &scene, &cue).unwrap();
+    assert_ne!(&replacement, proof);
     let doc = dir.path().join(&person.meta.path);
     let text = fs::read_to_string(&doc).unwrap();
     fs::write(&doc, text.replace("shared: true", "shared: false")).unwrap();
-    assert!(visual_approval(&state, &scene, &cue).is_err());
-    assert!(project_visual(&state, &scene, &cue).is_err());
+    assert_eq!(visual_approval(&state, &scene, &cue).unwrap(), replacement);
+    assert!(project_visual(&state, &scene, &cue).is_ok());
+    assert!(render().is_err());
+    assert!(check_player_asset(&state, None, &bytes()).is_err());
     fs::write(&doc, text).unwrap();
     let alias = "assets/maps/private.png";
     fs::write(dir.path().join(alias), bytes()).unwrap();

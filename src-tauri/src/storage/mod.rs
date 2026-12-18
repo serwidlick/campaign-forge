@@ -47,6 +47,7 @@ pub(crate) use assets::ImportKind;
 pub use assets::{ImportedDocument, ImportedImage, MAX_DOCUMENT_BYTES, MAX_IMAGE_BYTES};
 pub use conversations::{Conversation, ConversationSummary};
 pub use error::StorageError;
+pub(crate) use frontmatter::body_content;
 pub use links::extract_links;
 pub(crate) use links::{element_target, looks_like_uuid};
 pub use model::{

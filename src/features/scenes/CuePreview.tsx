@@ -39,7 +39,7 @@ export function CuePreview({
   const { scene, active, pending, running, problem } = trial;
   const backdrop = useEffectBackdrop(scene, trial.campaignId, artVersion);
   const label = pending.length
-    ? "Checking shared sources…"
+    ? "Checking scene sources…"
     : active.length === 1
       ? active[0]!.cue.name
       : active.length + " cues";

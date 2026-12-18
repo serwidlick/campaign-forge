@@ -132,7 +132,11 @@ fn offline_handouts_withhold_restricted_labels_and_all_resources() {
         json!({"shared": true, "audience": [null]}),
     ] {
         let hidden = page(&state, "Private", "Secret", fields);
-        assert!(screen_handout(&state, &hidden.meta.id).is_err());
+        // An explicit handout still requires whole-page review. Mentioning
+        // that private page from another handout never grants its label.
+        let direct = screen_handout(&state, &hidden.meta.id).unwrap();
+        assert!(direct.whole_body);
+        assert_eq!(direct.text, "Secret");
         body.push_str(&format!("[**Secret**](cf://element/{}) ", hidden.meta.id));
     }
     let inn = page(&state, "The inn", "Secret", json!({"shared": true}));

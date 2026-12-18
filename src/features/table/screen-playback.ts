@@ -15,8 +15,8 @@ export function createPlaybackControls({
     command: PlaybackControl,
     group?: ScreenSummary[],
   ) {
-    if (state.getState().status?.epoch !== seen.epoch)
-      throw new Error("The table changed.");
+    const { status, busy } = state.getState();
+    if (status?.epoch !== seen.epoch) throw new Error("The table changed.");
     const { presentationId } = screen;
     if (
       command.op !== "calibrate" &&
@@ -25,6 +25,19 @@ export function createPlaybackControls({
         group?.some((s) => s.presentationId !== presentationId))
     )
       throw new Error("The presentation changed. Select its screens again.");
+    // A slider blur or a delayed channel command can race a Show. The
+    // outgoing ID stays current while the new presentation buffers.
+    if (
+      command.op !== "calibrate" &&
+      command.op !== "cancel" &&
+      (busy === "show" ||
+        status.screens.some(
+          (s) =>
+            s.presentationId === presentationId &&
+            (s.pendingPlayback || s.display === "sending"),
+        ))
+    )
+      throw new Error("Wait for the screens to finish switching scenes.");
     const timer = watchdog();
     try {
       await timer.wait(

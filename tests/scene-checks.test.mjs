@@ -92,5 +92,8 @@ test("pages ignore hidden clips, count muted audio and measure the Unicode clue"
     pagedSource(handout, { handout: [{ id: "page", available: true }] }),
     { id: "page" },
   );
-  assert.match(pageEligibility(handout, { handout: [] }).reason, /public/);
+  assert.match(
+    pageEligibility(handout, { handout: [] }).reason,
+    /available handout/,
+  );
 });

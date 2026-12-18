@@ -26,6 +26,7 @@ const params = new URLSearchParams(location.search);
 let pixels =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
 const fog = params.has("fog");
+const privateSources = params.has("privateSources");
 if (fog) {
   const art = document.createElement("canvas");
   art.width = 500;
@@ -58,6 +59,27 @@ const road = {
   items: [{ ...newItem("text"), text: "Old road" }],
 };
 if (params.has("liveMap")) road.items = [newItem("map", "map")];
+if (params.has("playingControls")) {
+  road.items = [
+    {
+      ...newItem("progress"),
+      text: "Alarm",
+      frameLocked: true,
+      progress: { value: 2, total: 6 },
+    },
+    { ...newItem("text"), text: "Old road" },
+    newItem("dice"),
+    { ...newItem("text"), text: "Beacon", hidden: true },
+    { ...newItem("progress"), text: "Locked", locked: true },
+    newItem("date"),
+    ...(params.has("anonymousTurn")
+      ? []
+      : [newItem("initiative", "encounter")]),
+    newItem("battle", "encounter"),
+  ];
+  if (params.has("smallGrid"))
+    road.items.at(-1).view = { center: [0.5, 0.5], zoom: 1.25 };
+}
 const ferry = {
   ...newScene("blank", "Last ferry"),
   id: "ferry",
@@ -321,7 +343,7 @@ if (params.has("items")) {
     ...(params.has("camera") && { battle: { map: "map" } }),
     type: "encounter",
     name: "At the harbour",
-    shared: true,
+    shared: !privateSources,
     tags: [],
     links: [],
     version: "first",
@@ -331,7 +353,7 @@ if (params.has("items")) {
     round: 0,
     body: "GM plans",
     combatants: [
-      { name: "Mira", showOnScreen: true },
+      { name: "Mira", showOnScreen: true, element: "npc" },
       {
         name: "Secret identity",
         screenName: "Masked rider",
@@ -353,11 +375,39 @@ if (params.has("items")) {
       ...input.extra,
       version: crypto.randomUUID(),
     };
+    if (params.has("playingControls")) {
+      const { status, turn } = window.encounterFile;
+      const current = status === "running" ? [0, 1, null, 2, 3][turn] : null;
+      seats = seats.map((tv) =>
+        tv.encounterIds?.includes("encounter")
+          ? {
+              ...tv,
+              revision: tv.revision + 1,
+              turnRosters: {
+                encounter: params.has("anonymousTurn")
+                  ? { names: [], current: null }
+                  : {
+                      names: ["Mira", "Masked rider", "Tavi", "Scout"],
+                      current,
+                    },
+              },
+            }
+          : tv,
+      );
+    }
     return structuredClone(window.encounterFile);
   };
 }
 useCampaignStore.setState({
-  campaign: { id: "fixture" },
+  campaign: {
+    id: "fixture",
+    ...(params.has("playingControls") && {
+      calendar: {
+        today: { year: 1492, month: 1, day: 7 },
+        months: [{ name: "Hammer", days: 30 }],
+      },
+    }),
+  },
   elements: [
     {
       id: "map",
@@ -365,7 +415,7 @@ useCampaignStore.setState({
       ...(params.has("camera") && {
         grid: { size: 24, offsetX: 0, offsetY: 0 },
       }),
-      shared: !fog,
+      shared: !fog && !privateSources,
       type: "map",
       image: "map.png",
       width: 500,
@@ -410,12 +460,32 @@ useCampaignStore.setState({
       id: "npc",
       name: "Guide",
       shared: true,
+      ...(privateSources && { audience: ["Ria"] }),
       type: "character",
       portrait: "guide.png",
       links: [],
       updatedAt: "rev1",
     },
     window.sessionFile,
+    ...(privateSources || params.has("playingControls")
+      ? [
+          {
+            id: "fog-map",
+            type: "map",
+            name: "Covered island",
+            fog: { published: false },
+            shared: false,
+            image: "island.png",
+          },
+          {
+            id: "festival",
+            type: "event",
+            name: "Lantern festival",
+            shared: false,
+            when: { year: 1492, month: 1, day: 10 },
+          },
+        ]
+      : []),
     ...(params.has("camera")
       ? [
           {
@@ -683,7 +753,13 @@ window.project = async (input) => {
             i.progress.total,
         };
       if (i.kind === "date")
-        return { itemId: i.id, displayText: "7 Hammer 1492 DR" };
+        return {
+          itemId: i.id,
+          displayText:
+            i.sourceId === "festival"
+              ? "Lantern festival\n3 days"
+              : "7 Hammer 1492 DR",
+        };
       if (i.kind === "dice")
         return {
           itemId: i.id,
@@ -934,6 +1010,16 @@ let seats = Array.from(
   sceneId: (initial ?? road).id,
   dimensions: [1920, 1080],
   liveEligibility: "ready",
+  ...(params.has("playingControls") && {
+    encounterIds: ["encounter"],
+    turnRosters: {
+      encounter: {
+        names: params.has("anonymousTurn") ? [] : ["Mira", "Masked rider"],
+        current: null,
+      },
+    },
+    dateLabels: { [road.items[5].id]: "7 Hammer 1492" },
+  }),
   variant: null,
 }));
 if (params.has("liveCueGroups")) {
@@ -954,6 +1040,11 @@ if (params.has("liveCueGroups")) {
   }
 }
 let current = initial ?? road;
+window.fixtureTurn = async (action) =>
+  useCampaignStore.getState().advanceEncounter(
+    useCampaignStore.getState().elements.find((e) => e.id === "encounter"),
+    action,
+  );
 if (params.has("mix")) {
   const base = { positionMs: 250, level: 0.7, paused: false };
   const doorGroup = { ...base, id: "doors", name: "Effects", mode: "cues" };
@@ -1148,6 +1239,7 @@ const snapshot = (target = 1) => ({
   ...(seats.find((s) => s.target === target) ?? seats[0]),
   target,
   epoch: "test",
+  sceneControls: !params.has("oldControls"),
   sceneChecks: !params.has("oldChecks"),
   revision: target
     ? seats[target - 1].revision
@@ -1205,6 +1297,21 @@ function visualState(screen, cmd) {
 const controller = (window.controller = createScreenController(
   async (cmd) => {
     window.actions.push(cmd);
+    if (cmd.action === "retryPaint") {
+      const tv = seats.find((s) => s.target === cmd.target);
+      if (
+        !tv?.retryPaint ||
+        cmd.epoch !== "test" ||
+        tv.revision !== cmd.revision
+      )
+        throw Error("Stale refresh");
+      window.changeVisualSeat(tv.target, {
+        revision: tv.revision + 1,
+        retryPaint: false,
+        display: "showing",
+      });
+      return snapshot(cmd.target);
+    }
     if (cmd.action === "beginTool")
       return {
         ...snapshot(cmd.target),
@@ -1335,7 +1442,17 @@ const controller = (window.controller = createScreenController(
         preview: window.previewFrame ?? frame(),
       };
     }
-    if (cmd.action === "editLive") {
+    if (cmd.action === "previewLive") {
+      if (cmd.proof !== "live" && !cmd.proof.startsWith("next-"))
+        throw Error("Missing picture proof");
+      return {
+        ...snapshot(cmd.target),
+        preview: window.previewFrame ?? frame(),
+      };
+    }
+    if (cmd.action === "readLive" && window.failReadLive)
+      throw Error("Update the table host to read the live picture.");
+    if (cmd.action === "editLive" || cmd.action === "readLive") {
       if (window.delayEntry)
         await new Promise((resolve) => {
           window.dropFirst = () => {
@@ -1355,14 +1472,25 @@ const controller = (window.controller = createScreenController(
         });
       return {
         ...snapshot(cmd.target),
-        live: structuredClone(cmd.target === 2 ? ferry : current),
-        liveProof: "live",
+        live: structuredClone(
+          seats.find((s) => s.target === cmd.target)?.sceneId === ferry.id
+            ? ferry
+            : current,
+        ),
+        liveProof: cmd.action === "editLive" ? "live" : undefined,
       };
     }
-    if (cmd.action === "readLive" && window.failReadLive)
-      throw Error("Update the table host to read the live picture.");
-    if (cmd.action === "readLive")
-      return { ...snapshot(cmd.target), live: structuredClone(current) };
+    if (cmd.action === "updateLive" && params.has("smallGrid")) {
+      const { issues } = await window.project({
+        action: "checkScene",
+        scene: cmd.scene,
+      });
+      const editRejected = issues.find((i) => i.code === "grid");
+      if (editRejected) {
+        await window.beforeLiveReceipt?.(cmd);
+        return { ...snapshot(cmd.target), liveProof: cmd.proof, editRejected };
+      }
+    }
     if (["show", "updateLive", "blank"].includes(cmd.action)) {
       const blank = cmd.action === "blank";
       const previous = seats;
@@ -1416,6 +1544,16 @@ const controller = (window.controller = createScreenController(
         seats = seats.map((seat, i) =>
           seat === previous[i] ? seat : window.onShowSeat(seat, current.id),
         );
+      if (
+        cmd.action === "updateLive" &&
+        cmd.target &&
+        params.has("playingControls")
+      )
+        seats = seats.map((s) =>
+          s.target === cmd.target
+            ? { ...s, presentationId: "split-" + s.target }
+            : s,
+        );
       if (cmd.action === "updateLive" && window.beforeLiveReceipt)
         await window.beforeLiveReceipt(cmd);
       // A coordinated media Show keeps the prior playback until every
@@ -1443,6 +1581,10 @@ const controller = (window.controller = createScreenController(
     }
     return {
       ...snapshot(cmd.target),
+      ...(cmd.timer &&
+        cmd.action === "updateLive" && {
+          toolProof: "rotated-" + window.actions.length,
+        }),
       liveProof:
         cmd.action === "updateLive"
           ? "next-" + snapshot(cmd.target).revision

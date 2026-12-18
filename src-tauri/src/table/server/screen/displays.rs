@@ -53,6 +53,8 @@ impl Displays {
                 i != index
                     && slot.phase == Phase::Connected
                     && slot.ack == Some(slot.revision)
+                    && !slot.background
+                    && !slot.playback.switching()
                     && variant(i) == Some(copy)
             });
         (!has_spare).then_some(copy)
@@ -61,6 +63,9 @@ impl Displays {
     fn group_summary(&self, screens: &[Summary]) -> Summary {
         let mut group = Summary {
             visual: Default::default(),
+            date_labels: HashMap::new(),
+            turn_rosters: HashMap::new(),
+            encounter_ids: Vec::new(),
             countdowns: vec![],
             countdown_seq: None,
             playback: Default::default(),
@@ -88,6 +93,7 @@ impl Displays {
             variant: None,
             last_confirmed: None,
             failed: false,
+            retry_paint: false,
             target: 0,
             revision: self.group_revision(),
             phase: Phase::Idle,
@@ -147,6 +153,7 @@ impl Displays {
         };
         Status {
             scene_checks: true,
+            scene_controls: true,
             edit_rejected: None,
             now_ms: playback::clock(),
             group_revision: self.group_revision(),
@@ -191,6 +198,7 @@ impl Displays {
                     | Action::CancelShow
                     | Action::ReadLive
                     | Action::EditLive
+                    | Action::PreviewLive
                     | Action::UpdateLive
                     | Action::BeginTool
                     | Action::Pointer
@@ -209,6 +217,7 @@ impl Displays {
                 | Action::CancelShow
                 | Action::ReadLive
                 | Action::EditLive
+                | Action::PreviewLive
                 | Action::UpdateLive
                 | Action::BeginTool
                 | Action::Pointer

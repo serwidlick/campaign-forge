@@ -1,3 +1,4 @@
+import { openTvCopy } from "./scene-harness.mjs";
 import assert from "node:assert/strict";
 
 export async function checkSceneValidation({ open, button, canvas, page }) {
@@ -9,8 +10,7 @@ export async function checkSceneValidation({ open, button, canvas, page }) {
         .map((c) => c.scene.items[0].text),
     );
   await open(1400);
-  await button("Edit live").click();
-  await button("Stop live").waitFor();
+  await openTvCopy(page, button);
   // A slow valid result cannot publish over a newer invalid input.
   await page.evaluate(() => {
     const project = window.project;
@@ -36,33 +36,35 @@ export async function checkSceneValidation({ open, button, canvas, page }) {
   });
   await text.fill("Held");
   await page.waitForFunction(() => !!window.finishCaptionCheck);
-  await page.getByText("Not sent · Checking layers…").waitFor();
+  assert.ok(await button("Save scene").isDisabled());
   await text.press("Escape");
   assert.equal(await text.inputValue(), "Held");
   await text.fill("1/");
-  await page.getByText(/Not sent · Use plain text/).waitFor();
+  await page
+    .getByText(/Use plain text/)
+    .first()
+    .waitFor();
   await page.evaluate(() => window.finishCaptionCheck());
   assert.deepEqual(await sent(), []);
-  await button("Stop live").focus();
+  await button("Open TV copy").focus();
   assert.equal(await text.inputValue(), "1/");
   assert.ok(await button("Save scene").isDisabled());
   await text.fill("1/2");
-  await page.waitForFunction(() =>
-    window.actions.some(
-      (c) => c.action === "updateLive" && c.scene.items[0].text === "1/2",
-    ),
-  );
+  await page.waitForFunction(() => window.busyChecks === 5);
   assert.equal(await page.evaluate(() => window.busyChecks), 5);
-  await text.fill("https://example.org");
-  await page.getByText(/Not sent · Use plain text/).waitFor();
-  await text.press("Escape");
-  assert.equal(await text.inputValue(), "1/2");
-  assert.deepEqual(await sent(), ["1/2"]);
-  await button("Stop live").click();
+  // Save the valid fraction to make it the fallback for Escape.
   await button("Save scene").click();
   await page.waitForFunction(
     () => window.lastSavedScene?.items[0].text === "1/2",
   );
+  await text.fill("https://example.org");
+  await page
+    .getByText(/Use plain text/)
+    .first()
+    .waitFor();
+  await text.press("Escape");
+  assert.equal(await text.inputValue(), "1/2");
+  assert.deepEqual(await sent(), []);
   await page.evaluate(() => window.offline(true));
   await page
     .getByText(/Host offline/)
@@ -148,19 +150,11 @@ export async function checkSceneValidation({ open, button, canvas, page }) {
     },
   );
 
-  // Position changes keep the fitted size. They should reach the host
-  // during the drag even when no new layer check can finish.
+  // A missing host response cannot make private gestures public.
   await open(1400, "drag");
-  await button("Edit live").click();
-  await button("Stop live").waitFor();
+  await openTvCopy(page, button);
   await text.fill("The later ferry");
-  await page.waitForFunction(() =>
-    window.actions.some(
-      (cmd) =>
-        cmd.action === "updateLive" &&
-        cmd.scene.items[0].text === "The later ferry",
-    ),
-  );
+  await button("The later ferry", canvas).waitFor();
   await page.evaluate(() => {
     const project = window.project;
     window.project = (input) =>
@@ -171,17 +165,14 @@ export async function checkSceneValidation({ open, button, canvas, page }) {
   await page.mouse.down();
   try {
     await page.mouse.move(tile.x + 98, tile.y + 45, { steps: 12 });
-    await page.waitForFunction(() =>
-      window.actions.some(
-        (cmd) =>
-          cmd.action === "updateLive" && cmd.scene.items[0].rect[0] > 0.11,
-      ),
-    );
+    const moved = await button("The later ferry", canvas).boundingBox();
+    assert.ok(moved.x > tile.x);
+    assert.deepEqual(await sent(), []);
   } finally {
     await page.mouse.up();
   }
   // A newer saved file can paint the same video with different track data.
-  // Re-entering live must keep the host's exact tracks on the next layer edit.
+  // Recovery keeps the host's exact tracks in the private draft.
   await open(1400, "mix&monitorVideo&items");
   const live = await page.evaluate(async () => {
     const scene = structuredClone(window.mixedScene);
@@ -191,21 +182,35 @@ export async function checkSceneValidation({ open, button, canvas, page }) {
     return window.mixedScene;
   });
   await button("Reload").waitFor();
-  await button("Edit live").click();
+  await button("Open TV copy").click();
   await button("Discard", page.getByRole("dialog")).click();
-  await button("Stop live").waitFor();
-  await page
-    .getByLabel("Scene inspector")
-    .getByText("Hide", { exact: true })
-    .click();
   await page.waitForFunction(() =>
-    window.actions.some((c) => c.action === "updateLive"),
+    window.actions.some((c) => c.action === "readLive"),
   );
-  const edited = await page.evaluate(
-    () => window.actions.find((c) => c.action === "updateLive").scene,
+  await button("Scene options").click();
+  await page.getByRole("menuitem", { name: "Save variant" }).click();
+  const variant = page.getByRole("dialog");
+  await variant.getByLabel("Variant name").fill("Private recovery");
+  await button("Save variant", variant).click();
+  await variant.waitFor({ state: "hidden" });
+  const edited = await page.evaluate(() => window.lastSavedScene);
+  // Save variant deliberately allocates fresh track IDs. All other fields,
+  // including omitted vs explicit borders, must match the recovered copy.
+  assert.notEqual(edited.id, live.id);
+  assert.equal(
+    new Set(edited.tracks.map((t) => t.id)).size,
+    live.tracks.length,
   );
-  assert.equal(edited.revision, live.revision);
-  assert.deepEqual(edited.tracks, live.tracks);
+  for (const track of edited.tracks)
+    assert.ok(track.id && !live.tracks.some((t) => t.id === track.id));
+  assert.deepEqual(
+    edited.tracks.map((track, index) => ({
+      ...track,
+      id: live.tracks[index].id,
+    })),
+    live.tracks,
+  );
+  assert.deepEqual(await sent(), []);
 
   // A mixed group can show a paged clue even when a TV lacks image output.
   await open(1400);
@@ -263,8 +268,8 @@ export async function checkSceneValidation({ open, button, canvas, page }) {
     .first()
     .waitFor();
   assert.ok(await button("Preview for Screen 1").isDisabled());
-  await button("Edit live").click();
-  await page.getByText(/current display is unchanged/).waitFor();
+  await openTvCopy(page, button);
+  assert.ok(await button("Preview for Screen 1").isDisabled());
   assert.equal(
     await page.evaluate(() =>
       window.actions.some((c) => c.action === "editLive"),

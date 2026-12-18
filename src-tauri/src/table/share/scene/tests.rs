@@ -26,6 +26,42 @@ fn page(state: &AppState, kind: &str, extra: Value) -> Element {
         .unwrap()
 }
 
+#[test]
+fn scene_revision_matches_the_saved_body_without_ignoring_markdown_changes() {
+    let (_dir, state) = campaign();
+    let mut page = page(&state, "encounter", json!({"shared":true}));
+    for body in [
+        "GM notes",
+        "\n\nGM notes\n",
+        "\r\n\n\r## Players know\nGM only",
+        "Two spaces  \r\nnext line\n\n",
+    ] {
+        let saved = state
+            .save_element(SaveElementInput {
+                id: page.meta.id,
+                name: page.meta.name,
+                tags: page.meta.tags,
+                body: body.into(),
+                extra: None,
+                base_version: Some(page.version),
+            })
+            .unwrap();
+        page = state.read_element(&saved.meta.id).unwrap();
+        assert_eq!(
+            scene_revision(&saved).unwrap(),
+            scene_revision(&page).unwrap()
+        );
+    }
+    assert_eq!(page.body, "\nTwo spaces  \r\nnext line\n\n");
+    let before = scene_revision(&page).unwrap();
+    page.body.pop();
+    assert_ne!(scene_revision(&page).unwrap(), before);
+    page.body = "\r## Players know\nGM only".into();
+    let private = scene_revision(&page).unwrap();
+    page.body.remove(0);
+    assert_ne!(scene_revision(&page).unwrap(), private);
+}
+
 fn item(kind: &str, id: &str) -> SceneItem {
     SceneItem {
         id: Uuid::new_v4().to_string(),
@@ -175,15 +211,23 @@ fn private_media_and_ambiguous_or_changed_pages_withdraw_a_frame_without_watcher
     fs::write(&source, bytes()).unwrap();
     let doc = dir.path().join(&map.meta.path);
     let text = fs::read_to_string(&doc).unwrap();
-    for extra in ["fog: null", "audience: [mira]", "audience: [null]"] {
+    for extra in ["audience: [mira]", "audience: [null]", "audience: []"] {
         fs::write(
             &doc,
-            text.replace("shared: true", &format!("shared: true\n{extra}")),
+            text.replace("shared: true", &format!("shared: false\n{extra}")),
         )
         .unwrap();
-        assert!(fingerprint(&state, &scene).is_err());
-        assert!(layer(&state, &scene.items[0]).is_err());
+        assert_eq!(fingerprint(&state, &scene).unwrap(), original);
+        assert_eq!(layer(&state, &scene.items[0]).unwrap(), projected);
+        assert!(check_player_asset(&state, None, &bytes()).is_err());
     }
+    fs::write(
+        &doc,
+        text.replace("shared: true", "shared: true\nfog: null"),
+    )
+    .unwrap();
+    assert!(fingerprint(&state, &scene).is_err());
+    assert!(layer(&state, &scene.items[0]).is_err());
     fs::write(&doc, &text).unwrap();
     let conflict = doc.with_file_name("other.md");
     fs::write(
@@ -282,7 +326,7 @@ fn unrelated_frontmatter_does_not_withdraw_a_picture_or_block_player_downloads()
 }
 
 #[test]
-fn a_shared_portrait_respects_other_permissions_on_the_same_file() {
+fn a_reused_portrait_stays_on_the_tv_while_player_downloads_check_every_page() {
     let (dir, state) = campaign();
     let path = "assets/maps/inn.png";
     let data = bytes();
@@ -305,10 +349,22 @@ fn a_shared_portrait_respects_other_permissions_on_the_same_file() {
         check_player_asset(&state, None, &data).unwrap_err(),
         CONFLICT
     );
-    assert_eq!(fingerprint(&state, &scene).unwrap_err(), CONFLICT);
-    assert_eq!(layer(&state, &scene.items[0]).unwrap_err(), CONFLICT);
+    assert_eq!(fingerprint(&state, &scene).unwrap(), original);
+    assert!(layer(&state, &scene.items[0]).is_ok());
+    let restricted = layout(vec![item("portrait", &other.meta.id)]);
+    let reviewed = render(&state, &restricted).unwrap();
+    let doc = dir.path().join(&portrait.meta.path);
+    let text = fs::read_to_string(&doc).unwrap();
+    fs::write(&doc, text.replace("shared: true", "shared: false")).unwrap();
+    assert_eq!(fingerprint(&state, &scene).unwrap(), original);
+    check_render(&state, &restricted, &reviewed.fingerprint, None).unwrap();
+    assert_eq!(
+        check_player_asset(&state, Some(&mira), &data).unwrap_err(),
+        CONFLICT
+    );
+    fs::write(&doc, text).unwrap();
 
-    // Giving both references the same permission restores the public picture.
+    // Giving both references the same permission restores player downloads.
     other.meta.extra.remove("audience");
     state
         .save_element(SaveElementInput {
@@ -322,6 +378,44 @@ fn a_shared_portrait_respects_other_permissions_on_the_same_file() {
         .unwrap();
     assert!(check_player_asset(&state, None, &data).is_ok());
     assert_eq!(fingerprint(&state, &scene).unwrap(), original);
+}
+
+#[test]
+fn private_maps_can_reuse_the_selected_file_but_cannot_bypass_other_protections() {
+    let (dir, state) = campaign();
+    let path = "assets/maps/reused.png";
+    let data = bytes();
+    fs::write(dir.path().join(path), &data).unwrap();
+    let map = page(&state, "map", json!({"image":path}));
+    let scene = layout(vec![item("map", &map.meta.id)]);
+    let before = fingerprint(&state, &scene).unwrap();
+    let other = page(&state, "map", json!({"image":path,"shared":false}));
+    assert_eq!(render(&state, &scene).unwrap().fingerprint, before);
+    assert!(check_player_asset(&state, None, &data).is_err());
+    let doc = dir.path().join(other.meta.path);
+    let original = fs::read_to_string(&doc).unwrap();
+    for replacement in [
+        "fog: null",
+        "type: location",
+        "file: assets/maps/reused.png",
+    ] {
+        let changed = if replacement.starts_with("type:") {
+            original.replace("type: map", replacement)
+        } else {
+            original.replace("shared: false", replacement)
+        };
+        fs::write(&doc, changed).unwrap();
+        assert_eq!(
+            fingerprint(&state, &scene).unwrap_err(),
+            format!("Item 1. {CONFLICT}")
+        );
+    }
+    fs::write(&doc, &original).unwrap();
+    fs::write(doc.with_file_name("duplicate.md"), original).unwrap();
+    assert_eq!(
+        fingerprint(&state, &scene).unwrap_err(),
+        format!("Item 1. {CONFLICT}")
+    );
 }
 
 #[test]
@@ -659,11 +753,13 @@ fn linked_route_and_turn_edits_only_affect_scenes_when_the_public_projection_cha
         save(target, "Tavern", &fields);
         assert!(check_render(&state, &card, &card_proof, None).is_err());
         assert!(check_render(&state, &pins, &renamed, None).is_err());
-        assert!(check_render(&state, &turns, &turn_proof, None).is_err());
+        // The approved combatant label belongs to the encounter. It never
+        // draws the linked page's title or follows its player audience.
+        check_render(&state, &turns, &turn_proof, None).unwrap();
         assert_eq!(overlay(), json!([]));
         assert_eq!(
             layer(&state, &turns.items[0]).unwrap()["board"]["names"],
-            json!(["Guard"])
+            json!(["Scout", "Guard"])
         );
     }
 }
@@ -1205,7 +1301,7 @@ fn host_png_is_opaque_with_no_private_layers_or_original_metadata() {
 fn scene_handout_reuses_public_projection_and_warns_on_overflow_and_whole_body() {
     let (_dir, state) = campaign();
     let private = page(&state, "location", json!({}));
-    let clue = page(&state, "note", json!({"shared":true}));
+    let clue = page(&state, "note", json!({"shared":false}));
     let update = |e: Element, body: String| {
         state
             .save_element(SaveElementInput {
@@ -1552,22 +1648,26 @@ fn full_hd_map_and_caption_do_not_include_a_private_marker_or_its_label() {
 #[test]
 fn turn_order_uses_the_combatant_name_only_with_explicit_consent() {
     let (_dir, state) = campaign();
-    let hidden = page(&state, "character", json!({}));
-    let visible = page(&state, "character", json!({"shared":true}));
+    let private = page(&state, "character", json!({}));
+    let limited = page(
+        &state,
+        "character",
+        json!({"shared":true,"audience":["mira"]}),
+    );
     let render_order = |rows: Value| {
         let encounter = page(
             &state,
             "encounter",
             json!({
-                "shared":true, "status":"running", "turn":1, "combatants":rows
+                "shared":false, "status":"running", "turn":1, "combatants":rows
             }),
         );
         layer(&state, &item("initiative", &encounter.meta.id))
     };
     let order = render_order(json!([
         {"name":"Not approved"},
-        {"name":"  Tavi  ","showOnScreen":true,"element":visible.meta.id},
-        {"name":"Private name","showOnScreen":true,"screenName":"  Masked rider  "},
+        {"name":"  Tavi  ","showOnScreen":true,"element":limited.meta.id},
+        {"name":"Private name","showOnScreen":true,"screenName":"  Masked rider  ","element":private.meta.id},
         {"name":"One-off","showOnScreen":true,"screenName":" "},
         {"name":"Legacy","screenName":"Guide"},
         {"name":"Old empty","screenName":" "},
@@ -1575,7 +1675,7 @@ fn turn_order_uses_the_combatant_name_only_with_explicit_consent() {
         {"name":"Restricted","showOnScreen":true,"audience":["a"]},
         {"name":"Concealed","showOnScreen":true,"hidden":true},
         {"name":"Unshared","showOnScreen":true,"shared":false},
-        {"name":"Private link","showOnScreen":true,"element":hidden.meta.id},
+        {"name":"Private link","showOnScreen":false,"element":private.meta.id},
         {"name":"Unknown link","showOnScreen":true,"element":"missing"},
         {"name":"Invalid","showOnScreen":"true","screenName":"Bad flag"},
         {"name":"Bad alias","showOnScreen":true,"screenName":false}
@@ -1593,7 +1693,7 @@ fn turn_order_uses_the_combatant_name_only_with_explicit_consent() {
             .contains("Show on screen")
     );
     assert!(
-        render_order(json!([{"name":"Secret","showOnScreen":true,"element":hidden.meta.id}]))
+        render_order(json!([{"name":"Lost","showOnScreen":true,"element":"missing"}]))
             .unwrap_err()
             .contains("linked pages")
     );
@@ -1616,7 +1716,7 @@ fn turn_order_only_shows_approved_screen_labels_and_clears_when_participants_cha
     let (_dir, state) = campaign();
     let hidden = page(&state, "character", json!({}));
     let mut extra = json!({"shared":true,"status":"running","turn":1,"combatants":[
-        {"showOnScreen":true,"screenName":"Secret","element":hidden.meta.id},
+        {"showOnScreen":true,"screenName":"Secret","element":hidden.meta.id,"shared":false},
         {"showOnScreen":true,"screenName":"Mira","name":"True name","hp":42,"conditions":["Invisible"],"notes":"Host only"},
         {"showOnScreen":true,"screenName":"Fisher","element":null},
         {"showOnScreen":true,"screenName":"Hidden","hidden":true},
@@ -1772,7 +1872,49 @@ fn styled_frames_keep_borders_and_align_text_on_public_pixels() {
 }
 
 #[test]
-fn a_battle_layer_draws_public_tokens_over_a_public_map_and_follows_every_move() {
+fn encounter_layers_reject_ambiguous_combatants_and_the_board_refuses_published_fog() {
+    let (dir, state) = campaign();
+    let path = "assets/maps/courtyard.png";
+    let art = bytes();
+    fs::write(dir.path().join(path), &art).unwrap();
+    let map = page(
+        &state,
+        "map",
+        json!({"shared":false,"image":path,"width":100,"height":50,"grid":{"size":25}}),
+    );
+    let pc = page(&state, "character", json!({"role":"pc"}));
+    let encounter = page(
+        &state,
+        "encounter",
+        json!({
+            "battle":{"map":map.meta.id},
+            "combatants":[{"name":"Scout","element":pc.meta.id,"showOnScreen":true,"pos":[0,0]}]
+        }),
+    );
+    let battle = item("battle", &encounter.meta.id);
+    let roster = item("initiative", &encounter.meta.id);
+    let doc = dir.path().join(map.meta.path);
+    let original = fs::read_to_string(&doc).unwrap();
+    let mask = json!({
+        "version":1,"published":true,"imageDigest":format!("{:x}", Sha256::digest(&art)),"revealed":[]
+    });
+    fs::write(
+        &doc,
+        original.replace("shared: false", &format!("shared: false\nfog: {mask}")),
+    )
+    .unwrap();
+    assert!(layer(&state, &item("map", &map.meta.id)).is_ok());
+    assert!(layer(&state, &battle).unwrap_err().contains("fog of war"));
+    fs::write(&doc, original).unwrap();
+    let character = dir.path().join(pc.meta.path);
+    fs::copy(&character, character.with_file_name("copy.md")).unwrap();
+    for item in [battle, roster] {
+        assert!(layer(&state, &item).unwrap_err().contains(DUPLICATE));
+    }
+}
+
+#[test]
+fn a_battle_layer_draws_eligible_tokens_independently_of_page_sharing_and_follows_moves() {
     let (dir, state) = campaign();
     let path = "assets/maps/cellar.png";
     fs::write(dir.path().join(path), bytes()).unwrap();
@@ -1784,12 +1926,14 @@ fn a_battle_layer_draws_public_tokens_over_a_public_map_and_follows_every_move()
     let secret = page(&state, "creature", json!({}));
     let fight = |moved: [i64; 2]| {
         json!({
-            "shared":true,"status":"running","turn":0,"battle":{"map":map.meta.id},
+            "shared":true,"audience":["mira"],"status":"running","turn":0,"battle":{"map":map.meta.id},
             "combatants":[
                 {"id":"a","name":"Ayla","showOnScreen":true,"initiative":15,"pos":[0,0]},
                 {"id":"b","name":"Bram","initiative":9,"pos":moved},
                 {"id":"h","name":"Lurker","hidden":true,"pos":[1,1]},
                 {"id":"p","name":"Spy","element":secret.meta.id,"pos":[2,0]},
+                {"id":"r","name":"Restricted","element":secret.meta.id,"pos":[2,1],"audience":["mira"]},
+                {"id":"m","name":"Missing","element":"missing","pos":[3,0]},
                 {"id":"o","name":"Off the map","pos":[9,9]}
             ]
         })
@@ -1813,7 +1957,9 @@ fn a_battle_layer_draws_public_tokens_over_a_public_map_and_follows_every_move()
     let (red, blue, ink) = ([255, 0, 0], [0, 0, 255], [14, 15, 19]);
     assert_eq!(at(3., 1.), ink, "a public combatant has a token");
     assert_eq!(at(1., 1.), red, "a hidden combatant has none");
-    assert_eq!(at(2., 0.), blue, "nor has one linked to a private page");
+    assert_eq!(at(2., 0.), ink, "a private page can have a token");
+    assert_eq!(at(2., 1.), blue, "a restricted row has no token");
+    assert_eq!(at(3., 0.), blue, "a missing link has no token");
     assert_eq!(at(1., 0.), red, "an empty square shows the map");
     // Only the combatant ticked Show on screen gets a letter in its token.
     assert_ne!(at(0., 0.), red);
@@ -1829,6 +1975,7 @@ fn a_battle_layer_draws_public_tokens_over_a_public_map_and_follows_every_move()
         })
     };
     assert!(lettered(0.), "Ayla's token carries her initial");
+    assert!(!lettered(2.), "an unchecked token has no letter");
 
     // The editor is shown the same board, drawn by the host over the map.
     let preview = layer(&state, &board).unwrap();
@@ -1868,7 +2015,9 @@ fn a_battle_layer_draws_public_tokens_over_a_public_map_and_follows_every_move()
     );
     assert_eq!([centre[0], centre[1], centre[2]], ink);
 
-    // A screen needs the map itself to be public; a player does not.
+    // Player sharing does not affect the chosen map. Removing the map
+    // still invalidates its proof and prevents another presentation.
+    let after_move = fingerprint(&state, &scene).unwrap();
     let mut private = map.meta.extra.clone();
     private.insert("shared".into(), json!(false));
     state
@@ -1881,6 +2030,8 @@ fn a_battle_layer_draws_public_tokens_over_a_public_map_and_follows_every_move()
             base_version: Some(map.version.clone()),
         })
         .unwrap();
-    assert!(render(&state, &scene).is_err_and(|e| e.contains("battle map")));
+    assert_eq!(fingerprint(&state, &scene).unwrap(), after_move);
+    state.delete_element(&map.meta.id).unwrap();
+    assert!(render(&state, &scene).is_err());
     assert!(fingerprint(&state, &scene).is_err());
 }

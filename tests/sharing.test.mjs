@@ -81,6 +81,77 @@ test("first publication includes the private page's recipients and the latest te
   assert.ok(!("audience" in writes.at(-1)));
 });
 
+async function editorSaves(type, fields, failFirst = false) {
+  const { storage, store } = await loadModule("/tests/store-fixture.mjs");
+  const page = {
+    id: type,
+    type,
+    name: "At the gate",
+    tags: [],
+    body: "Notes",
+    links: [],
+    version: "original",
+  };
+  store.setState({ selected: { ...page, ...fields }, selectedId: page.id });
+  const writes = [];
+  storage.saveElement = async ({ extra }) => {
+    writes.push(extra);
+    if (failFirst && writes.length === 1) throw new Error("disk full");
+    return { ...page, ...extra, version: "saved" };
+  };
+  return {
+    writes,
+    save: (patch) => store.getState().saveElement(page.id, patch),
+  };
+}
+
+test("changing player access preserves untouched null fields on scene sources", async () => {
+  for (const { type, ...extra } of [
+    { type: "encounter", battle: null, combatants: [{ name: "Ayla" }] },
+    { type: "character", portrait: "assets/ayla.png", custom: null },
+  ]) {
+    const { writes, save } = await editorSaves(type, {
+      ...extra,
+      shared: true,
+    });
+    for (const [shared, ids] of [
+      [false, []],
+      [true, ["a"]],
+      [true, []],
+    ]) {
+      const pending = {};
+      await shareDraft(
+        (patch) => Object.assign(pending, patch),
+        shared,
+        ids,
+        () => save(pending),
+      );
+      assert.deepEqual(writes.at(-1), {
+        ...extra,
+        shared,
+        ...(ids.length && { audience: ids }),
+      });
+    }
+  }
+});
+
+test("explicit removals stay removed after a retry and a later sharing change", async () => {
+  const retained = { custom: null, audience: null, fog: null };
+  const { writes, save } = await editorSaves(
+    "map",
+    { ...retained, grid: { size: 24 }, scale: { pixels: 40 } },
+    true,
+  );
+  await save({ grid: null, scale: undefined });
+  await save({});
+  await save({ shared: false });
+  assert.deepEqual(writes, [
+    retained,
+    retained,
+    { ...retained, shared: false },
+  ]);
+});
+
 test("invalid audience fields block sharing and survive unrelated edits", async () => {
   const { audienceOf } = await loadModule(
     "/src/features/table/players-model.ts",

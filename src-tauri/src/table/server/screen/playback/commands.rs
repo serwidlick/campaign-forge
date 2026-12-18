@@ -565,6 +565,11 @@ impl ScreenHub {
                 if s.phase != Phase::Connected || seq != Some(p.seq) {
                     return Err(STALE.into());
                 }
+                // The incoming group still owns a pending switch. Never
+                // operate its outgoing programme while waiting for a cut.
+                if s.playback.switching() && ctl.op != Operation::Stop {
+                    return Err("Wait for the switch to finish or cancel it first.".into());
+                }
                 list.push((i, p.clone(), s.playback.calibration.delay_ms));
             }
             if list.is_empty()

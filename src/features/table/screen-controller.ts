@@ -21,6 +21,7 @@ import {
   commandStatus,
   lastLiveCopies,
   sameDisplays,
+  samePaint,
   sameRevision,
   sameTarget,
   screenSnapshot,
@@ -50,6 +51,7 @@ type Intent =
         | "disconnect"
         | "readLive"
         | "editLive"
+        | "previewLive"
         | "updateLive"
       >;
     }
@@ -69,7 +71,7 @@ export function createScreenController(
     run(status, { action: "open" }),
   );
   const { state, poll, select, connect } = session;
-  const { recoverable, live, preserve } = createLiveCopies(session, invalidate);
+  const copies = createLiveCopies(session, invalidate);
   const editing = createLiveEditing(session, invalidate);
   let previewing: ScreenSource | undefined;
   let presentingTo: number | undefined;
@@ -117,6 +119,67 @@ export function createScreenController(
     state.setState({ preview: null });
   }
 
+  // Read-only host inspection. Never consume the editor's preview, stop a
+  // live gesture or publish a stale approval after a competing command.
+  async function inspect(
+    seen: ScreenStatus,
+    source: ScreenSource,
+    target: number,
+    beforeSend?: (reply?: ScreenStatus) => boolean,
+  ) {
+    const addressed = commandStatus(seen, target);
+    const ticket = session.generation;
+    const check = (reply?: ScreenStatus | null) => {
+      const current = reply && commandStatus(reply, target);
+      const { uncertain, busy } = state.getState();
+      if (
+        ticket !== session.generation ||
+        uncertain ||
+        busy ||
+        !current ||
+        !addressed ||
+        !sameRevision(addressed, current) ||
+        !sameDisplays(addressed, current)
+      )
+        throw new Error("The screens changed. Preview the scene again.");
+    };
+    check(state.getState().status);
+    if (!addressed) throw new Error("Choose a screen to preview.");
+    if (beforeSend) {
+      const saving = watchdog();
+      try {
+        if (!(await saving.wait(flush())))
+          throw new Error("Save your edits or resolve any conflicts first.");
+      } finally {
+        saving.stop();
+      }
+      check(state.getState().status);
+      if (!beforeSend())
+        throw new Error("The scene or its screens changed. Preview again.");
+    }
+    const timer = watchdog();
+    try {
+      const next = await timer.wait(
+        send({
+          action: "preview",
+          target,
+          epoch: addressed.epoch,
+          revision: addressed.revision,
+          ...source,
+        }),
+      );
+      check(next);
+      check(state.getState().status);
+      if (beforeSend && !beforeSend(next))
+        throw new Error("The screens changed. Review the switch again.");
+      if (next.target !== target || !next.preview?.proof)
+        throw new Error("The host did not approve this preview.");
+      return next.preview;
+    } finally {
+      timer.stop();
+    }
+  }
+
   async function run(seen: ScreenStatus, intent: Intent, scope?: ShowScope) {
     const { status, preview, busy, uncertain } = state.getState();
     if (!status || !sameRevision(seen, status)) return;
@@ -132,7 +195,9 @@ export function createScreenController(
       return;
     if (action !== "blank" && (busy || uncertain)) return;
     if (action === "testSound" && !soundTestSelection(status)?.canStart) return;
-    if (action === "show" && (!preview || preview.scope !== scope)) return;
+    const approval =
+      scope?.approval ?? (preview?.scope === scope ? preview : null);
+    if (action === "show" && (!approval || (scope && !scope.valid()))) return;
     invalidate();
     const ticket = session.generation;
     let timer = watchdog();
@@ -163,14 +228,14 @@ export function createScreenController(
       if (action === "preview") {
         command = { ...version, action, ...intent.source };
       } else if (action === "show") {
-        if (!preview) return;
+        if (!approval) return;
         session.trackPending(version);
         command = {
           ...version,
           action,
-          ...preview.source,
-          proof: preview.proof,
-          ...(intent.fade && preview.source.scene && { fade: true }),
+          ...approval.source,
+          proof: approval.proof,
+          ...(intent.fade && approval.source.scene && { fade: true }),
         };
       } else if (action === "page") {
         command = { ...version, action, page: intent.page };
@@ -267,17 +332,44 @@ export function createScreenController(
   return {
     state,
     poll,
-    recoverable,
+    ...copies,
     select,
     connect,
     run,
-    live,
+    inspect,
     hostNow,
     ...editing.controls,
-    preserve,
     blank,
     ...createPlaybackControls(session),
     visual: createVisualControls(session, deadline),
+    async retryPaint(epoch: string, screen: ScreenSummary) {
+      const { status, uncertain, busy } = state.getState();
+      const current = status?.screens.find((s) => s.target === screen.target);
+      if (
+        uncertain ||
+        busy ||
+        status?.epoch !== epoch ||
+        !current?.retryPaint ||
+        !samePaint(current, screen) ||
+        current.presentationId !== screen.presentationId ||
+        current.pendingPlayback
+      )
+        throw new Error("Check the screen again before refreshing.");
+      const timer = watchdog();
+      try {
+        await timer.wait(
+          send({
+            action: "retryPaint",
+            epoch,
+            target: screen.target,
+            revision: screen.revision,
+          }),
+        );
+      } finally {
+        timer.stop();
+        await poll();
+      }
+    },
     async countdown(
       epoch: string,
       screens: ScreenSummary[],

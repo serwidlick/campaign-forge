@@ -1,28 +1,17 @@
 import { InspectorSection } from "./InspectorSection";
 import type { HiddenMarks } from "./editor-layers";
-import {
-  mapDetails,
-  sameDetails,
-  setDetail,
-  type MapAnnotations,
-} from "./map-details";
+import { mapDetails, setDetail, type MapAnnotations } from "./map-details";
 
 export function MapVisibility({
   value,
-  pending,
   onChange,
-  cancelCheck,
   hidden,
 }: {
   value: MapAnnotations;
-  pending?: MapAnnotations;
   onChange: (value: MapAnnotations) => void;
-  cancelCheck: () => void;
   hidden?: HiddenMarks;
 }) {
-  const checking = pending !== undefined;
-  const details = pending ?? value;
-  const enabled = mapDetails.filter(([key]) => details[key]);
+  const enabled = mapDetails.filter(([key]) => value[key]);
   return (
     <>
       <InspectorSection
@@ -34,12 +23,8 @@ export function MapVisibility({
               ? "All"
               : enabled.map(([, label]) => label).join(", ")
         }
-        notice={checking ? "Checking…" : undefined}
       >
-        <div
-          aria-busy={checking}
-          className="flex flex-wrap justify-between gap-x-1.5"
-        >
+        <div className="flex flex-wrap justify-between gap-x-1.5">
           {mapDetails.map(([key, label]) => (
             <label
               key={key}
@@ -49,11 +34,9 @@ export function MapVisibility({
                 type="checkbox"
                 aria-label={"Shared " + key}
                 className="accent-ember-400"
-                checked={details[key]}
+                checked={value[key]}
                 onChange={(e) => {
-                  const annotations = setDetail(details, key, e.target.checked);
-                  if (sameDetails(annotations, value)) cancelCheck();
-                  else onChange(annotations);
+                  onChange(setDetail(value, key, e.target.checked));
                 }}
               />
               {label}

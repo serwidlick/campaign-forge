@@ -35,8 +35,13 @@ const { audioPlaylists } = await loadModule(
 const { moveGroupTrack } = await loadModule(
   "/src/features/scenes/audio/groups.ts",
 );
-const { auditionScene, singleScreenRoute, quickShowRoute, playbackOptions } =
-  await loadModule("/src/features/scenes/playback-routing.ts");
+const {
+  auditionScene,
+  singleScreenRoute,
+  quickShowRoute,
+  needsRouteReview,
+  playbackOptions,
+} = await loadModule("/src/features/scenes/playback-routing.ts");
 const { channelLabel, groupedChannelLabel } = await loadModule(
   "/src/features/scenes/channel-label.ts",
 );
@@ -786,5 +791,53 @@ test("saving group levels checks membership and copies only the selected live co
     apply([score.id], {}, moved),
     undefined,
     "membership changed in another destination",
+  );
+});
+
+test("quick Show preserves a repeat's per-track sound and asks before broadening a split mix", () => {
+  const scene = {
+    ...saved,
+    id: "inn",
+    tracks: [music, { ...music, id: "rain" }],
+  };
+  const speaker = (target, id) => ({
+    target,
+    playback: {
+      id: "live",
+      sceneId: "inn",
+      hasAudio: true,
+      tracks: [{ id, hasAudio: true }],
+    },
+    mediaCapabilities: { audio: true },
+  });
+  const screens = [speaker(1, music.id), speaker(2, "rain")];
+  const route = quickShowRoute(scene, screens, library);
+  assert.deepEqual(route.tracks, { [music.id]: [1], rain: [2] });
+  assert.equal(needsRouteReview(scene, screens, route), false);
+  const next = { ...scene, id: "ferry" };
+  assert.equal(
+    needsRouteReview(next, screens, quickShowRoute(next, screens, library)),
+    true,
+  );
+  const videoOnly = {
+    ...speaker(2, "rain"),
+    playback: {
+      id: "live",
+      hasAudio: false,
+      tracks: [{ id: "rain", hasAudio: false }],
+    },
+  };
+  assert.equal(
+    quickShowRoute(scene, [screens[0], videoOnly], library).audioTarget,
+    1,
+  );
+  const afterStill = [{ target: 1, mediaCapabilities: { audio: true } }];
+  assert.equal(
+    needsRouteReview(
+      scene,
+      afterStill,
+      quickShowRoute(scene, afterStill, library),
+    ),
+    true,
   );
 });

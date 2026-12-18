@@ -119,15 +119,17 @@ export async function checkMonitorTools({ page, open, button }) {
   await tool("Ping").waitFor();
   assert.equal((await actions()).at(-1).sample.op, "release");
   await open(1320, "watch&visuals&count=1");
-  await button("Edit live").click();
-  await button("Ping").click();
-  await page.getByLabel("Ping screen").click();
-  assert.equal((await actions()).at(-1).sample.op, "send");
+  assert.equal(await button("Edit live").count(), 0);
   await button("Now playing").click();
-  await bar.waitFor();
+  await tool("Ping").click();
+  await ping.click();
+  assert.equal((await actions()).at(-1).sample.op, "send");
+  await page.keyboard.press("Escape");
+  await tool("Ping").waitFor();
+  assert.equal((await actions()).at(-1).sample.op, "release");
   await page.keyboard.press("Escape");
   await panel.waitFor({ state: "hidden" });
-  await button("Stop ping").waitFor();
+  assert.equal(await bar.count(), 0);
   await button("Now playing").click();
   await tool("Draw").click();
   await panel.getByLabel("Draw on screen").waitFor();
@@ -137,12 +139,10 @@ export async function checkMonitorTools({ page, open, button }) {
   await tool("Draw").waitFor();
   await page.keyboard.press("Escape");
   await panel.waitFor({ state: "hidden" });
-  await button("Stop live").waitFor();
+  await button("Open TV copy").waitFor();
   assert.equal(
-    await page.evaluate(
-      () => window.controller.state.getState().liveEdit?.proof,
-    ),
-    "live",
+    await page.evaluate(() => window.controller.state.getState().liveEdit),
+    null,
   );
   assert.equal((await actions()).at(-1).sample.op, "release");
   await checkMapAndToolDestinations({ page, open, button });

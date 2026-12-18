@@ -168,6 +168,28 @@ test("visual cues keep the current version on edit, undo, redo and removal", () 
   );
 });
 
+test("portrait cards accept a private character without approving imported pictures", () => {
+  const sources = model.catalog(
+    [
+      {
+        id: "mira",
+        type: "character",
+        name: "Mira",
+        shared: false,
+        portrait: "mira.png",
+      },
+    ],
+    [{ id: "art", name: "Art", approved: false }],
+  );
+  const portrait = {
+    ...presets.changePreset(ring, "portrait"),
+    sourceId: "mira",
+  };
+  assert.equal(cues.cueProblem(portrait, original, sources), undefined);
+  const picture = { ...presets.changePreset(ring, "image"), sourceId: "art" };
+  assert.match(cues.cueProblem(picture, original, sources), /unavailable/);
+});
+
 test("rich presets reset incompatible choices and retain manual sounds", () => {
   for (const kind of ["image", "portrait", "highlight", "rain", "mist"]) {
     const cue = presets.changePreset({ ...title, cueEvent: "show" }, kind);
@@ -321,8 +343,8 @@ test("Preview keeps duplicate weather and foreground cues independent across sta
     visualCues: [rain, mist, thunder, heavy, title, title2],
   };
   let trials;
-  const render = await mount(t, ({ live = false }) => {
-    trials = usePreviewTrials(scene, live);
+  const render = await mount(t, ({ disabled = false }) => {
+    trials = usePreviewTrials(scene, disabled);
   });
   const toggle = (cue) => act(() => trials.toggle(cue));
   const active = () => trials.active.map((entry) => entry.cue);
@@ -347,7 +369,7 @@ test("Preview keeps duplicate weather and foreground cues independent across sta
   await toggle(title);
   await act(() => trials.stop(heavyRain.seq));
   assert.deepEqual(active(), [thunder, title2, rain]);
-  await render({ live: true });
+  await render({ disabled: true });
   assert.deepEqual(trials.visual.layers, []);
   assert.deepEqual(active(), []);
 });
@@ -598,8 +620,12 @@ test("a private trial stops when the map moves even if the cue is unchanged", as
   const scene = { ...original, version: 14, items: [map], visualCues: [ring] };
   const library = { scenes: [scene], sceneVersion: 14, playbackRevision: 3 };
   let view;
-  const render = await mount(t, ({ draft = scene, live = false }) => {
-    view = useVisualCues({ scene: draft, library, endBurst() {} }, live);
+  const render = await mount(t, ({ draft = scene }) => {
+    view = useVisualCues(
+      { scene: draft, library, endBurst() {} },
+      model.catalog([], []),
+      false,
+    );
   });
   await act(() => view.open(ring.id));
   function tryHere() {
@@ -619,8 +645,18 @@ test("a private trial stops when the map moves even if the cue is unchanged", as
   assert.equal(view.canvas.props.cue, null);
   assert.equal(view.editing, ring.id);
   await tryHere();
-  await render({ draft: moved, live: true });
+  assert.equal(view.canvas.props.cue, ring);
+  await act(() => view.close());
   assert.ok(!view.canvas && !view.inspector);
-  await render({ draft: moved });
+  assert.equal(view.editing, undefined);
+  await act(() => view.open(ring.id));
+  assert.equal(
+    view.canvas.props.cue,
+    null,
+    "Reopening never starts a private trial",
+  );
+  await tryHere();
+  await render({ draft: { ...moved, visualCues: [] } });
+  assert.ok(!view.canvas && !view.inspector);
   assert.equal(view.editing, undefined);
 });
