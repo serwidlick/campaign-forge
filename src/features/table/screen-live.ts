@@ -36,7 +36,7 @@ export function createLiveEditing(
   let queued: { scene: Scene; moving: boolean } | null = null;
   let rejectedError: string | undefined;
 
-  const { timerForUpdate, ...tools } = createLiveTools(session);
+  const { prepareToolUpdate, ...tools } = createLiveTools(session);
 
   // Only an explicit operation can request permission for a confirmed picture.
   async function startLive(
@@ -228,10 +228,12 @@ export function createLiveEditing(
     session.trackPending({ epoch, target, revision });
     rejectedError = undefined;
     state.setState({ busy: "updateLive", error: null, preview: null });
-    const countdown = timerForUpdate(
+    const countdown = prepareToolUpdate(
       liveEdit.confirmed,
       outgoing,
       liveEdit.destination,
+      sceneStep,
+      reviewProof,
     );
     let releaseUnused: (() => void) | undefined;
     try {

@@ -25,7 +25,7 @@ import { field } from "./scene-style";
 
 type Controller = ReturnType<typeof createScreenController>;
 const toolButton =
-  "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded text-xs font-medium text-ink-200 enabled:hover:bg-ink-700 disabled:opacity-40 focus-visible:outline-ember-400 aria-pressed:bg-ember-500/20 aria-pressed:text-ember-300";
+  "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded text-xs font-medium text-ink-200 enabled:hover:bg-ink-700 focus-visible:outline-ember-400 aria-pressed:bg-ember-500/20 aria-pressed:text-ember-300";
 const timerWidth = "w-21 @max-[24rem]/scenes:w-13";
 
 // Use the top layer so the footer's scroll area cannot clip either menu.
@@ -34,11 +34,13 @@ function ToolMenu({
   trigger,
   className,
   children,
+  disabled,
 }: {
   label: string;
   trigger: ReactNode;
   className: string;
   children: ReactNode;
+  disabled?: boolean;
 }) {
   const id = useId();
   const anchor = useRef<HTMLButtonElement>(null);
@@ -71,6 +73,7 @@ function ToolMenu({
       <button
         type="button"
         ref={anchor}
+        disabled={disabled}
         aria-label={label}
         title={label}
         className={toolButton + " " + className}
@@ -91,6 +94,7 @@ function ToolMenu({
       <div
         id={id}
         ref={panel}
+        inert={disabled}
         popover="auto"
         role="dialog"
         aria-label={label}
@@ -107,7 +111,13 @@ function ToolMenu({
   );
 }
 
-function ToolColor({ controller }: { controller: Controller }) {
+function ToolColor({
+  controller,
+  disabled,
+}: {
+  controller: Controller;
+  disabled: boolean;
+}) {
   const color = useStore(controller.state, (s) => s.toolColor);
   function choose(source: HTMLElement, value: string) {
     source.closest<HTMLElement>("[popover]")?.hidePopover();
@@ -116,6 +126,7 @@ function ToolColor({ controller }: { controller: Controller }) {
   return (
     <ToolMenu
       label="Tool colour"
+      disabled={disabled}
       className="w-11"
       trigger={
         <span
@@ -211,13 +222,13 @@ export function LiveTools({
   label,
   marks = true,
   monitorTarget,
-  disableDrawing = false,
+  suspended = false,
 }: {
   controller: Controller;
   label: string;
   marks?: boolean;
   monitorTarget?: number;
-  disableDrawing?: boolean;
+  suspended?: boolean;
 }) {
   const source = monitorTarget === undefined ? "edit" : "monitor";
   const active = useStore(controller.state, (s) =>
@@ -273,7 +284,7 @@ export function LiveTools({
     <>
       <div
         ref={bar}
-        aria-busy={active && !active.ready}
+        aria-busy={suspended || (active && !active.ready)}
         role="group"
         aria-label="Live table tools"
         className="flex shrink-0 items-center gap-0.5 rounded-lg border border-ink-700 bg-ink-900 px-0.5"
@@ -289,7 +300,7 @@ export function LiveTools({
           }
           aria-pressed={tool?.kind === "pointer"}
           aria-label="Show pointer"
-          disabled={disableDrawing}
+          disabled={suspended && tool?.kind !== "pointer"}
           title={"Show your pointer over the scene on " + label}
           onClick={() =>
             choose(tool?.kind === "pointer" ? undefined : { kind: "pointer" })
@@ -302,7 +313,7 @@ export function LiveTools({
         </button>
         {marks && (
           <>
-            <ToolColor controller={controller} />
+            <ToolColor controller={controller} disabled={suspended} />
             <span className="mx-0.5 h-4 w-px bg-ink-700" />
             {(
               [
@@ -316,7 +327,7 @@ export function LiveTools({
                   key={kind}
                   type="button"
                   aria-label={active ? stop : label}
-                  disabled={disableDrawing}
+                  disabled={suspended}
                   aria-pressed={active}
                   title={
                     active
@@ -355,6 +366,7 @@ export function LiveTools({
             ) : (
               <ToolMenu
                 label="Timer"
+                disabled={suspended}
                 className={timerWidth}
                 trigger={
                   <>

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { sampleMonitor } from "./monitor-continuity.mjs";
 
 // Exercise the controller against a fixed, host-authored sequence. Wall
 // time on the test machine never decides which command may follow another.
@@ -100,10 +101,12 @@ export async function checkCountdowns({ open, page, button, canvas }) {
     .getByLabel("Viewing screen")
     .selectOption({ label: "Watching Screen 1" });
   await digits.filter({ hasText: "01:24" }).waitFor();
+  const checkPicture = await sampleMonitor(panel, "countdown");
   await command("Resume", 2, "start");
   await button("Pause", group).waitFor();
   await command("Reset", 3, "reset");
   await digits.filter({ hasText: "01:30" }).waitFor();
+  await checkPicture(true);
   assert.ok(await button("Reset", group).isDisabled());
   // A different clock sequence must cancel a queued command.
   await page.evaluate(async () => {

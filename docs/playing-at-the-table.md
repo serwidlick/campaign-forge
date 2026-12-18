@@ -482,7 +482,7 @@ For keyboard control, select a tool and use **Tab** or **Shift+Tab** to focus th
 
 Switching tools clears the previous tool. Press **Esc** to dismiss a menu first, then stop a tool, restore an expanded preview and close the window, one press at a time. Expanding and restoring the preview keep the countdown running. Changing the destination, closing the view that started a tool, switching away from the app or preparing a new Show on that TV ends the tool, including any countdown. These controls are temporary and leave the saved scene unchanged.
 
-If you save several map or encounter edits quickly, the TV can keep the last confirmed picture visible for up to 1.5 seconds while it catches up. **Blank** still clears the picture immediately.
+When you advance a turn or day, change a counter or move the map, a running timer keeps counting down. The pointer can resume once the same screens confirm the new picture. While the view catches up, the TV and **Now playing** can keep the previous picture visible for up to 1.5 seconds. **Blank** still clears the picture immediately.
 
 When panning in **Now playing**, the preview moves with you. The host sends the latest camera position as each picture arrives. The TV smooths movement between approved pictures when one unobstructed item moves or a plain map pans or zooms. On compatible TVs a simple map can use smaller pictures while moving. The final picture returns to full resolution when you stop. Replacements, visibility changes and **Blank** take effect in one step. If the TV browser requests reduced motion, smoothing starts off. To enable it just for that TV, check **Smooth live movement** below the room code before connecting.
 

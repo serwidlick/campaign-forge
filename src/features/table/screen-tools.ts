@@ -1,7 +1,7 @@
 import { createStore } from "zustand/vanilla";
-import { cameraOnly, type Scene } from "@/features/scenes/model";
+import { cameraOnly, samePicture, type Scene } from "@/features/scenes/model";
 import { errorMessage } from "@/lib/tauri";
-import type { ScreenStatus } from "@/lib/types";
+import type { SceneStep, ScreenStatus, ScreenSummary } from "@/lib/types";
 import {
   createLivePointer,
   markLifetime,
@@ -24,17 +24,18 @@ type Activation = {
   origin?: Scene;
   link?: ToolLink;
   rotated?: ToolLink;
+  redraw?: Scene;
   resume?: { point?: [number, number] | null };
   expires: number;
   renewing?: boolean;
 };
 
-// A Now playing map can move on all screens while its timer addresses one.
+// Now playing can redraw all screens while its tool addresses just one.
 // Only a redraw that covers the entire original tool audience can renew it.
 function followsRedraw(entry: Activation, destination?: number) {
   if (entry.source === "edit") return destination === undefined;
   return (
-    entry.tool.kind === "timer" &&
+    (entry.tool.kind === "timer" || entry.tool.kind === "pointer") &&
     destination !== undefined &&
     (destination === 0 || destination === entry.seen.target)
   );
@@ -42,15 +43,32 @@ function followsRedraw(entry: Activation, destination?: number) {
 
 function sameShow(a: ScreenStatus, b: ScreenStatus) {
   return (
+    a.epoch === b.epoch &&
     sameDisplays(a, b) &&
     screenAudience(a).targets.every((s) =>
       screenAudience(b).targets.some(
         (t) =>
           !!s.presentationId &&
           s.target === t.target &&
+          s.sceneId === t.sceneId &&
           s.presentationId === t.presentationId,
       ),
     )
+  );
+}
+
+// The host omits liveEligibility until a TV acknowledges its paint. This
+// transient summary may keep a selection, but can never authorize input.
+export function canAwaitScenePaint(screen: ScreenSummary) {
+  return (
+    screen.phase === "connected" &&
+    ((screen.display === "sending" && !screen.liveEligibility) ||
+      (screen.display === "showing" && screen.liveEligibility === "ready")) &&
+    screen.sceneId != null &&
+    !screen.failed &&
+    !screen.background &&
+    !screen.pendingPlayback &&
+    !screen.playback?.interrupted
   );
 }
 
@@ -139,17 +157,32 @@ export function createLiveTools({ state, send }: ScreenSession) {
     return false;
   }
 
-  // Keep the grant private to the activation that requested the move. Stop,
-  // expiry or a changed audience can win while the host waits for paint.
-  function timerForUpdate(before: Scene, after: Scene, destination?: number) {
+  // Classify the actual command once. A step changes runtime state outside
+  // the layout. A reviewed reveal, caption or source swap must never carry
+  // monitor input onto the new picture, even if the same map is still there.
+  function prepareToolUpdate(
+    before: Scene,
+    after: Scene,
+    destination?: number,
+    step?: SceneStep,
+    reviewProof?: string,
+  ) {
     const entry = current;
+    if (!entry) return;
+    const sameLayout = step
+      ? samePicture(before, after)
+      : cameraOnly(before, after) || valueChange(before, after);
+    entry.redraw =
+      followsRedraw(entry, destination) && !reviewProof && sameLayout
+        ? after
+        : undefined;
+    // Only a countdown can rotate its grant in the paint transaction.
+    // A pointer must obtain new permission on the confirmed revision.
     if (
-      !entry ||
+      !entry.redraw ||
       entry.tool.kind !== "timer" ||
       !entry.link ||
-      Math.min(entry.tool.until, entry.expires) <= performance.now() ||
-      !followsRedraw(entry, destination) ||
-      (!cameraOnly(before, after) && !valueChange(before, after))
+      Math.min(entry.tool.until, entry.expires) <= performance.now()
     )
       return;
     const { target, proof } = entry.link;
@@ -287,8 +320,9 @@ export function createLiveTools({ state, send }: ScreenSession) {
   function selectTool(tool?: LiveTool, monitorTarget?: number) {
     const source = monitorTarget === undefined ? "edit" : "monitor";
     if (!tool) return stopTool(source);
-    const { status, liveEdit, uncertain } = state.getState();
-    if (!status || uncertain) return;
+    const { status, liveEdit, uncertain, busy } = state.getState();
+    if (!status || uncertain || (source === "monitor" && busy === "updateLive"))
+      return;
     if (source === "edit" && (!liveEdit || liveEdit.destination !== undefined))
       return;
     const seen = commandStatus(status, monitorTarget);
@@ -320,12 +354,14 @@ export function createLiveTools({ state, send }: ScreenSession) {
     requestGrant(entry);
   }
 
-  state.subscribe(({ status, uncertain, liveEdit, toolColor }, previous) => {
+  state.subscribe((next, previous) => {
+    const { status, uncertain, liveEdit, toolColor, busy } = next;
     const entry = current;
     if (
       !entry ||
       (status === previous.status &&
         liveEdit === previous.liveEdit &&
+        busy === previous.busy &&
         uncertain === previous.uncertain &&
         toolColor === previous.toolColor)
     )
@@ -335,13 +371,22 @@ export function createLiveTools({ state, send }: ScreenSession) {
     if (
       !seen ||
       uncertain ||
-      seen.display !== "showing" ||
-      liveRestriction(seen) ||
       (editing && (!liveEdit || liveEdit.origin !== entry.origin)) ||
       !sameShow(entry.seen, seen) ||
       (entry.tool.kind !== "pointer" && !seen.tableMarks)
     )
       return stopTool();
+    // A grouped redraw can temporarily mix acknowledged and sending TVs.
+    // Wait for our command's receipt before adopting any revision or proof.
+    if (
+      !editing &&
+      busy === "updateLive" &&
+      entry.redraw &&
+      liveEdit === previous.liveEdit &&
+      screenAudience(seen).targets.every(canAwaitScenePaint)
+    )
+      return;
+    if (seen.display !== "showing" || liveRestriction(seen)) return stopTool();
     if (!sameRevision(entry.seen, seen)) {
       if (
         !liveEdit ||
@@ -349,15 +394,20 @@ export function createLiveTools({ state, send }: ScreenSession) {
         previous.liveEdit?.origin !== liveEdit.origin ||
         previous.liveEdit.proof === liveEdit.proof ||
         !followsRedraw(entry, liveEdit.destination) ||
-        (!editing &&
-          !cameraOnly(previous.liveEdit.confirmed, liveEdit.confirmed) &&
-          !valueChange(previous.liveEdit.confirmed, liveEdit.confirmed)) ||
+        (!editing && entry.redraw !== liveEdit.confirmed) ||
         (entry.tool.kind !== "pointer" && entry.tool.kind !== "timer")
       )
         return stopTool();
       if (entry.expires <= performance.now() || (!entry.link && !entry.resume))
         return stopTool();
-      if (!editing && seen.sceneControls && !entry.rotated) return stopTool();
+      if (
+        !editing &&
+        entry.tool.kind === "timer" &&
+        seen.sceneControls &&
+        !entry.rotated
+      )
+        return stopTool();
+      entry.redraw = undefined;
       if (entry.rotated) {
         const link = entry.rotated;
         if (link.epoch !== seen.epoch || link.revision !== seen.revision)
@@ -378,7 +428,8 @@ export function createLiveTools({ state, send }: ScreenSession) {
       };
       current = { ...entry, seen, link: undefined, renewing: false, resume };
       pointer.cancel();
-      toolFeedback.setState(undefined, true);
+      if (editing || entry.tool.kind !== "pointer")
+        toolFeedback.setState(undefined, true);
       state.setState(({ activeTool }) => ({
         activeTool: activeTool && { ...activeTool, ready: false },
       }));
@@ -389,12 +440,21 @@ export function createLiveTools({ state, send }: ScreenSession) {
   });
 
   return {
-    timerForUpdate,
+    prepareToolUpdate,
     toolFeedback,
     point(...args: Parameters<typeof pointer.move>) {
-      if (current?.resume && current.tool.kind === "pointer")
+      // A pending monitor may clear a cursor on leave or blur but cannot
+      // queue gestures against an unconfirmed picture or grant.
+      if (
+        current?.source === "monitor" &&
+        args[0] &&
+        (current.resume || state.getState().busy === "updateLive")
+      )
+        return;
+      if (current?.resume && current.tool.kind === "pointer") {
         current.resume.point = args[0];
-      else pointer.move(...args);
+        if (!args[0]) toolFeedback.setState(undefined, true);
+      } else pointer.move(...args);
     },
     stopTool,
     setTool: selectTool,

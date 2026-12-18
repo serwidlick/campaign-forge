@@ -3438,6 +3438,135 @@ test("consecutive unsupported videos each request their approved poster and stay
   display.dispose();
 });
 
+test("a same-Show monitor swaps only the latest decoded frame without restarting the cursor or countdown", async () => {
+  const tv = television(true);
+  tv.stop();
+  const states = [];
+  const display = observeDisplay(tv.window, {
+    read: async () => new Uint8Array([1]),
+    now: () => 5000 + tv.window.performance.now(),
+    status: (state) => states.push(state),
+  });
+  const monitor = { presentation: "show", revision: 4 };
+  const frame = {
+    ...picture,
+    countdowns: savedCountdown(1, 9300, 60000, 3000),
+  };
+  const cursor = {
+    seq: 1,
+    point: [0.2, 0.3],
+    sampleId: "cursor",
+    remainingMs: 800,
+  };
+  display.update(frame, cursor, monitor);
+  await setImmediate();
+  const image = tv.picture.children[0];
+  const digits = tv.countdowns.children[0];
+  assert.ok(image && digits);
+  const delayed = Promise.withResolvers();
+  tv.decode.work = delayed.promise;
+  // No running visual effects or camera hints. The watch leads status.
+  display.update({ ...frame, revision: 5, frame: "turn" }, cursor, monitor);
+  await setImmediate();
+  tv.advance(500);
+  assert.equal(states.at(-1), "loading");
+  assert.equal(tv.picture.children[0], image);
+  assert.equal(tv.countdowns.children[0], digits);
+  assert.equal(tv.pointer.hidden, false);
+  tv.decode.work = Promise.resolve();
+  display.update({ ...frame, revision: 6, frame: "progress" }, cursor, {
+    ...monitor,
+    revision: 6,
+  });
+  assert.equal(tv.picture.children[0], image);
+  await setImmediate();
+  assert.equal(states.at(-1), "ready");
+  assert.equal(tv.picture.children[0].src, "blob:3");
+  delayed.resolve();
+  await setImmediate();
+  assert.equal(tv.picture.children[0].src, "blob:3");
+  tv.advance(301);
+  assert.equal(
+    tv.pointer.hidden,
+    true,
+    "repainting never renews cursor feedback",
+  );
+  tv.advance(1000);
+  assert.equal(
+    tv.picture.hidden,
+    false,
+    "the old hold cannot hide a fresh frame",
+  );
+  display.dispose();
+});
+
+test("a monitor bounds the whole redraw burst from the first status and rejects late frames after Blank", async () => {
+  const tv = television(true);
+  tv.stop();
+  const display = observeDisplay(tv.window, {
+    read: async () => new Uint8Array([1]),
+    status() {},
+  });
+  const show = (revision) => ({ presentation: "show", revision });
+  display.update(picture, undefined, show(4));
+  await setImmediate();
+  display.update(picture, undefined, show(5));
+  tv.advance(900);
+  const delayed = Promise.withResolvers();
+  tv.decode.work = delayed.promise;
+  display.update({ ...picture, revision: 5 }, undefined, show(5));
+  await setImmediate();
+  tv.advance(500);
+  display.update({ ...picture, revision: 6 }, undefined, show(6));
+  await setImmediate();
+  assert.equal(tv.picture.hidden, false);
+  tv.advance(101);
+  assert.equal(tv.picture.hidden, true);
+  display.update({ state: "blank", revision: 7 }, undefined, { revision: 7 });
+  delayed.resolve();
+  await setImmediate();
+  assert.equal(tv.picture.hidden, true);
+  display.dispose();
+});
+
+test("a monitor clears immediately on Show replacement, watch loss or a failed picture", async () => {
+  const tv = television(true);
+  tv.stop();
+  const display = observeDisplay(tv.window, {
+    read: async (_, _signal, revision) => {
+      if (revision === 7) throw Error("Revoked");
+      return new Uint8Array([1]);
+    },
+    status() {},
+  });
+  const show = { revision: 4, presentation: "original" };
+  const other = { revision: 5, presentation: "replacement" };
+  display.update(picture, undefined, show);
+  await setImmediate();
+  display.update(moving, undefined, other);
+  assert.equal(tv.picture.hidden, true, "even motion cannot bridge two Shows");
+  await setImmediate();
+  assert.equal(tv.picture.hidden, false);
+  display.update({ ...picture, revision: 6 }, undefined, {
+    ...other,
+    revision: 6,
+  });
+  assert.equal(tv.picture.hidden, false);
+  display.update();
+  assert.equal(tv.picture.hidden, true);
+  await setImmediate();
+  assert.equal(tv.picture.hidden, true);
+  display.update(picture, undefined, show);
+  await setImmediate();
+  display.update({ ...picture, revision: 7 }, undefined, {
+    ...show,
+    revision: 7,
+  });
+  await setImmediate();
+  assert.equal(tv.picture.hidden, true);
+  display.dispose();
+});
+
 test("observer motion cuts directly if the preceding revision never finished decoding", async () => {
   const tv = television(true);
   tv.stop();

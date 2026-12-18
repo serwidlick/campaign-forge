@@ -338,7 +338,7 @@ impl ScreenHub {
         &self,
         sent: Status,
         owner: Option<&Controller>,
-        timer: Option<&pointer::CameraTimer>,
+        timer: Option<&pointer::LiveTimer>,
         scoped: bool,
     ) -> Result<Status, String> {
         let target = sent.current.target;

@@ -534,6 +534,203 @@ for (const kind of ["pointer", "timer"]) {
   );
 }
 
+async function monitorSession(t, tool, intercept, target = 1) {
+  const session = host(t, intercept);
+  const { controller, scene, screens, refresh, status } = session;
+  for (const screen of screens)
+    Object.assign(screen, { sceneControls: true, sceneSteps: true });
+  refresh();
+  controller.setTool(tool, target);
+  await settle();
+  await controller.startLive(status(), async () => () => true, undefined, {
+    target: 0,
+  });
+  const step = (kind) =>
+    controller.updateLive(scene, scene, false, undefined, { kind, id: "item" });
+  return { ...session, step };
+}
+
+for (const target of [1, 0]) {
+  test(`monitor target ${target} waits for its own receipt through a mixed sending/showing group`, async (t) => {
+    const painting = Promise.withResolvers();
+    const tool = { kind: "pointer" };
+    const { controller, commands, screens, refresh, step, tick, status } =
+      await monitorSession(
+        t,
+        tool,
+        (cmd) => (cmd.action === "updateLive" ? painting.promise : undefined),
+        target,
+      );
+    const point = [0.4, 0.2];
+    controller.point(point);
+    const updating = step("next");
+    for (const screen of screens) screen.revision++;
+    screens[0].display = "sending";
+    delete screens[0].liveEligibility;
+    refresh();
+    assert.equal(controller.state.getState().activeTool?.tool, tool);
+    controller.point([0.9, 0.8]);
+    controller.setTool({ kind: "ink" }, target);
+    screens[0].display = "showing";
+    screens[0].liveEligibility = "ready";
+    refresh();
+    await tick(100);
+    assert.equal(commands.at(-1).action, "updateLive");
+    assert.deepEqual(controller.toolFeedback.getState().point, point);
+    painting.resolve({ ...status(0), liveProof: "confirmed" });
+    await updating;
+    await settle();
+    assert.equal(controller.state.getState().activeTool?.ready, true);
+    assert.equal(commands.at(-1).target, target);
+    assert.equal(commands.at(-1).revision, status(target).revision);
+    assert.deepEqual(commands.at(-1).point, point);
+    assert.equal(
+      commands.some((cmd) => cmd.sample?.op === "release"),
+      false,
+    );
+  });
+}
+
+for (const change of ["progress", "dice", "next", "day", "camera"]) {
+  test(`a monitor pointer survives ${change} without drawing on a pending grant`, async (t) => {
+    const grant = Promise.withResolvers();
+    const tool = { kind: "pointer" };
+    const { controller, commands, status, scene, step, tick } =
+      await monitorSession(t, tool, (cmd) =>
+        cmd.action === "beginTool" && cmd.revision === 2
+          ? grant.promise
+          : undefined,
+      );
+    const point = [0.25, 0.8];
+    controller.point(point);
+    const feedback = controller.toolFeedback.getState();
+    if (change === "camera") await pan(controller, scene, 0.4);
+    else if (change === "progress" || change === "dice") {
+      const item = {
+        id: "item",
+        kind: change,
+        rect: [0, 0, 1, 1],
+        ...(change === "progress"
+          ? { progress: { value: 1, total: 6 } }
+          : { dice: { sides: 6, values: [1] } }),
+      };
+      scene.items = [item];
+      const next =
+        change === "progress"
+          ? { ...item, progress: { value: 2, total: 6 } }
+          : { ...item, dice: { sides: 6, values: [3] } };
+      await controller.updateLive(scene, { ...scene, items: [next] });
+    } else {
+      // No map on the screen. A step leaves the editable layout unchanged.
+      scene.items = [
+        { kind: change === "day" ? "date" : "initiative", id: "item" },
+      ];
+      await step(change);
+    }
+    assert.equal(controller.state.getState().activeTool?.tool, tool);
+    assert.equal(controller.state.getState().activeTool.ready, false);
+    controller.point([0.9, 0.9]);
+    await tick(200);
+    assert.equal(controller.toolFeedback.getState(), feedback);
+    assert.equal(commands.at(-1).action, "beginTool");
+    assert.equal(commands.at(-1).revision, 2);
+    grant.resolve({ ...status(1), toolProof: "fresh" });
+    await settle();
+    assert.equal(controller.state.getState().activeTool.ready, true);
+    assert.deepEqual(commands.at(-1).point, point);
+    assert.equal(commands.at(-1).proof, "fresh");
+    assert.equal(commands.at(-1).target, 1);
+    assert.equal(
+      commands.some((c) => c.sample?.op === "release"),
+      false,
+    );
+  });
+}
+
+test("leaving the monitor during a grant clears the point without deselecting the pointer", async (t) => {
+  const grant = Promise.withResolvers();
+  const { controller, commands, status, step } = await monitorSession(
+    t,
+    { kind: "pointer" },
+    (cmd) =>
+      cmd.action === "beginTool" && cmd.revision === 2
+        ? grant.promise
+        : undefined,
+  );
+  controller.point([0.2, 0.8]);
+  await step("next");
+  controller.point(null);
+  grant.resolve({ ...status(1), toolProof: "fresh" });
+  await settle();
+  assert.equal(controller.state.getState().activeTool?.ready, true);
+  assert.equal(controller.toolFeedback.getState(), undefined);
+  assert.equal(
+    commands.some((cmd) => cmd.proof === "fresh" && cmd.point),
+    false,
+  );
+});
+
+for (const end of ["stop", "expiry", "changed show"]) {
+  test(`a delayed monitor pointer grant cannot resume after ${end}`, async (t) => {
+    const grant = Promise.withResolvers();
+    const { controller, commands, status, step, tick, screens, refresh } =
+      await monitorSession(t, { kind: "pointer" }, (cmd) =>
+        cmd.action === "beginTool" && cmd.revision === 2
+          ? grant.promise
+          : undefined,
+      );
+    controller.point([0.2, 0.8]);
+    await step("next");
+    const reply = { ...status(1), toolProof: "late" };
+    if (end === "stop") controller.stopTool("monitor");
+    else if (end === "expiry") await tick(2100);
+    else {
+      screens[0].presentationId = "other";
+      refresh();
+    }
+    grant.resolve(reply);
+    await settle();
+    assert.equal(controller.state.getState().activeTool, undefined);
+    assert.equal(controller.toolFeedback.getState(), undefined);
+    assert.deepEqual(
+      commands
+        .filter((cmd) => cmd.proof === "late")
+        .map((cmd) => cmd.sample.op),
+      ["release"],
+    );
+  });
+}
+
+test("runtime steps rotate only the selected timer grant and preserve its deadline without a map", async (t) => {
+  const timer = { kind: "timer", until: 3100 };
+  const { controller, commands, screens, scene, status, step, tick } =
+    await monitorSession(t, timer, (cmd) => {
+      if (cmd.action !== "updateLive") return;
+      for (const screen of screens) screen.revision++;
+      return {
+        ...status(0),
+        liveProof: "live-" + cmd.sceneStep.kind,
+        toolProof: "timer-" + cmd.sceneStep.kind,
+      };
+    });
+  scene.items = [{ kind: "initiative", id: "item" }];
+  let proof = commands.find((cmd) => cmd.mark)?.proof;
+  for (const kind of ["start", "next", "previous", "day"]) {
+    await tick(500);
+    await step(kind);
+    await tick(40);
+    const cmd = commands.findLast((cmd) => cmd.action === "updateLive");
+    assert.deepEqual(cmd.timer, { target: 1, proof });
+    assert.equal(controller.state.getState().activeTool?.tool, timer);
+    proof = "timer-" + kind;
+    assert.equal(commands.at(-1).proof, proof);
+    assert.equal(commands.at(-1).target, 1);
+  }
+  await tick(1000);
+  assert.equal(controller.state.getState().activeTool, undefined);
+  assert.equal(commands.at(-1).sample.op, "release");
+});
+
 // A control can inherit the timer only with the new grant for this frame.
 // A caption is a reviewed change even when every source ID stays identical.
 for (const outcome of ["accepted", "no grant", "caption"]) {
