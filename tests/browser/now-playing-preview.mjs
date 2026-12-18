@@ -341,15 +341,26 @@ async function checkRemoteMapDrag({ open, page, button, panel }) {
   await page.mouse.move(x, y);
   const start = Date.now();
   await page.mouse.down();
-  await page.mouse.move(x - box.width * 0.08, y, { steps: 5 });
+  const pan = 0.08;
+  await page.mouse.move(x - box.width * pan, y, { steps: 5 });
   try {
-    await page.waitForFunction((source) => {
-      const doc = document.querySelector(
-        "[data-screen-monitor] iframe",
-      ).contentDocument;
-      const img = doc.querySelector("#picture img");
-      return img?.complete && img.naturalWidth === 640 && img.src !== source;
-    }, source);
+    await page.waitForFunction(
+      ({ source, pan }) => {
+        const doc = document.querySelector(
+          "[data-screen-monitor] iframe",
+        ).contentDocument;
+        const img = doc.querySelector("#picture img");
+        if (!img?.complete || img.naturalWidth !== 640 || img.src === source)
+          return false;
+        // Each mouse step can produce a frame. Wait for the 15px marker
+        // to reach the requested 8% pan while the button is still down.
+        const center = 320 + 7 - Math.round(pan * img.naturalWidth);
+        const c = document.createElement("canvas").getContext("2d");
+        c.drawImage(img, center, 165, 1, 1, 0, 0, 1, 1);
+        return c.getImageData(0, 0, 1, 1).data[3] === 255;
+      },
+      { source, pan },
+    );
     assert.equal(
       (await pixel())[3],
       0,
