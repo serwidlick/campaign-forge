@@ -75,6 +75,10 @@ enum Action {
 
 #[derive(Deserialize)]
 pub struct Command {
+    #[serde(rename = "sceneStep")]
+    scene_step: Option<share::scene::Step>,
+    #[serde(rename = "supersedePlaybackId")]
+    supersede_playback_id: Option<String>,
     #[serde(default, rename = "sceneControls")]
     scene_controls: bool,
     #[serde(rename = "reviewProof")]
@@ -125,6 +129,8 @@ enum Phase {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
+    scene_steps: bool,
+    supersede_playback: bool,
     scene_controls: bool,
     scene_checks: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -161,6 +167,7 @@ struct LastPaint {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Summary {
+    can_advance_day: bool,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     date_labels: HashMap<String, String>,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
@@ -543,6 +550,7 @@ impl Session {
                 .collect(),
             date_labels: picture.map(|p| p.date_labels.clone()).unwrap_or_default(),
             turn_rosters: picture.map(|p| p.turn_rosters.clone()).unwrap_or_default(),
+            can_advance_day: picture.is_some_and(|p| p.can_advance_day),
             countdowns: self.countdowns.clocks.clone(),
             countdown_seq: (!self.countdowns.clocks.is_empty()).then_some(self.countdowns.seq),
             sound_test: self.sound_test.state,
@@ -722,6 +730,20 @@ impl ScreenHub {
         if target > MAX_SCREENS {
             return Err("Choose an available screen.".into());
         }
+        if cmd.scene_step.is_some()
+            && (!matches!(cmd.action, Action::UpdateLive)
+                || !cmd.scene_controls
+                || cmd.moving
+                || cmd.review_proof.is_some()
+                || cmd.scene.is_none())
+        {
+            return Err(STALE.into());
+        }
+        if cmd.supersede_playback_id.is_some()
+            && !matches!(cmd.action, Action::Preview | Action::Show)
+        {
+            return Err(STALE.into());
+        }
         let check_seat = || {
             owner
                 .as_ref()
@@ -852,6 +874,7 @@ impl ScreenHub {
         };
         let mut picture = None;
         let mut change = None;
+        let mut public_turn_changed = false;
         let mut data = None;
         let card_approvals = Arc::new(
             cmd.scene
@@ -864,7 +887,11 @@ impl ScreenHub {
             (None, None, Some(scene)) => {
                 let (frame, whole_body, fingerprint) = if let Some((old, proof, moving)) = previous
                 {
-                    if scoped {
+                    if cmd.scene_step.is_some() {
+                        if &old.scene != scene {
+                            return Err(STALE.into());
+                        }
+                    } else if scoped {
                         change = Some(change::classify(&old.scene, scene).ok_or(
                             "This edit changes the layout. Preview the scene and choose Show.",
                         )?);
@@ -872,40 +899,49 @@ impl ScreenHub {
                             return Err(STALE.into());
                         }
                     }
-                    let result =
-                        match Picture::prepare_live(state, scene, &old.scene, &proof, moving) {
-                            Ok(frame) => frame,
-                            Err(share::scene::RenderError::Rejected(issue)) if cmd.scene_checks => {
-                                // No slot has changed yet. Only let the GM continue
-                                // editing a still-approved, still-confirmed picture.
-                                if !old.valid(state, &proof) {
+                    let result = match Picture::prepare_live(
+                        state,
+                        scene,
+                        &old,
+                        &proof,
+                        moving,
+                        cmd.scene_step.as_ref(),
+                    ) {
+                        Ok(frame) => frame,
+                        Err(share::scene::RenderError::Rejected(issue)) if cmd.scene_checks => {
+                            // No slot has changed yet. Only let the GM continue
+                            // editing a still-approved, still-confirmed picture.
+                            if !old.valid(state, &proof) {
+                                return Err(STALE.into());
+                            }
+                            self.check_campaign(state)?;
+                            let _seat = check_seat()?;
+                            return self.change(|displays, now| {
+                                if version != state.version()
+                                    || now.duration_since(received) >= SHOW_LIMIT
+                                {
                                     return Err(STALE.into());
                                 }
-                                self.check_campaign(state)?;
-                                let _seat = check_seat()?;
-                                return self.change(|displays, now| {
-                                    if version != state.version()
-                                        || now.duration_since(received) >= SHOW_LIMIT
-                                    {
-                                        return Err(STALE.into());
-                                    }
-                                    let slots = recipients(displays)?;
-                                    if slots.iter().any(|&i| {
-                                        displays.slots[i]
-                                            .item
-                                            .as_ref()
-                                            .is_none_or(|item| item.fingerprint != proof)
-                                    }) {
-                                        return Err(STALE.into());
-                                    }
-                                    let mut status = displays.status(&self.epoch, target);
-                                    status.live_proof.clone_from(&cmd.proof);
-                                    status.edit_rejected = Some(issue);
-                                    Ok(status)
-                                });
-                            }
-                            Err(err) => return Err(err.into()),
-                        };
+                                let slots = recipients(displays)?;
+                                if slots.iter().any(|&i| {
+                                    displays.slots[i]
+                                        .item
+                                        .as_ref()
+                                        .is_none_or(|item| item.fingerprint != proof)
+                                }) {
+                                    return Err(STALE.into());
+                                }
+                                let mut status = displays.status(&self.epoch, target);
+                                status.live_proof.clone_from(&cmd.proof);
+                                status.edit_rejected = Some(issue);
+                                Ok(status)
+                            });
+                        }
+                        Err(err) => return Err(err.into()),
+                    };
+                    public_turn_changed = cmd.scene_step.is_some()
+                        && result.0.active_turn.is_some()
+                        && result.0.active_turn != old.active_turn;
                     if result.1 {
                         return Err("A handout would show its whole body. Preview the scene before showing it.".into());
                     }
@@ -1016,6 +1052,7 @@ impl ScreenHub {
                     &self.campaign,
                     picture.as_ref().map(|p| &p.digest),
                     displays.removals,
+                    &cmd.supersede_playback_id,
                     review_required,
                     target,
                     cmd.revision,
@@ -1050,6 +1087,7 @@ impl ScreenHub {
                     });
                     return Ok(status);
                 }
+                displays.check_switch(&slots, target, cmd.supersede_playback_id.as_deref())?;
                 if cmd.proof.as_ref() != Some(&proof) {
                     return Err(
                         "The source or screen changed. Preview again before showing it.".into(),
@@ -1074,10 +1112,18 @@ impl ScreenHub {
                 && item.picture.is_some()
                 && slots.iter().all(|i| displays.slots[*i].fades);
             if let Some(plan) = plan {
-                displays.stage_playback(&slots, target, item, plan, now)?;
+                displays.stage_playback(
+                    &slots,
+                    target,
+                    item,
+                    plan,
+                    cmd.proof.as_deref().ok_or(STALE)?,
+                    now,
+                )?;
                 return Ok(displays.status(&self.epoch, target));
             }
             let mut item = item;
+            let mut cue_at = None;
             let timer = if updating && cmd.timer.is_some() {
                 self.carry_timer(displays, &slots, owner.as_ref(), &cmd, &item)
             } else {
@@ -1098,6 +1144,9 @@ impl ScreenHub {
                         .clone();
                 }
                 displays.slots[i].present_frame(&item, updating, scoped, now);
+                if public_turn_changed {
+                    displays.slots[i].trigger_turn(&mut cue_at);
+                }
                 displays.slots[i].fade = fade;
             }
             if let Some(timer) = timer {

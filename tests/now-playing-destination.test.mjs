@@ -8,9 +8,8 @@ import { mount } from "./react-probe.mjs";
 const { createScreenController } = await loadModule(
   "/src/features/table/screen-controller.ts",
 );
-const { showSnapshot, switchLoss, clocksAtRisk } = await loadModule(
-  "/src/features/table/now-playing-screens.ts",
-);
+const { showSnapshot, switchLoss, clocksAtRisk, pendingSwitch } =
+  await loadModule("/src/features/table/now-playing-screens.ts");
 
 const map = { id: "map", kind: "map", sourceId: "road", rect: [0, 0, 1, 1] };
 const scene = { id: "road", name: "High road", items: [map], canvas: [16, 9] };
@@ -579,7 +578,7 @@ test("Now playing ignores live copy save status when switching scenes", () => {
 
   screens[1].variant = "one";
   const single = showSnapshot(snapshot(), [1]);
-  screens[1].display = "sending";
+  screens[0].display = "sending";
   assert.equal(showSnapshot(snapshot(), [1]).key, single.key);
 });
 
@@ -651,34 +650,31 @@ test("Blank immediately retires a private preview racing the host reply", async 
   );
 });
 
-test("loss checks use outgoing recipients, confirmed spares and pending roll identity", () => {
+test("switch review ignores temporary variants and still binds each private roll", () => {
   const { screens, snapshot } = table(1);
-  for (const screen of screens) screen.variant = "copy";
   const inspect = (target, roll) => switchLoss(snapshot(), target, roll);
-  assert.equal(inspect(1).copies.length, 0);
-  assert.equal(inspect(0).copies.length, 1);
-  const original = inspect(1).key;
-  screens[1].pendingPlayback = { id: "next" };
-  assert.equal(
-    inspect(1).copies.length,
-    1,
-    "a buffering spare is about to be replaced",
-  );
-  assert.notEqual(inspect(1).key, original);
-  delete screens[1].pendingPlayback;
-  screens[1].background = true;
-  assert.equal(
-    inspect(1).copies.length,
-    1,
-    "a background TV is no confirmed spare",
-  );
-  delete screens[1].background;
-  screens[1].display = "sending";
-  assert.equal(inspect(1).copies[0].target, 1);
-  assert.notEqual(inspect(1).key, original);
+  const one = inspect(1);
+  const both = inspect(0);
+  for (const screen of screens) screen.variant = "copy";
+  assert.deepEqual(inspect(0), both);
+  assert.deepEqual(inspect(1), one);
+  screens[1].variant = "different";
+  assert.deepEqual(inspect(0), both);
+  for (const patch of [
+    { pendingPlayback: { id: "next" } },
+    { background: true },
+    { display: "sending" },
+  ]) {
+    screens[1] = { ...screens[1], ...patch };
+    assert.deepEqual(
+      inspect(1),
+      one,
+      "An unaddressed TV cannot block switching",
+    );
+  }
+  assert.equal(inspect(1, "roll-one").pending, true);
+  assert.equal(one.pending, false);
   assert.notEqual(inspect(1, "roll-one").key, inspect(1, "roll-two").key);
-  screens[1].variant = "other";
-  assert.equal(inspect(0).copies.length, 2);
 });
 
 test("clock approval survives ticking but changes on pause, reset and clock replacement", () => {
@@ -713,4 +709,86 @@ test("clock approval survives ticking but changes on pause, reset and clock repl
   assert.notEqual(key(), paused);
   clock.remainingMs = clock.durationMs;
   assert.equal(clocksAtRisk(screens, 60300).length, 0);
+});
+
+test("only an identical proposal on the exact audience can be replaced", () => {
+  const { snapshot, screens } = table();
+  screens[0].pendingPlayback = { id: "buffering", sceneId: "road" };
+  assert.equal(pendingSwitch(snapshot(), [1]).id, "buffering");
+  assert.equal(pendingSwitch(snapshot(), [1, 2]), undefined);
+  screens[1].pendingPlayback = { id: "other", sceneId: "road" };
+  assert.equal(pendingSwitch(snapshot(), [1, 2]), undefined);
+  screens[1].pendingPlayback = { id: "buffering", sceneId: "ferry" };
+  assert.equal(pendingSwitch(snapshot(), [1, 2]), undefined);
+  screens[1].pendingPlayback = { id: "buffering", sceneId: "road" };
+  assert.equal(pendingSwitch(snapshot(), [1]), undefined);
+  assert.equal(pendingSwitch(snapshot(), [2, 1]).id, "buffering");
+});
+
+test("recovery retires the attempted Show proof while preserving an older proposal at the same revision", async () => {
+  for (const [selected, target] of [
+    [1, 0],
+    [1, 2],
+    [0, 2],
+  ]) {
+    const { snapshot, screens } = table(selected);
+    for (const seat of screens)
+      if (!target || seat.target === target)
+        seat.pendingPlayback = { id: "older", sceneId: "ferry" };
+    const requests = [];
+    const host = (selection) => ({
+      ...snapshot(selection),
+      supersedePlayback: true,
+    });
+    const retirements = [undefined, 1, host(target).revision];
+    const controller = createScreenController(
+      async (cmd) => {
+        requests.push(cmd);
+        if (cmd.action === "show") throw Error("lost Show reply");
+        const reply = host(cmd.target);
+        if (cmd.action === "cancelShow")
+          reply.cancelledRevision = retirements.shift();
+        return reply;
+      },
+      async () => assert.fail("Quick Show must not flush a draft"),
+    );
+    controller.state.setState({ status: host(selected) });
+    const scope = {
+      target,
+      valid: () => true,
+      approval: {
+        source: { scene, supersedePlaybackId: "older" },
+        proof: "replacement",
+      },
+    };
+    const result = await controller.run(host(selected), show, scope);
+    assert.equal(result, undefined);
+    assert.equal(
+      controller.state.getState().uncertain,
+      true,
+      "Missing cancellation receipt",
+    );
+    await controller.poll();
+    assert.equal(
+      controller.state.getState().uncertain,
+      true,
+      "Wrong cancellation receipt",
+    );
+    await controller.poll();
+    const { status, uncertain } = controller.state.getState();
+    assert.equal(uncertain, false);
+    assert.equal(status.target, selected);
+    assert.equal(status.revision, host(selected).revision);
+    assert.deepEqual(status.screens, host(selected).screens);
+    assert.deepEqual(
+      requests.filter((c) => c.action === "cancelShow"),
+      Array(3).fill({
+        action: "cancelShow",
+        epoch: "test",
+        target,
+        revision: host(target).revision,
+        proof: "replacement",
+      }),
+    );
+  }
 });

@@ -13,9 +13,12 @@ pub(super) enum LiveEligibility {
 
 // Proofs issued to the compact controls cannot be reused by an older,
 // unrestricted editor command (or a tool session) by dropping a flag.
-fn live_proof(proof: String, scoped: bool) -> String {
+fn live_proof(proof: String, scoped: bool, fingerprint: &str) -> String {
     if scoped {
-        format!("{:x}", Sha256::digest(format!("sceneControls:{proof}")))
+        format!(
+            "{:x}",
+            Sha256::digest(format!("sceneControls:{proof}:{fingerprint}"))
+        )
     } else {
         proof
     }
@@ -23,6 +26,9 @@ fn live_proof(proof: String, scoped: bool) -> String {
 
 impl Picture {
     pub(super) fn change(&self, next: &Self) -> Option<change::Change> {
+        if self.show != next.show {
+            return None;
+        }
         change::classify(&self.scene, &next.scene)
     }
 
@@ -113,6 +119,9 @@ impl Session {
         }
         let old = self.item.as_ref()?.picture.as_ref()?;
         let new = next.picture.as_ref()?;
+        if old.show != new.show {
+            return None;
+        }
         Some(Motion {
             previous: self.revision,
             transform: share::scene::movement(&old.geometry, &new.geometry)?,
@@ -239,7 +248,8 @@ impl ScreenHub {
             }
             status.live = Some(picture.scene.clone());
             // Recovery includes whole-body handouts but never authorises a send.
-            status.live_proof = editing.then(|| live_proof(proof, cmd.scene_controls));
+            status.live_proof =
+                editing.then(|| live_proof(proof, cmd.scene_controls, &snapshot.fingerprint));
             Ok(status)
         })
     }
@@ -255,8 +265,12 @@ impl ScreenHub {
         cmd: &Command,
     ) -> Result<&'a Picture, String> {
         let (picture, proof) = self.confirmed_picture(displays, slots, target, owner)?;
+        let item = displays.slots[*slots.first().ok_or(STALE)?]
+            .item
+            .as_ref()
+            .ok_or(STALE)?;
         if picture.live_eligibility() != LiveEligibility::Ready
-            || cmd.proof.as_ref() != Some(&live_proof(proof, cmd.scene_controls))
+            || cmd.proof.as_ref() != Some(&live_proof(proof, cmd.scene_controls, &item.fingerprint))
         {
             return Err(STALE.into());
         }
@@ -355,7 +369,11 @@ impl ScreenHub {
                     {
                         let (_, proof) = self.confirmed_picture(displays, &slots, target, owner)?;
                         let mut status = displays.status(&self.epoch, target);
-                        status.live_proof = Some(live_proof(proof, scoped));
+                        let item = displays.slots[*slots.first().ok_or(STALE)?]
+                            .item
+                            .as_ref()
+                            .ok_or(STALE)?;
+                        status.live_proof = Some(live_proof(proof, scoped, &item.fingerprint));
                         status.tool_proof =
                             timer.and_then(|t| self.confirm_timer(displays, &slots, owner, t));
                         return Ok(Some(status));

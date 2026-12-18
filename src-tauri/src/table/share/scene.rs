@@ -42,6 +42,8 @@ pub(crate) use checks::{ItemIssue, RenderError, check_scene};
 mod geometry;
 mod initiative;
 pub(crate) use initiative::TurnOrder;
+mod show;
+pub(crate) use show::{ShowState, Step};
 mod paths;
 mod pins;
 pub(super) mod raster;
@@ -55,13 +57,20 @@ pub(crate) use geometry::{Geometry, movement};
 // Captured with the rendered picture for the GM only. An approved battle
 // or a running turn board may currently have no public combatants.
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct RunningRoster {
+    running: bool,
+    can_start: bool,
+    can_next: bool,
+    can_previous: bool,
     names: Vec<String>,
     current: Option<usize>,
 }
 pub(crate) type TurnRosters = HashMap<String, RunningRoster>;
 
 pub(crate) struct Rendered {
+    pub show: ShowState,
+    pub can_advance_day: bool,
     /// Public roster position from the exact projection used to draw the board.
     pub active_turn: Option<usize>,
     pub date_labels: HashMap<String, String>,
@@ -576,6 +585,17 @@ pub(crate) fn render_at(
     moving: bool,
     order: TurnOrder,
 ) -> Result<Rendered, RenderError> {
+    render_show(state, scene, moving, order, ShowState::default(), None)
+}
+
+pub(crate) fn render_show(
+    state: &AppState,
+    scene: &Scene,
+    moving: bool,
+    order: TurnOrder,
+    mut show: ShowState,
+    step: Option<&Step>,
+) -> Result<Rendered, RenderError> {
     scenes::validate(scene)?;
     #[cfg(test)]
     let begin = std::time::Instant::now();
@@ -584,6 +604,13 @@ pub(crate) fn render_at(
     if overlay {
         canvas.data_mut().fill(0);
     }
+    let sources = scene_sources(state, scene, None)?;
+    show.prepare(&sources, scene, step)?;
+    let can_advance_day = scene
+        .items
+        .iter()
+        .any(|item| !item.hidden && !item.locked && item.kind == "date")
+        && sources.next_day(show.day()).is_some();
     let Resolved {
         date_labels,
         turn_rosters,
@@ -592,7 +619,7 @@ pub(crate) fn render_at(
         whole_body,
         geometry,
         active_turn,
-    } = resolve_sources(state, scene, Some(&mut canvas), None, order)?;
+    } = resolve_with(state, scene, Some(&mut canvas), sources, order, &show)?;
     let fingerprint = scene_proof(hash, scene)?;
     #[cfg(test)]
     let encoding = {
@@ -625,6 +652,8 @@ pub(crate) fn render_at(
         std::sync::atomic::Ordering::Relaxed,
     );
     Ok(Rendered {
+        show,
+        can_advance_day,
         date_labels,
         turn_rosters,
         review_required,
@@ -783,6 +812,7 @@ fn resolve_sources(
         canvas,
         scene_sources(state, scene, previous)?,
         order,
+        &ShowState::default(),
     )
 }
 
@@ -802,9 +832,15 @@ pub(crate) fn prior_to_calendar_edit(
         return false;
     }
     sources.calendar = Some(previous.clone());
-    resolve_with(state, scene, None, sources, TurnOrder::OnScreen).is_ok_and(|resolved| {
-        scene_proof(resolved.hash, scene).is_ok_and(|current| current == proof)
-    })
+    resolve_with(
+        state,
+        scene,
+        None,
+        sources,
+        TurnOrder::OnScreen,
+        &ShowState::default(),
+    )
+    .is_ok_and(|resolved| scene_proof(resolved.hash, scene).is_ok_and(|current| current == proof))
 }
 
 fn resolve_with(
@@ -813,6 +849,7 @@ fn resolve_with(
     mut canvas: Option<&mut tiny_skia::Pixmap>,
     sources: Sources,
     order: TurnOrder,
+    show: &ShowState,
 ) -> Result<Resolved, RenderError> {
     let mut hash = Sha256::new();
     let mut reviewed = Sha256::new();
@@ -820,6 +857,11 @@ fn resolve_with(
     let mut active_turn = None;
     let mut date_labels = HashMap::new();
     let mut turn_rosters = TurnRosters::new();
+    // A future date can depend on another month's length or era name.
+    // Approve the calendar used by this Show, including for later steps.
+    if scene.items.iter().any(|i| !i.hidden && i.kind == "date") {
+        bind(&mut hash, &sources.calendar)?;
+    }
     if scene.still {
         posters(state, scene, canvas.as_deref_mut(), Some(&mut hash))?;
     }
@@ -868,15 +910,10 @@ fn resolve_with(
         if tile.is_some()
             && matches!(item.kind.as_str(), "initiative" | "battle")
             && !turn_rosters.contains_key(id)
-            && let Ok(roster) = sources.initiative(id, &mut Sha256::new(), TurnOrder::OnScreen)
+            && let Ok(mut roster) = sources.initiative(id, &mut Sha256::new(), TurnOrder::OnScreen)
         {
-            turn_rosters.insert(
-                id.to_owned(),
-                RunningRoster {
-                    names: roster.names.into_iter().map(str::to_owned).collect(),
-                    current: roster.current,
-                },
-            );
+            roster.show_turn(show.turn(id));
+            turn_rosters.insert(id.to_owned(), show.roster(sources.scene_page(id)?, roster));
         }
         let layer = match item.kind.as_str() {
             "countdown" => {
@@ -891,13 +928,18 @@ fn resolve_with(
                 Ok(())
             }
             "date" | "progress" | "dice" => {
-                let message = sources
+                let mut message = sources
                     .counter(item)
                     .map_err(|err| RenderError::reject(item, "source", err))?;
                 // Only a calendar is external. Progress and dice are bound
                 // by the scene itself, so edits can reuse the source proof.
                 if item.kind == "date" {
                     bind(&mut hash, &message)?;
+                    if let Some(day) = show.day() {
+                        message = sources
+                            .counter_at(item, Some(day))
+                            .map_err(|err| RenderError::reject(item, "source", err))?;
+                    }
                     if tile.is_some() {
                         date_labels.insert(item.id.clone(), message.clone());
                     }
@@ -909,6 +951,7 @@ fn resolve_with(
             }
             "initiative" => {
                 let mut roster = sources.initiative(id, &mut hash, order)?;
+                roster.show_turn(show.turn(id));
                 active_turn = roster.current;
                 if item.compact {
                     roster.compact();
@@ -919,7 +962,10 @@ fn resolve_with(
                 })
             }
             "battle" => {
-                let (map, board) = sources.battle(item, &mut hash).map_err(String::from)?;
+                let (map, mut board) = sources.battle(item, &mut hash).map_err(String::from)?;
+                if let Some(turn) = show.turn(id) {
+                    board.show_turn(sources.scene_page(id)?, turn);
+                }
                 if tile.is_some() {
                     let settings = super::battle::board_of(&sources.scene_page(map)?.meta.extra);
                     bind(&mut reviewed, &(map, settings))?;

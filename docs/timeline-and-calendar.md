@@ -7,7 +7,7 @@ Most settings do not run on the Gregorian calendar, so Campaign Forge lets you d
 - **Months**, each with a name and a number of days. Add, remove and reorder them.
 - **Weekdays**, any number, and which weekday the first day of year one falls on.
 - **Eras**, each with a name, an abbreviation shown after the year, and the year it starts.
-- **Today in the world**: the current in-world date. The timeline marks it and says how far away everything else is. Move it forward as the campaign advances.
+- **Today in the world**: the current in-world date. The timeline marks it and says how far away everything else is. Move it forward as the campaign advances. **Advance day** in **Now playing** changes only the running Show.
 
 Every year has the same length. There are no leap years, which keeps date arithmetic exact and matches how most fantasy calendars are written.
 

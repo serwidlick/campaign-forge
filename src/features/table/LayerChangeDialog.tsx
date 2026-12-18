@@ -1,8 +1,5 @@
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { SceneItem } from "@/features/scenes/model";
-import { PlayerDisplay } from "./PlayerDisplay";
-import { countdownPreview } from "@/features/scenes/presentation/countdown-preview";
-import { visibleVideos } from "@/features/scenes/model";
 import { SceneDialog } from "@/features/scenes/SceneDialog";
 import { choice, field } from "@/features/scenes/scene-style";
 import { readWorldDate } from "@/features/timeline/calendar-model";
@@ -13,11 +10,7 @@ import { screenNames } from "./now-playing-screens";
 import type { RunningScene } from "./use-running-scene";
 
 type Change = Exclude<SceneChange, { kind: "dice" | "progress" }>;
-type Review = Awaited<ReturnType<RunningScene["map"]["review"]>>;
-
-// Freeze the proposed change with its source item and proof. The host checks
-// it a second time when Apply is pressed, including any changed source files.
-export function ReviewLayer({
+export function LayerChangeDialog({
   initial,
   discardsRoll,
   items,
@@ -33,14 +26,14 @@ export function ReviewLayer({
   close: () => void;
 }) {
   const [change, setChange] = useState(initial);
-  const [review, setReview] = useState<Review>();
-  const [loaded, setLoaded] = useState<Review>();
-  const [armed, setArmed] = useState<Review>();
-  useEffect(() => {
-    if (!loaded) return;
-    const timeout = window.setTimeout(() => setArmed(loaded), 450);
-    return () => window.clearTimeout(timeout);
-  }, [loaded]);
+  // An identical-looking replacement must not inherit an open change.
+  const picture = JSON.stringify([
+    run.scope,
+    run.screens.map((s) => s.revision),
+  ]);
+  const [opened] = useState(picture);
+  const checking = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => checking.current?.abort(), [picture]);
   const [loading, setLoading] = useState(false);
   const [problem, setProblem] = useState("");
   const events = useCampaignStore((s) => s.elements).filter(
@@ -49,6 +42,7 @@ export function ReviewLayer({
   const item = items.find((i) => i.id === change.id)!;
   const current = run.map.confirmed;
   const valid =
+    opened === picture &&
     current &&
     JSON.stringify(current.items) === JSON.stringify(items) &&
     run.editable;
@@ -66,29 +60,35 @@ export function ReviewLayer({
   const pauseClock = items.some(
     (i) => i.id === item.id && !i.hidden && i.kind === "countdown",
   );
-  async function preview() {
+  const pending = !!run.map.queued;
+  const disabled = loading || pending;
+  async function apply() {
+    if (!valid || run.map.unsettled || checking.current) return;
+    const attempt = new AbortController();
+    checking.current = attempt;
     setLoading(true);
     setProblem("");
     try {
-      setReview(await run.map.review(change));
+      const approval = await run.map.approve(change);
+      if (!attempt.signal.aborted) run.map.submit(change, approval, close);
     } catch (err) {
-      setProblem(errorMessage(err));
+      if (!attempt.signal.aborted) setProblem(errorMessage(err));
     } finally {
+      checking.current = null;
       setLoading(false);
     }
   }
-  const pending = !!run.map.queued;
-  const latest = review?.grant.confirmed;
-  const expired = !!review && latest !== current;
+  function dismiss() {
+    checking.current?.abort();
+    close();
+  }
   return (
-    <SceneDialog title={title} close={close} width="w-[min(94vw,40rem)]">
+    <SceneDialog title={title} close={dismiss} width="w-[min(94vw,32rem)]">
       <div>
         <p className="font-medium text-ink-100 break-words">{label(item)}</p>
-        <p className="text-xs text-ink-300">
-          {screenNames(run.targets)} · Private preview
-        </p>
+        <p className="text-xs text-ink-300">{screenNames(run.targets)}</p>
       </div>
-      {!review && change.kind === "caption" && (
+      {change.kind === "caption" && (
         <label className="block space-y-1">
           <span>Caption</span>
           <textarea
@@ -96,19 +96,19 @@ export function ReviewLayer({
             className={field}
             rows={5}
             data-scene-focus
-            disabled={loading}
+            disabled={disabled}
             value={change.text}
             onChange={(e) => setChange({ ...change, text: e.target.value })}
           />
         </label>
       )}
-      {!review && change.kind === "replace" && (
+      {change.kind === "replace" && (
         <label className="block space-y-1">
           Replace with
           <select
             className={field}
             data-scene-focus
-            disabled={loading}
+            disabled={disabled}
             value={change.replacement}
             onChange={(e) =>
               setChange({ ...change, replacement: e.target.value })
@@ -125,13 +125,13 @@ export function ReviewLayer({
           </span>
         </label>
       )}
-      {!review && change.kind === "date" && (
+      {change.kind === "date" && (
         <label className="block space-y-1">
           Calendar display
           <select
             className={field}
             data-scene-focus
-            disabled={loading}
+            disabled={disabled}
             value={change.sourceId ?? ""}
             onChange={(e) =>
               setChange({ ...change, sourceId: e.target.value || null })
@@ -150,51 +150,6 @@ export function ReviewLayer({
           </span>
         </label>
       )}
-      {review && (
-        <>
-          <div
-            className="relative mx-auto overflow-hidden rounded-md bg-black"
-            style={{
-              aspectRatio: review.next.canvas.join("/"),
-              maxHeight: "45dvh",
-              maxWidth: "calc(45dvh * " + review.next.canvas.join("/") + ")",
-            }}
-          >
-            <PlayerDisplay
-              dimensions={[
-                review.next.canvas[0] * 100,
-                review.next.canvas[1] * 100,
-              ]}
-              title="Proposed picture"
-              output={{
-                state: "present",
-                revision: 0,
-                frame: "proposed",
-                still: "data:image/png;base64," + review.preview.data,
-                countdowns: countdownPreview(review.next.items),
-              }}
-              onStatus={(state) => {
-                if (state === "ready") setLoaded(review);
-                if (state === "unavailable")
-                  setProblem(
-                    "Could not load this preview. Go back and try again.",
-                  );
-              }}
-            />
-          </div>
-          {visibleVideos(review.next).length > 0 && (
-            <p className="text-xs text-ink-300">
-              Video continues behind the reviewed layers on the TV.
-            </p>
-          )}
-          {countdownPreview(review.next.items) && (
-            <p className="text-xs text-ink-300">
-              This preview shows clock positions at full duration. Clocks
-              already on screen keep their time.
-            </p>
-          )}
-        </>
-      )}
       {discardsRoll && (
         <p className="text-amber-200">
           Hiding these dice discards their private roll.
@@ -209,7 +164,7 @@ export function ReviewLayer({
         Applying this change ends temporary timers and marks. Effects anchored
         to a hidden layer may stop.
       </p>
-      {(!valid || expired || problem || run.map.problem) && (
+      {((!valid && !disabled) || problem || run.map.problem) && (
         <p role="alert" className="text-amber-200">
           {problem ||
             run.map.problem ||
@@ -217,40 +172,19 @@ export function ReviewLayer({
         </p>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <button type="button" className={choice} onClick={close}>
+        <button type="button" className={choice} onClick={dismiss}>
           {pending ? "Close" : "Cancel"}
         </button>
-        {review ? (
-          <div className="flex gap-2">
-            <button
-              type="button"
-              className={choice}
-              disabled={pending}
-              onClick={() => setReview(undefined)}
-            >
-              Back
-            </button>
-            <button
-              type="button"
-              className={choice + " bg-ember-500/15 text-ember-300"}
-              disabled={
-                !valid || expired || pending || armed !== review || !!problem
-              }
-              onClick={() => run.map.submit(change, review, close)}
-            >
-              Apply
-            </button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            className={choice + " border border-ink-700"}
-            disabled={!valid || loading || run.map.unsettled}
-            onClick={() => void preview()}
-          >
-            {loading ? "Checking…" : "Preview change"}
-          </button>
-        )}
+        <button
+          type="button"
+          className={choice + " bg-ember-500/15 text-ember-300"}
+          disabled={!valid || disabled || run.map.unsettled}
+          onClick={(event) => {
+            if (event.detail < 2) void apply();
+          }}
+        >
+          {pending ? "Applying…" : loading ? "Checking…" : "Apply"}
+        </button>
       </div>
     </SceneDialog>
   );

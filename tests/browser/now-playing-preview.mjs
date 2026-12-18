@@ -76,8 +76,8 @@ export async function checkNowPlayingPreview({ open, page, button }) {
     Math.abs(inset.width / small.width - 0.3) < 0.01,
     JSON.stringify({ inset, small }),
   );
-  await button("Expand preview", panel).click();
-  await button("Restore preview", panel).waitFor();
+  await button("Expand view", panel).click();
+  await button("Restore view", panel).waitFor();
   await page.waitForFunction(
     (w) =>
       document
@@ -88,11 +88,11 @@ export async function checkNowPlayingPreview({ open, page, button }) {
   );
   if (shots) await page.screenshot({ path: shots + "/video-expanded.png" });
   assert.ok((await movieBox(movies.first())).width > small.width + 100);
-  await button("Blank all", panel).waitFor();
+  await button("Blank all screens", panel).waitFor();
   await page.evaluate(() => window.refreshPicture());
   await waitForOverlay(original);
   await page.keyboard.press("Escape");
-  await button("Expand preview", panel).waitFor();
+  await button("Expand view", panel).waitFor();
   assert.ok(
     await page.evaluate(
       () =>
@@ -172,9 +172,9 @@ export async function checkNowPlayingPreview({ open, page, button }) {
   );
   assert.ok(await page.evaluate(() => window.watchReads.some((r) => r.poster)));
   assert.equal(await movies.count(), 0);
-  await button("Expand preview", panel).tap();
+  await button("Expand view", panel).tap();
   if (shots) await page.screenshot({ path: shots + "/video-phone.png" });
-  await button("Restore preview", panel).tap();
+  await button("Restore view", panel).tap();
   await button("Close", panel).tap();
   console.log(
     "The shared display keeps muted decoders through redraws and uses an approved poster when video fails",
@@ -262,8 +262,8 @@ async function checkDelayedLayout(page, panel, button) {
   const layout = () =>
     Promise.all([
       panel.boundingBox(),
-      button("Blank all", panel).boundingBox(),
-      button("Expand preview", panel).boundingBox(),
+      button("Blank all screens", panel).boundingBox(),
+      button("Expand view", panel).boundingBox(),
       panel.getByRole("group", { name: "Scene volumes" }).boundingBox(),
     ]);
   for (const width of [1280, 850, 360]) {
@@ -310,7 +310,7 @@ async function checkDelayedLayout(page, panel, button) {
     assert.ok(await button("Stop all audio", panel).isDisabled());
     assert.deepEqual(await panel.boundingBox(), initial[0]);
     assert.deepEqual(
-      await button("Blank all", panel).boundingBox(),
+      await button("Blank all screens", panel).boundingBox(),
       initial[1],
     );
   }
@@ -394,7 +394,7 @@ async function checkTransparentDrag({ open, page, button, panel }) {
     };
   });
   await button("Now playing").click();
-  await button("Expand preview", panel).click();
+  await button("Expand view", panel).click();
   const monitor = panel.locator("[data-screen-monitor]");
   const frame = monitor.frameLocator("iframe");
   const map = button("Map · Harbour town", monitor);
@@ -802,8 +802,8 @@ async function checkPlayingLayers({ open, page, button, panel, shots }) {
           a.action === "updateLive" && a.scene.items[0].view?.center[0] > 0.5,
       ) && !window.controller.state.getState().busy,
   );
-  await button("Expand preview", panel).click();
-  await button("Restore preview", panel).waitFor();
+  await button("Expand view", panel).click();
+  await button("Restore view", panel).waitFor();
   await page.waitForFunction(
     (w) =>
       document.querySelector("[data-playing-canvas]")?.getBoundingClientRect()
@@ -841,7 +841,7 @@ async function checkPlayingLayers({ open, page, button, panel, shots }) {
     );
     assert.deepEqual(scene.tracks, before.tracks);
   }
-  await button("Restore preview", panel).click();
+  await button("Restore view", panel).click();
   await button("Close", panel).click();
   console.log(
     "The live frame retains approved fog, overlaid controls, video and independent cameras",

@@ -297,7 +297,7 @@ async fn anonymous_battles_allow_turn_saves_and_unconfirmed_receipts_can_be_retr
     let shown = status().await.unwrap();
     assert_eq!(
         shown["turnRosters"][&id],
-        json!({"names":[],"current":null})
+        json!({"names":[],"current":null,"running":true,"canStart":false,"canNext":false,"canPrevious":false})
     );
     assert!(shown.get("retryPaint").is_none());
 
@@ -379,7 +379,7 @@ async fn running_turn_board_can_lose_all_labels_but_new_presentations_still_requ
     let shown = status().await.unwrap();
     assert_eq!(
         shown["turnRosters"][&id],
-        json!({"names":["Pathfinder"],"current":0})
+        json!({"names":["Pathfinder"],"current":0,"running":true,"canStart":false,"canNext":false,"canPrevious":false})
     );
     encounter.meta.extra.get_mut("combatants").unwrap()[0]["showOnScreen"] = json!(false);
     let (_, painted) = tokio::join!(
@@ -389,12 +389,268 @@ async fn running_turn_board_can_lose_all_labels_but_new_presentations_still_requ
     assert!(painted.get("turnRosters").is_none());
     assert_eq!(
         status().await.unwrap()["turnRosters"][&id],
-        json!({"names":[],"current":null})
+        json!({"names":[],"current":null,"running":true,"canStart":false,"canNext":false,"canPrevious":false})
     );
     assert!(
         command(host, json!({"action":"preview","scene":scene}))
             .await
             .is_err()
+    );
+    table.close().await;
+}
+
+// Steps use the same grant as other compact controls, with no candidate
+// data for a client to smuggle into private rows or calendar settings.
+fn step(edit: &Value, scene: &Value, index: usize, kind: &str) -> Value {
+    json!({
+        "action":"updateLive", "sceneControls":true, "proof":edit["liveProof"],
+        "epoch":edit["epoch"], "revision":edit["revision"], "scene":scene,
+        "sceneStep":{"kind":kind, "id":scene["items"][index]["id"]}
+    })
+}
+
+#[tokio::test]
+async fn steps_follow_only_the_confirmed_show_and_leave_authored_sources_untouched() {
+    let table = plain_table().await;
+    let host = &table.served;
+    let first = pair_display(host, &table.http, &table.origin).await;
+    let second = pending_display(&table, 2).await;
+    command(host, json!({"action":"allow","target":2}))
+        .await
+        .unwrap();
+    poll_media(&table, &first, None).await;
+    poll_media(&table, &second, None).await;
+    let gm = table.seat("Author").await;
+    table.pair(&gm.token, "Author", true);
+    let state = table.app.state::<AppState>();
+    let calendar = json!({
+        "today":{"day":30,"month":1,"year":1},
+        "months":[{"name":"Frost","days":30}]
+    });
+    let campaign = state
+        .update_campaign(
+            None,
+            None,
+            Some(serde_json::from_value(json!({"calendar":calendar})).unwrap()),
+        )
+        .unwrap();
+    let (mut encounter, mut layout) = checks::battle_scene(&table);
+    encounter
+        .meta
+        .extra
+        .insert("status".into(), json!("planned"));
+    encounter.meta.extra.insert("round".into(), json!(0));
+    let encounter = encounter_save::save(&table, &gm.token, encounter).await;
+    let id = &encounter.meta.id;
+    let annotations = crate::storage::scenes::MapAnnotations::default();
+    layout["items"][0]["rect"] = json!([0, 0, 0.5, 1]);
+    layout["items"][1] = json!({
+        "id":Uuid::new_v4().to_string(),"kind":"initiative","sourceId":id,
+        "rect":[0.5,0,0.5,0.5],"fit":"contain","annotations":annotations
+    });
+    layout["items"]
+        .as_array_mut()
+        .unwrap()
+        .resize(4, Value::Null);
+    layout["items"][2] = json!({
+        "id":Uuid::new_v4().to_string(),"kind":"date","rect":[0.5,0.5,0.5,0.25],
+        "fit":"contain","annotations":annotations
+    });
+    layout["items"][3] = json!({
+        "id":Uuid::new_v4().to_string(),"kind":"progress","rect":[0.5,0.75,0.5,0.25],
+        "fit":"contain","annotations":annotations,"progress":{"value":1,"total":6}
+    });
+    let date = layout["items"][2]["id"].as_str().unwrap();
+    for target in [1, 2] {
+        let (show, _) = review(&table, &layout, target).await;
+        command(host, show).await.unwrap();
+    }
+    let (_, untouched) = tokio::join!(paint(&table, 1, &first), paint(&table, 2, &second));
+    let edit = || command(host, json!({"action":"editLive","sceneControls":true}));
+    let initial = edit().await.unwrap();
+    assert_eq!(initial["sceneSteps"], true);
+    assert_eq!(initial["turnRosters"][id]["canStart"], true);
+    assert_eq!(initial["canAdvanceDay"], true);
+    let scene = &initial["live"];
+    let start = step(&initial, scene, 0, "start");
+    let mut mixed = start.clone();
+    mixed["scene"]["items"][3]["progress"]["value"] = json!(3);
+    let mut unscoped = start.clone();
+    unscoped["sceneControls"] = json!(false);
+    let mut unknown = start.clone();
+    unknown["sceneStep"]["id"] = json!(Uuid::new_v4().to_string());
+    for invalid in [
+        mixed,
+        unscoped,
+        unknown,
+        step(&initial, scene, 2, "start"),
+        step(&initial, scene, 0, "day"),
+        step(&initial, scene, 0, "next"),
+    ] {
+        assert!(command(host, invalid).await.is_err());
+    }
+    let send = async |input| {
+        let (result, _) = tokio::join!(command(host, input), paint(&table, 1, &first));
+        let status = result.unwrap();
+        assert_eq!(status["presentationId"], initial["presentationId"]);
+        status
+    };
+    let started = send(start.clone()).await;
+    assert!(command(host, start).await.is_err());
+    assert_eq!(started["turnRosters"][id]["current"], 0);
+    assert_eq!(started["turnRosters"][id]["canPrevious"], false);
+    let next = send(step(&started, scene, 1, "next")).await;
+    assert_eq!(next["turnRosters"][id]["current"], 1);
+    let day = send(step(&next, scene, 2, "day")).await;
+    assert_eq!(day["dateLabels"][date], "1 Frost 2");
+    assert_eq!(day["turnRosters"][id]["current"], 1);
+    let recovered = command(host, json!({"action":"readLive"})).await.unwrap();
+    assert_eq!(recovered["live"], *scene);
+    assert!(recovered["live"].get("sceneStep").is_none());
+    let mut progress = step(&day, scene, 0, "next");
+    progress.as_object_mut().unwrap().remove("sceneStep");
+    progress["scene"]["items"][3]["progress"]["value"] = json!(2);
+    let changed = send(progress.clone()).await;
+    assert_eq!(changed["dateLabels"][date], "1 Frost 2");
+    assert_eq!(changed["turnRosters"][id]["current"], 1);
+    let back = send(step(&changed, &progress["scene"], 0, "previous")).await;
+    assert_eq!(back["turnRosters"][id]["current"], 0);
+    assert_eq!(back["dateLabels"][date], "1 Frost 2");
+    assert_eq!(state.read_element(id).unwrap().version, encounter.version);
+    assert_eq!(
+        state.current_campaign().unwrap().extra["calendar"],
+        calendar
+    );
+    let other = command(host, json!({"action":"status","target":2}))
+        .await
+        .unwrap();
+    assert_eq!(other["turnRosters"][id]["canStart"], true);
+    assert_eq!(other["dateLabels"][date], "30 Frost 1");
+    assert_eq!(poll_media(&table, &second, None).await, untouched);
+
+    // A real editor save is authoritative for the edited source only.
+    let mut update = encounter.clone();
+    update.meta.extra.insert("status".into(), json!("running"));
+    update.meta.extra.insert("turn".into(), json!(1));
+    update.meta.extra.insert("round".into(), json!(1));
+    let (_, _, _) = tokio::join!(
+        encounter_save::save(&table, &gm.token, update),
+        paint(&table, 1, &first),
+        paint(&table, 2, &second)
+    );
+    let after = edit().await.unwrap();
+    assert_eq!(after["turnRosters"][id]["current"], 1);
+    assert_eq!(after["dateLabels"][date], "1 Frost 2");
+    let patch = json!({"campaignId":campaign.id, "expected":{"calendar":calendar},
+        "extra":{"calendar":{"today":{"day":2,"month":1,"year":2},"months":calendar["months"]}}});
+    let (_, _, _) = tokio::join!(
+        performance::gm(&table, &gm.token, "patch_campaign", patch),
+        paint(&table, 1, &first),
+        paint(&table, 2, &second)
+    );
+    let fresh = edit().await.unwrap();
+    assert_eq!(fresh["dateLabels"][date], "2 Frost 2");
+    let last = send(step(&fresh, &fresh["live"], 2, "day")).await;
+    assert_eq!(last["dateLabels"][date], "3 Frost 2");
+    command(host, json!({"action":"blank"})).await.unwrap();
+    assert!(
+        command(host, step(&last, &fresh["live"], 2, "day"))
+            .await
+            .is_err()
+    );
+    let (show, _) = review(&table, &layout, 1).await;
+    command(host, show).await.unwrap();
+    paint(&table, 1, &first).await;
+    let restarted = edit().await.unwrap();
+    assert_eq!(restarted["dateLabels"][date], "2 Frost 2");
+    assert_ne!(restarted["presentationId"], initial["presentationId"]);
+    table.close().await;
+}
+
+#[tokio::test]
+async fn temporary_turn_checks_the_exact_source_and_only_announces_a_new_public_row() {
+    let table = plain_table().await;
+    let host = &table.served;
+    let tv = pair_display(host, &table.http, &table.origin).await;
+    let gm = table.seat("Author").await;
+    table.pair(&gm.token, "Author", true);
+    let poll = |ack, seq| visuals::visual_poll(&table, &tv, ack, seq);
+    poll(Value::Null, 0).await;
+    let state = table.app.state::<AppState>();
+    let mut encounter = state
+        .create_element(
+            "encounter",
+            "Watch",
+            Some(
+                serde_json::from_value(json!({
+                    "status":"running","turn":0,"round":1,"combatants":[
+                        {"id":"a","name":"First","showOnScreen":true},
+                        {"id":"b","name":"Hidden","showOnScreen":false},
+                        {"id":"c","name":"Down","showOnScreen":true,"down":true},
+                        {"id":"d","name":"Guide","showOnScreen":true}
+                    ]
+                }))
+                .unwrap(),
+            ),
+        )
+        .unwrap();
+    let mut layout = sample();
+    layout["items"][0]["kind"] = json!("initiative");
+    layout["items"][0]["text"] = Value::Null;
+    layout["items"][0]["sourceId"] = json!(encounter.meta.id);
+    layout["visualCues"] = json!([{
+        "id":Uuid::new_v4().to_string(),"name":"Turn","cueEvent":"turn",
+        "kind":"edge","icon":"star","durationMs":4000,"color":"#aa5500"
+    }]);
+    let (show, _) = review(&table, &layout, 1).await;
+    command(host, show).await.unwrap();
+    let first = poll(Value::Null, 0).await;
+    poll(first["revision"].clone(), 0).await;
+    let edit = || command(host, json!({"action":"editLive","sceneControls":true}));
+    let stale = edit().await.unwrap();
+    // HP is private, so there is no new receipt. Even so, the old step
+    // grant must not advance a newly saved encounter.
+    encounter.meta.extra.get_mut("combatants").unwrap()[1]["hp"] = json!(4);
+    let saved = encounter_save::save(&table, &gm.token, encounter).await;
+    assert!(
+        command(host, step(&stale, &stale["live"], 0, "next"))
+            .await
+            .is_err()
+    );
+    let initial = edit().await.unwrap();
+    assert_eq!(initial["revision"], stale["revision"]);
+    let advance = async |before: &Value| {
+        let mut intent = step(before, &initial["live"], 0, "next");
+        intent["sceneChecks"] = json!(true);
+        let receipt = async {
+            let status = || command(host, json!({"action":"status"}));
+            while status().await.unwrap()["display"] != "sending" {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let next = poll(before["revision"].clone(), 0).await;
+            assert_eq!(next["visual"]["layers"], json!([]));
+            poll(
+                next["revision"].clone(),
+                next["visual"]["seq"].as_u64().unwrap(),
+            )
+            .await
+        };
+        let (reply, painted) = tokio::join!(
+            command(host, intent),
+            tokio::time::timeout(Duration::from_secs(6), receipt)
+        );
+        (reply.unwrap(), painted.unwrap())
+    };
+    let (hidden, ack) = advance(&initial).await;
+    assert!(hidden["turnRosters"][&saved.meta.id]["current"].is_null());
+    assert!(!hidden.to_string().contains("Hidden"));
+    assert!(ack["visual"]["layers"].is_null() || ack["visual"]["layers"] == json!([]));
+    let (guide, ack) = advance(&hidden).await;
+    assert_eq!(guide["turnRosters"][&saved.meta.id]["current"], 2);
+    assert_eq!(ack["visual"]["layers"][0]["cue"]["icon"], "star");
+    assert_eq!(
+        state.read_element(&saved.meta.id).unwrap().version,
+        saved.version
     );
     table.close().await;
 }

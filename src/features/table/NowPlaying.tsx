@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { Button } from "@/components/Button";
 import { EmergencyStop } from "@/features/scenes/EmergencyBlank";
+import { EmergencyWarnings } from "./EmergencyWarnings";
 import { SceneAlert } from "@/features/scenes/SceneAlert";
 import { SceneDialog } from "@/features/scenes/SceneDialog";
 import type { ScreenSummary } from "@/lib/types";
@@ -24,7 +25,6 @@ import {
 import { CueWarning, PlayOrderNav, PlayOrderRail } from "./PlayOrder";
 import { ScenePreview } from "./ScenePreview";
 import { SceneControls } from "./SceneControls";
-import { CampaignRefresh } from "./CampaignActions";
 import { usePrivateRolls, useRunningScene } from "./use-running-scene";
 import { choice } from "@/features/scenes/scene-style";
 import { screenNames } from "./now-playing-screens";
@@ -36,6 +36,9 @@ import {
 } from "./use-playback";
 import { useSceneTarget, type SceneTarget } from "./use-scene-target";
 import { useShowCue } from "./use-show-cue";
+import { useQueuedShow } from "./use-queued-show";
+import { PlayingTabs } from "./PlayingTabs";
+import { PendingSwitches } from "./PendingSwitches";
 import { VisualCueControls } from "./VisualCueControls";
 
 function displayKey(epoch: string, screen: ScreenSummary) {
@@ -56,9 +59,10 @@ function SceneChoice({
   const { scenes } = live.playback;
   return (
     <label className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-ink-300">
-      Playing scene
+      Controlling
       <select
         className="min-w-0 flex-1 rounded-md border border-ink-700 bg-ink-950 px-2 py-1.5 text-sm text-ink-100"
+        aria-label="Playing scene"
         value={live.target?.key ?? ""}
         disabled={disabled}
         onChange={(e) => {
@@ -107,9 +111,10 @@ export function NowPlayingDialog({
   const switching =
     !!cue.showing ||
     !!cue.outgoing ||
-    !!displayed.target?.picture.some(
-      (s) => s.pendingPlayback || s.display === "sending",
-    );
+    !!displayed.target?.picture.some((s) => s.pendingPlayback);
+  const mixerDisabled =
+    switching ||
+    !!displayed.target?.picture.some((s) => s.display === "sending");
   const running = useRunningScene(live, switching);
   const order = usePlayOrder({
     playingSceneId: cue.sceneId,
@@ -121,6 +126,16 @@ export function NowPlayingDialog({
   });
   const [view, setView] = useState<"scene" | "channels">("scene");
   const [alerts, setAlerts] = useState<HTMLDivElement | null>(null);
+  // Short two-column windows still need room for tools and the master level.
+  const [shortView] = useState(() =>
+    window.matchMedia("(min-width: 48rem) and (max-height: 46rem)"),
+  );
+  const [compact, setCompact] = useState(shortView.matches);
+  useEffect(() => {
+    const resize = () => setCompact(shortView.matches);
+    shortView.addEventListener("change", resize);
+    return () => shortView.removeEventListener("change", resize);
+  }, [shortView]);
   const [large, setLarge] = useState(false);
   const [watched, watch] = useState(() => {
     const first =
@@ -147,19 +162,15 @@ export function NowPlayingDialog({
     setView(next);
   };
   const { controller, status, pending, hasSpeakers, notice, error } = playback;
+  const controls = useQueuedShow(
+    order,
+    cue,
+    running,
+    playback.blocked || playback.sending,
+  );
   if (!status) return null;
   const { target } = displayed;
   const playing = target?.playback;
-  const controls = {
-    order,
-    cue,
-    disabled:
-      playback.blocked ||
-      playback.sending ||
-      switching ||
-      running.saving ||
-      !!running.map.queued,
-  };
   const { scenes } = displayed.playback;
   const choosing =
     scenes.length > 1 || (!!scenes.length && !!displayed.chosen && !target);
@@ -184,8 +195,9 @@ export function NowPlayingDialog({
       width={
         expanded
           ? "now-playing w-[calc(100vw-2rem)] h-[calc(100dvh-2rem)]"
-          : "now-playing w-[min(calc(100vw-2rem),70rem)] h-[90dvh] min-[48rem]:h-[min(90dvh,40rem)]"
+          : "now-playing w-[min(calc(100vw-2rem),80rem)] h-[min(90dvh,60rem)]"
       }
+      titleClassName="text-sm font-semibold text-ink-100 max-[27rem]:sr-only"
       headerClassName="min-h-[46px] gap-x-2 gap-y-1.5 px-2 py-2 sm:gap-x-3 sm:px-4"
       close={leave}
       onDismiss={expanded ? () => setLarge(false) : leave}
@@ -197,23 +209,25 @@ export function NowPlayingDialog({
           setLarge(false);
           return;
         }
-        if (!event.defaultPrevented && !controls.disabled) live.shortcut(event);
+        if (
+          !event.defaultPrevented &&
+          !mixerDisabled &&
+          !playback.blocked &&
+          !playback.sending
+        )
+          live.shortcut(event);
       }}
       lead={
         <div className="order-last flex min-h-[29px] min-w-0 basis-full items-center gap-2 min-[60rem]:order-none min-[60rem]:basis-0 min-[60rem]:grow">
           <PlayOrderNav {...controls} />
           <p
             role="status"
-            title={notice || destination}
-            className={
-              "ml-auto w-[6.5rem] shrink-0 truncate text-right text-xs sm:w-36 " +
-              (notice ? "text-amber-200" : "text-emerald-300")
-            }
+            title={destination}
+            className="ml-auto w-[6.5rem] shrink-0 truncate text-right text-xs text-emerald-300 sm:w-36"
           >
-            {notice ||
-              (onScreens && onScreens.length > 2
-                ? "On " + onScreens.length + " screens"
-                : destination)}
+            {onScreens && onScreens.length > 2
+              ? "On " + onScreens.length + " screens"
+              : destination}
           </p>
         </div>
       }
@@ -224,7 +238,7 @@ export function NowPlayingDialog({
             className="shrink-0 rounded-[7px] border border-ink-700 px-3 py-[5px] text-ink-200 hover:bg-ink-800"
             onClick={() => void controller.blank(status, 0)}
           >
-            Blank all
+            Blank all screens
           </button>
           <EmergencyStop controller={controller} compact />
         </div>
@@ -254,13 +268,14 @@ export function NowPlayingDialog({
           ref={setAlerts}
           className="absolute inset-x-2 top-2 mx-auto flex max-h-[30dvh] w-fit max-w-[min(30rem,calc(100%-1rem))] flex-col items-center gap-2 overflow-y-auto overscroll-contain"
         >
-          {running.refresh && <CampaignRefresh live={live} run={running} />}
-          {!target && running.info && (
-            <SceneAlert
-              inline
-              message={running.info}
-              dismiss={() => running.setInfo("")}
-            />
+          <EmergencyWarnings controller={controller} />
+          {notice && (
+            <p
+              role="status"
+              className="rounded-lg border border-amber-400/40 bg-ink-900 px-3 py-2 text-xs text-amber-200 shadow-lg"
+            >
+              {notice}
+            </p>
           )}
           {error && (
             <SceneAlert
@@ -312,7 +327,7 @@ export function NowPlayingDialog({
               pane +
               (expanded
                 ? " gap-2 p-2 sm:p-3"
-                : " gap-3 px-4 pb-4 pt-[18px] @min-[62rem]/now:px-5")
+                : " gap-2.5 px-3 py-3 @min-[62rem]/now:px-5")
             }
           >
             {choosing && (
@@ -330,7 +345,7 @@ export function NowPlayingDialog({
                   live={displayed}
                   back={() => show("scene")}
                   backRef={back}
-                  switching={switching}
+                  switching={mixerDisabled}
                 />
               </div>
             ) : playback.screens.length ? (
@@ -351,12 +366,15 @@ export function NowPlayingDialog({
                       const key = displayKey(status.epoch, s);
                       return (
                         <option key={key} value={key}>
-                          Viewing Screen {s.target}
+                          Watching Screen {s.target}
                         </option>
                       );
                     })}
                   </select>
-                  <h3 className="min-w-0 flex-1 truncate font-serif text-base font-bold leading-tight text-ink-100">
+                  <h3
+                    title={viewed?.title ?? viewed?.playback?.name}
+                    className="min-w-0 flex-1 truncate font-serif text-base font-bold leading-tight text-ink-100"
+                  >
                     {viewed &&
                       (viewed.title ??
                         viewed.playback?.name ??
@@ -370,7 +388,7 @@ export function NowPlayingDialog({
                         aria-label="Open in Scenes"
                         title="Open the saved scene in Scenes"
                         className="grid size-7 shrink-0 place-items-center rounded text-ink-300 enabled:hover:bg-ink-800 enabled:hover:text-ink-100 disabled:opacity-40"
-                        disabled={switching}
+                        disabled={mixerDisabled}
                         onClick={order.openPlaying}
                       >
                         <Pencil size={14} aria-hidden />
@@ -381,14 +399,12 @@ export function NowPlayingDialog({
                     className={toolButton + " ml-auto text-xs"}
                     aria-expanded={expanded}
                     disabled={!viewed}
-                    title={
-                      expanded ? "Restore preview (Esc)" : "Expand preview"
-                    }
+                    title={expanded ? "Restore view (Esc)" : "Expand view"}
                     onClick={() => setLarge(!expanded)}
                   >
                     {expanded ? <Shrink size={14} /> : <Expand size={14} />}
                     <span className="@max-[23rem]/monitor:sr-only">
-                      {expanded ? "Restore preview" : "Expand preview"}
+                      {expanded ? "Restore view" : "Expand view"}
                     </span>
                   </button>
                 </div>
@@ -410,12 +426,33 @@ export function NowPlayingDialog({
                   </p>
                 )}
                 {(target || (viewed?.sceneId && !viewed.playback)) && (
-                  <SceneMix
-                    key={target?.key}
-                    live={displayed}
-                    compact={expanded}
-                    switching={switching}
-                  />
+                  <div className="flex min-w-0 shrink-0 flex-col gap-1">
+                    <div className="flex h-5 shrink-0 items-center gap-1.5 text-xs text-ink-300">
+                      {target && (
+                        <>
+                          <span>Controlling</span>
+                          <span
+                            className="min-w-0 flex-1 truncate font-semibold text-ink-100"
+                            title={target.label}
+                          >
+                            {target.playback?.name ??
+                              target.picture[0]?.title ??
+                              "Untitled scene"}
+                          </span>
+                          <span className="shrink-0 text-emerald-300">
+                            {target.targets.length > 1 ? "Screens " : "Screen "}
+                            {target.targets.join(", ")}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    <SceneMix
+                      key={target?.key}
+                      live={displayed}
+                      compact={expanded || compact}
+                      switching={mixerDisabled}
+                    />
+                  </div>
                 )}
               </>
             ) : (
@@ -435,56 +472,75 @@ export function NowPlayingDialog({
             aria-label="Cues and screens"
             className={
               pane +
-              " gap-3.5 border-ink-800 bg-ink-900 p-4 " +
+              " gap-3 border-ink-800 bg-ink-900 p-3 " +
               (expanded
                 ? "@max-[60rem]/now:border-t @min-[60rem]/now:border-l @min-[46rem]/now:@max-[60rem]/now:grid @min-[46rem]/now:@max-[60rem]/now:grid-cols-2 @min-[46rem]/now:@max-[60rem]/now:items-start"
                 : "@max-[46rem]/now:border-t @min-[46rem]/now:border-l")
             }
           >
-            {/* Only the cue list changes height between scenes. On wide screens
-                it scrolls above the speakers. In a stack, put speakers first. */}
-            <div
-              className="relative flex min-w-0 flex-col gap-3.5 @min-[46rem]/now:min-h-[min(15rem,100%)] @min-[46rem]/now:flex-1 @min-[46rem]/now:overflow-y-auto"
-              inert={!!cue.outgoing}
-            >
-              {target && (
-                <SceneControls
-                  key={target.key}
+            <div className="relative flex min-w-0 flex-col gap-2 @min-[46rem]/now:min-h-[min(12rem,100%)] @min-[46rem]/now:flex-1">
+              <PendingSwitches key={status.epoch} playback={playback} />
+              <div className="contents" inert={!!cue.outgoing}>
+                <PlayingTabs
                   live={displayed}
-                  dice={dice}
-                  running={running}
-                  switching={switching}
-                  watch={(screen) => watch(displayKey(status.epoch, screen))}
+                  hasControls={
+                    !!target?.picture.some(
+                      (s) =>
+                        s.countdowns?.length ||
+                        s.encounterIds?.length ||
+                        s.canAdvanceDay,
+                    ) ||
+                    !!running.map.confirmed?.items.some(
+                      (i) =>
+                        !i.hidden &&
+                        ["progress", "dice", "date"].includes(i.kind),
+                    )
+                  }
+                  scene={
+                    target && (
+                      <SceneControls
+                        key={target.key}
+                        live={displayed}
+                        dice={dice}
+                        running={running}
+                        switching={switching}
+                        watch={(screen) =>
+                          watch(displayKey(status.epoch, screen))
+                        }
+                      />
+                    )
+                  }
+                  visuals={
+                    <VisualCueControls
+                      key={status.epoch}
+                      alerts={alerts}
+                      live={displayed}
+                      switching={switching}
+                    />
+                  }
+                  sounds={
+                    <CueList live={displayed} switching={mixerDisabled} />
+                  }
                 />
-              )}
-              <VisualCueControls
-                key={status.epoch}
-                alerts={alerts}
-                live={displayed}
-                switching={switching}
-              />
-
-              <div className="mt-auto shrink-0 empty:hidden">
-                <CueList live={displayed} switching={switching} />
               </div>
             </div>
             <div
               className={
-                "flex shrink-0 flex-col gap-2.5 border-ink-800 @max-[46rem]/now:order-first " +
+                "flex shrink-0 flex-col gap-1 border-ink-800 @max-[46rem]/now:order-first " +
                 (expanded
-                  ? "@min-[60rem]/now:border-t @min-[60rem]/now:pt-3.5"
-                  : "@min-[46rem]/now:border-t @min-[46rem]/now:pt-3.5")
+                  ? "@min-[60rem]/now:border-t @min-[60rem]/now:pt-2"
+                  : "@min-[46rem]/now:border-t @min-[46rem]/now:pt-2")
               }
             >
               <ScreenList playback={playback} />
               {/* The speaker rows stay put when the link transfers focus to Back. */}
-              <div className="flex h-4">
+              <div className="flex h-7">
                 {view === "scene" && playing && (
                   <button
                     ref={channelsLink}
-                    disabled={switching}
+                    disabled={mixerDisabled}
                     type="button"
-                    className="rounded text-xs text-ink-300 underline-offset-2 hover:text-ink-100 hover:underline"
+                    className={toolButton + " text-xs"}
                     onClick={() => show("channels")}
                   >
                     All channels

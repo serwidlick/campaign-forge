@@ -659,6 +659,76 @@ function multi(
   return { ...connected, target, screens, expiredTargets: [] };
 }
 
+test("failed emergency commands survive polls and only the latest attempt per TV wins", async () => {
+  let status = { ...multi(1), groupRevision: 8 };
+  let reject = true;
+  const late = Promise.withResolvers();
+  let delay = true;
+  const controller = createScreenController(async ({ action, target }) => {
+    if (action === "status") return status;
+    if (action === "blank" && delay) {
+      delay = false;
+      return late.promise;
+    }
+    if (reject) throw Error("Transport failed");
+    return { ...status, target };
+  });
+  await controller.poll();
+  const failures = () =>
+    controller.state
+      .getState()
+      .emergencyFailures.map((f) => [f.action, f.screens.map((s) => s.target)]);
+  const first = controller.blank(status, 0);
+  await controller.stopAudio(status);
+  await controller.blank(status, 1);
+  await controller.poll();
+  assert.deepEqual(failures(), [
+    ["blank", [1]],
+    ["stopAudio", [1, 2]],
+  ]);
+  reject = false;
+  await controller.blank(status, 1);
+  late.reject(Error("Delayed blank failed"));
+  await first;
+  assert.deepEqual(failures(), [
+    ["blank", [2]],
+    ["stopAudio", [1, 2]],
+  ]);
+  await controller.stopAudio(status);
+  assert.deepEqual(failures(), [["blank", [2]]]);
+  status = { ...status, epoch: "another host" };
+  await controller.poll();
+  assert.deepEqual(failures(), []);
+});
+
+test("an old audio failure does not undo a confirmed stop or leak to a new host", async () => {
+  for (const reconnect of [false, true]) {
+    let status = multi(1);
+    const late = Promise.withResolvers();
+    let first = true;
+    const controller = createScreenController(async ({ action }) => {
+      if (action === "stopAudio" && first) {
+        first = false;
+        return late.promise;
+      }
+      return status;
+    });
+    await controller.poll();
+    const waiting = controller.stopAudio(status);
+    assert.equal(first, false);
+    if (reconnect) {
+      status = { ...status, epoch: "replacement" };
+      await controller.poll();
+    } else {
+      await controller.stopAudio(status);
+    }
+    late.reject(Error("Older audio failure"));
+    await waiting;
+    assert.deepEqual(controller.state.getState().emergencyFailures, []);
+    assert.equal(controller.state.getState().error, null);
+  }
+});
+
 test("a late group playback reply refreshes the selected screen without replacing its preview", async () => {
   const first = multi(1);
   const second = multi(2);
@@ -988,46 +1058,7 @@ test("connect opens an idle screen and resumes a pending phrase without creating
   ]);
 });
 
-test("saving a last live copy blocks replacement through both the read and the write", async () => {
-  const status = multi(1);
-  const screen = status.screens[0];
-  Object.assign(screen, { display: "showing", variant: "inn" });
-  const calls = [];
-  const read = Promise.withResolvers();
-  const written = Promise.withResolvers();
-  const writing = Promise.withResolvers();
-  const controller = createScreenController(
-    async ({ action }) => {
-      calls.push(action);
-      if (action === "readLive") return read.promise;
-      if (action === "preview") return { ...status, preview };
-      return status;
-    },
-    async () => true,
-  );
-  await controller.poll();
-  await controller.run(status, {
-    action: "preview",
-    source: { id: "river" },
-  });
-  const saving = controller.preserve(status, screen, async (scene) => {
-    writing.resolve(scene);
-    return written.promise;
-  });
-  await controller.run(status, { action: "show" });
-  await controller.select(status, 2);
-  read.resolve({ ...status, live: { name: "Inn" } });
-  assert.deepEqual(await writing.promise, { name: "Inn" });
-  await controller.run(status, { action: "show" });
-  assert.deepEqual(calls, ["status", "preview", "readLive"]);
-  written.resolve(true);
-  await saving;
-  assert.deepEqual(controller.state.getState().preserved, ["inn"]);
-  await controller.run(status, { action: "show" });
-  assert.equal(calls.at(-1), "show");
-});
-
-test("a failed live copy save is visible and emergency blank interrupts a retry", async () => {
+test("a temporary picture never flushes editor drafts or needs a save before quick Show", async () => {
   const status = multi(1);
   const screen = status.screens[0];
   Object.assign(screen, { display: "showing", variant: "inn" });
@@ -1035,65 +1066,25 @@ test("a failed live copy save is visible and emergency blank interrupts a retry"
   const controller = createScreenController(
     async ({ action }) => {
       calls.push(action);
-      if (action === "readLive") return { ...status, live: { name: "Inn" } };
-      return status;
+      return action === "preview" ? { ...status, preview } : status;
     },
-    async () => true,
+    async () => assert.fail("Now playing must not flush any private edits"),
   );
   await controller.poll();
-  await controller.preserve(status, screen, async () => false);
-  assert.match(controller.state.getState().error, /Could not save/);
-  const saving = controller.preserve(status, screen, async () => true);
-  await controller.blank(status, 1);
-  await saving;
-  assert.equal(calls.at(-1), "blank");
-  assert.equal(controller.state.getState().busy, null);
-  assert.deepEqual(controller.state.getState().preserved, []);
-});
-
-test("an unconfirmed live save releases polling and late completion cannot claim success", async (t) => {
-  const timer = t.mock.method(globalThis, "setTimeout", () => undefined);
-  const status = multi(1);
-  const screen = status.screens[0];
-  Object.assign(screen, { display: "showing", variant: "inn" });
-  const writing = Promise.withResolvers();
-  const result = Promise.withResolvers();
-  const controller = createScreenController(
-    async ({ action }) =>
-      action === "readLive" ? { ...status, live: { name: "Inn" } } : status,
-    async () => true,
+  const source = { id: "river" };
+  const approval = await controller.inspect(status, source, 1, () => true);
+  await controller.run(
+    status,
+    { action: "show" },
+    {
+      target: 1,
+      valid: () => true,
+      approval: { source, proof: approval.proof },
+    },
   );
-  await controller.poll();
-  const saving = controller.preserve(status, screen, async () => {
-    writing.resolve();
-    return result.promise;
-  });
-  await writing.promise;
-  timer.mock.calls.at(-1).arguments[0]();
-  await saving;
-  assert.match(controller.state.getState().error, /Save unconfirmed/);
-  assert.equal(controller.state.getState().busy, null);
-  await controller.poll();
-  result.resolve(true);
-  await result.promise;
-  assert.deepEqual(controller.state.getState().preserved, []);
-});
-
-test("a saved variant is remembered across dialogs until its last screen changes", async () => {
-  const status = multi(1);
-  status.screens[1].variant = "inn";
-  const controller = createScreenController(
-    async () => status,
-    async () => true,
-  );
-  await controller.poll();
-  controller.state.setState({ preserved: ["inn"] });
-  controller.closePanel();
-  await controller.poll();
-  assert.deepEqual(controller.state.getState().preserved, ["inn"]);
-  status.screens[1].variant = null;
-  await controller.poll();
-  assert.deepEqual(controller.state.getState().preserved, []);
+  assert.deepEqual(calls, ["status", "preview", "show"]);
+  assert.equal(controller.state.getState().error, null);
+  assert.equal("saveLiveScene" in controller, false);
 });
 
 test("reading a confirmed live scene and blanking the group use their own screen revisions", async () => {

@@ -8,12 +8,18 @@ import {
   soundTestRunning,
 } from "@/features/table/screen-status";
 import { Button } from "@/components/Button";
+import { EmergencyWarnings } from "@/features/table/EmergencyWarnings";
 
 /** `outline` draws red-edged buttons after a divider, as Media's header does. */
 export function EmergencyBlank({ outline = false }: { outline?: boolean }) {
   const controller = useContext(SceneScreens)?.controller;
   return controller ? (
-    <BlankTargets controller={controller} outline={outline} />
+    <>
+      <BlankTargets controller={controller} outline={outline} />
+      <div className="order-last flex max-h-[30dvh] min-w-0 basis-full flex-col items-center gap-2 overflow-y-auto empty:hidden">
+        <EmergencyWarnings controller={controller} />
+      </div>
+    </>
   ) : null;
 }
 
@@ -33,7 +39,7 @@ type Props = Pick<
 >;
 
 /**
- * `compact` is the filled "Stop all" of Now playing, with the same name.
+ * `compact` is the filled "Stop all audio" of Now playing.
  * `persistent` keeps the outlined button in place, disabled, while nothing
  * plays: the Scenes safety bar never moves.
  */
@@ -65,7 +71,7 @@ export function EmergencyStop({
           if (canStop) void controller.stopAudio(status);
         }}
       >
-        Stop all
+        Stop all audio
       </button>
     );
   if (!canStop)
@@ -192,7 +198,6 @@ function BlankTargets({ controller, outline }: Props & { outline: boolean }) {
           aria-hidden
           className="mx-1 h-[22px] w-px bg-ink-700 max-sm:hidden"
         />
-        <EmergencyStop controller={controller} outline />
         {single ? (
           <button
             type="button"
@@ -207,13 +212,13 @@ function BlankTargets({ controller, outline }: Props & { outline: boolean }) {
           className={outlined}
           onClick={() => void controller.blank(status, 0)}
         >
-          Blank all
+          Blank all screens
         </button>
+        <EmergencyStop controller={controller} outline />
       </div>
     );
   return (
     <div className="flex flex-wrap gap-1">
-      <EmergencyStop controller={controller} />
       {single ? (
         <Button
           type="button"
@@ -230,8 +235,9 @@ function BlankTargets({ controller, outline }: Props & { outline: boolean }) {
         size="sm"
         onClick={() => void controller.blank(status, 0)}
       >
-        Blank all
+        Blank all screens
       </Button>
+      <EmergencyStop controller={controller} />
     </div>
   );
 }

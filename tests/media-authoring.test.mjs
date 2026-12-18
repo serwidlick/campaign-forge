@@ -35,13 +35,8 @@ const { audioPlaylists } = await loadModule(
 const { moveGroupTrack } = await loadModule(
   "/src/features/scenes/audio/groups.ts",
 );
-const {
-  auditionScene,
-  singleScreenRoute,
-  quickShowRoute,
-  needsRouteReview,
-  playbackOptions,
-} = await loadModule("/src/features/scenes/playback-routing.ts");
+const { auditionScene, singleScreenRoute, quickShowRoute, playbackOptions } =
+  await loadModule("/src/features/scenes/playback-routing.ts");
 const { channelLabel, groupedChannelLabel } = await loadModule(
   "/src/features/scenes/channel-label.ts",
 );
@@ -794,7 +789,7 @@ test("saving group levels checks membership and copies only the selected live co
   );
 });
 
-test("quick Show preserves a repeat's per-track sound and asks before broadening a split mix", () => {
+test("quick Show preserves a repeat's per-track sound and routes a new scene to available speakers", () => {
   const scene = {
     ...saved,
     id: "inn",
@@ -813,12 +808,9 @@ test("quick Show preserves a repeat's per-track sound and asks before broadening
   const screens = [speaker(1, music.id), speaker(2, "rain")];
   const route = quickShowRoute(scene, screens, library);
   assert.deepEqual(route.tracks, { [music.id]: [1], rain: [2] });
-  assert.equal(needsRouteReview(scene, screens, route), false);
   const next = { ...scene, id: "ferry" };
-  assert.equal(
-    needsRouteReview(next, screens, quickShowRoute(next, screens, library)),
-    true,
-  );
+  const allSpeakers = { poster: false, audioTarget: 0, tracks: {} };
+  assert.deepEqual(quickShowRoute(next, screens, library), allSpeakers);
   const videoOnly = {
     ...speaker(2, "rain"),
     playback: {
@@ -832,12 +824,5 @@ test("quick Show preserves a repeat's per-track sound and asks before broadening
     1,
   );
   const afterStill = [{ target: 1, mediaCapabilities: { audio: true } }];
-  assert.equal(
-    needsRouteReview(
-      scene,
-      afterStill,
-      quickShowRoute(scene, afterStill, library),
-    ),
-    true,
-  );
+  assert.deepEqual(quickShowRoute(scene, afterStill, library), allSpeakers);
 });

@@ -604,7 +604,8 @@ body {
   --on: var(--color-ember-400);
   --handle: var(--color-ember-300);
   appearance: none;
-  height: var(--thumb);
+  /* Keep the visual track thin while allowing some pointer imprecision. */
+  height: 28px;
   background: transparent;
   cursor: pointer;
 }
@@ -680,8 +681,24 @@ body {
     color 120ms 400ms;
 }
 
+.now-playing :is(button, select, input):focus-visible,
 .mix-range:focus-visible {
   outline: 2px solid var(--color-ember-400);
   outline-offset: 3px;
   border-radius: 4px;
+}
+
+/* In two columns, opening the queue must not displace the monitor or transport. */
+@container now (46rem <= width < 58rem) {
+  .now-queue-panel {
+    @apply absolute top-full left-2 z-10 w-72 rounded-lg border border-ink-700 bg-ink-900 p-2 shadow-xl;
+  }
+}
+
+/* Do not redistribute a fractional pixel between three faders when a
+   fourth group adds horizontal scrolling. */
+@container mix (31.5rem <= width < 42rem) {
+  .scene-groups:has(> :nth-child(3)) > * {
+    flex-grow: 0;
+  }
 }

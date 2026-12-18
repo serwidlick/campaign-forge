@@ -17,6 +17,7 @@ struct Destination {
 pub(super) struct Pending {
     pub item: Presentation,
     pub program: Program,
+    proof: String,
     members: Arc<Vec<Destination>>,
     target: usize,
     deadline: Instant,
@@ -74,12 +75,65 @@ impl Program {
 }
 
 impl Displays {
+    // Staging a media switch does not advance the old picture revision.
+    // A timed-out replacement can race both its own Show and a new proposal.
+    // Retire the late proof without tearing down a different pending group.
+    pub(in super::super) fn cancel_show(&mut self, slots: &[usize], cmd: &Command, target: usize) {
+        let other = slots.iter().any(|&i| {
+            self.slots[i]
+                .playback
+                .pending
+                .as_ref()
+                .is_some_and(|p| p.target != target || Some(&p.proof) != cmd.proof.as_ref())
+        });
+        for &i in slots {
+            let slot = &mut self.slots[i];
+            if other {
+                slot.playback.generation += 1;
+            } else {
+                slot.playback.cancel_pending();
+                slot.advance();
+            }
+        }
+    }
+
+    // Only a fresh Show reviewed for the exact pending group may supersede
+    // it. Never cancel a subset or combine independent switches. The caller
+    // holds the commit lock through all remaining validation and assignment.
+    pub(in super::super) fn check_switch(
+        &self,
+        slots: &[usize],
+        target: usize,
+        expected: Option<&str>,
+    ) -> Result<(), String> {
+        if slots
+            .iter()
+            .all(|&i| match (&self.slots[i].playback.pending, expected) {
+                (None, None) => true,
+                (Some(p), Some(id)) => {
+                    p.program.id == id
+                        && p.target == target
+                        && p.members.iter().map(|m| m.slot).eq(slots.iter().copied())
+                }
+                _ => false,
+            })
+        {
+            Ok(())
+        } else {
+            Err(
+                "The pending switch changed. Preview the same screens again or cancel the switch."
+                    .into(),
+            )
+        }
+    }
+
     pub(in super::super) fn stage_playback(
         &mut self,
         slots: &[usize],
         target: usize,
         item: Presentation,
         plan: Plan,
+        proof: &str,
         now: Instant,
     ) -> Result<(), String> {
         let id = Uuid::new_v4().to_string();
@@ -97,10 +151,6 @@ impl Displays {
         );
         let mut proposals = vec![];
         for &i in slots {
-            let slot = &self.slots[i];
-            if slot.playback.pending.is_some() {
-                return Err("Cancel the pending switch or wait for it to finish.".into());
-            }
             let mut program = Program::new(&id, &item, plan.for_slot(i))?;
             // An explicitly silent TV needs no media support. It can take
             // part in the same cut without receiving any clip information.
@@ -109,6 +159,7 @@ impl Displays {
             }
             program.check_size()?;
             proposals.push(Pending {
+                proof: proof.to_owned(),
                 item: item.clone(),
                 program,
                 members: members.clone(),
@@ -126,7 +177,7 @@ impl Displays {
         Ok(())
     }
 
-    pub(super) fn cancel_group(&mut self, id: &str, reason: &str) {
+    pub(super) fn cancel_group(&mut self, id: &str, failure: Option<&str>) {
         for s in &mut self.slots {
             if s.playback
                 .pending
@@ -134,7 +185,9 @@ impl Displays {
                 .is_some_and(|p| p.program.id == id)
             {
                 s.playback.cancel_pending();
-                s.playback.error = Some(reason.into());
+                if let Some(reason) = failure {
+                    s.playback.error = Some(reason.into());
+                }
                 s.changed.send_replace(());
             }
         }
@@ -203,7 +256,7 @@ impl Displays {
                 && let Some(reason) = self.pending_problem(p, now)
             {
                 let id = p.program.id.clone();
-                self.cancel_group(&id, &reason);
+                self.cancel_group(&id, Some(&reason));
             }
             let playback = &mut self.slots[i].playback;
             if playback
@@ -414,7 +467,7 @@ impl ScreenHub {
                 if !pending_ok {
                     displays.cancel_group(
                         &p.program.id,
-                        "A prepared clip, scene or permission changed. Preview again.",
+                        Some("A prepared clip, scene or permission changed. Preview again."),
                     );
                 } else if ready && state.version() == version {
                     displays.commit(p, now);

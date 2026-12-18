@@ -189,15 +189,10 @@ export function useRunningScene(live: SceneTarget, switching: boolean) {
     offline: offline || switching || !!restriction,
     scope,
   });
-  const [saving, setSaving] = useState(false);
-  const [info, setInfo] = useState("");
-  const [refresh, setRefresh] = useState<{
-    epoch: string;
-    screens: ScreenSummary[];
-    label: string;
-  }>();
   const disabled =
-    offline || switching || saving || !!(busy && busy !== "updateLive");
+    offline ||
+    switching ||
+    !!(busy && busy !== "updateLive" && !(map.starting && busy === "editLive"));
   return {
     scope,
     screens,
@@ -207,12 +202,6 @@ export function useRunningScene(live: SceneTarget, switching: boolean) {
     retry,
     split,
     disabled,
-    saving,
-    setSaving,
-    info,
-    setInfo,
-    refresh,
-    setRefresh,
     chooseScreen: (number?: number) =>
       setIndividual(
         number && target ? { key: target.key, target: number } : undefined,

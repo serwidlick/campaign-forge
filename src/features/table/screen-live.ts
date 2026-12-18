@@ -1,6 +1,6 @@
 import { samePicture, type Scene } from "@/features/scenes/model";
 import { errorMessage } from "@/lib/tauri";
-import type { ScreenStatus } from "@/lib/types";
+import type { SceneStep, ScreenStatus } from "@/lib/types";
 import { createLiveTools } from "./screen-tools";
 import { watchdog, type ScreenSession } from "./screen-session";
 import {
@@ -173,10 +173,20 @@ export function createLiveEditing(
     scene: Scene,
     moving = false,
     reviewProof?: string,
+    sceneStep?: SceneStep,
   ) {
     const { liveEdit, status: selected, busy, uncertain } = state.getState();
     const status = selected && commandStatus(selected, liveEdit?.destination);
     if (!liveEdit || liveEdit.origin !== origin || !status || uncertain) return;
+    if (
+      sceneStep &&
+      (!status.sceneSteps ||
+        busy ||
+        reviewProof ||
+        moving ||
+        liveEdit.destination === undefined)
+    )
+      return;
     if (scene.id !== origin.id) {
       stopLive(origin);
       return;
@@ -196,6 +206,7 @@ export function createLiveEditing(
     if (busy) return;
     if (
       !reviewProof &&
+      !sceneStep &&
       samePicture(scene, liveEdit.confirmed) &&
       (moving || !status.motionFrame)
     ) {
@@ -229,6 +240,7 @@ export function createLiveEditing(
           action: "updateLive",
           ...(status.sceneChecks && { sceneChecks: true }),
           ...(status.sceneControls && { sceneControls: true, reviewProof }),
+          ...(sceneStep && { sceneStep }),
           epoch,
           target,
           revision,
@@ -283,6 +295,7 @@ export function createLiveEditing(
         next.display !== "showing" ||
         !sameDisplays(status, next) ||
         (status.sceneControls && !next.sceneControls) ||
+        (sceneStep && !next.sceneSteps) ||
         !liveProof
       )
         throw new Error("The screen did not confirm this edit. Check the TV.");
@@ -328,13 +341,13 @@ export function createLiveEditing(
     }
   }
 
-  // Preview uses the running picture's route and source approvals. Neither
-  // the private Scenes preview nor the next picture proof is consumed.
-  async function previewLive(origin: Scene, scene: Scene) {
+  // Only the proof is needed to apply a layer change. Leave the editor's
+  // preview and the running picture untouched while the host checks it.
+  async function checkLiveChange(origin: Scene, scene: Scene) {
     const { status, liveEdit, busy, uncertain } = state.getState();
     const seen = status && commandStatus(status, liveEdit?.destination);
     const changed = new Error(
-      "The picture changed. Check the screens and preview again.",
+      "The picture changed. Check the screens and try again.",
     );
     if (
       !seen?.sceneControls ||
@@ -346,7 +359,7 @@ export function createLiveEditing(
     )
       throw changed;
     const timer = watchdog(
-      "Preview timed out. The running picture has not changed.",
+      "The host check timed out. The running picture has not changed.",
       9000,
     );
     try {
@@ -383,7 +396,7 @@ export function createLiveEditing(
         throw new Error(
           "Review the entire handout privately in Scenes before choosing Show.",
         );
-      return reply.preview;
+      return reply.preview.proof;
     } finally {
       timer.stop();
     }
@@ -405,7 +418,7 @@ export function createLiveEditing(
     },
     controls: {
       startLive,
-      previewLive,
+      checkLiveChange,
       stopLive,
       ...tools,
       cancelQueuedFrame(origin: Scene) {

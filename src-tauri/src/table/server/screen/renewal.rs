@@ -68,6 +68,16 @@ fn public_turn_changed(new: &Picture, previous: &Element, saved: &Element) -> bo
     matches!((active_combatant(previous), active_combatant(saved)), (Some(a), Some(b)) if a != b)
 }
 
+impl Session {
+    pub(super) fn trigger_turn(&mut self, cue_at: &mut Option<u64>) {
+        self.queue_visual(scenes::CueEvent::Turn);
+        let at = *cue_at.get_or_insert_with(|| playback::clock() + playback::LEAD_MS);
+        if self.playback.trigger_turn(at) {
+            self.changed.send_replace(());
+        }
+    }
+}
+
 impl Redraw {
     fn prepare(
         state: &AppState,
@@ -88,7 +98,11 @@ impl Redraw {
         {
             return None;
         }
-        let (mut picture, _, proof) = Picture::after_source_edit(state, &old.scene).ok()?;
+        let mut show = old.show.clone();
+        if saved.meta.kind == "encounter" {
+            show.reset_encounter(&saved.meta.id);
+        }
+        let (mut picture, _, proof) = Picture::after_source_edit(state, &old.scene, &show).ok()?;
         // A pin or turn update must not approve a new handout label,
         // event countdown or battle grid in another layer of the scene.
         if old.geometry.reviewed != picture.geometry.reviewed
@@ -112,7 +126,8 @@ impl Redraw {
         ) {
             return None;
         }
-        let turn_changed = public_turn_changed(&picture, previous, saved);
+        let turn_changed = public_turn_changed(&picture, previous, saved)
+            && (old.show == picture.show || old.active_turn != picture.active_turn);
         // Moving a token repaints this encounter without starting a turn.
         // If a public turn disappears, still discard its queued announcement.
         let battle_redraw = saved.meta.kind == "encounter"
@@ -356,7 +371,10 @@ impl<'a> Renewal<'a> {
         caller: Option<&Controller>,
     ) -> Vec<PendingPaint> {
         self.refresh_with(state, caller, |old, original| {
-            let (mut picture, _, proof) = Picture::after_source_edit(state, &old.scene).ok()?;
+            let mut show = old.show.clone();
+            show.reset_day();
+            let (mut picture, _, proof) =
+                Picture::after_source_edit(state, &old.scene, &show).ok()?;
             if old.geometry.reviewed != picture.geometry.reviewed
                 || !share::scene::prior_to_calendar_edit(
                     state, &old.scene, previous, saved, original,
@@ -479,11 +497,7 @@ impl<'a> Renewal<'a> {
                 session.present_frame(&item, false, *keep_visuals, now);
                 session.source_confirmed = true;
                 if *turn_changed {
-                    session.queue_visual(scenes::CueEvent::Turn);
-                    let at = *cue_at.get_or_insert_with(|| playback::clock() + playback::LEAD_MS);
-                    if session.playback.trigger_turn(at) {
-                        session.changed.send_replace(());
-                    }
+                    session.trigger_turn(cue_at);
                 }
                 // A burst of edits must never extend the paint deadline.
                 if deadline.is_some() {

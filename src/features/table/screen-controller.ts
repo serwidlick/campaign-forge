@@ -71,7 +71,7 @@ export function createScreenController(
     run(status, { action: "open" }),
   );
   const { state, poll, select, connect } = session;
-  const copies = createLiveCopies(session, invalidate);
+  const copies = createLiveCopies(session);
   const editing = createLiveEditing(session, invalidate);
   let previewing: ScreenSource | undefined;
   let presentingTo: number | undefined;
@@ -141,22 +141,15 @@ export function createScreenController(
         !sameRevision(addressed, current) ||
         !sameDisplays(addressed, current)
       )
-        throw new Error("The screens changed. Preview the scene again.");
+        throw new Error("The screens changed. Choose the scene again.");
     };
     check(state.getState().status);
-    if (!addressed) throw new Error("Choose a screen to preview.");
-    if (beforeSend) {
-      const saving = watchdog();
-      try {
-        if (!(await saving.wait(flush())))
-          throw new Error("Save your edits or resolve any conflicts first.");
-      } finally {
-        saving.stop();
-      }
-      check(state.getState().status);
-      if (!beforeSend())
-        throw new Error("The scene or its screens changed. Preview again.");
-    }
+    if (!addressed) throw new Error("Choose a screen to show the scene.");
+    // A cue uses the saved library revision. Leave unrelated editor drafts alone.
+    if (beforeSend && !beforeSend())
+      throw new Error(
+        "The scene or its screens changed. Choose the scene again.",
+      );
     const timer = watchdog();
     try {
       const next = await timer.wait(
@@ -171,10 +164,11 @@ export function createScreenController(
       check(next);
       check(state.getState().status);
       if (beforeSend && !beforeSend(next))
-        throw new Error("The screens changed. Review the switch again.");
+        throw new Error("The screens changed. Choose the scene again.");
       if (next.target !== target || !next.preview?.proof)
-        throw new Error("The host did not approve this preview.");
-      return next.preview;
+        throw new Error("The host did not approve this scene.");
+      const { proof, wholeBody } = next.preview;
+      return { proof, wholeBody };
     } finally {
       timer.stop();
     }
@@ -206,6 +200,10 @@ export function createScreenController(
       revision: addressed.revision,
       target: addressed.target,
     };
+    const finishBlank =
+      action === "blank"
+        ? session.startEmergency(seen, action, seen.target)
+        : undefined;
     if (action === "preview") previewing = intent.source;
     presentingTo = scope?.target;
     session.replaceOnClear(action === "disconnect" && !!intent.replace);
@@ -213,7 +211,7 @@ export function createScreenController(
     try {
       let command: Command;
       if (action === "preview" || action === "show") {
-        if (!(await timer.wait(flush()))) {
+        if (!scope?.approval && !(await timer.wait(flush()))) {
           throw new Error("Save your edits or resolve any conflicts first.");
         }
         if (ticket !== session.generation) return;
@@ -229,7 +227,12 @@ export function createScreenController(
         command = { ...version, action, ...intent.source };
       } else if (action === "show") {
         if (!approval) return;
-        session.trackPending(version);
+        // Replacing a buffered Show does not advance the picture revision.
+        // Only a matching proof may retire our request after a lost reply.
+        session.trackPending({
+          ...version,
+          ...(addressed.supersedePlayback && { proof: approval.proof }),
+        });
         command = {
           ...version,
           action,
@@ -246,10 +249,11 @@ export function createScreenController(
         command = { ...version, action };
       }
       const { preview: output, ...next } = await timer.wait(send(command));
-      if (ticket !== session.generation) return;
       if (!sameTarget(next, addressed) || next.revision < addressed.revision) {
         throw new Error("The screen changed. Check its status and try again.");
       }
+      finishBlank?.();
+      if (ticket !== session.generation) return;
       session.confirmed(addressed.target);
       if (
         action === "preview" &&
@@ -279,6 +283,7 @@ export function createScreenController(
       if (session.pending) await poll();
       return next;
     } catch (err) {
+      if (finishBlank) finishBlank("Blank unconfirmed. " + errorMessage(err));
       if (ticket !== session.generation) return;
       // A timed-out request can still reach the host. Retire only its
       // original revision, and leave explicitly rejected tests alone.
@@ -286,7 +291,11 @@ export function createScreenController(
         session.trackPending(version);
       previewing = undefined;
       session.replaceOnClear(false);
-      state.setState({ busy: null, error: errorMessage(err), uncertain: true });
+      state.setState({
+        busy: null,
+        ...(!finishBlank && { error: errorMessage(err) }),
+        uncertain: true,
+      });
       await poll();
     } finally {
       if (ticket === session.generation) presentingTo = undefined;
@@ -296,11 +305,23 @@ export function createScreenController(
 
   // An emergency Blank must not wait for a target selection, render or save.
   async function blank(seen: ScreenStatus, target: number) {
-    if (target === seen.target) return run(seen, { action: "blank" });
+    const current = state.getState().status;
+    if (current?.epoch !== seen.epoch) return;
     const revision = commandStatus(seen, target)?.revision;
-    if (revision === undefined || state.getState().status?.epoch !== seen.epoch)
+    if (
+      revision === undefined ||
+      (target === seen.target && !sameRevision(seen, current))
+    ) {
+      session.startEmergency(
+        seen,
+        "blank",
+        target,
+      )("Blank unconfirmed. Check the screen selection and try again.");
       return;
+    }
+    if (target === seen.target) return run(seen, { action: "blank" });
     const timer = watchdog();
+    const finish = session.startEmergency(seen, "blank", target);
     const { liveEdit, preview } = state.getState();
     const addressed =
       presentingTo ?? liveEdit?.destination ?? preview?.scope?.target;
@@ -313,13 +334,19 @@ export function createScreenController(
       invalidate();
       state.setState({ busy: null, preview: null, uncertain: true });
     }
+    const ticket = session.generation;
     try {
       await timer.wait(
         send({ action: "blank", epoch: seen.epoch, revision, target }),
       );
+      finish();
     } catch (err) {
+      if (
+        !finish("Blank unconfirmed. " + errorMessage(err)) ||
+        ticket !== session.generation
+      )
+        return;
       state.setState({
-        error: errorMessage(err),
         uncertain: true,
         preview: null,
       });
@@ -375,6 +402,7 @@ export function createScreenController(
       screens: ScreenSummary[],
       id: string,
       op: CountdownAction,
+      clickedAt = performance.now(),
     ) {
       const { status, uncertain } = state.getState();
       const presentationId = screens[0]?.presentationId;
@@ -382,13 +410,22 @@ export function createScreenController(
         throw new Error(
           "Check the playing scene before controlling a countdown.",
         );
-      const targets = screens.map(({ target, revision, countdownSeq: seq }) => {
+      const targets = screens.map((screen) => {
+        const { target, revision, countdownSeq: seq } = screen;
         const current = status.screens.find((s) => s.target === target);
         if (
           seq == null ||
           !current ||
+          !samePaint(current, screen) ||
+          current.phase !== "connected" ||
+          current.display !== "showing" ||
+          current.pendingPlayback ||
+          current.background ||
+          current.failed ||
+          current.motionFrame ||
+          current.visualBusy ||
           current.presentationId !== presentationId ||
-          current.revision !== revision ||
+          !current.countdowns?.some((c) => c.id === id) ||
           current.countdownSeq !== seq
         )
           throw new Error(
@@ -401,15 +438,40 @@ export function createScreenController(
         4500,
       );
       try {
-        await timer.wait(
+        // Waiting behind a redraw or another clock must not extend the
+        // original command's host acceptance window.
+        const elapsed = Math.max(0, Math.ceil(performance.now() - clickedAt));
+        const reply = await timer.wait(
           send({
             action: "countdown",
             target: status.target,
             epoch,
             presentationId,
-            countdown: { id, op, targets, acceptByMs: deadline(epoch) },
+            countdown: {
+              id,
+              op,
+              targets,
+              acceptByMs: deadline(epoch) - elapsed,
+            },
           }),
         );
+        // Only our own exact receipt can advance the sequence of other
+        // queued clocks. A later status poll could include another GM's work.
+        if (
+          reply.epoch !== epoch ||
+          screens.some((screen) => {
+            const tv = reply.screens.find((s) => s.target === screen.target);
+            return (
+              !tv ||
+              !samePaint(tv, screen) ||
+              tv.presentationId !== presentationId ||
+              tv.countdownSeq !== screen.countdownSeq! + 1
+            );
+          })
+        )
+          throw new Error(
+            "Countdown unconfirmed. Check the screens before trying again.",
+          );
       } finally {
         timer.stop();
         await poll();

@@ -18,7 +18,9 @@ export function useSceneTarget(playback: PlaybackSession) {
   const mixes = target?.group.map((s) => s.playback!) ?? [];
   const state = mixes.length ? mixState(mixes) : undefined;
   const send = (control: PlaybackControl) => {
-    if (target) void playback.send(control, target.group);
+    return target
+      ? playback.send(control, target.group)
+      : Promise.resolve(false);
   };
   return {
     playback,

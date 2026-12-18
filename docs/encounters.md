@@ -71,7 +71,7 @@ The encounter and linked pages can stay **Private** or have a limited audience. 
 
 The board fits the available frame. Its numbers count only the displayed names. **NOW** marks the current turn in gold. When an unlisted combatant acts, the names stay in place with no highlight. The round, initiative values, conditions and GM controls stay off the TV.
 
-Use **Now playing → Scene controls** or **Encounters** to **Start encounter**, move to the **Next turn** or go back one turn. This saves the encounter and updates every screen using it. Turn controls follow the full order and skip downed combatants. On a battle map you can advance even when all tokens are anonymous. **No public turn** means there is no current name to display. In **Scenes** the inspector previews the public turn. Undo affects the layout only.
+Use **Now playing → Scene controls** to **Start encounter**, move to the **Next turn** or go back one turn for this Show. Switching scenes clears the temporary turn. To save the turn and update all linked screens, use **Encounters**. Turn controls follow the full order and skip downed combatants. On a battle map you can advance even when all tokens are anonymous. **No public turn** means there is no current name to display. In **Scenes** the inspector previews the public turn. Undo affects the layout only.
 
 Changing HP or notes leaves the picture alone. Ticking **Show on screen** or editing a selected name can make it visible immediately. Clearing a selected alias restores the usual name. Untick **Show on screen** to hide the name and clear the saved alias. Tick it again before leaving the encounter to restore the alias.
 

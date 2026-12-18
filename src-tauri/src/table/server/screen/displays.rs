@@ -64,6 +64,7 @@ impl Displays {
         let mut group = Summary {
             visual: Default::default(),
             date_labels: HashMap::new(),
+            can_advance_day: false,
             turn_rosters: HashMap::new(),
             encounter_ids: Vec::new(),
             countdowns: vec![],
@@ -154,6 +155,8 @@ impl Displays {
         Status {
             scene_checks: true,
             scene_controls: true,
+            scene_steps: true,
+            supersede_playback: true,
             edit_rejected: None,
             now_ms: playback::clock(),
             group_revision: self.group_revision(),
@@ -280,12 +283,9 @@ impl Displays {
             Action::CancelShow => {
                 // Never retire a newer revision after a lost response.
                 if let Ok(slots) = self.recipients(epoch, cmd, target) {
-                    for i in slots {
-                        self.slots[i].playback.cancel_pending();
-                        self.slots[i].advance();
-                    }
-                    // Retiring a command changes its revision but keeps the
-                    // picture. Let its editor distinguish this from a new Show.
+                    self.cancel_show(&slots, cmd, target);
+                    // Retire the command even if a different pending group
+                    // must keep its picture revision until the cut.
                     let mut status = self.status(epoch, target);
                     status.cancelled_revision = cmd.revision;
                     return Ok(status);
@@ -308,7 +308,10 @@ impl Displays {
                         && let Some(copy) = self.last_copy(i, target)
                         && cmd.proof.as_deref() != Some(copy)
                     {
-                        return Err("This is now the last live copy. Save it or choose to disconnect again.".into());
+                        return Err(
+                            "This is now the last live copy. Choose Disconnect again to confirm."
+                                .into(),
+                        );
                     }
                     self.slots[i].apply(cmd.action, cmd.page, now)?;
                 }

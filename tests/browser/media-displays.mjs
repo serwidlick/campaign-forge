@@ -74,7 +74,7 @@ async function checkWatch(monitor, [speaker, silent]) {
     "The GM joins the running TV clock",
   );
   assert.equal(await frame.locator("audio").count(), 0);
-  await page.getByRole("button", { name: "Expand preview" }).click();
+  await page.getByRole("button", { name: "Expand view" }).click();
   const tools = page.getByLabel("Live table tools");
   await tools.getByRole("button", { name: "Show pointer" }).click();
   const pointer = page.getByLabel("Point at screen");

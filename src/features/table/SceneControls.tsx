@@ -4,10 +4,9 @@ import { SceneDialog } from "@/features/scenes/SceneDialog";
 import { describe, type SceneItem } from "@/features/scenes/model";
 import { choice, field } from "@/features/scenes/scene-style";
 import { DiceControl, ProgressControl } from "./PlayingCounters";
-import { ReviewLayer, type LayerChange } from "./ReviewLayer";
+import { LayerChangeDialog, type LayerChange } from "./LayerChangeDialog";
 import { LiveCountdowns } from "./LiveCountdowns";
-import { SaveLiveScene } from "./SaveLiveScene";
-import { CampaignActions } from "./CampaignActions";
+import { ShowActions } from "./ShowActions";
 import { screenNames } from "./now-playing-screens";
 import type { SceneTarget } from "./use-scene-target";
 import type { PrivateRolls, RunningScene } from "./use-running-scene";
@@ -82,11 +81,13 @@ export function SceneControls({
     !haveClocks &&
     !items.length &&
     !run.failed &&
-    !map.problem &&
-    !run.info &&
-    !group.some((s) => s.variant)
+    !map.problem
   )
-    return null;
+    return (
+      <p className="text-xs text-ink-300">
+        No scene controls available for this Show.
+      </p>
+    );
   return (
     <section
       aria-label="Scene controls"
@@ -97,11 +98,7 @@ export function SceneControls({
           <h3 className="font-serif text-base font-bold text-ink-100">
             Scene controls
           </h3>
-          <SaveLiveScene
-            controller={controller}
-            screens={group}
-            disabled={gated || map.unsettled}
-          />
+          <span className="text-ink-400">Temporary</span>
         </div>
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-1 gap-y-1.5">
           <span
@@ -109,9 +106,7 @@ export function SceneControls({
             className="min-w-0 flex-1 truncate text-ink-300"
             title={target.label}
           >
-            {map.queued > 0
-              ? map.queued + " pending"
-              : screenNames(run.targets)}
+            {screenNames(run.targets)}
           </span>
           {group.length > 1 && (
             <select
@@ -145,7 +140,7 @@ export function SceneControls({
           <p>
             Your first picture change will split this TV into a separate Show.
             Its clocks keep their current time. Other TVs keep their picture. To
-            reunite them, preview and show the chosen scene on all screens
+            reunite them, open Scenes and show the chosen scene on all screens
             again.
           </p>
           <p>
@@ -190,11 +185,10 @@ export function SceneControls({
           whole Show.
         </p>
       )}
-      {(map.problem || run.failed || run.info || locked) && (
+      {(map.problem || run.failed || locked) && (
         <div className="rounded-md bg-ink-950 p-2 break-words text-amber-200">
           <p role="status">
             {map.problem ||
-              run.info ||
               (run.failed ? "Could not read this picture." : locked)}
           </p>
           <button
@@ -202,7 +196,6 @@ export function SceneControls({
             type="button"
             onClick={() => {
               map.dismiss();
-              run.setInfo("");
               if (run.failed) run.retry();
               void controller.poll();
             }}
@@ -262,21 +255,16 @@ export function SceneControls({
           controller={controller}
           epoch={status.epoch}
           screens={group}
-          disabled={gated || map.unsettled}
+          disabled={gated || !!map.problem}
+          updating={map.unsettled}
           setError={setError}
         />
       )}
-      <CampaignActions
-        live={live}
+      <ShowActions
+        items={visible}
         run={run}
-        disabled={
-          gated ||
-          map.unsettled ||
-          !status.sceneControls ||
-          group.some(
-            (s) => s.display !== "showing" || !!s.pendingPlayback || !!s.failed,
-          )
-        }
+        disabled={gated || !editable}
+        supported={!!status.sceneSteps}
       />
       {selected && (
         <fieldset
@@ -379,7 +367,7 @@ export function SceneControls({
         </details>
       )}
       {edit && (
-        <ReviewLayer
+        <LayerChangeDialog
           discardsRoll={!!dice.rolls[edit.change.id]}
           initial={edit.change}
           items={edit.items}
