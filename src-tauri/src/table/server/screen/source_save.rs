@@ -39,18 +39,21 @@ pub(in crate::table) async fn save_scene_source<R: tauri::Runtime>(
 }
 
 // Notes, tags and editor settings can be normalised alongside a mark or
-// turn edit. A change of artwork, audience or fog needs its own approval.
+// turn edit. A change of artwork or fog needs its own approval. Player
+// sharing only controls the availability of a published fog mask here.
 fn same_publication(previous: &Element, saved: &Element) -> bool {
     let a = &previous.meta;
     let b = &saved.meta;
     matches!(a.kind.as_str(), "map" | "encounter")
         && a.kind == b.kind
         && a.id == b.id
-        && [
-            "image", "portrait", "file", "fog", "shared", "audience", "battle",
-        ]
-        .iter()
-        .all(|&key| a.extra.get(key) == b.extra.get(key))
+        && ["image", "portrait", "file", "fog", "battle"]
+            .iter()
+            .all(|&key| a.extra.get(key) == b.extra.get(key))
+        && (!share::scene::protected(&a.extra)
+            || ["shared", "audience"]
+                .iter()
+                .all(|&key| a.extra.get(key) == b.extra.get(key)))
 }
 
 fn save_source(
@@ -83,6 +86,16 @@ fn save_source(
         }
         state.save_element(input).map_err(|e| e.to_string())?
     };
+    // A sharing-only save is the same scene source. Release the reservation
+    // without approving any new content, replacing the frame or cancelling
+    // an in-flight paint. Normal delivery still checks the entire old proof,
+    // including any indirect links that depend on this page's audience.
+    if let Some(old) = &previous
+        && let Ok(before) = share::scene::scene_revision(old)
+        && share::scene::scene_revision(&saved).is_ok_and(|after| before == after)
+    {
+        return Ok((saved, Vec::new()));
+    }
     renewal.committed = true;
     let paints = if let Some(previous) = previous
         && let Ok(current) = state.read_element(&saved.meta.id)

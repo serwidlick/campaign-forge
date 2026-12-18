@@ -128,13 +128,10 @@ impl Sources {
                 let calendar = Calendar::deserialize(self.calendar.as_ref().ok_or(INVALID)?)
                     .map_err(|_| INVALID)?;
                 let event = if let Some(id) = item.source_id.as_deref() {
-                    self.public_version(id)?
-                        .ok_or("Choose an event shared with everyone.")?;
-                    let event = self
-                        .selected
-                        .get(id)
-                        .filter(|e| e.meta.kind == "event")
-                        .ok_or("Select a public timeline event.")?;
+                    let event = self.scene_page(id)?;
+                    if event.meta.kind != "event" {
+                        return Err("Select a timeline event.".into());
+                    }
                     Some((
                         event.meta.name.as_str(),
                         event

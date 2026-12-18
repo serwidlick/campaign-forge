@@ -110,9 +110,15 @@ async fn browser_display_walkthrough() {
     let mut scene = sample();
     scene["items"][0] = json!({"id":Uuid::new_v4().to_string(),"kind":"map","sourceId":page.meta.id,
         "annotations":{"pins":false,"routes":false,"territories":false},"rect":[0,0,1,1],"fit":"contain"});
-    let encounter = table
-        .app
-        .state::<AppState>()
+    let state = table.app.state::<AppState>();
+    let character = state
+        .create_element(
+            "character",
+            "Private character title",
+            Some(serde_json::from_value(json!({"role":"pc","shared":true})).unwrap()),
+        )
+        .unwrap();
+    let encounter = state
         .create_element(
             "encounter",
             "Fourth watch",
@@ -120,7 +126,7 @@ async fn browser_display_walkthrough() {
                 serde_json::from_value(json!({
                     "shared":true,"status":"running","round":1,"turn":0,
                     "combatants":[
-                        {"id":"mira","name":"Mira","showOnScreen":true,"hp":17},
+                        {"id":"mira","name":"Mira","element":character.meta.id,"showOnScreen":true,"hp":17},
                         {"id":"guide","name":"Guide","showOnScreen":true}
                     ]
                 }))
@@ -129,6 +135,10 @@ async fn browser_display_walkthrough() {
         )
         .unwrap();
     let fixture = json!({
+        "character": {
+            "id":character.meta.id,"name":character.meta.name,"tags":character.meta.tags,
+            "body":character.body,"extra":character.meta.extra,"baseVersion":character.version
+        },
         "encounter": {
             "id":encounter.meta.id,"name":encounter.meta.name,"tags":encounter.meta.tags,
             "body":encounter.body,"extra":encounter.meta.extra,"baseVersion":encounter.version
@@ -651,10 +661,23 @@ async fn successive_pin_edits_refresh_only_the_displayed_map_and_preserve_its_ca
     let mut page = move_gate(&table, &gm.token, page, 40).await;
     assert_eq!(poll_media(&table, &second, None).await["state"], "present");
     paint(&table, 2, &second).await;
-    // Withdrawing sharing must still remove the map.
+    // Page access is independent of a deliberate edit to a visible pin.
     page.meta.extra.insert("shared".into(), json!(false));
-    move_gate(&table, &gm.token, page, 45).await;
-    let revoked = frame(&table, &second, &latest).await;
+    let mut page = move_gate(&table, &gm.token, page, 45).await;
+    let private = paint(&table, 2, &second).await;
+    let (_, expected) = review(&table, &scene, 2).await;
+    let bytes = frame(&table, &second, &private)
+        .await
+        .bytes()
+        .await
+        .unwrap();
+    assert!(BASE64_STANDARD.encode(bytes) == expected);
+    // Removing the artwork still invalidates the entire picture.
+    page.meta
+        .extra
+        .insert("image".into(), json!("assets/maps/missing.png"));
+    move_gate(&table, &gm.token, page, 50).await;
+    let revoked = frame(&table, &second, &private).await;
     assert_eq!(revoked.status(), StatusCode::CONFLICT);
     assert!(
         revoked

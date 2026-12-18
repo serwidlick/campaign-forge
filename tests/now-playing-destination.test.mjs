@@ -342,7 +342,7 @@ async function mountMap(
   { base = scene, liveScene = base, before, checkLayer } = {},
 ) {
   const { controller, commands } = table(1, { liveScene, before });
-  let useLiveMap, view;
+  let useLiveMap, view, setRoadSharing;
   await mount(
     t,
     () => {
@@ -359,6 +359,12 @@ async function mountMap(
         "/src/stores/campaign-store.ts",
       ]);
       useLiveMap = maps.useLiveMap;
+      setRoadSharing = (shared) =>
+        useCampaignStore.setState(({ elements }) => ({
+          elements: elements.map((page) =>
+            page.id === "road" ? { ...page, shared } : page,
+          ),
+        }));
       useCampaignStore.setState({
         elements: ["road", "hill"].map((id) => ({
           type: "map",
@@ -371,6 +377,7 @@ async function mountMap(
     },
   );
   return {
+    setRoadSharing,
     change: (next, continuing) => view.change(next, continuing),
     select: (id) => view.select(id),
     map: () => view.item,
@@ -389,6 +396,19 @@ async function mountMap(
 const zoom = { ...map, view: { zoom: 2, center: [0.5, 0.5] } };
 const hill = { ...map, id: "second", sourceId: "hill", rect: [0.5, 0, 0.5, 1] };
 const split = { ...scene, items: [map, hill] };
+
+test("the live map keeps its camera and editing session when page sharing changes", async (t) => {
+  const view = await mountMap(t);
+  await act(() => view.change(zoom));
+  const active = view.live().origin;
+  for (const shared of [false, true]) {
+    await act(() => view.setRoadSharing(shared));
+    assert.deepEqual(view.map(), zoom);
+    assert.equal(view.live().origin, active);
+  }
+  assert.equal(view.entries(), 1);
+  assert.deepEqual(view.frames(), [zoom]);
+});
 
 test("a first drag on another map and subsequent gestures share one delayed live entry", async (t) => {
   const started = Promise.withResolvers();

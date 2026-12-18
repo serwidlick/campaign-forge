@@ -62,7 +62,7 @@ export async function checkSceneItems({ page, open, button, canvas }) {
     /Masked rider|Hidden ambush|Secret identity|GM plans/,
   );
 
-  await open(897, "items", 720);
+  await open(897, "items&privateSources", 720);
   await button("Edit live").click();
   await button("Stop live").waitFor();
   await select("Turn order", "At the harbour");
@@ -75,12 +75,14 @@ export async function checkSceneItems({ page, open, button, canvas }) {
     0,
   );
 
-  await open(390, "items");
+  await open(390, "items&privateSources");
   await button("Add item").tap();
   await button("Handout", dialog).tap();
   await button(/The crossing/, dialog).waitFor();
-  await dialog.getByLabel("Hide private").check();
-  assert.equal(await button(/The crossing/, dialog).count(), 0);
+  await button(/Covered island/, dialog).waitFor();
+  await dialog.getByLabel("Hide unavailable").check();
+  assert.equal(await button(/Covered island/, dialog).count(), 0);
+  assert.ok(await button("The crossing", dialog).isEnabled());
   await button("The coast", dialog).tap();
   await canvas.getByText("The last ferry leaves at dusk.").waitFor();
   await button("Inspector").tap();
@@ -124,7 +126,9 @@ export async function checkSceneItems({ page, open, button, canvas }) {
   await summary(/^Picture focus/).click();
   await slider.press("ArrowRight");
   assert.equal(await slider.inputValue(), "1.1");
-  await open(897, "items&camera", 820);
+  await open(897, "items&camera&privateSources", 820);
+  await select("Map", "The coast");
+  await button("The coast", canvas).waitFor();
   const layers = inspector.getByRole("group", { name: "Scene layers" });
   await select("Battle map", "At the harbour");
   await select("Turn order", "At the harbour");
@@ -173,7 +177,7 @@ export async function checkSceneItems({ page, open, button, canvas }) {
   assert.equal(await slider.inputValue(), "1.3");
   assert.equal(await inspector.getByText("Small grid").count(), 0);
 
-  await open(1280, "items&camera");
+  await open(1280, "items&camera&privateSources");
   await select("Portrait", "Guide");
   await select("Portrait", "Guide");
   const portrait = button("Portrait 2 · Guide", canvas);

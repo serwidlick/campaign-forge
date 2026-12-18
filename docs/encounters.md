@@ -65,14 +65,15 @@ An encounter is private until you share it. Seated players can then see the name
 
 1. Open **Play → Encounters** and choose the encounter. Under **Turn order**, tick **Show on screen** for each combatant you want on the TV. New combatants start unchecked. Existing screen names remain selected as aliases.
 2. Leave **Display name** blank to use the combatant’s name, or enter a short alias such as “Masked rider”. Clearing the alias while checked restores the usual name. Untick **Show on screen** to omit the row and clear its saved alias. You can tick it again before leaving the encounter to restore the alias.
-3. Share the encounter with **Everyone at the table**. Each linked character or creature also needs a page shared with everyone. A one-off combatant needs no linked page. Hidden or restricted rows stay off the TV.
-4. In [Scenes](playing-at-the-table.md#run-a-session), choose **Add item → Turn order** and select the encounter. Preview the names before showing the scene. Once the screen confirms the scene, saved changes to the turn order update it automatically.
+3. In [Scenes](playing-at-the-table.md#run-a-session), choose **Add item → Turn order** and select the encounter. Preview the names before showing the scene. Once the screen confirms the scene, saved changes to the turn order update it automatically.
 
-The board fits the available frame. Its numbers count only the displayed names. **NOW** marks the current public turn in gold. When an unlisted combatant acts, the names stay in place with no highlight. The round, initiative values, conditions and GM controls stay off the TV.
+The encounter and linked pages can stay **Private** or have a limited audience. The TV uses the names and aliases you chose in the encounter. Switching a character sheet between **Shared** and **Private** leaves the turn order and battle map on screen. Hidden or restricted combatants and rows with missing links stay off the TV.
+
+The board fits the available frame. Its numbers count only the displayed names. **NOW** marks the current turn in gold. When an unlisted combatant acts, the names stay in place with no highlight. The round, initiative values, conditions and GM controls stay off the TV.
 
 Select the board in **Scenes** to **Start encounter**, move to the **Next turn** or go back one turn. These controls save the encounter immediately and update every screen using it, even while preparing a different scene. They follow the full encounter order and skip downed combatants. Scene Undo affects the layout only. During **Edit live**, choose **Stop live** before advancing turns. The scene stays on screen.
 
-Changing HP or notes leaves the picture alone. Ticking **Show on screen** or editing a selected name can make it visible immediately. If you untick the last name, the TV keeps the **Turn order** heading and the rest of the scene. Select a name again to bring the list back. You still need a valid public name to start a new presentation.
+Changing HP or notes leaves the picture alone. Ticking **Show on screen** or editing a selected name can make it visible immediately. If you untick the last name, the TV keeps the **Turn order** heading and the rest of the scene. Select a name again to bring the list back. You need at least one eligible name to start a new presentation.
 
 The TV shows up to 24 names of up to 64 characters each. **Now** marks the active combatant when the encounter is running and that row is visible. TV settings only affect the scene. Seated players can still see the usual names, initiative and conditions on the shared encounter page. If an encounter save takes an existing board above 24 eligible names, the first 24 stay visible. There is no highlight for a turn outside the displayed list. Untick another name to bring the current one back into view.
 
@@ -80,14 +81,15 @@ The TV shows up to 24 names of up to 64 characters each. **Now** marks the activ
 
 The board can be a scene item, next to or instead of the turn order. Choose **New scene → Encounter** to build both layers from one encounter. Select **Both**, **Battle map** or **Turn order**, then choose **Prepare scene**.
 
-1. Give the encounter a [battle map](#battle-map) and place the tokens.
-2. Share the encounter **and its map** with **Everyone at the table**. A TV only ever shows pages shared with everyone, so the map needs sharing here even though seated players see the board without it. A map with fog of war cannot be shown.
-3. In [Scenes](playing-at-the-table.md#run-a-session), choose **Add item → Battle map** and select the encounter. Preview it before showing the scene.
+1. Give the encounter a [battle map](#battle-map) without fog of war and place the tokens. You can keep the map, encounter and character sheets private.
+2. In [Scenes](playing-at-the-table.md#run-a-session), choose **Add item → Battle map** and select the encounter. Preview it before showing the scene.
 
 Use **Fit** to see the whole map or **Fill** to crop it. Choose **Interact** to pan and zoom. **Reset** restores the full view. To move tokens, return to Encounters. If a cell would be smaller than two pixels in the scene, choose **Enlarge board** or resize the frame before showing it.
 
 Place up to 64 eligible tokens on a battle map. If an encounter save puts more on the board, the save succeeds and affected displays clear. Reduce the number of placed tokens, then **Preview** and **Show** the scene again.
 
-The TV shows the framed map with its grid and one token per eligible combatant placed on the board. Party characters are blue and everyone else red. A gold ring marks whoever acts now and a downed combatant is faded. A token carries the first letter of its name only when that combatant is ticked **Show on screen**. The rest are plain discs. Portraits, pins, routes and territories stay off the board. Hidden combatants, and those linked to a page that is not shared with everyone, have no token.
+The TV shows the framed map with its grid and one token per eligible combatant placed on the board. Party characters are blue and everyone else red. A gold ring marks whoever acts now and a downed combatant is faded. Portraits, pins, routes and territories stay off the board. Hidden or restricted combatants and rows with missing links have no token.
 
-The picture is redrawn whenever a token is dropped, by you or by a player, and when the turn moves on. Nothing is sent while a token is being dragged. Choosing a different battle map, or editing the map or its grid, takes the board off the screen until you show the scene again.
+**Show on screen** gives the token the initial of the displayed name or alias. Untick it to hide the name and leave a plain disc. To remove the token too, use the **×** on its chip below the board. The combatant keeps its place in the encounter.
+
+The picture is redrawn whenever a token is dropped, by you or by a player, and when the turn moves on. Nothing is sent while a token is being dragged. Choosing a different battle map or changing its artwork or grid takes the board off the screen until you show the scene again.

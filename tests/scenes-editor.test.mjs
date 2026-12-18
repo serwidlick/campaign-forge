@@ -118,21 +118,25 @@ test("only a structured board can supply a turn order layer", async (t) => {
     assert.match((await read("initiative", bad)).error, /turn order board/);
 });
 
-test("a paged handout must be public and the only visible layer", () => {
+test("a paged handout can use a private page but must be the only visible layer", () => {
   const scene = { ...newScene(), items: [newItem("handout", "door")] };
   const page = { id: "door", name: "Door", shared: true };
   const sources = catalog([page], []);
   assert.deepEqual(pagedSource(scene, sources), { id: "door" });
   for (const audience of [null, "p", ["p"], [""], [0]]) {
-    assert.equal(
-      pagedSource(scene, catalog([{ ...page, audience }], [])),
-      undefined,
-    );
+    assert.deepEqual(pagedSource(scene, catalog([{ ...page, audience }], [])), {
+      id: "door",
+    });
   }
-  assert.equal(
+  assert.deepEqual(
     pagedSource(scene, catalog([{ ...page, shared: false }], [])),
+    { id: "door" },
+  );
+  assert.equal(
+    pagedSource(scene, catalog([{ ...page, fog: null }], [])),
     undefined,
   );
+  assert.equal(pagedSource(scene, catalog([], [])), undefined);
   scene.items.push(newItem("text"));
   assert.equal(pagedSource(scene, sources), undefined);
   scene.items[1].hidden = true;
@@ -1951,11 +1955,12 @@ test("draft and presentation checks share one lookup per source list and respect
   }
   assert.ok(reads <= pages.length, "should inspect each page at most once");
   const updated = catalog([{ ...pages.at(-1), shared: false }], []);
-  assert.equal(describe(page, updated).warning, "Private");
-  assert.equal(pagedSource(scene, updated), undefined);
+  assert.equal(describe(page, updated).warning, null);
+  assert.equal(describe(page, updated).source.publicLink, false);
+  assert.deepEqual(pagedSource(scene, updated), { id: "499" });
 });
 
-test("private and missing layers stay repairable by source ID and role", () => {
+test("direct campaign layers use IDs and remain separate from link and imported media permissions", () => {
   const sources = catalog(
     [
       {
@@ -1989,11 +1994,12 @@ test("private and missing layers stay repairable by source ID and role", () => {
     describe(newItem("map", "Renamed"), sources).warning,
     "Missing source",
   );
+  assert.equal(describe(newItem("portrait", "char"), sources).warning, null);
+  assert.equal(describe(newItem("handout", "bad"), sources).warning, null);
   assert.equal(
-    describe(newItem("portrait", "char"), sources).warning,
-    "Private",
+    describe(newItem("handout", "bad"), sources).source.publicLink,
+    false,
   );
-  assert.equal(describe(newItem("handout", "bad"), sources).warning, "Private");
   assert.equal(describe(newItem("image", "image"), sources).warning, "Private");
   assert.ok(
     references(

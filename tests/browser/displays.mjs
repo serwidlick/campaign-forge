@@ -12,7 +12,7 @@ if (process.stdin.isTTY)
   throw Error(
     "Run pnpm rust:test browser_display_walkthrough -- --ignored --nocapture",
   );
-const { origin, token, code, map, scene, encounter } = JSON.parse(
+const { origin, token, code, map, scene, encounter, character } = JSON.parse(
   readFileSync(0, "utf8"),
 );
 const { id, extra } = map;
@@ -240,6 +240,20 @@ try {
   const orderPixels = () =>
     left.screenshot({ clip: { x: 810, y: 0, width: 470, height: 720 } });
   const mira = await orderPixels();
+  // Let the receiver validate the saved character on each side of the
+  // toggle. A final screenshot alone could miss a trip through the idle view.
+  const gaps = await left.evaluate(() => window.pictureGaps);
+  for (const shared of [false, true]) {
+    character.extra.shared = shared;
+    await save(character);
+    const poll = await left.waitForRequest(origin + "/api/screen/v3/poll", {
+      timeout: 10000,
+    });
+    assert.ok((await poll.response())?.ok());
+    assert.equal((await receipt(1, "showing")).revision, firstTurn.revision);
+    assert.ok(mira.equals(await orderPixels()));
+    assert.equal(await left.evaluate(() => window.pictureGaps), gaps);
+  }
   encounter.extra.combatants[0].hp = 11;
   await save(encounter);
   assert.equal((await receipt(1, "showing")).revision, firstTurn.revision);

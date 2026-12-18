@@ -1,7 +1,6 @@
 import { useContext, useState } from "react";
 import { Dices, Minus, Plus, RotateCcw } from "lucide-react";
 import { useCampaignStore } from "@/stores/campaign-store";
-import { audienceOf } from "@/features/table/players-model";
 import { readWorldDate } from "@/features/timeline/calendar-model";
 import type { SceneItem } from "./model";
 import { SceneChecks } from "./scene-checks";
@@ -179,12 +178,7 @@ function WorldDate({ item, change }: Controls) {
   const checks = useContext(SceneChecks);
   const display = checks.layouts.find((l) => l.itemId === item.id)?.displayText;
   const events = elements.filter(
-    (e) =>
-      e.type === "event" &&
-      e.shared === true &&
-      !("fog" in e) &&
-      audienceOf(e)?.length === 0 &&
-      readWorldDate(e.when),
+    (e) => e.type === "event" && !("fog" in e) && readWorldDate(e.when),
   );
   return (
     <div className="space-y-2">
@@ -214,8 +208,8 @@ function WorldDate({ item, change }: Controls) {
         </p>
       )}
       <p className="text-ink-400">
-        Set today in Calendar settings. Only dated events shared with everyone
-        can be displayed.
+        Set today in Calendar settings. Choosing a dated event shows its name
+        and day count on the TV, even when the event page is private.
       </p>
     </div>
   );

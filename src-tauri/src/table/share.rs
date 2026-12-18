@@ -3,7 +3,9 @@
 //! preview can never differ from what players actually receive.
 //!
 //! Rules:
-//! - Ordinary pages require `shared: true`. Protected maps require a
+//! - GMs can select a scene layer independently of player access. Showing
+//!   it grants no access to the underlying page or its original files.
+//! - Player access requires `shared: true`. Protected maps require a
 //!   verified published mask with legacy sharing disabled. For either,
 //!   when the page lists an `audience` of player ids, show it only to those
 //!   players. A viewer with no player id (a browser, or the GM previewing as
@@ -308,7 +310,7 @@ pub(crate) fn screen_handout(state: &AppState, id: &str) -> Result<ScreenHandout
                 .entry(element.meta.id.to_ascii_lowercase())
                 .and_modify(|entry| *entry = None)
                 .or_insert_with(|| Some((element.version.clone(), public)));
-            if element.meta.id == id && public {
+            if element.meta.id == id && !scene::protected(&element.meta.extra) {
                 source = Some(element);
             }
         })
@@ -316,7 +318,7 @@ pub(crate) fn screen_handout(state: &AppState, id: &str) -> Result<ScreenHandout
     if matches!(pages.get(&id.to_ascii_lowercase()), Some(None)) {
         return Err(DUPLICATE.into());
     }
-    let source = source.ok_or("Choose a page shared with everyone.")?;
+    let source = source.ok_or("Choose an existing handout without fog of war.")?;
     project_handout(&(campaign.id, campaign.path), &source, &pages)
 }
 
@@ -342,20 +344,23 @@ fn project_handout(
             Some(Some(page)) => Some(page),
             None => None,
         };
-        references.insert(target.to_owned(), page);
-        Ok(page.is_some_and(|(_, public)| *public))
+        // A redacted label stays the same when a private target changes
+        // audience. Only visible links depend on the target's version.
+        let visible = page.filter(|(_, public)| *public);
+        references.insert(target.to_owned(), visible);
+        Ok(visible.is_some())
     })?;
     if title.len() + text.len() > 64 * 1024 {
         return Err("Choose a shorter handout. Screen text is limited to 64 KiB.".into());
     }
 
-    // Storage versions cover the exact file, including all audience fields.
-    // Only targets in the selected section can invalidate this approval.
+    // The GM picked this page directly. Its links still use the audience
+    // of each referenced page to decide which labels the TV may show.
     let approval = serde_json::to_vec(&(
         &campaign.0,
         &campaign.1,
         &source.meta.id,
-        &source.version,
+        scene::scene_revision(source)?,
         references,
         &title,
         &text,

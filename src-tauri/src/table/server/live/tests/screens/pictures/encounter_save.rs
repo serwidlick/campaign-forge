@@ -1,14 +1,14 @@
 use super::*;
 use crate::storage::{Element, SaveElementInput};
 
-async fn save(table: &Table, token: &str, encounter: Element) -> Element {
+async fn save(table: &Table, token: &str, page: Element) -> Element {
     let input = SaveElementInput {
-        id: encounter.meta.id,
-        name: encounter.meta.name,
-        tags: encounter.meta.tags,
-        body: encounter.body,
-        extra: Some(encounter.meta.extra),
-        base_version: Some(encounter.version),
+        id: page.meta.id,
+        name: page.meta.name,
+        tags: page.meta.tags,
+        body: page.body,
+        extra: Some(page.meta.extra),
+        base_version: Some(page.version),
     };
     serde_json::from_value(performance::gm(table, token, "save_element", json!(input)).await)
         .unwrap()
@@ -134,13 +134,92 @@ async fn encounter_saves_keep_the_confirmed_scene_and_refresh_only_public_turns(
     assert!(BASE64_STANDARD.encode(bytes) == expected["preview"]["data"].as_str().unwrap());
 
     encounter.meta.extra.get_mut("combatants").unwrap()[0]["showOnScreen"] = json!(true);
-    let (mut encounter, latest) =
-        save_and_paint(&table, &gm.token, &token, encounter, &empty).await;
+    let (encounter, latest) = save_and_paint(&table, &gm.token, &token, encounter, &empty).await;
 
-    // Withdrawing the source is never permission to keep serving its pixels.
-    encounter.meta.extra.insert("shared".into(), json!(false));
-    save(&table, &gm.token, encounter).await;
+    // Deleting the source still withdraws the last approved frame.
+    table
+        .app
+        .state::<AppState>()
+        .delete_element(&encounter.meta.id)
+        .unwrap();
     assert!(!frame(&table, &token, &latest).await.status().is_success());
+    table.close().await;
+}
+
+#[tokio::test]
+async fn changing_player_character_sharing_keeps_the_live_battle_and_turn_order() {
+    let table = plain_table().await;
+    let host = &table.served;
+    let tv = pair_display(host, &table.http, &table.origin).await;
+    let gm = table.seat("Encounter editor").await;
+    table.pair(&gm.token, "Encounter editor", true);
+    poll_media(&table, &tv, None).await;
+
+    let state = table.app.state::<AppState>();
+    let mut character = state
+        .create_element(
+            "character",
+            "Private character title",
+            Some(serde_json::from_value(json!({"role":"pc","shared":true})).unwrap()),
+        )
+        .unwrap();
+    let (mut encounter, mut scene) = checks::battle_scene(&table);
+    encounter.meta.extra.get_mut("combatants").unwrap()[0]["element"] = json!(character.meta.id);
+    let mut encounter = save(&table, &gm.token, encounter).await;
+    scene["items"][0]["rect"][2] = json!(0.7);
+    scene["items"][1] = json!({
+        "id":Uuid::new_v4().to_string(),"kind":"initiative","sourceId":encounter.meta.id,
+        "rect":[0.7,0,0.3,1],"fit":"contain","annotations":crate::storage::scenes::MapAnnotations::default()
+    });
+    let (show, approved) = review(&table, &scene, 1).await;
+    command(host, show).await.unwrap();
+    let original = paint(&table, 1, &tv).await;
+
+    // The character is taking its turn. Changing access to the page must
+    // neither recolour its token nor remove the approved encounter label.
+    for (shared, restricted) in [(false, false), (true, true), (true, false)] {
+        character.meta.extra.insert("shared".into(), json!(shared));
+        if restricted {
+            character
+                .meta
+                .extra
+                .insert("audience".into(), json!(["mira"]));
+        } else {
+            character.meta.extra.remove("audience");
+        }
+        character = save(&table, &gm.token, character).await;
+        assert_eq!(
+            crate::table::share::shared_element(&state, &character.meta.id, None)
+                .unwrap()
+                .is_some(),
+            shared && !restricted,
+        );
+        assert_eq!(poll_media(&table, &tv, None).await, original);
+        let pixels = frame(&table, &tv, &original).await.bytes().await.unwrap();
+        assert!(BASE64_STANDARD.encode(pixels) == approved);
+    }
+
+    // The GM can change the audience of the encounter and map, then
+    // advance the turn without having to present the scene again.
+    let mut map = state
+        .read_element(encounter.meta.extra["battle"]["map"].as_str().unwrap())
+        .unwrap();
+    map.meta.extra.insert("shared".into(), json!(false));
+    save(&table, &gm.token, map).await;
+    assert_eq!(poll_media(&table, &tv, None).await, original);
+    encounter
+        .meta
+        .extra
+        .insert("audience".into(), json!(["mira"]));
+    let mut encounter = save(&table, &gm.token, encounter).await;
+    assert_eq!(poll_media(&table, &tv, None).await, original);
+
+    encounter.meta.extra.insert("turn".into(), json!(1));
+    let (_, next) = save_and_paint(&table, &gm.token, &tv, encounter, &original).await;
+    let (_, expected) = review(&table, &scene, 1).await;
+    assert!(expected != approved);
+    let pixels = frame(&table, &tv, &next).await.bytes().await.unwrap();
+    assert!(BASE64_STANDARD.encode(pixels) == expected);
     table.close().await;
 }
 
@@ -184,7 +263,7 @@ async fn the_65th_public_token_preserves_the_save_and_withdraws_only_the_affecte
         .collect();
     rows[64]["hidden"] = json!(true);
     rows.push(json!({"id":"outside","name":"Outside","pos":[55,52]}));
-    rows.push(json!({"id":"private","name":"Secret","pos":[9,9],"element":restricted.meta.id}));
+    rows.push(json!({"id":"private","name":"Secret","pos":[9,9],"element":restricted.meta.id,"shared":false}));
     let mut encounter = state.create_element("encounter", "Fight", Some(serde_json::from_value(json!({
         "shared":true,"status":"running","turn":0,"battle":{"map":map.meta.id},"combatants":rows
     })).unwrap())).unwrap();

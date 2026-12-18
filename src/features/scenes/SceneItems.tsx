@@ -394,10 +394,11 @@ export function Inspector({
             {info.warning && (
               <p className="text-amber-300">
                 {info.warning}
-                {info.warning === "Private" &&
-                  (item.kind === "image"
-                    ? " · Review in Pictures"
-                    : " · Share with everyone first")}
+                {info.warning === "Private" && " · Review in Pictures"}
+                {info.warning === "Protected" &&
+                  (item.kind === "map"
+                    ? " · Publish the fog reveal for everyone first"
+                    : " · Choose another source")}
               </p>
             )}
             {item.kind === "countdown" ? (

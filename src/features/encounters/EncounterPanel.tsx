@@ -152,17 +152,10 @@ export function EncounterPanel({ element }: { element: Element }) {
   const { status, round, turn, combatants } = data;
   const standing = combatants.filter((c) => !c.down).length;
   const selected = combatants.filter(shownOnScreen).length;
-  const publicPages = useMemo(
+  const linkedPages = useMemo(
     () =>
       new Set(
-        elements
-          .filter(
-            (page) =>
-              page.shared === true &&
-              audienceOf(page)?.length === 0 &&
-              !("fog" in page),
-          )
-          .map((page) => page.id),
+        elements.filter((page) => !("fog" in page)).map((page) => page.id),
       ),
     [elements],
   );
@@ -354,15 +347,9 @@ export function EncounterPanel({ element }: { element: Element }) {
       {combatants.length > 0 && (
         <p className="text-xs text-ink-400">
           Tick <strong>Show on screen</strong> to use a combatant’s name on the
-          TV. Set a display name to use an alias. Seated players still see the
-          usual names, initiative and conditions in a shared encounter.
-          {selected > 0 &&
-            (element.shared !== true || audienceOf(element)?.length !== 0) && (
-              <span className="mt-1 block text-amber-300">
-                To show this turn order, share the encounter with everyone at
-                the table.
-              </span>
-            )}
+          TV, even when their page is private. Set a display name to use an
+          alias. Sharing the encounter with seated players lets them see the
+          usual names, initiative and conditions.
         </p>
       )}
       {combatants.length === 0 ? (
@@ -377,7 +364,7 @@ export function EncounterPanel({ element }: { element: Element }) {
             <CombatantRow
               key={c.id}
               combatant={c}
-              privateLink={c.element !== null && !publicPages.has(c.element)}
+              missingLink={c.element !== null && !linkedPages.has(c.element)}
               index={i}
               current={status === "running" && i === turn}
               isFirst={i === 0}
@@ -433,7 +420,7 @@ function StatusPill({ status }: { status: EncounterData["status"] }) {
 
 function CombatantRow({
   combatant: c,
-  privateLink,
+  missingLink,
   index,
   current,
   isFirst,
@@ -451,7 +438,7 @@ function CombatantRow({
   onOpen,
 }: {
   combatant: Combatant;
-  privateLink: boolean;
+  missingLink: boolean;
   index: number;
   current: boolean;
   isFirst: boolean;
@@ -518,8 +505,8 @@ function CombatantRow({
     audienceOf({ audience: c.audience })?.length !== 0;
   const issue = restricted
     ? "This combatant is hidden or restricted and won’t appear on the TV."
-    : privateLink
-      ? "The linked page is missing or isn’t shared with everyone."
+    : missingLink
+      ? "The linked page is missing or protected."
       : !label || [...label].length > 64
         ? "Enter a display name of 1 to 64 characters."
         : null;

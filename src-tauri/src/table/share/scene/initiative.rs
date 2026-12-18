@@ -68,12 +68,11 @@ impl Sources {
         hash: &mut Sha256,
         policy: TurnOrder,
     ) -> Result<Roster<'_>, String> {
-        let version = self.public_version(id)?.ok_or(PRIVATE)?;
-        let element = self.selected.get(id).ok_or(PRIVATE)?;
+        let element = self.scene_page(id)?;
         if element.meta.kind != "encounter" {
-            return Err("Choose a public encounter.".into());
+            return Err("Choose an encounter.".into());
         }
-        bind(hash, &(id, version))?;
+        bind(hash, &(id, scene_revision(element)?))?;
         let data = &element.meta.extra;
         let current = if data.get("status").and_then(Value::as_str) == Some("running") {
             data.get("turn").and_then(Value::as_u64)
@@ -96,7 +95,7 @@ impl Sources {
                     continue;
                 }
                 if let Some(link) = row.get("element").filter(|v| !v.is_null()) {
-                    if self.public_version(link.as_str().unwrap_or(""))?.is_none() {
+                    if self.combatant_link(link.as_str().unwrap_or(""))?.is_none() {
                         restricted = true;
                         continue;
                     }
@@ -133,7 +132,7 @@ impl Sources {
         bind(hash, &roster)?;
         if roster.names.is_empty() && policy == TurnOrder::RequireNames {
             return Err(if restricted {
-                "No selected combatant is visible to everyone. Check the linked pages and sharing settings in Encounters."
+                "No selected combatant can appear on screen. Check the linked pages and hidden or restricted rows in Encounters."
             } else {
                 "Open Encounters → Turn order and tick Show on screen for at least one combatant."
             }.into());

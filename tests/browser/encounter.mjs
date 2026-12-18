@@ -11,9 +11,16 @@ export async function checkEncounter(page, modules) {
 
   assert.equal(await show("Count").isChecked(), true);
   assert.equal(await label("Count").inputValue(), "Masked rider");
+  assert.equal(
+    await page
+      .getByText(/linked page is missing|share the encounter with everyone/i)
+      .count(),
+    0,
+  );
   assert.equal(await show("Guard").isChecked(), false);
   assert.ok(await label("Guard").isDisabled());
   await show("Guard").check();
+  await page.getByText("The linked page is missing or protected.").waitFor();
   assert.equal(await label("Guard").inputValue(), "");
   assert.equal(await label("Guard").getAttribute("placeholder"), "Guard");
   await label("Guard").fill("   ");
@@ -34,6 +41,8 @@ export async function checkEncounter(page, modules) {
   await show("Sailor").check();
   const saved = await page.evaluate(() => window.saveEncounter());
   const [count, guard, scout, sailor] = saved.combatants;
+  assert.equal(saved.shared, false);
+  assert.equal(count.element, "private-character");
   assert.equal(count.showOnScreen, false);
   assert.equal(count.screenName, "");
   assert.equal(count.hp, 17);

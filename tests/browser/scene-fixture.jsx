@@ -26,6 +26,7 @@ const params = new URLSearchParams(location.search);
 let pixels =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
 const fog = params.has("fog");
+const privateSources = params.has("privateSources");
 if (fog) {
   const art = document.createElement("canvas");
   art.width = 500;
@@ -321,7 +322,7 @@ if (params.has("items")) {
     ...(params.has("camera") && { battle: { map: "map" } }),
     type: "encounter",
     name: "At the harbour",
-    shared: true,
+    shared: !privateSources,
     tags: [],
     links: [],
     version: "first",
@@ -331,7 +332,7 @@ if (params.has("items")) {
     round: 0,
     body: "GM plans",
     combatants: [
-      { name: "Mira", showOnScreen: true },
+      { name: "Mira", showOnScreen: true, element: "npc" },
       {
         name: "Secret identity",
         screenName: "Masked rider",
@@ -365,7 +366,7 @@ useCampaignStore.setState({
       ...(params.has("camera") && {
         grid: { size: 24, offsetX: 0, offsetY: 0 },
       }),
-      shared: !fog,
+      shared: !fog && !privateSources,
       type: "map",
       image: "map.png",
       width: 500,
@@ -410,12 +411,32 @@ useCampaignStore.setState({
       id: "npc",
       name: "Guide",
       shared: true,
+      ...(privateSources && { audience: ["Ria"] }),
       type: "character",
       portrait: "guide.png",
       links: [],
       updatedAt: "rev1",
     },
     window.sessionFile,
+    ...(privateSources
+      ? [
+          {
+            id: "fog-map",
+            type: "map",
+            name: "Covered island",
+            fog: { published: false },
+            shared: false,
+            image: "island.png",
+          },
+          {
+            id: "festival",
+            type: "event",
+            name: "Lantern festival",
+            shared: false,
+            when: { year: 1492, month: 1, day: 10 },
+          },
+        ]
+      : []),
     ...(params.has("camera")
       ? [
           {
@@ -683,7 +704,13 @@ window.project = async (input) => {
             i.progress.total,
         };
       if (i.kind === "date")
-        return { itemId: i.id, displayText: "7 Hammer 1492 DR" };
+        return {
+          itemId: i.id,
+          displayText:
+            i.sourceId === "festival"
+              ? "Lantern festival\n3 days"
+              : "7 Hammer 1492 DR",
+        };
       if (i.kind === "dice")
         return {
           itemId: i.id,

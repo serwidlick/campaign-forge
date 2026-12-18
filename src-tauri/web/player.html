@@ -4345,8 +4345,7 @@
 
         // ---- Your notes -----------------------------------------------------
         // Anyone at the table can write a note. It becomes a file in the GM's
-        // campaign folder, named as the player's, and only its author (and
-        // the GM) sees it until they share it with the table. The author
+        // campaign folder. Sharing controls access on player devices. The author
         // edits it here: title, Markdown body and sharing, saved on their
         // own a moment after each change, like the sheet above.
         // Keep only the active editor and unfinished work. Each save and
@@ -4524,6 +4523,13 @@
           row.appendChild(del);
           row.appendChild(ask);
           box.appendChild(row);
+          box.appendChild(
+            h(
+              "small",
+              null,
+              "Sharing lets other players open this note on their devices. The GM can show it as a handout on TV even when sharing is off.",
+            ),
+          );
           return box;
         }
 
@@ -4537,8 +4543,8 @@
           if (body && body.value !== note.body) body.value = note.body;
           if (share) {
             share.textContent = note.shared
-              ? "Shared with the table"
-              : "Only you and the GM";
+              ? "Player sharing on"
+              : "Player sharing off";
             share.classList.toggle("on", note.shared);
             share.setAttribute("aria-pressed", note.shared ? "true" : "false");
           }

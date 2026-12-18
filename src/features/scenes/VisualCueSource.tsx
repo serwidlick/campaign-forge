@@ -80,7 +80,7 @@ export function HighlightSource({
         </label>
       )}
       {!maps.length && (
-        <p className="text-ink-400">Add a shared map to this scene first.</p>
+        <p className="text-ink-400">Add a map to this scene first.</p>
       )}
     </>
   );
@@ -117,7 +117,7 @@ export function CardSource({ cue, sources, change }: Settings) {
         <p className="text-ink-400">
           {picture
             ? "Import a picture in Media first."
-            : "Choose a portrait on a page shared with everyone."}
+            : "Add a portrait to a campaign page first."}
         </p>
       )}
       {artwork ? (

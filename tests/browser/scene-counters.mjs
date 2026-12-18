@@ -11,7 +11,7 @@ export async function checkCounters({ page, open, button, canvas }) {
     await button("Add", dialog).click();
     await dialog.waitFor({ state: "hidden" });
   };
-  await open(390, "media&items");
+  await open(390, "media&items&privateSources");
   await add("Progress tracker");
   // In a short selected frame the badge would cover the public label.
   const badge = canvas.getByText("Progress tracker · Progress", {
@@ -57,6 +57,8 @@ export async function checkCounters({ page, open, button, canvas }) {
   await canvas.getByText(/0?1:35/).waitFor();
   await add("World date");
   await canvas.getByText("7 Hammer 1492 DR").waitFor();
+  await inspector.getByLabel("Calendar display").selectOption("festival");
+  await canvas.getByText(/Lantern festival/).waitFor();
   await add("Dice result");
   await inspector.getByLabel("Number of dice").selectOption("2");
   await inspector.getByLabel("Die type").selectOption("8");
@@ -77,6 +79,7 @@ export async function checkCounters({ page, open, button, canvas }) {
   );
   const saved = await page.evaluate(() => window.lastSavedScene.items);
   assert.equal(saved.find((i) => i.kind === "countdown").durationSeconds, 95);
+  assert.equal(saved.find((i) => i.kind === "date").sourceId, "festival");
   assert.ok(saved.find((i) => i.kind === "progress").frameLocked);
   assert.equal(
     saved.find((i) => i.kind === "dice").dice.values.reduce((a, b) => a + b),

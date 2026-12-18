@@ -314,7 +314,7 @@ export function PreviewFrames({
                 />
               ),
           )}
-          {!!pending.length && <p role="status">Checking shared sources…</p>}
+          {!!pending.length && <p role="status">Checking scene sources…</p>}
           {problem && (
             <p
               role="alert"

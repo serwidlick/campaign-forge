@@ -608,6 +608,13 @@ test("map links follow the host's visible indexes, with no guesses for coinciden
       },
       { id: "keeper", type: "character", name: "Keeper", shared: true },
       {
+        id: "mira",
+        type: "character",
+        name: "Mira",
+        shared: true,
+        audience: ["Ria"],
+      },
+      {
         id: "vault",
         type: "map",
         name: "Vault",
@@ -628,24 +635,32 @@ test("map links follow the host's visible indexes, with no guesses for coinciden
   const picture = {
     width: 800,
     height: 400,
-    annotations: { pins: [pin, pin, pin], territories: [path], routes: [path] },
+    annotations: {
+      pins: [pin, pin, pin, pin],
+      territories: [path],
+      routes: [path],
+    },
     navigation: {
       "pin:1": { elementId: "room" },
       "pin:2": { elementId: "vault" },
+      "pin:3": { elementId: "mira" },
       "territory:0": { elementId: "keeper" },
       "route:0": { label: "River road" },
     },
   };
   const marks = mapMarks(picture, sources, "bridge");
+  // Both pages can be chosen directly. A pin cannot grant that choice.
+  assert.equal(sources.map.find((m) => m.id === "vault").available, true);
+  assert.equal(sources.handout.find((p) => p.id === "mira").available, true);
   assert.deepEqual(
     marks.map((m) => m.target),
-    [undefined, "room", undefined, "keeper", undefined],
+    [undefined, "room", undefined, undefined, "keeper", undefined],
   );
   assert.equal(marks[1].action, "Open map");
-  assert.equal(marks[3].action, "Open page");
-  assert.equal(marks[4].label, "River road");
+  assert.equal(marks[4].action, "Open page");
+  assert.equal(marks[5].label, "River road");
   const map = newItem("map", "bridge");
-  const focused = focusMark(map, [16, 9], picture, marks[4]);
+  const focused = focusMark(map, [16, 9], picture, marks[5]);
   assert.deepEqual(focused.view.center, [0.5, 0.5]);
   assert.ok(focused.view.zoom > 1);
   assert.equal(focused.rect, map.rect);

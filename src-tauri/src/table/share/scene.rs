@@ -65,7 +65,8 @@ pub(crate) struct Rendered {
 }
 
 const DUPLICATE: &str = "Reconcile duplicate copies of this page or its references first.";
-const PRIVATE: &str = "Choose a page shared with everyone and check its current map image.";
+const PRIVATE: &str =
+    "Choose an existing page. For a covered map, publish a valid mask for everyone.";
 const CONFLICT: &str =
     "This picture also belongs to a private or protected source. Choose another picture.";
 
@@ -74,7 +75,8 @@ pub(crate) fn protected(extra: &Extra) -> bool {
     extra.contains_key("fog")
 }
 
-struct PublicLink {
+struct SceneLink {
+    // Only a public page can supply a caption to an indirect map link.
     name: Option<String>,
     is_map: bool,
     is_character: bool,
@@ -85,9 +87,9 @@ struct PublicLink {
 struct Sources {
     epoch: u64,
     pages: HashMap<String, Option<(String, bool)>>,
-    public_links: HashMap<String, PublicLink>,
+    links: HashMap<String, SceneLink>,
     selected: HashMap<String, Element>,
-    protected: HashSet<(String, String)>,
+    protected: HashSet<(String, &'static str, String)>,
     originals: Vec<(String, [u8; 32])>,
     campaign: (String, String),
     calendar: Option<Value>,
@@ -100,7 +102,7 @@ impl Sources {
         Ok(Self {
             epoch,
             pages: HashMap::new(),
-            public_links: HashMap::new(),
+            links: HashMap::new(),
             selected: HashMap::new(),
             protected: HashSet::new(),
             originals: vec![],
@@ -127,7 +129,7 @@ impl Sources {
         timings::SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let epoch = state.version();
         let mut pages = HashMap::new();
-        let mut public_links = HashMap::new();
+        let mut links = HashMap::new();
         let mut sources = HashMap::new();
         let mut assets = Vec::new();
         let mut originals = Vec::new();
@@ -169,16 +171,16 @@ impl Sources {
                         public = fog::published(state, meta, read_digest, viewer).is_some();
                     }
                 }
-                // A pin can link to a map outside the selected layers, even
-                // when its name is too long to use as a caption.
-                if !selected.is_empty() && public {
-                    let name =
-                        (meta.name.len() <= text::MAX_CAPTION_BYTES).then(|| meta.name.clone());
+                // A combatant needs the linked page's kind, even when the GM
+                // keeps the sheet private. Never copy a private name here.
+                if !selected.is_empty() && (public || !protected(&meta.extra)) {
+                    let name = (public && meta.name.len() <= text::MAX_CAPTION_BYTES)
+                        .then(|| meta.name.clone());
                     let is_map = meta.kind == "map";
                     let is_character = meta.kind == "character";
-                    public_links.insert(
+                    links.insert(
                         id.clone(),
-                        PublicLink {
+                        SceneLink {
                             name,
                             is_map,
                             is_character,
@@ -206,12 +208,7 @@ impl Sources {
                                 .is_some_and(|(root, _)| root.eq_ignore_ascii_case("assets"))
                         })
                     {
-                        assets.push((
-                            id.clone(),
-                            path.to_owned(),
-                            role && raw,
-                            key == "image" && protected(&meta.extra),
-                        ));
+                        assets.push((id.clone(), key, path.to_owned(), role && raw));
                     }
                 }
                 if selected.contains(meta.id.as_str()) {
@@ -221,15 +218,14 @@ impl Sources {
             .map_err(|_| "Could not verify the campaign files.")?;
         let protected = assets
             .into_iter()
-            .filter_map(|(id, path, public, original)| {
-                (!public || matches!(pages.get(&id), Some(None)))
-                    .then_some((if original { id } else { String::new() }, path))
+            .filter_map(|(id, key, path, public)| {
+                (!public || matches!(pages.get(&id), Some(None))).then_some((id, key, path))
             })
             .collect();
         Ok(Self {
             epoch,
             pages,
-            public_links,
+            links,
             selected: sources,
             protected,
             originals,
@@ -249,9 +245,33 @@ impl Sources {
         }
     }
 
-    fn handout(&self, id: &str) -> Result<ScreenHandout, String> {
-        self.public_version(id)?.ok_or(PRIVATE)?;
+    // The GM selects the layer. Player sharing still controls indirect
+    // references, and only a verified published mask can unlock a fog map.
+    fn scene_page(&self, id: &str) -> Result<&Element, String> {
+        if id.trim().is_empty() || id.contains(char::is_control) {
+            return Err(PRIVATE.into());
+        }
+        let public = self.public_version(id)?.is_some();
         let source = self.selected.get(id).ok_or(PRIVATE)?;
+        if !public && protected(&source.meta.extra) {
+            return Err(PRIVATE.into());
+        }
+        Ok(source)
+    }
+
+    fn combatant_link(&self, id: &str) -> Result<Option<bool>, String> {
+        if id.trim().is_empty() || id.contains(char::is_control) {
+            return Ok(None);
+        }
+        let key = id.to_ascii_lowercase();
+        if matches!(self.pages.get(&key), Some(None)) {
+            return Err(DUPLICATE.into());
+        }
+        Ok(self.links.get(&key).map(|link| link.is_character))
+    }
+
+    fn handout(&self, id: &str) -> Result<ScreenHandout, String> {
+        let source = self.scene_page(id)?;
         if protected(&source.meta.extra) {
             return Err(PRIVATE.into());
         }
@@ -264,23 +284,26 @@ impl Sources {
         &self,
         state: &AppState,
         sizes: &[usize],
-        masked: Option<&str>,
+        selected: Option<(&str, &str)>,
         mut matches: impl FnMut([u8; 32]) -> bool,
     ) -> Result<(), String> {
         if sizes.is_empty() {
             return Ok(());
         }
-        let exempt =
-            |id: &str| masked.is_some_and(|map| !id.is_empty() && map.eq_ignore_ascii_case(id));
+        // Only the chosen field on this page is authorised. Another page,
+        // another field or a copy of a covered original can still block it.
+        let exempt = |id: &str, key: &str| {
+            selected.is_some_and(|(page, field)| field == key && page.eq_ignore_ascii_case(id))
+        };
         if self
             .originals
             .iter()
-            .any(|(id, digest)| !exempt(id) && matches(*digest))
+            .any(|(id, digest)| !exempt(id, "image") && matches(*digest))
         {
             return Err(CONFLICT.into());
         }
-        for (id, path) in &self.protected {
-            if exempt(id) {
+        for (id, key, path) in &self.protected {
+            if exempt(id, key) {
                 continue;
             }
             if let Some(digest) = scenes::asset_digest(state, path, sizes)?
@@ -371,7 +394,7 @@ impl Sources {
             };
             let linked = mark
                 .link
-                .and_then(|id| self.public_links.get(&id.to_ascii_lowercase()));
+                .and_then(|id| self.links.get(&id.to_ascii_lowercase()));
             // An explicit caption takes precedence, even when unsafe. Never
             // substitute a different name for it.
             let label = label_key.and_then(|key| {
@@ -404,6 +427,36 @@ fn bind(hash: &mut Sha256, value: &impl Serialize) -> Result<(), String> {
     let bytes = serde_json::to_vec(value).map_err(|_| "Could not verify this scene.")?;
     hash.update(Sha256::digest(bytes));
     Ok(())
+}
+
+/// Player access changes the file version, even when the GM's chosen
+/// content hasn't changed. Keep storage's full version for writes and
+/// protected maps. Only top-level sharing and the edit timestamp are
+/// irrelevant to the ordinary scene source. Row and pin flags still count.
+pub(crate) fn scene_revision(page: &Element) -> Result<String, String> {
+    let meta = &page.meta;
+    if protected(&meta.extra) {
+        return Ok(page.version.clone());
+    }
+    let fields: std::collections::BTreeMap<_, _> = meta
+        .extra
+        .iter()
+        .filter(|(key, _)| !matches!(key.as_str(), "shared" | "audience"))
+        .collect();
+    let mut hash = Sha256::new();
+    bind(
+        &mut hash,
+        &(
+            &meta.id,
+            &meta.kind,
+            &meta.name,
+            &meta.tags,
+            &meta.created_at,
+            fields,
+            crate::storage::body_content(&page.body),
+        ),
+    )?;
+    Ok(format!("{:x}", hash.finalize()))
 }
 
 fn check_visible(scene: &Scene) -> Result<(), String> {
@@ -763,7 +816,7 @@ fn resolve_sources(
                             let transform = t.picture(item, &source, Annotations::default())?;
                             battle::draw(&mut t.image, &board, transform);
                         } else {
-                            inputs.insert(picture.digest, picture.bytes.len());
+                            picture.check_or_collect(&sources, state, &mut inputs)?;
                         }
                         Ok(())
                     })
@@ -778,7 +831,7 @@ fn resolve_sources(
                     &mut hash,
                     &(
                         id,
-                        sources.public_version(id)?.ok_or(PRIVATE)?,
+                        scene_revision(sources.scene_page(id)?)?,
                         &page.title,
                         &page.text,
                         page.whole_body,
@@ -804,17 +857,8 @@ fn resolve_sources(
                         let transform = t.picture(item, &source, annotations)?;
                         projection = plain_map.then_some(transform);
                     } else {
+                        picture.check_or_collect(&sources, state, &mut inputs)?;
                         picture.annotations?;
-                        if picture.mask.is_some() {
-                            sources.check_aliases(
-                                state,
-                                &[picture.bytes.len()],
-                                Some(id),
-                                |d| d == picture.digest,
-                            )?;
-                        } else {
-                            inputs.insert(picture.digest, picture.bytes.len());
-                        }
                     }
                     Ok(())
                 }),
@@ -984,6 +1028,7 @@ impl FrameReads {
 
 struct Picture<'a> {
     mask: Option<(&'a str, Mask, [u32; 2])>,
+    selected: Option<(&'a str, &'static str)>,
     owner: [u8; 32],
     bytes: Arc<Vec<u8>>,
     digest: [u8; 32],
@@ -991,17 +1036,30 @@ struct Picture<'a> {
 }
 
 impl Picture<'_> {
+    fn check_or_collect(
+        &self,
+        sources: &Sources,
+        state: &AppState,
+        inputs: &mut HashMap<[u8; 32], usize>,
+    ) -> Result<(), String> {
+        if self.selected.is_some() {
+            sources.check_aliases(state, &[self.bytes.len()], self.selected, |digest| {
+                digest == self.digest
+            })
+        } else {
+            inputs.insert(self.digest, self.bytes.len());
+            Ok(())
+        }
+    }
+
     fn decode(
         &self,
         sources: &Sources,
         state: &AppState,
     ) -> Result<std::sync::Arc<tiny_skia::Pixmap>, String> {
-        sources.check_aliases(
-            state,
-            &[self.bytes.len()],
-            self.mask.as_ref().map(|m| m.0),
-            |digest| digest == self.digest,
-        )?;
+        sources.check_aliases(state, &[self.bytes.len()], self.selected, |digest| {
+            digest == self.digest
+        })?;
         if let Some((_, mask, size)) = &self.mask {
             let mut proof = Sha256::new();
             bind(&mut proof, &(mask, size))?;
@@ -1053,12 +1111,12 @@ impl Sources {
         let owner = key.finalize().into();
         let mut read = || -> Result<_, String> {
             let mut mask = None;
+            let mut selected = None;
             let mut annotations = Ok(Annotations::default());
             let CheckedImage { bytes, digest } = if kind == "image" {
                 reads.read(state, owner, Some(id), || scenes::read_media(state, id))?
             } else {
-                let version = self.public_version(id)?.ok_or(PRIVATE)?;
-                let element = self.selected.get(id).ok_or(PRIVATE)?;
+                let element = self.scene_page(id)?;
                 let page = &element.meta.extra;
                 if protected(page) {
                     if kind != "map" {
@@ -1070,7 +1128,7 @@ impl Sources {
                         dimensions(page)?,
                     ));
                 }
-                bind(hash, &(id, version))?;
+                bind(hash, &(id, scene_revision(element)?))?;
                 let field = if kind == "map" {
                     if element.meta.kind != "map" {
                         return Err("Choose a map for this frame.".into());
@@ -1083,6 +1141,9 @@ impl Sources {
                 } else {
                     "portrait"
                 };
+                if mask.is_some() || self.public_version(id)?.is_none() {
+                    selected = Some((element.meta.id.as_str(), field));
+                }
                 let path = page
                     .get(field)
                     .and_then(Value::as_str)
@@ -1098,6 +1159,7 @@ impl Sources {
             hash.update(digest);
             Ok(Picture {
                 mask,
+                selected,
                 owner,
                 bytes,
                 digest,
@@ -1108,7 +1170,7 @@ impl Sources {
     }
 }
 
-/// A bookmark is only meaningful on the exact public map it was saved for.
+/// A bookmark is only meaningful on the exact map it was saved for.
 /// Keep the digest on the GM channel. No original bytes leave the host.
 pub(crate) fn camera_revision(state: &AppState, item: &SceneItem) -> Result<Value, String> {
     let id = item.source_id.as_deref().ok_or(PRIVATE)?;

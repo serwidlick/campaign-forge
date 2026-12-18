@@ -184,7 +184,11 @@ fn offline_handouts_withhold_restricted_labels_and_all_resources() {
         json!({"shared": true, "audience": [null]}),
     ] {
         let hidden = page(&state, "Private", "Secret", fields);
-        assert!(screen_handout(&state, &hidden.meta.id).is_err());
+        // An explicit handout still requires whole-page review. Mentioning
+        // that private page from another handout never grants its label.
+        let direct = screen_handout(&state, &hidden.meta.id).unwrap();
+        assert!(direct.whole_body);
+        assert_eq!(direct.text, "Secret");
         body.push_str(&format!("[**Secret**](cf://element/{}) ", hidden.meta.id));
     }
     let inn = page(&state, "The inn", "Secret", json!({"shared": true}));
@@ -237,12 +241,44 @@ fn approval_tracks_only_the_source_and_relevant_dependencies_without_a_watcher()
     let third = read();
     assert_eq!(third.text, "(hidden)");
     assert_ne!(third.fingerprint, second.fingerprint);
+    fs::write(
+        &path,
+        changed.replace("shared: true", "shared: true\naudience: [mira]"),
+    )
+    .unwrap();
+    assert_eq!(read().fingerprint, third.fingerprint);
     let path = folder.path().join(source.meta.path);
     let changed = fs::read_to_string(&path)
         .unwrap()
         .replace("Invite", "Letter");
     fs::write(&path, changed).unwrap();
     assert_ne!(read().fingerprint, third.fingerprint);
+}
+
+#[test]
+fn handout_approval_survives_a_sharing_save_on_hand_edited_markdown() {
+    let (folder, state) = campaign();
+    let source = page(&state, "Invite", "Meet at dawn", json!({"shared": true}));
+    let path = folder.path().join(&source.meta.path);
+    let original = fs::read_to_string(&path).unwrap();
+    let edited = original.replace("\n\nMeet at dawn\n", "\n\r\n\r\nMeet at dawn");
+    assert_ne!(edited, original);
+    fs::write(&path, edited).unwrap();
+    let first = screen_handout(&state, &source.meta.id).unwrap();
+    let current = state.read_element(&source.meta.id).unwrap();
+    state
+        .save_element(SaveElementInput {
+            id: current.meta.id,
+            name: current.meta.name,
+            tags: current.meta.tags,
+            body: current.body,
+            extra: Some(serde_json::from_value(json!({"shared":false})).unwrap()),
+            base_version: Some(current.version),
+        })
+        .unwrap();
+    let second = screen_handout(&state, &source.meta.id).unwrap();
+    assert_eq!(second.text, "Meet at dawn");
+    assert_eq!(second.fingerprint, first.fingerprint);
 }
 
 #[test]

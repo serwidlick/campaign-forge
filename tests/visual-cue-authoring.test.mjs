@@ -168,6 +168,28 @@ test("visual cues keep the current version on edit, undo, redo and removal", () 
   );
 });
 
+test("portrait cards accept a private character without approving imported pictures", () => {
+  const sources = model.catalog(
+    [
+      {
+        id: "mira",
+        type: "character",
+        name: "Mira",
+        shared: false,
+        portrait: "mira.png",
+      },
+    ],
+    [{ id: "art", name: "Art", approved: false }],
+  );
+  const portrait = {
+    ...presets.changePreset(ring, "portrait"),
+    sourceId: "mira",
+  };
+  assert.equal(cues.cueProblem(portrait, original, sources), undefined);
+  const picture = { ...presets.changePreset(ring, "image"), sourceId: "art" };
+  assert.match(cues.cueProblem(picture, original, sources), /unavailable/);
+});
+
 test("rich presets reset incompatible choices and retain manual sounds", () => {
   for (const kind of ["image", "portrait", "highlight", "rain", "mist"]) {
     const cue = presets.changePreset({ ...title, cueEvent: "show" }, kind);
