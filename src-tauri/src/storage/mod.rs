@@ -432,12 +432,20 @@ impl AppState {
     }
 
     /// Switches one plugin on for an audience, or off, in `campaign.json`.
+    /// `campaign_id` is the campaign the GM was looking at: a choice made
+    /// for one campaign never lands in another opened since.
     pub fn set_plugin_audience(
         &self,
+        campaign_id: &str,
         id: &str,
         audience: plugins::Audience,
     ) -> Result<Vec<plugins::PluginSetting>, StorageError> {
         self.edit_campaign(None, None, |current| {
+            if campaign_id != current.id {
+                return Err(StorageError::InvalidInput(
+                    "the open campaign changed".into(),
+                ));
+            }
             Ok((plugins::patch(&current.extra, id, audience)?, ()))
         })
         .map(|(meta, ())| plugins::list(&meta.extra))
@@ -1655,9 +1663,10 @@ mod tests {
         other.insert("plugins".into(), json!({"from-the-future": "gm"}));
         state.update_campaign(None, None, Some(other)).unwrap();
 
+        let campaign = state.current_campaign().unwrap().id;
         let before = state.version();
         let listed = state
-            .set_plugin_audience("dice-tray", Audience::Players)
+            .set_plugin_audience(&campaign, "dice-tray", Audience::Players)
             .unwrap();
         assert_eq!(listed[0].id, "dice-tray");
         assert_eq!(listed[0].audience, Audience::Players);
@@ -1683,7 +1692,7 @@ mod tests {
         )
         .unwrap();
         state
-            .set_plugin_audience("dice-tray", Audience::Gm)
+            .set_plugin_audience(&campaign, "dice-tray", Audience::Gm)
             .unwrap();
         let reopened = AppState::default();
         reopened.open_campaign(root.path()).unwrap();
@@ -1696,8 +1705,31 @@ mod tests {
 
         assert!(
             state
-                .set_plugin_audience("no-such-plugin", Audience::Everyone)
+                .set_plugin_audience(&campaign, "no-such-plugin", Audience::Everyone)
                 .is_err()
+        );
+
+        // A choice made for this campaign never lands in one opened since.
+        let other_root = TempRoot::new("plugins-other");
+        state
+            .create_campaign(other_root.path(), "Other".into(), None)
+            .unwrap();
+        let untouched = std::fs::read_to_string(other_root.0.join("campaign.json")).unwrap();
+        assert!(
+            state
+                .set_plugin_audience(&campaign, "dice-tray", Audience::Everyone)
+                .is_err()
+        );
+        assert_eq!(
+            std::fs::read_to_string(other_root.0.join("campaign.json")).unwrap(),
+            untouched
+        );
+        assert!(
+            state
+                .list_plugins()
+                .unwrap()
+                .iter()
+                .all(|p| p.audience == Audience::Off)
         );
     }
 

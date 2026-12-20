@@ -141,6 +141,15 @@ struct BindDevice {
     name: Option<String>,
 }
 
+/// A plugin's new audience, for the campaign the GM was looking at.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetAudience {
+    campaign_id: String,
+    id: String,
+    audience: crate::storage::plugins::Audience,
+}
+
 /// Runs `command` with the frontend's `invoke` arguments. The names are the
 /// Tauri commands in `commands.rs` and `table/mod.rs`; anything that reads a
 /// file by path on the caller's disk is not here (see [`upload`]), nor is
@@ -153,14 +162,9 @@ pub async fn call(app: &AppHandle, command: &str, args_json: Value) -> Result<Va
         "list_elements" => ok(state.list_elements().map_err(storage_error)?),
         "list_plugins" => ok(state.list_plugins().map_err(storage_error)?),
         "set_plugin_audience" => {
-            #[derive(Deserialize)]
-            struct SetAudience {
-                id: String,
-                audience: crate::storage::plugins::Audience,
-            }
             let a: SetAudience = args(args_json)?;
             let plugins = state
-                .set_plugin_audience(&a.id, a.audience)
+                .set_plugin_audience(&a.campaign_id, &a.id, a.audience)
                 .map_err(storage_error)?;
             notify(app, DiskChanges::campaign());
             ok(plugins)
@@ -397,5 +401,27 @@ mod tests {
             Ok(Id { id }) if id == "x"
         ));
         assert!(args::<Id>(json!({})).is_err());
+    }
+
+    #[test]
+    fn a_plugin_audience_names_its_campaign_and_a_real_audience() {
+        use crate::storage::plugins::Audience;
+        let a: SetAudience = args(json!({
+            "campaignId": "c1", "id": "dice-tray", "audience": "players",
+        }))
+        .unwrap_or_else(|_| panic!("a full request is read"));
+        assert_eq!(
+            (a.campaign_id.as_str(), a.id.as_str(), a.audience),
+            ("c1", "dice-tray", Audience::Players)
+        );
+        // Without the campaign the choice could land in another one.
+        assert!(args::<SetAudience>(json!({ "id": "dice-tray", "audience": "players" })).is_err());
+        // An audience the app does not know is refused, never read as on.
+        assert!(
+            args::<SetAudience>(json!({
+                "campaignId": "c1", "id": "dice-tray", "audience": "all",
+            }))
+            .is_err()
+        );
     }
 }

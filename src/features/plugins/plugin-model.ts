@@ -57,6 +57,32 @@ export function audienceIn(
 }
 
 /**
+ * Where a key moves a radio group's choice from `at`, among `count`: the
+ * arrows step and wrap, Home and End jump. Null for any other key.
+ */
+export function radioTarget(
+  key: string,
+  at: number,
+  count: number,
+): number | null {
+  if (count <= 0) return null;
+  switch (key) {
+    case "ArrowRight":
+    case "ArrowDown":
+      return (at + 1) % count;
+    case "ArrowLeft":
+    case "ArrowUp":
+      return (at - 1 + count) % count;
+    case "Home":
+      return 0;
+    case "End":
+      return count - 1;
+    default:
+      return null;
+  }
+}
+
+/**
  * The plugin a player has open, if the GM still has it on for them and this
  * version of the app can show it. The GM switching it off closes it.
  */

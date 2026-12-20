@@ -2,8 +2,27 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { loadModule } from "./load-module.mjs";
 
-const { AUDIENCES, audienceHint, onForGm, onForPlayers, openPlugin } =
-  await loadModule("/src/features/plugins/plugin-model.ts");
+const {
+  AUDIENCES,
+  audienceHint,
+  onForGm,
+  onForPlayers,
+  openPlugin,
+  radioTarget,
+} = await loadModule("/src/features/plugins/plugin-model.ts");
+
+test("the arrows step through a radio group and wrap at its ends", () => {
+  assert.equal(radioTarget("ArrowRight", 0, 4), 1);
+  assert.equal(radioTarget("ArrowDown", 3, 4), 0);
+  assert.equal(radioTarget("ArrowLeft", 0, 4), 3);
+  assert.equal(radioTarget("ArrowUp", 2, 4), 1);
+  assert.equal(radioTarget("Home", 2, 4), 0);
+  assert.equal(radioTarget("End", 1, 4), 3);
+  // Any other key is left to the browser, and an empty group has no target.
+  assert.equal(radioTarget("Tab", 1, 4), null);
+  assert.equal(radioTarget(" ", 1, 4), null);
+  assert.equal(radioTarget("ArrowRight", 0, 0), null);
+});
 
 test("the four audiences cover the GM and the players as Rust does", () => {
   assert.deepEqual(

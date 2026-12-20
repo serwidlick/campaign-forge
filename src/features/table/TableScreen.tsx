@@ -6,8 +6,7 @@ import {
   PlayerPluginButtons,
   PlayerPluginPanel,
 } from "@/features/plugins/PlayerPlugins";
-import { openPlugin } from "@/features/plugins/plugin-model";
-import { hasPanel } from "@/features/plugins/surfaces";
+import { usePlayerPlugin } from "@/features/plugins/use-player-plugin";
 import { remoteSource } from "@/features/player/player-model";
 import { readCalendar } from "@/features/timeline/calendar-model";
 import { useTableStore } from "@/stores/table-store";
@@ -26,10 +25,13 @@ export function TableScreen() {
   const gamesTurns = useTableStore((s) => s.gamesTurns);
   const gamesShow = useTableStore((s) => s.gamesShow);
   const plugins = useTableStore((s) => s.plugins);
-  // A plugin lies over the player view like the games do. It is looked up
-  // in what the GM has on for players, so switching it off closes it.
-  const [pluginId, setPluginId] = useState<string | null>(null);
-  const plugin = openPlugin(plugins, pluginId, hasPanel);
+  // A plugin lies over the player view like the games do. The GM switching
+  // it off closes it for good, and so does anything that covers it.
+  const {
+    plugin,
+    open: openPluginById,
+    close: closePlugin,
+  } = usePlayerPlugin(plugins);
   // The games lie over the player view, so what the player had open on
   // the table is still there when they come back. The GM switching the
   // games off hides them; the GM showing something brings the player back
@@ -43,7 +45,7 @@ export function TableScreen() {
     setSpotlightSeen(spotlight?.seq ?? null);
     if (spotlight) {
       setPlaying(false);
-      setPluginId(null);
+      closePlugin();
     }
   }
   // Taking up an invitation from someone's card brings the games up.
@@ -51,6 +53,8 @@ export function TableScreen() {
   if (gamesShow !== showSeen) {
     setShowSeen(gamesShow);
     setPlaying(true);
+    // The games cover the plugin; it does not come back when they close.
+    closePlugin();
   }
   const showingGames = playing && gamesEnabled && games !== null;
 
@@ -88,11 +92,14 @@ export function TableScreen() {
         banner={banner}
         bannerExtra={
           <>
-            <PlayerPluginButtons plugins={plugins} onOpen={setPluginId} />
+            <PlayerPluginButtons plugins={plugins} onOpen={openPluginById} />
             <TableGamesButton
               enabled={gamesEnabled}
               turns={gamesTurns}
-              onClick={() => setPlaying(true)}
+              onClick={() => {
+                setPlaying(true);
+                closePlugin();
+              }}
             />
           </>
         }
@@ -106,7 +113,7 @@ export function TableScreen() {
         <TableGamesPanel games={games} onClose={() => setPlaying(false)} />
       )}
       {plugin && !showingGames && (
-        <PlayerPluginPanel plugin={plugin} onClose={() => setPluginId(null)} />
+        <PlayerPluginPanel plugin={plugin} onClose={closePlugin} />
       )}
     </div>
   );

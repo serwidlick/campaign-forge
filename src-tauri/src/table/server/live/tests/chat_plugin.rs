@@ -84,8 +84,11 @@ fn ends_and_opens(frame: &TableChange) -> (usize, bool) {
 async fn the_chat_plugin_decides_who_sends_and_who_is_sent_to() {
     let table = plain_table().await;
     let state = table.app.state::<AppState>();
+    let campaign = state.current_campaign().unwrap().id;
     let set = |audience| {
-        state.set_plugin_audience("chat", audience).unwrap();
+        state
+            .set_plugin_audience(&campaign, "chat", audience)
+            .unwrap();
     };
     // A campaign that has never chosen has chat off: someone who sits
     // down is sent no conversations, and nothing they send is taken.

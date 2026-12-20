@@ -468,8 +468,13 @@ async fn plain_table_with_code(code: &str) -> Table {
         .unwrap();
     // Chat is a plugin, off in a new campaign. The tests of messages and
     // of game invitations are about a table whose GM has switched it on.
+    let campaign = app.state::<AppState>().current_campaign().unwrap().id;
     app.state::<AppState>()
-        .set_plugin_audience("chat", crate::storage::plugins::Audience::Everyone)
+        .set_plugin_audience(
+            &campaign,
+            "chat",
+            crate::storage::plugins::Audience::Everyone,
+        )
         .unwrap();
     let (stop, closing) = watch::channel(false);
     let (spotlight_tx, spotlight) = watch::channel(Spotlight::default());
@@ -1659,11 +1664,16 @@ async fn players_are_told_which_plugins_are_on_for_them() {
     };
     let table = plain_table().await;
     let state = table.app.state::<AppState>();
+    let campaign = state.current_campaign().unwrap().id;
     // The test table has chat switched on; this test is about a plugin
     // that is off, so chat is put back to how a new campaign has it.
-    state.set_plugin_audience("chat", Audience::Off).unwrap();
+    state
+        .set_plugin_audience(&campaign, "chat", Audience::Off)
+        .unwrap();
     let set = |audience| {
-        state.set_plugin_audience("dice-tray", audience).unwrap();
+        state
+            .set_plugin_audience(&campaign, "dice-tray", audience)
+            .unwrap();
     };
 
     // Nothing is on: the first frame says so, rather than saying nothing.
@@ -1703,5 +1713,55 @@ async fn players_are_told_which_plugins_are_on_for_them() {
     table.pair(&gm.token, "Ava", true);
     let mut gm_socket = connect(&table.origin, &table.http, None, &gm.token, false).await;
     assert!(receive(&mut gm_socket).await.plugins.is_none());
+
+    // The same GM device looking at the player view is a player there.
+    let mut as_player = connect(&table.origin, &table.http, None, &gm.token, true).await;
+    assert_eq!(
+        ids(&receive(&mut as_player).await),
+        Some(vec!["dice-tray".to_owned()])
+    );
+    table.close().await;
+}
+
+#[tokio::test]
+async fn a_device_paired_mid_socket_is_told_its_plugins_again() {
+    use crate::storage::plugins::Audience;
+    let ids = |f: &TableChange| {
+        f.plugins
+            .as_ref()
+            .map(|p| p.iter().map(|p| p.id.clone()).collect::<Vec<_>>())
+    };
+    let table = plain_table().await;
+    let state = table.app.state::<AppState>();
+    let campaign = state.current_campaign().unwrap().id;
+    state
+        .set_plugin_audience(&campaign, "dice-tray", Audience::Players)
+        .unwrap();
+
+    let cy = table.seat("Cy").await;
+    let mut socket = connect(&table.origin, &table.http, None, &cy.token, false).await;
+    let first = receive(&mut socket).await;
+    assert_eq!(ids(&first), Some(vec!["dice-tray".to_owned()]));
+    drain(&mut socket).await;
+
+    // Paired as a player: a new identity starts over with the full list,
+    // though the set itself has not changed.
+    table.pair(&cy.token, "Cy", false);
+    let renewed = frame_until(&mut socket, |f| f.player_name.is_some()).await;
+    assert_eq!(ids(&renewed), Some(vec!["dice-tray".to_owned()]));
+    drain(&mut socket).await;
+
+    // Paired as a GM: the device reads the settings itself from here on,
+    // and a change to the set sends it no list.
+    table.pair(&cy.token, "Cy", true);
+    let promoted = frame_until(&mut socket, |f| f.player_name.is_some()).await;
+    assert!(promoted.gm);
+    assert!(promoted.plugins.is_none());
+    drain(&mut socket).await;
+    state
+        .set_plugin_audience(&campaign, "dice-tray", Audience::Gm)
+        .unwrap();
+    let after = frame_until(&mut socket, |f| f.changes.is_some()).await;
+    assert!(after.plugins.is_none());
     table.close().await;
 }
