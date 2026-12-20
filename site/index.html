@@ -3,1520 +3,529 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Campaign Forge</title>
-    <meta
-      name="description"
-      content="A local-first desktop campaign manager for tabletop game masters. World bible, maps, sessions, timeline, journals and D&amp;D 5e character sheets as plain files on your own disk. Host a table over your Wi-Fi: players join from the app or from a phone with nothing installed."
-    />
+    <title>Campaign Forge: A local-first campaign manager for tabletop game masters</title>
+    <meta name="description" content="World bible, maps, scenes, sessions, timeline and journals as plain Markdown files in a folder you choose. No account, works offline. Host a table over your own Wi-Fi and players join from the app, an Android phone or a browser." />
     <meta name="theme-color" content="#0e0f13" />
-    <meta property="og:title" content="Campaign Forge" />
-    <meta
-      property="og:description"
-      content="A desktop campaign manager for game masters. Your world as plain files on your own disk, your players at the table on their phones. Free and open source."
-    />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Campaign Forge" />
+    <meta property="og:title" content="Campaign Forge: A local-first campaign manager for tabletop game masters" />
+    <meta property="og:description" content="World bible, maps, scenes, sessions, timeline and journals as plain Markdown files in a folder you choose. No account, works offline. Host a table over your own Wi-Fi and players join from the app, an Android phone or a browser." />
+    
     <link rel="icon" href="icon.png?v=2" />
     <link rel="stylesheet" href="scrollbars.css" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&display=swap"
-    />
-    <style>
-      :root {
-        --ink-950: #0e0f13;
-        --ink-900: #15171d;
-        --ink-850: #1b1e26;
-        --ink-800: #22262f;
-        --ink-700: #2e333e;
-        --ink-600: #434a58;
-        --ink-400: #7d8595;
-        --ink-300: #a3abba;
-        --ink-200: #cfd4de;
-        --ink-100: #eceef2;
-        --ember-300: #f0b47d;
-        --ember-400: #e69a57;
-        --ember-500: #d9833b;
-        --ember-600: #b86a2b;
-        --serif:
-          "Fraunces", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia,
-          serif;
-        --sans: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
-        --mono: ui-monospace, "Cascadia Code", Consolas, Menlo, monospace;
-        --radius: 14px;
-        --gutter: 20px;
-      }
-      * {
-        box-sizing: border-box;
-      }
-      html {
-        scroll-behavior: smooth;
-      }
-      body {
-        margin: 0;
-        background: var(--ink-950);
-        color: var(--ink-200);
-        font: 16px/1.6 var(--sans);
-        -webkit-font-smoothing: antialiased;
-        overflow-x: hidden;
-      }
-      a {
-        color: var(--ember-300);
-        text-decoration: none;
-      }
-      a:hover {
-        color: var(--ember-200, #fbd5b5);
-      }
-      p {
-        margin: 0;
-      }
-      svg {
-        display: block;
-      }
-      .hidden {
-        display: none !important;
-      }
-
-      /* ---- backdrop ---------------------------------------------------- */
-      .backdrop {
-        position: fixed;
-        inset: 0;
-        z-index: -1;
-        pointer-events: none;
-        background:
-          radial-gradient(
-            900px 520px at 18% -8%,
-            color-mix(in srgb, var(--ember-500) 22%, transparent),
-            transparent 65%
-          ),
-          radial-gradient(
-            700px 500px at 92% 12%,
-            color-mix(in srgb, #4a6fa5 16%, transparent),
-            transparent 65%
-          ),
-          var(--ink-950);
-      }
-      .backdrop::after {
-        content: "";
-        position: absolute;
-        inset: 0;
-        background-image:
-          linear-gradient(
-            color-mix(in srgb, var(--ink-100) 3.5%, transparent) 1px,
-            transparent 1px
-          ),
-          linear-gradient(
-            90deg,
-            color-mix(in srgb, var(--ink-100) 3.5%, transparent) 1px,
-            transparent 1px
-          );
-        background-size: 48px 48px;
-        mask-image: linear-gradient(#000 0, transparent 70vh);
-        -webkit-mask-image: linear-gradient(#000 0, transparent 70vh);
-      }
-
-      .wrap {
-        max-width: 1080px;
-        margin: 0 auto;
-        padding: 0 var(--gutter);
-      }
-
-      /* ---- nav --------------------------------------------------------- */
-      nav {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 22px 0;
-      }
-      .wordmark {
-        display: inline-flex;
-        align-items: center;
-        gap: 10px;
-        font-family: var(--serif);
-        font-size: 19px;
-        font-weight: 600;
-        color: var(--ink-100);
-        letter-spacing: -0.01em;
-      }
-      .wordmark img {
-        width: 26px;
-        height: 26px;
-        border-radius: 7px;
-        box-shadow: 0 0 16px 2px
-          color-mix(in srgb, var(--ember-500) 35%, transparent);
-      }
-      nav ul {
-        list-style: none;
-        margin: 0;
-        padding: 0;
-        display: flex;
-        gap: 22px;
-        font-size: 14px;
-      }
-      nav ul a {
-        color: var(--ink-300);
-      }
-      nav ul a:hover {
-        color: var(--ink-100);
-      }
-
-      /* ---- hero -------------------------------------------------------- */
-      .hero {
-        display: grid;
-        grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
-        gap: 48px;
-        align-items: start;
-        padding: 48px 0 24px;
-      }
-      .eyebrow {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        font-size: 12.5px;
-        letter-spacing: 0.1em;
-        text-transform: uppercase;
-        color: var(--ember-300);
-        margin-bottom: 18px;
-      }
-      .eyebrow::before {
-        content: "";
-        width: 22px;
-        height: 1px;
-        background: var(--ember-500);
-      }
-      h1 {
-        font-family: var(--serif);
-        font-weight: 500;
-        font-size: clamp(40px, 6vw, 62px);
-        line-height: 1.02;
-        letter-spacing: -0.02em;
-        color: var(--ink-100);
-        margin: 0 0 20px;
-        text-wrap: balance;
-      }
-      h1 em {
-        font-style: italic;
-        color: var(--ember-300);
-      }
-      .lede {
-        font-size: 18px;
-        color: var(--ink-300);
-        max-width: 50ch;
-        text-wrap: pretty;
-      }
-      .pills {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        margin-top: 22px;
-        padding: 0;
-        list-style: none;
-      }
-      .pills li {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        padding: 5px 11px;
-        border-radius: 999px;
-        border: 1px solid var(--ink-700);
-        background: color-mix(in srgb, var(--ink-900) 70%, transparent);
-        font-size: 13px;
-        color: var(--ink-300);
-      }
-      .pills svg {
-        width: 13px;
-        height: 13px;
-        stroke: var(--ember-400);
-      }
-
-      /* ---- map illustration ------------------------------------------- */
-      .art {
-        position: sticky;
-        top: 28px;
-        margin-top: 56px;
-        border-radius: 18px;
-        border: 1px solid var(--ink-700);
-        background:
-          radial-gradient(
-            420px 300px at 70% 30%,
-            color-mix(in srgb, var(--ember-500) 10%, transparent),
-            transparent 70%
-          ),
-          var(--ink-900);
-        box-shadow:
-          0 30px 80px -30px rgba(0, 0, 0, 0.8),
-          inset 0 1px 0 color-mix(in srgb, var(--ink-100) 6%, transparent);
-        overflow: hidden;
-      }
-      .art svg {
-        width: 100%;
-        height: auto;
-      }
-      .art .contour {
-        fill: none;
-        stroke: var(--ink-700);
-        stroke-width: 1;
-      }
-      .art .water {
-        fill: color-mix(in srgb, #4a6fa5 18%, transparent);
-        stroke: color-mix(in srgb, #7aa0d6 45%, transparent);
-        stroke-width: 1;
-      }
-      .art .territory {
-        fill: color-mix(in srgb, var(--ember-500) 13%, transparent);
-        stroke: var(--ember-500);
-        stroke-width: 1.2;
-        stroke-dasharray: 3 4;
-      }
-      .art .route {
-        fill: none;
-        stroke: var(--ember-300);
-        stroke-width: 2;
-        stroke-linecap: round;
-        stroke-dasharray: 6 7;
-        animation: march 1.6s linear infinite;
-      }
-      @keyframes march {
-        to {
-          stroke-dashoffset: -26;
-        }
-      }
-      @media (prefers-reduced-motion: reduce) {
-        .art .route {
-          animation: none;
-        }
-      }
-      .art .pin {
-        fill: var(--ember-500);
-        stroke: var(--ink-950);
-        stroke-width: 2;
-      }
-      .art .pin-halo {
-        fill: color-mix(in srgb, var(--ember-500) 25%, transparent);
-      }
-      .art .label {
-        font-family: var(--serif);
-        font-size: 13px;
-        fill: var(--ink-100);
-      }
-      .art .label.small {
-        font-family: var(--sans);
-        font-size: 10px;
-        fill: var(--ink-400);
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-      }
-      .art .chrome {
-        fill: var(--ink-850);
-      }
-      .art .chrome-line {
-        stroke: var(--ink-700);
-        stroke-width: 1;
-      }
-      .art .dot {
-        fill: var(--ink-600);
-      }
-      .art .chip {
-        fill: var(--ink-800);
-        stroke: var(--ink-700);
-      }
-      .art .chip-text {
-        font-family: var(--sans);
-        font-size: 10px;
-        fill: var(--ink-200);
-      }
-      .art .chip-text.accent {
-        fill: var(--ember-300);
-      }
-
-      /* ---- download card ---------------------------------------------- */
-      .download {
-        margin-top: 34px;
-        padding: 22px;
-        border-radius: var(--radius);
-        border: 1px solid var(--ink-700);
-        background: linear-gradient(
-          180deg,
-          color-mix(in srgb, var(--ink-850) 92%, transparent),
-          color-mix(in srgb, var(--ink-900) 92%, transparent)
-        );
-        box-shadow:
-          0 20px 50px -30px rgba(0, 0, 0, 0.9),
-          inset 0 1px 0 color-mix(in srgb, var(--ink-100) 6%, transparent);
-        backdrop-filter: blur(6px);
-      }
-      .download-top {
-        display: flex;
-        align-items: center;
-        gap: 18px;
-        flex-wrap: wrap;
-      }
-      .btn {
-        display: inline-flex;
-        align-items: center;
-        gap: 11px;
-        padding: 14px 24px;
-        border-radius: 11px;
-        background: linear-gradient(180deg, var(--ember-400), var(--ember-500));
-        color: var(--ink-950);
-        font-weight: 600;
-        font-size: 17px;
-        text-decoration: none;
-        box-shadow:
-          0 10px 30px -10px
-            color-mix(in srgb, var(--ember-500) 70%, transparent),
-          inset 0 1px 0 rgba(255, 255, 255, 0.25);
-        transition:
-          transform 0.12s,
-          filter 0.15s;
-      }
-      .btn:hover {
-        color: var(--ink-950);
-        filter: brightness(1.06);
-        transform: translateY(-1px);
-      }
-      .btn:active {
-        transform: translateY(0);
-      }
-      .btn svg {
-        width: 20px;
-        height: 20px;
-      }
-      .meta {
-        font-size: 13.5px;
-        color: var(--ink-400);
-        line-height: 1.5;
-      }
-      .meta b {
-        color: var(--ink-200);
-        font-weight: 600;
-      }
-      .meta code {
-        font-family: var(--mono);
-        font-size: 12px;
-        color: var(--ink-300);
-      }
-      .note code {
-        font-family: var(--mono);
-        font-size: 12px;
-        color: var(--ink-100);
-        background: var(--ink-800);
-        padding: 1px 5px;
-        border-radius: 4px;
-      }
-      .note {
-        margin-top: 16px;
-        padding: 12px 14px;
-        border-radius: 10px;
-        background: color-mix(in srgb, var(--ember-500) 7%, transparent);
-        border: 1px solid color-mix(in srgb, var(--ember-500) 25%, transparent);
-        font-size: 13.5px;
-        color: var(--ink-300);
-        display: flex;
-        gap: 10px;
-      }
-      .note svg {
-        flex: none;
-        width: 16px;
-        height: 16px;
-        margin-top: 3px;
-        stroke: var(--ember-400);
-      }
-      .note strong {
-        color: var(--ink-100);
-        font-weight: 600;
-      }
-
-      .platforms {
-        margin-top: 18px;
-        padding-top: 14px;
-        border-top: 1px solid var(--ink-800);
-      }
-      .platforms h4 {
-        margin: 0 0 8px;
-        font-size: 12px;
-        font-weight: 600;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-        color: var(--ink-400);
-      }
-      .platforms ul {
-        list-style: none;
-        margin: 0;
-        padding: 0;
-        display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-        gap: 8px;
-      }
-      .platforms a {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        padding: 9px 11px;
-        border-radius: 10px;
-        border: 1px solid var(--ink-800);
-        background: color-mix(in srgb, var(--ink-900) 60%, transparent);
-        color: var(--ink-200);
-        font-size: 14px;
-        transition:
-          border-color 0.15s,
-          background 0.15s;
-      }
-      .platforms a:hover {
-        border-color: var(--ink-600);
-        background: var(--ink-850);
-        color: var(--ink-100);
-      }
-      .platforms a.current {
-        border-color: color-mix(in srgb, var(--ember-500) 50%, transparent);
-      }
-      .platforms svg {
-        width: 18px;
-        height: 18px;
-        flex: none;
-        fill: var(--ink-300);
-      }
-      .platforms a.current svg {
-        fill: var(--ember-400);
-      }
-      .platforms .name {
-        flex: 1;
-        min-width: 0;
-        display: flex;
-        flex-direction: column;
-        line-height: 1.25;
-      }
-      .platforms .name small {
-        font-size: 12px;
-        color: var(--ink-400);
-      }
-      .platforms .size {
-        font-size: 12px;
-        color: var(--ink-400);
-        font-variant-numeric: tabular-nums;
-      }
-
-      /* ---- sections ---------------------------------------------------- */
-      section {
-        padding: 56px 0 0;
-      }
-      .section-head {
-        max-width: 60ch;
-        margin-bottom: 26px;
-      }
-      h2 {
-        font-family: var(--serif);
-        font-weight: 500;
-        font-size: 32px;
-        line-height: 1.15;
-        letter-spacing: -0.015em;
-        color: var(--ink-100);
-        margin: 0 0 8px;
-      }
-      .section-head p {
-        color: var(--ink-400);
-        font-size: 16px;
-      }
-
-      .steps {
-        display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 14px;
-        counter-reset: step;
-      }
-      .step {
-        position: relative;
-        padding: 20px 20px 22px;
-        border-radius: var(--radius);
-        border: 1px solid var(--ink-800);
-        background: color-mix(in srgb, var(--ink-900) 80%, transparent);
-      }
-      .step::before {
-        counter-increment: step;
-        content: counter(step, decimal-leading-zero);
-        display: block;
-        font-family: var(--serif);
-        font-size: 30px;
-        line-height: 1;
-        color: var(--ember-400);
-        margin-bottom: 14px;
-      }
-      .step h3 {
-        margin: 0 0 6px;
-        font-size: 16px;
-        font-weight: 600;
-        color: var(--ink-100);
-      }
-      .step p {
-        font-size: 14.5px;
-        color: var(--ink-300);
-      }
-      .step kbd {
-        font-family: var(--mono);
-        font-size: 12.5px;
-        padding: 1px 6px;
-        border-radius: 6px;
-        background: var(--ink-800);
-        border: 1px solid var(--ink-700);
-        color: var(--ink-100);
-      }
-      .code {
-        display: inline-block;
-        margin-top: 12px;
-        font-family: var(--mono);
-        font-size: 20px;
-        letter-spacing: 0.22em;
-        color: var(--ink-100);
-        padding: 6px 12px 6px 14px;
-        border-radius: 8px;
-        background: var(--ink-950);
-        border: 1px solid var(--ink-700);
-      }
-
-      .features {
-        display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 14px;
-      }
-      .feature {
-        padding: 20px;
-        border-radius: var(--radius);
-        border: 1px solid var(--ink-800);
-        background: color-mix(in srgb, var(--ink-900) 80%, transparent);
-        transition: border-color 0.15s;
-      }
-      .feature:hover {
-        border-color: var(--ink-600);
-      }
-      .feature .icon {
-        width: 38px;
-        height: 38px;
-        border-radius: 10px;
-        display: grid;
-        place-items: center;
-        background: color-mix(in srgb, var(--ember-500) 12%, transparent);
-        border: 1px solid color-mix(in srgb, var(--ember-500) 25%, transparent);
-        margin-bottom: 14px;
-      }
-      .feature .icon svg {
-        width: 19px;
-        height: 19px;
-        stroke: var(--ember-300);
-        fill: none;
-        stroke-width: 1.8;
-        stroke-linecap: round;
-        stroke-linejoin: round;
-      }
-      .feature h3 {
-        margin: 0 0 6px;
-        font-size: 16px;
-        font-weight: 600;
-        color: var(--ink-100);
-      }
-      .feature p {
-        font-size: 14.5px;
-        color: var(--ink-300);
-      }
-      .also {
-        margin: 18px 4px 0;
-        font-size: 14px;
-        color: var(--ink-400);
-      }
-      .also kbd {
-        font-family: var(--mono);
-        font-size: 12px;
-        padding: 1px 5px;
-        border-radius: 5px;
-        background: var(--ink-800);
-        border: 1px solid var(--ink-700);
-        color: var(--ink-100);
-      }
-
-      .files {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-        gap: 28px;
-        align-items: center;
-        padding: 28px;
-        border-radius: var(--radius);
-        border: 1px solid var(--ink-800);
-        background: color-mix(in srgb, var(--ink-900) 80%, transparent);
-      }
-      .files h2 {
-        font-size: 26px;
-      }
-      .files p {
-        color: var(--ink-300);
-        font-size: 15px;
-      }
-      .files p + p {
-        margin-top: 10px;
-      }
-      pre {
-        margin: 0;
-        padding: 16px 18px;
-        border-radius: 10px;
-        background: var(--ink-950);
-        border: 1px solid var(--ink-700);
-        font-family: var(--mono);
-        font-size: 12.5px;
-        line-height: 1.55;
-        color: var(--ink-300);
-        overflow-x: auto;
-      }
-      pre .k {
-        color: var(--ember-300);
-      }
-      pre .c {
-        color: var(--ink-600);
-      }
-      pre .s {
-        color: var(--ink-100);
-      }
-
-      footer {
-        margin-top: 64px;
-        padding: 26px 0 48px;
-        border-top: 1px solid var(--ink-800);
-        display: flex;
-        justify-content: space-between;
-        gap: 16px;
-        flex-wrap: wrap;
-        font-size: 13.5px;
-        color: var(--ink-400);
-      }
-      footer ul {
-        list-style: none;
-        margin: 0;
-        padding: 0;
-        display: flex;
-        gap: 18px;
-      }
-      footer a {
-        color: var(--ink-300);
-      }
-      footer a:hover {
-        color: var(--ink-100);
-      }
-
-      @media (max-width: 900px) {
-        .hero {
-          grid-template-columns: 1fr;
-          gap: 32px;
-          padding-top: 28px;
-        }
-        .art {
-          order: -1;
-          position: static;
-          margin-top: 0;
-          max-width: 560px;
-        }
-        .steps,
-        .features {
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-        .files {
-          grid-template-columns: 1fr;
-        }
-      }
-      @media (max-width: 560px) {
-        nav ul {
-          gap: 14px;
-        }
-        .steps,
-        .features {
-          grid-template-columns: 1fr;
-        }
-        .btn {
-          width: 100%;
-          justify-content: center;
-        }
-        .download-top {
-          flex-direction: column;
-          align-items: stretch;
-        }
-        h2 {
-          font-size: 27px;
-        }
-      }
-    </style>
+    <link rel="stylesheet" href="site.css" />
   </head>
   <body>
-    <div class="backdrop" aria-hidden="true"></div>
+    <a class="skip" href="#main">Skip to content</a>
+    <div class="backdrop" aria-hidden="true">
+      <svg viewBox="0 0 800 800">
+        <path
+          d="M400 120c120-6 250 60 282 180 30 116-26 250-140 300-120 52-280 30-354-74-70-98-50-250 40-330 46-40 104-72 172-76z"
+        />
+        <path
+          d="M402 165c98-4 200 50 226 148 24 94-20 202-112 244-98 42-226 24-286-60-56-80-40-202 32-268 38-34 84-60 140-64z"
+        />
+        <path
+          d="M404 210c76-3 152 38 172 114 18 72-16 156-86 188-76 32-174 18-220-46-44-62-30-156 26-206 28-26 64-46 108-50z"
+        />
+        <path
+          d="M406 256c52-2 104 26 118 78 12 50-12 106-60 128-52 22-118 12-150-32-30-42-20-106 18-140 20-18 44-32 74-34z"
+        />
+        <path
+          d="M408 300c30-1 60 16 68 46 8 28-6 60-34 72-30 14-68 8-86-18-18-24-12-60 10-80 12-10 26-18 42-20z"
+        />
+        <path
+          d="M398 74c150-8 312 74 352 224 38 146-32 312-176 376-150 64-350 36-442-94-88-122-62-312 50-412 58-50 130-90 216-94z"
+        />
+        <path
+          d="M394 28c178-10 370 88 418 266 44 172-38 370-208 446-178 76-414 42-524-112-104-144-74-370 60-488 68-60 152-106 254-112z"
+        />
+      </svg>
+    </div>
 
     <div class="wrap">
-      <nav>
-        <a class="wordmark" href="#"
-          ><img src="icon.png?v=2" alt="" width="26" height="26" />Campaign
-          Forge</a
+      <header class="site-header">
+        <a class="wordmark" href="./"
+          ><img
+            src="icon.png?v=2"
+            alt=""
+            width="26"
+            height="26"
+          />Campaign Forge</a
         >
-        <ul>
-          <li><a href="#download">Download</a></li>
-          <li><a href="#table">At the table</a></li>
-          <li><a href="#inside">Features</a></li>
-          <li>
-            <a href="guide/">Guide</a>
-            <a href="https://github.com/serwidlick/campaign-forge">GitHub</a>
-          </li>
-        </ul>
-      </nav>
-
-      <header class="hero">
-        <div>
-          <div class="eyebrow">For game masters and their tables</div>
-          <h1>Your whole campaign, <em>in a folder you own.</em></h1>
-          <p class="lede">
-            A desktop campaign manager for tabletop game masters. World bible,
-            maps, sessions, timeline, journals and D&amp;D 5e character sheets,
-            written as plain Markdown on your own disk. No account, no server,
-            works offline. When it is time to play, host a table over your own
-            Wi-Fi. Players join from the desktop app, the Android app or a
-            browser, see exactly what you share and keep their own sheets.
-          </p>
-          <ul class="pills">
+        <nav aria-label="Site">
+          <ul>
             <li>
-              <svg viewBox="0 0 24 24" fill="none" stroke-width="2.2">
-                <path d="M20 6 9 17l-5-5" />
-              </svg>
-              Free and open source
+              <a href="features.html" >Features</a>
             </li>
-            <li>
-              <svg viewBox="0 0 24 24" fill="none" stroke-width="2.2">
-                <path d="M20 6 9 17l-5-5" />
-              </svg>
-              Windows, macOS, Linux, Android
-            </li>
-            <li>
-              <svg viewBox="0 0 24 24" fill="none" stroke-width="2.2">
-                <path d="M20 6 9 17l-5-5" />
-              </svg>
-              Plain Markdown files
-            </li>
-            <li>
-              <svg viewBox="0 0 24 24" fill="none" stroke-width="2.2">
-                <path d="M20 6 9 17l-5-5" />
-              </svg>
-              Phones join with a QR code
-            </li>
-            <li>
-              <svg viewBox="0 0 24 24" fill="none" stroke-width="2.2">
-                <path d="M20 6 9 17l-5-5" />
-              </svg>
-              Built for D&amp;D 5e, works for any game
-            </li>
+            <li><a href="./#download">Download</a></li>
+            <li><a href="guide/">Guide</a></li>
+            <li><a href="https://github.com/serwidlick/campaign-forge">GitHub</a></li>
           </ul>
-
-          <div class="download" id="download">
-            <div class="download-top">
-              <a class="btn" id="primary" href="#">
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2.2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M12 3v12" />
-                  <path d="m7 10 5 5 5-5" />
-                  <path d="M5 21h14" />
-                </svg>
-                <span id="primary-label">Download</span>
-              </a>
-              <div class="meta" id="meta">Finding the latest version…</div>
-            </div>
-
-            <div class="note hidden" id="note-windows">
-              <svg viewBox="0 0 24 24" fill="none" stroke-width="2">
-                <circle cx="12" cy="12" r="9" />
-                <path d="M12 8v5M12 16h.01" />
-              </svg>
-              <div>
-                <strong>Windows:</strong> run the installer. It installs just
-                for you, no admin rights needed. SmartScreen may say the
-                publisher is unknown because the app is not code-signed. Click
-                <strong>More info</strong>, then <strong>Run anyway</strong>.
-              </div>
-            </div>
-            <div class="note hidden" id="note-mac">
-              <svg viewBox="0 0 24 24" fill="none" stroke-width="2">
-                <circle cx="12" cy="12" r="9" />
-                <path d="M12 8v5M12 16h.01" />
-              </svg>
-              <div>
-                <strong>macOS:</strong> Apple Silicon only. Open the disk image
-                and drag Campaign Forge to Applications. If macOS says the app
-                is damaged, open Terminal and run
-                <code>xattr -cr "/Applications/Campaign Forge.app"</code> once,
-                then open it again.
-              </div>
-            </div>
-            <div class="note hidden" id="note-linux">
-              <svg viewBox="0 0 24 24" fill="none" stroke-width="2">
-                <circle cx="12" cy="12" r="9" />
-                <path d="M12 8v5M12 16h.01" />
-              </svg>
-              <div>
-                <strong>Linux:</strong> the AppImage runs on any distribution;
-                mark it executable first. The .deb is for Debian and Ubuntu.
-              </div>
-            </div>
-            <div class="note hidden" id="note-android">
-              <svg viewBox="0 0 24 24" fill="none" stroke-width="2">
-                <circle cx="12" cy="12" r="9" />
-                <path d="M12 8v5M12 16h.01" />
-              </svg>
-              <div>
-                <strong>Android</strong> can join a table as a player or a
-                shared screen. Open the arm64 APK on a compatible phone, tablet
-                or Android TV and allow installation from this source when
-                Android asks. Play Protect may ask you to confirm because the
-                app is distributed outside the Play Store. Hosting requires a
-                computer.
-              </div>
-            </div>
-
-            <div class="platforms" id="platforms">
-              <h4>All platforms</h4>
-              <ul id="platform-list"></ul>
-            </div>
-          </div>
-        </div>
-
-        <figure class="art" aria-hidden="true">
-          <svg viewBox="0 0 520 440" xmlns="http://www.w3.org/2000/svg">
-            <defs>
-              <clipPath id="mapclip">
-                <rect x="132" y="36" width="388" height="404" />
-              </clipPath>
-            </defs>
-
-            <!-- window chrome -->
-            <rect class="chrome" x="0" y="0" width="520" height="36" />
-            <line class="chrome-line" x1="0" y1="36" x2="520" y2="36" />
-            <circle class="dot" cx="16" cy="18" r="4" />
-            <circle class="dot" cx="30" cy="18" r="4" />
-            <circle class="dot" cx="44" cy="18" r="4" />
-            <text class="label small" x="132" y="22">Maps · The Marches</text>
-
-            <!-- sidebar -->
-            <rect class="chrome" x="0" y="36" width="132" height="404" />
-            <line class="chrome-line" x1="132" y1="36" x2="132" y2="440" />
-            <text class="label small" x="16" y="62">Places</text>
-            <g class="chip-text">
-              <text x="16" y="86">Thornwall</text>
-              <text x="16" y="108" class="accent">The Marches</text>
-              <text x="16" y="130">Greyford</text>
-              <text x="16" y="152">Hollow Spire</text>
-              <text x="16" y="174">Ashen Ford</text>
-            </g>
-            <text class="label small" x="16" y="212">Factions</text>
-            <g class="chip-text">
-              <text x="16" y="236">Iron Compact</text>
-              <text x="16" y="258">Veil Court</text>
-            </g>
-            <text class="label small" x="16" y="296">Sessions</text>
-            <g class="chip-text">
-              <text x="16" y="320">12 · The Toll</text>
-              <text x="16" y="342">11 · Ashfall</text>
-            </g>
-
-            <!-- map -->
-            <g clip-path="url(#mapclip)">
-              <path
-                class="contour"
-                d="M140 120c40-30 90-30 130-10s70 60 120 50 60-40 130-30"
-              />
-              <path
-                class="contour"
-                d="M140 150c40-30 90-25 130-5s75 70 125 60 60-45 125-35"
-              />
-              <path
-                class="contour"
-                d="M140 180c40-30 95-20 135 0s80 80 130 70 55-50 115-40"
-              />
-              <path
-                class="contour"
-                d="M140 210c45-30 100-15 140 5s85 90 135 80 50-55 105-45"
-              />
-              <path
-                class="contour"
-                d="M140 240c50-30 105-10 145 10s90 100 140 90 45-60 95-50"
-              />
-              <path
-                class="contour"
-                d="M140 270c55-30 110-5 150 15s95 110 145 100 40-65 85-55"
-              />
-              <path
-                class="contour"
-                d="M140 300c60-30 115 0 155 20s100 120 150 110 35-70 75-60"
-              />
-              <path
-                class="contour"
-                d="M140 330c65-30 120 5 160 25s105 130 155 120 30-75 65-65"
-              />
-              <path
-                class="contour"
-                d="M140 360c70-30 125 10 165 30s110 140 160 130 25-80 55-70"
-              />
-              <path
-                class="contour"
-                d="M140 390c75-30 130 15 170 35s115 150 165 140"
-              />
-
-              <!-- river -->
-              <path
-                class="water"
-                d="M420 36c-20 50 10 90-20 130s-60 60-50 110 40 90 20 164h-28c20-70-10-110-20-160s30-70 55-110 15-80 25-134z"
-              />
-
-              <!-- territory -->
-              <path
-                class="territory"
-                d="M180 250c30-40 90-55 140-35s50 70 30 110-80 60-130 40-60-80-40-115z"
-              />
-              <text class="label small" x="214" y="318">Iron Compact</text>
-
-              <!-- route -->
-              <path
-                class="route"
-                d="M200 120C240 180 260 200 300 240s70 80 150 90"
-              />
-
-              <!-- pins -->
-              <circle class="pin-halo" cx="200" cy="120" r="12" />
-              <circle class="pin" cx="200" cy="120" r="5" />
-              <text class="label" x="212" y="112">Thornwall</text>
-
-              <circle class="pin-halo" cx="300" cy="240" r="12" />
-              <circle class="pin" cx="300" cy="240" r="5" />
-              <text class="label" x="312" y="236">Greyford</text>
-
-              <circle class="pin-halo" cx="450" cy="330" r="12" />
-              <circle class="pin" cx="450" cy="330" r="5" />
-              <text class="label" x="382" y="356">Hollow Spire</text>
-
-              <!-- measurement chip -->
-              <rect
-                class="chip"
-                x="152"
-                y="394"
-                width="190"
-                height="30"
-                rx="8"
-              />
-              <text class="chip-text" x="164" y="413">
-                <tspan class="accent">148 mi</tspan>
-                <tspan dx="8">· 6 days on foot</tspan>
-              </text>
-
-              <!-- scale bar -->
-              <line
-                x1="420"
-                y1="414"
-                x2="500"
-                y2="414"
-                stroke="#a3abba"
-                stroke-width="1.5"
-              />
-              <line x1="420" y1="409" x2="420" y2="419" stroke="#a3abba" />
-              <line x1="500" y1="409" x2="500" y2="419" stroke="#a3abba" />
-              <text class="label small" x="446" y="404">40 mi</text>
-            </g>
-          </svg>
-        </figure>
+        </nav>
       </header>
 
-      <section id="table">
-        <div class="section-head">
-          <h2>At the table</h2>
-          <p>
-            Players see what you share and nothing else, live, from the app on a
-            laptop or from any phone on the same Wi-Fi. Nothing leaves the room
-            and there are no accounts.
-          </p>
-        </div>
-        <div class="steps">
-          <div class="step">
-            <h3>Share what players may see</h3>
-            <p>
-              Mark any element as Shared, or add a <kbd>## Players know</kbd>
-              heading and only that section goes out. On maps, choose which
-              pins, routes and territories are visible. Tick
-              <b>Visible to</b> for a letter only the rogue should get. Preview
-              the campaign as any player before the session.
-            </p>
-          </div>
-          <div class="step">
-            <h3>Host a table</h3>
-            <p>
-              Press <kbd>Start hosting</kbd> and read out the six-digit code, or
-              hold up the QR code. Your machine serves the table over the local
-              network.
-            </p>
-            <span class="code">482 913</span>
-          </div>
-          <div class="step">
-            <h3>Players join, app or phone</h3>
-            <p>
-              Laptops pick the table from the welcome screen. Phones and tablets
-              use the Android app or scan the code and open a page in their
-              browser, nothing installed. Everyone sees the player view update
-              within a second of your edits. Pair a device once and it joins
-              without the code from then on.
-            </p>
-          </div>
-          <div class="step">
-            <h3>Hand out character sheets</h3>
-            <p>
-              Name the player on a 5e character and the sheet is theirs at the
-              table: hit points, spell slots, death saves, conditions, inventory
-              and coins, edited on a laptop or with thumb-sized buttons on a
-              phone, saved straight into your file. A <b>What to roll</b> strip
-              names the die and every bonus for each check, save and attack.
-            </p>
-          </div>
-          <div class="step">
-            <h3>Show something to everyone</h3>
-            <p>
-              Press <kbd>Show to players</kbd> on a handout, a portrait, a map
-              or a creature's stat block. Every player gets a bar offering
-              <b>Look</b> or <b>Not now</b>, so nobody is yanked away mid-read.
-              Late arrivals are offered it too.
-            </p>
-          </div>
-          <div class="step">
-            <h3>Run it from a second machine</h3>
-            <p>
-              Keep the files on the desktop upstairs and sit at the table with a
-              laptop, or any browser, in the full GM view. Edit, share, show,
-              pair devices, use the assistant; the host follows every change.
-              Make a trusted device GM with one click, revoke it with another.
-            </p>
-          </div>
-        </div>
-      </section>
+      <main id="main"><div class="hero">
+  <div>
+    <img class="app-icon" src="icon.png?v=2" alt="" width="72" height="72" />
+    <p class="eyebrow">For game masters</p>
+    <h1>Your whole campaign, in a folder you own.</h1>
+    <p class="lede">
+      Campaign Forge is a desktop campaign manager for tabletop game masters. Write
+      your world, plan your sessions and run the table from one app. Everything
+      is saved as plain Markdown on your own disk, with no account and no
+      server.
+    </p>
 
-      <section id="inside">
-        <div class="section-head">
-          <h2>What is inside</h2>
-          <p>
-            Everything a campaign needs, linked together by stable IDs, from the
-            first blank page to the last session of the arc.
-          </p>
+    <div class="download" id="download" data-repo="serwidlick/campaign-forge">
+      <div class="download-top">
+        <a class="btn" id="primary" href="https://github.com/serwidlick/campaign-forge/releases/latest">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M12 3v12" />
+            <path d="m7 10 5 5 5-5" />
+            <path d="M5 21h14" />
+          </svg>
+          <span id="primary-label">Download</span>
+        </a>
+        <a class="btn quiet" href="features.html">See the features</a>
+      </div>
+      <div class="meta" id="meta" aria-live="polite">
+        The latest version, from GitHub Releases.
+      </div>
+      <div class="note hidden" id="note-windows">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke-width="2"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 8v5M12 16h.01" />
+        </svg>
+        <div>
+          <strong>Windows:</strong> run the installer. It installs just for you,
+          no admin rights needed. SmartScreen may say the publisher is unknown
+          because the app is not code-signed. Click <strong>More info</strong>,
+          then <strong>Run anyway</strong>.
         </div>
-        <div class="features">
-          <div class="feature">
-            <div class="icon">
-              <svg viewBox="0 0 24 24">
-                <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
-                <path
-                  d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"
-                />
-              </svg>
-            </div>
-            <h3>World bible</h3>
-            <p>
-              Characters, factions, creatures, places, items, quests, events and
-              lore, each with a picture and a template to start from. Link
-              anything with <b>@</b> and see what links back.
-            </p>
-          </div>
-          <div class="feature">
-            <div class="icon">
-              <svg viewBox="0 0 24 24">
-                <circle cx="9" cy="7" r="3.5" />
-                <path d="M3 20c0-3.5 2.7-6 6-6s6 2.5 6 6" />
-                <path d="M16 4h5M16 8h5M17 12h4" />
-              </svg>
-            </div>
-            <h3>D&amp;D 5e character sheets</h3>
-            <p>
-              A full sheet on every character with the derived numbers worked
-              out, spell slots that follow class and level, and a step-by-step
-              charactermancer from species to review. Other games get plain
-              templates.
-            </p>
-          </div>
-          <div class="feature">
-            <div class="icon">
-              <svg viewBox="0 0 24 24">
-                <path d="M12 3 4 6v6c0 4.5 3.4 7.8 8 9 4.6-1.2 8-4.5 8-9V6z" />
-                <path d="M9 12h6M12 9v6" />
-              </svg>
-            </div>
-            <h3>Creature stat blocks</h3>
-            <p>
-              Size, challenge rating, armour class, hit points, abilities,
-              traits, actions and legendary actions, laid out like the book.
-              Players shown a creature see the printed form.
-            </p>
-          </div>
-          <div class="feature">
-            <div class="icon">
-              <svg viewBox="0 0 24 24">
-                <path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3z" />
-                <path d="M9 3v15M15 6v15" />
-              </svg>
-            </div>
-            <h3>Maps</h3>
-            <p>
-              Drop in an image, pin places, draw routes and territories, set a
-              scale and measure travel time by foot, horse or wagon. Nest maps
-              inside maps.
-            </p>
-          </div>
-          <div class="feature">
-            <div class="icon">
-              <svg viewBox="0 0 24 24">
-                <path d="M4 6h16M4 12h10M4 18h7" />
-                <circle cx="18" cy="16" r="3" />
-              </svg>
-            </div>
-            <h3>Sessions and arcs</h3>
-            <p>
-              Plan each session as an ordered list of beats, mark the encounter
-              and the cliffhanger, and group sessions into arcs.
-            </p>
-          </div>
-          <div class="feature">
-            <div class="icon">
-              <svg viewBox="0 0 24 24">
-                <circle cx="12" cy="12" r="9" />
-                <path d="M12 7v5l3 2" />
-              </svg>
-            </div>
-            <h3>Timeline and journal</h3>
-            <p>
-              Define your own calendar, months, weekdays and eras. Dated events,
-              sessions and journal entries line up on one timeline with a today
-              marker.
-            </p>
-          </div>
-          <div class="feature">
-            <div class="icon">
-              <svg viewBox="0 0 24 24">
-                <circle cx="5" cy="6" r="2" />
-                <circle cx="19" cy="6" r="2" />
-                <circle cx="12" cy="18" r="2" />
-                <path d="M7 6h10M6.5 8l4.5 8M17.5 8 13 16" />
-              </svg>
-            </div>
-            <h3>Wheel and graph</h3>
-            <p>
-              An overview wheel puts every element one click away, and a graph
-              view shows how everything connects through links, arcs and pins.
-            </p>
-          </div>
-          <div class="feature">
-            <div class="icon">
-              <svg viewBox="0 0 24 24">
-                <path
-                  d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"
-                />
-                <path d="M14 3v5h5M9 13h6M9 17h6" />
-              </svg>
-            </div>
-            <h3>Documents and PDF import</h3>
-            <p>
-              Attach a rulebook, handout or letter as an element, read it
-              inline, open it beside a session, share it. Or hand the assistant
-              a module and it drafts the characters, places, factions and quests
-              the book describes, each citing its pages.
-            </p>
-          </div>
-          <div class="feature">
-            <div class="icon">
-              <svg viewBox="0 0 24 24">
-                <path
-                  d="M12 3l1.8 4.6L18.5 9l-4.7 1.4L12 15l-1.8-4.6L5.5 9l4.7-1.4z"
-                />
-                <path
-                  d="M19 15l.8 2 2.2.7-2.2.7L19 20l-.8-1.6-2.2-.7 2.2-.7z"
-                />
-              </svg>
-            </div>
-            <h3>Assistant, if you want one</h3>
-            <p>
-              An opt-in chat pane that reads your elements and your PDFs,
-              answers, brainstorms and, behind switches you control, creates and
-              edits elements. Your own API key, kept in the OS credential
-              manager; conversations saved in your folder.
-            </p>
-          </div>
+      </div>
+      <div class="note hidden" id="note-mac">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke-width="2"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 8v5M12 16h.01" />
+        </svg>
+        <div>
+          <strong>macOS:</strong> Apple Silicon only. Open the disk image and
+          drag Campaign Forge to Applications. If macOS says the app is damaged,
+          open Terminal and run
+          <code>xattr -cr "/Applications/Campaign Forge.app"</code> once, then open
+          it again.
         </div>
-        <p class="also">
-          Also inside: split-screen columns with <kbd>Ctrl</kbd>+click, eight
-          colour themes, map images up to 100 MB, and signed in-app updates
-          straight from GitHub Releases.
+      </div>
+      <div class="note hidden" id="note-linux">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke-width="2"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 8v5M12 16h.01" />
+        </svg>
+        <div>
+          <strong>Linux:</strong> the AppImage runs on any distribution; mark it
+          executable first. The .deb is for Debian and Ubuntu.
+        </div>
+      </div>
+      <div class="note hidden" id="note-android">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke-width="2"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 8v5M12 16h.01" />
+        </svg>
+        <div>
+          <strong>Android</strong> can join a table as a player or a shared
+          screen. Open the arm64 APK on a compatible phone, tablet or Android TV
+          and allow installation from this source when Android asks. Play
+          Protect may ask you to confirm because the app is distributed outside
+          the Play Store. Hosting requires a computer.
+        </div>
+      </div>
+    </div>
+    <p class="facts">
+      Free to download. Windows, macOS and Linux, with an Android app for
+      players.
+    </p>
+  </div>
+
+  <div class="hero-side">
+    <div class="platforms" id="platforms">
+      <h2 class="label">All platforms</h2>
+      <ul class="rows" id="platform-list">
+        <li>
+          <a href="https://github.com/serwidlick/campaign-forge/releases/latest"
+            ><span class="name"
+              ><span>Windows</span><small>64-bit installer</small></span
+            ></a
+          >
+        </li>
+        <li>
+          <a href="https://github.com/serwidlick/campaign-forge/releases/latest"
+            ><span class="name"
+              ><span>macOS</span><small>Apple Silicon</small></span
+            ></a
+          >
+        </li>
+        <li>
+          <a href="https://github.com/serwidlick/campaign-forge/releases/latest"
+            ><span class="name"
+              ><span>Linux</span><small>AppImage or .deb</small></span
+            ></a
+          >
+        </li>
+        <li>
+          <a href="https://github.com/serwidlick/campaign-forge/releases/latest"
+            ><span class="name"
+              ><span>Android</span
+              ><small>Players and screens · arm64 APK</small></span
+            ></a
+          >
+        </li>
+      </ul>
+    </div>
+
+    <h2 class="label">A campaign is just a folder</h2>
+    <div class="window">
+      <div class="window-bar">my-campaign</div>
+      <pre
+        tabindex="0"
+        aria-label="An example campaign folder"
+      >campaign.json        <span class="c">name, system, calendar</span>
+elements/
+  character/
+    harbourmaster-ivel.md
+  location/
+    the-rusty-tankard.md
+  map/
+    sword-coast.md
+assets/
+  maps/sword-coast.png</pre>
+    </div>
+    <ul class="minis">
+      <li>
+        <b>Plain Markdown</b>Open, edit or back up any file with the tools you
+        already use.
+      </li>
+      <li>
+        <b>Works offline</b>No account and no server. Your world stays on your
+        disk.
+      </li>
+      <li>
+        <b>Safe to rename</b>Links follow each page's id, so renames never break
+        them.
+      </li>
+    </ul>
+  </div>
+</div>
+
+<section id="who" aria-labelledby="who-title">
+  <div class="section-head">
+    <h2 id="who-title">Made for the person behind the screen</h2>
+    <p>
+      Campaign Forge is for game masters who prepare their own world, or adapt a
+      published one, and play with people in the same room.
+    </p>
+  </div>
+  <ul class="cards">
+    <li class="card">
+      <h3>If you write a lot of notes</h3>
+      <p>
+        Characters, places, factions and plots link to each other, so the thing
+        you need mid-session is one click from the thing you are reading.
+      </p>
+    </li>
+    <li class="card">
+      <h3>If you play around one table</h3>
+      <p>
+        Host over your own Wi-Fi. Players follow along on a laptop or phone, and
+        a TV or projector can show the map. The table runs on your local
+        network.
+      </p>
+    </li>
+    <li class="card">
+      <h3>If you want to keep your work</h3>
+      <p>
+        Your campaign is a folder of Markdown files and images. Back it up, sync
+        it or open it in another editor. Nothing is locked inside the app.
+      </p>
+    </li>
+  </ul>
+  <p class="also">
+    The character sheets, character builder and creature stat blocks are built
+    for D&amp;D 5e. Other games use plain templates.
+  </p>
+</section>
+
+<section id="features" aria-labelledby="features-title">
+  <div class="section-head">
+    <h2 id="features-title">Prepare it, then run it</h2>
+    <p>
+      One app covers the writing between sessions and the evening at the table.
+    </p>
+  </div>
+
+  <div class="split">
+    <div>
+      <h3>A world bible that links itself together</h3>
+      <p>
+        Characters, factions, creatures, places, items, quests, events and lore,
+        each with a picture and a template to start from.
+      </p>
+      <ul class="ticks">
+        <li>Type <kbd>@</kbd> to link any page and see what links back</li>
+        <li>Search names, tags and the text of your notes, offline</li>
+        <li>Open pages side by side, or explore the graph of connections</li>
+      </ul>
+    </div>
+    <figure class="shot placeholder"><div class="window" role="img" aria-label="Placeholder for a screenshot: The world bible with a character page open beside the list of elements"><div class="window-bar">shots/world-bible.png</div><div class="shot-body"><span class="shot-tag">Screenshot placeholder</span><span class="shot-what">The world bible with a character page open beside the list of elements</span></div></div><figcaption>Screenshot to be added by the owner.</figcaption></figure>
+  </div>
+
+  <div class="split flip">
+    <div>
+      <h3>Maps you can measure, scenes you can show</h3>
+      <p>
+        Drop in a map image, then pin places and draw routes and territories on
+        it. Set a scale and the app works out distance and travel time.
+      </p>
+      <ul class="ticks">
+        <li>Nest a city map inside a region map</li>
+        <li>Cover a map with fog of war and reveal it as the party explores</li>
+        <li>
+          Prepare scenes of maps, pictures and handouts, then send them to a TV
+          or projector
+        </li>
+      </ul>
+    </div>
+    <figure class="shot placeholder"><div class="window" role="img" aria-label="Placeholder for a screenshot: A map with pins, a route and a territory, and the travel time between two places"><div class="window-bar">shots/map.png</div><div class="shot-body"><span class="shot-tag">Screenshot placeholder</span><span class="shot-what">A map with pins, a route and a territory, and the travel time between two places</span></div></div><figcaption>Screenshot to be added by the owner.</figcaption></figure>
+  </div>
+
+  <div class="split">
+    <div>
+      <h3>A table your players can join in seconds</h3>
+      <p>
+        Press <strong>Start hosting</strong> and read out a six-digit code or
+        hold up the QR code. Players see what you share and nothing else.
+      </p>
+      <ul class="ticks">
+        <li>Join from the desktop app, the Android app or any browser</li>
+        <li>
+          Share a whole page, or only its <kbd>## Players know</kbd> section
+        </li>
+        <li>Preview the campaign as any player before the session</li>
+      </ul>
+    </div>
+    <figure class="shot placeholder"><div class="window" role="img" aria-label="Placeholder for a screenshot: The hosting panel with the join code and QR code, next to a phone showing the player view"><div class="window-bar">shots/table.png</div><div class="shot-body"><span class="shot-tag">Screenshot placeholder</span><span class="shot-what">The hosting panel with the join code and QR code, next to a phone showing the player view</span></div></div><figcaption>Screenshot to be added by the owner.</figcaption></figure>
+  </div>
+
+  <ul class="cards" style="margin-top: 64px">
+    <li>
+      <a class="card" href="features.html#sessions">
+        <h3>Sessions and arcs</h3>
+        <p>
+          Plan each evening as an ordered list of beats and group sessions into
+          arcs.
         </p>
-      </section>
+      </a>
+    </li>
+    <li>
+      <a class="card" href="features.html#encounters">
+        <h3>Encounters</h3>
+        <p>
+          Build a turn order from your characters and creatures and track hit
+          points and conditions.
+        </p>
+      </a>
+    </li>
+    <li>
+      <a class="card" href="features.html#timeline">
+        <h3>Timeline and calendar</h3>
+        <p>
+          Define your own months, weekdays and eras, and see events and sessions
+          in order.
+        </p>
+      </a>
+    </li>
+    <li>
+      <a class="card" href="features.html#journals">
+        <h3>Journals</h3>
+        <p>
+          Write up what happened, attached to the campaign, an arc or a single
+          session.
+        </p>
+      </a>
+    </li>
+    <li>
+      <a class="card" href="features.html#android">
+        <h3>Android player app</h3>
+        <p>
+          Players open their character, maps and shared pages on a phone or
+          tablet.
+        </p>
+      </a>
+    </li>
+    <li>
+      <a class="card" href="features.html#assistant">
+        <h3>Assistant, if you want one</h3>
+        <p>
+          An optional AI helper that runs on your own API key. It is off until
+          you set it up.
+        </p>
+      </a>
+    </li>
+  </ul>
+  <p class="more"><a href="features.html">See every feature</a></p>
+</section>
 
-      <section>
-        <div class="files">
-          <div>
-            <h2>Just files</h2>
-            <p>
-              Every element is a Markdown file with a short frontmatter block,
-              inside a folder you choose. Pictures, map images and PDFs sit in
-              an assets folder beside them; character sheets live in the
-              frontmatter. Back it up, sync it, read it in any editor. If you
-              stop using Campaign Forge, nothing is locked in.
-            </p>
-            <p>
-              Links point at a stable <b>id</b>, never a title, so renaming
-              anything is safe. Players never get the file: the table serves
-              only the shared parts, and only to the people you chose.
-            </p>
-          </div>
-          <pre><span class="c">elements/location/the-rusty-tankard.md</span>
----
-<span class="k">id:</span> <span class="s">7f0c6a2e-…</span>
-<span class="k">type:</span> <span class="s">location</span>
-<span class="k">name:</span> <span class="s">The Rusty Tankard</span>
-<span class="k">tags:</span> <span class="s">[tavern, waterdeep]</span>
-<span class="k">shared:</span> <span class="s">true</span>
+<section id="local" aria-labelledby="local-title">
+  <div class="section-head">
+    <h2 id="local-title">Local first, and no account</h2>
+    <p>
+      The app has no sign-up and no server of ours behind it. What you write
+      stays in the folder you chose.
+    </p>
+  </div>
+  <div class="panel">
+    <dl class="promise">
+      <div>
+        <dt>Your files are the campaign</dt>
+        <dd>
+          Every page is a Markdown file with a short header. Pictures, maps and
+          PDFs sit in a folder beside them. The app keeps no hidden copy.
+        </dd>
+      </div>
+      <div>
+        <dt>No account, ever needed</dt>
+        <dd>
+          There is nothing to sign up for. Players need no account either: they
+          join with a name and the code you read out.
+        </dd>
+      </div>
+      <div>
+        <dt>Works without the internet</dt>
+        <dd>
+          Preparing and running a game needs no connection. Hosting a table
+          needs only your own Wi-Fi or wired network.
+        </dd>
+      </div>
+      <div>
+        <dt>It goes online for very little</dt>
+        <dd>
+          The app checks GitHub for a newer version. The table serves your
+          players on the local network while you host. The assistant contacts
+          Anthropic with your own key, and the media importer fetches a video
+          you name, only if you use them.
+        </dd>
+      </div>
+    </dl>
+  </div>
+
+  <div class="two">
+    <div>
+      <h3>Just files</h3>
+      <p>
+        Links point at a stable <b>id</b>, never a title, so renaming a page is
+        safe. If you stop using Campaign Forge, your notes still open in any text
+        editor.
+      </p>
+      <p>
+        Players never receive the file. The table serves only the parts you
+        shared, and only to the people you chose.
+      </p>
+    </div>
+    <div class="window">
+      <div class="window-bar">elements/location/the-rusty-tankard.md</div>
+      <pre tabindex="0" aria-label="An example element file">---
+<span class="k">id:</span> 7f0c6a2e-…
+<span class="k">type:</span> location
+<span class="k">name:</span> The Rusty Tankard
+<span class="k">tags:</span> [tavern, waterdeep]
+<span class="k">shared:</span> true
 ---
 
 # The Rusty Tankard
 
 A dockside tavern run by
 [Mirela](cf://element/2b91…)…</pre>
-        </div>
-      </section>
+    </div>
+  </div>
+</section>
 
-      <footer>
-        <div id="footer-version">Campaign Forge</div>
-        <ul>
-          <li>
-            <a href="guide/">Guide</a>
-            <a href="https://github.com/serwidlick/campaign-forge">Source</a>
-          </li>
-          <li>
-            <a href="https://github.com/serwidlick/campaign-forge/releases"
-              >All releases</a
-            >
-          </li>
-          <li>
-            <a href="https://github.com/serwidlick/campaign-forge/issues"
-              >Report a problem</a
-            >
-          </li>
-        </ul>
+<section id="price" aria-labelledby="price-title">
+  <div class="section-head">
+    <h2 id="price-title">What it costs</h2>
+    <p>
+      Campaign Forge is free to download and use, and the
+      <a href="https://github.com/serwidlick/campaign-forge">source is on GitHub</a>. Anything that works on your
+      own machine and your own network stays free, with no subscription.
+    </p>
+    <p style="margin-top: 10px">
+      Optional online extras, such as cloud saves, may come later. None exist
+      today, and none will be needed for anything the app already does locally.
+    </p>
+  </div>
+</section>
+
+<section class="cta" aria-labelledby="cta-title">
+  <div class="panel">
+    <div>
+      <h2 id="cta-title">Start your campaign folder</h2>
+      <p>
+        Download the app, choose a folder and write your first page. The guide
+        walks through the rest.
+      </p>
+    </div>
+    <div class="cta-buttons">
+      <a class="btn" href="#download">Download Campaign Forge</a>
+      <a class="btn quiet" href="guide/">Read the guide</a>
+    </div>
+  </div>
+</section>
+
+<script src="download.js" defer></script>
+</main>
+
+      <footer class="site-footer">
+        <div id="footer-version" data-name="Campaign Forge">Campaign Forge</div>
+        <nav aria-label="Footer">
+          <ul>
+            <li><a href="features.html">Features</a></li>
+            <li><a href="guide/">Guide</a></li>
+            <li>
+              <a href="privacy.html" >Privacy</a>
+            </li>
+            <li><a href="https://github.com/serwidlick/campaign-forge">Source</a></li>
+            <li><a href="https://github.com/serwidlick/campaign-forge/releases">All releases</a></li>
+            <li><a href="https://github.com/serwidlick/campaign-forge/issues">Report a problem</a></li>
+          </ul>
+        </nav>
       </footer>
     </div>
-
-    <script>
-      (function () {
-        var REPO = "serwidlick/campaign-forge";
-        var releasesUrl = "https://github.com/" + REPO + "/releases";
-        var primary = document.getElementById("primary");
-        var primaryLabel = document.getElementById("primary-label");
-        var meta = document.getElementById("meta");
-        var platforms = document.getElementById("platforms");
-        var list = document.getElementById("platform-list");
-        var footerVersion = document.getElementById("footer-version");
-
-        var ICONS = {
-          windows:
-            '<svg viewBox="0 0 24 24"><path d="M3 5.5 11 4.4v7.1H3zm0 13 8 1.1v-7H3zM12 4.2 21 3v8.5h-9zm0 8.3h9V21l-9-1.2z"/></svg>',
-          mac: '<svg viewBox="0 0 24 24"><path d="M16.4 12.7c0-2.5 2-3.6 2.1-3.7-1.2-1.7-3-1.9-3.6-2-1.5-.2-3 .9-3.7.9-.8 0-2-.9-3.2-.9-1.7 0-3.2 1-4.1 2.5-1.8 3.1-.5 7.6 1.3 10.1.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8s2 .8 3.3.8c1.4 0 2.2-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9-.1 0-2.7-1-3.1-4.1zM14 5.4c.7-.8 1.1-2 1-3.1-1 0-2.2.7-2.9 1.5-.6.7-1.2 1.9-1 3 1.1.1 2.2-.6 2.9-1.4z"/></svg>',
-          android:
-            '<svg viewBox="0 0 24 24"><path d="M17.5 8.6 19 6a.4.4 0 0 0-.7-.4l-1.6 2.7A9.6 9.6 0 0 0 12 7.4a9.6 9.6 0 0 0-4.7.9L5.7 5.6a.4.4 0 0 0-.7.4l1.5 2.6A8 8 0 0 0 2.5 15h19a8 8 0 0 0-4-6.4zM8.2 12.7a.8.8 0 1 1 0-1.6.8.8 0 0 1 0 1.6zm7.6 0a.8.8 0 1 1 0-1.6.8.8 0 0 1 0 1.6z"/></svg>',
-          linux:
-            '<svg viewBox="0 0 24 24"><path d="M12 2c-2.4 0-4 1.9-4 4.6 0 1.4.3 2.3-.3 3.4C6.6 12 4.8 14 4.8 16.5c0 .6.1 1.1.3 1.6-.7.3-1.3.8-1.3 1.5 0 .9 1.1 1.4 2.4 1.4 1 0 1.8-.3 2.4-.8.9.5 2.1.8 3.4.8s2.5-.3 3.4-.8c.6.5 1.4.8 2.4.8 1.3 0 2.4-.5 2.4-1.4 0-.7-.6-1.2-1.3-1.5.2-.5.3-1 .3-1.6 0-2.5-1.8-4.5-2.9-6.5-.6-1.1-.3-2-.3-3.4C16 3.9 14.4 2 12 2zm-1.5 4.5c.4 0 .7.5.7 1.1s-.3 1.1-.7 1.1-.7-.5-.7-1.1.3-1.1.7-1.1zm3 0c.4 0 .7.5.7 1.1s-.3 1.1-.7 1.1-.7-.5-.7-1.1.3-1.1.7-1.1zM12 9.5c.9 0 2 .5 2 1s-1.1 1.2-2 1.2-2-.7-2-1.2 1.1-1 2-1z"/></svg>',
-        };
-
-        // Which asset suits which machine. Names come from the release
-        // workflow; GitHub swaps spaces for dots.
-        var KINDS = [
-          {
-            id: "windows",
-            label: "Windows",
-            hint: "64-bit installer",
-            icon: ICONS.windows,
-            test: /-setup\.exe$/i,
-          },
-          {
-            id: "mac",
-            label: "macOS",
-            hint: "Apple Silicon",
-            icon: ICONS.mac,
-            test: /aarch64\.dmg$/i,
-          },
-          {
-            id: "linux-appimage",
-            label: "Linux",
-            hint: "AppImage",
-            icon: ICONS.linux,
-            test: /\.AppImage$/i,
-          },
-          {
-            id: "linux-deb",
-            label: "Linux",
-            hint: "Debian / Ubuntu .deb",
-            icon: ICONS.linux,
-            test: /\.deb$/i,
-          },
-          {
-            id: "android",
-            label: "Android",
-            hint: "Players and screens · arm64 APK",
-            icon: ICONS.android,
-            test: /\.apk$/i,
-          },
-        ];
-
-        function detect() {
-          var ua = navigator.userAgent;
-          var plat =
-            (navigator.userAgentData && navigator.userAgentData.platform) ||
-            navigator.platform ||
-            "";
-          // Android first: its user agent also says Linux, and a desktop-mode
-          // phone browser can still claim a desktop platform.
-          if (/Android/i.test(ua) || /Android/i.test(plat)) return "android";
-          if (/Windows/i.test(ua) || /Win/i.test(plat)) return "windows";
-          if (/Mac/i.test(plat) || /Macintosh/i.test(ua)) return "mac";
-          if (/Linux/i.test(plat) || /Linux/i.test(ua)) return "linux-appimage";
-          return null;
-        }
-
-        function sizeOf(bytes) {
-          return (bytes / 1048576).toFixed(1) + " MB";
-        }
-
-        function dateOf(iso) {
-          if (!iso) return "";
-          var d = new Date(iso);
-          if (isNaN(d)) return "";
-          return d.toLocaleDateString(undefined, {
-            year: "numeric",
-            month: "short",
-            day: "numeric",
-          });
-        }
-
-        function showNote(kind) {
-          var id =
-            kind === "windows"
-              ? "note-windows"
-              : kind === "mac"
-                ? "note-mac"
-                : kind === "android"
-                  ? "note-android"
-                  : kind
-                    ? "note-linux"
-                    : null;
-          ["note-windows", "note-mac", "note-linux", "note-android"].forEach(
-            function (n) {
-              document.getElementById(n).classList.toggle("hidden", n !== id);
-            },
-          );
-        }
-
-        function fallback(message) {
-          primary.href = releasesUrl;
-          primaryLabel.textContent = "See all downloads";
-          platforms.classList.add("hidden");
-          meta.textContent = message;
-        }
-
-        function render(release, kind) {
-          var assets = release.assets || [];
-          var byKind = {};
-          KINDS.forEach(function (k) {
-            var a = assets.filter(function (x) {
-              return k.test.test(x.name);
-            })[0];
-            if (a) byKind[k.id] = a;
-          });
-          var version = release.tag_name || release.name || "";
-          var when = dateOf(release.published_at);
-          var chosen = kind && byKind[kind];
-
-          footerVersion.textContent =
-            "Campaign Forge " + version + (when ? " · released " + when : "");
-
-          meta.innerHTML = "";
-          if (chosen) {
-            var k = KINDS.filter(function (x) {
-              return x.id === kind;
-            })[0];
-            primary.href = chosen.browser_download_url;
-            primaryLabel.textContent = "Download for " + k.label;
-            var line1 = document.createElement("div");
-            var b = document.createElement("b");
-            b.textContent = version;
-            line1.appendChild(b);
-            line1.appendChild(
-              document.createTextNode(
-                " · " + k.hint + " · " + sizeOf(chosen.size),
-              ),
-            );
-            var line2 = document.createElement("div");
-            var code = document.createElement("code");
-            code.textContent = chosen.name;
-            line2.appendChild(code);
-            meta.appendChild(line1);
-            meta.appendChild(line2);
-            showNote(kind);
-          } else {
-            primary.href = release.html_url || releasesUrl;
-            primaryLabel.textContent = "Download " + version;
-            meta.textContent = kind
-              ? "No build for your system in this release yet. Pick one below."
-              : "Pick the download for your system below.";
-            showNote(null);
-          }
-
-          list.innerHTML = "";
-          KINDS.forEach(function (k) {
-            var a = byKind[k.id];
-            if (!a) return;
-            var li = document.createElement("li");
-            var link = document.createElement("a");
-            link.href = a.browser_download_url;
-            if (k.id === kind) link.className = "current";
-            link.innerHTML = k.icon;
-            var name = document.createElement("span");
-            name.className = "name";
-            var label = document.createElement("span");
-            label.textContent = k.label;
-            var hint = document.createElement("small");
-            hint.textContent = k.hint;
-            name.appendChild(label);
-            name.appendChild(hint);
-            var size = document.createElement("span");
-            size.className = "size";
-            size.textContent = sizeOf(a.size);
-            link.appendChild(name);
-            link.appendChild(size);
-            li.appendChild(link);
-            list.appendChild(li);
-          });
-          platforms.classList.toggle("hidden", !list.children.length);
-        }
-
-        fetch("https://api.github.com/repos/" + REPO + "/releases/latest", {
-          headers: { Accept: "application/vnd.github+json" },
-        })
-          .then(function (r) {
-            if (!r.ok) throw new Error(String(r.status));
-            return r.json();
-          })
-          .then(function (release) {
-            render(release, detect());
-          })
-          .catch(function (err) {
-            fallback(
-              err && err.message === "404"
-                ? "No release has been published yet. Check back soon."
-                : "Could not reach GitHub to find the latest version.",
-            );
-          });
-      })();
-    </script>
   </body>
 </html>
