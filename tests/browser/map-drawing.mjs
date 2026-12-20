@@ -129,9 +129,21 @@ export async function checkMapDrawing(browser, shot) {
       },
     );
 
+    // ---- The GM is told who sees the next shape ----
+    const status = page.getByRole("status");
+    await status.getByText("Not shown to players yet").waitFor();
+    await page.evaluate(() => window.share());
+    await status.getByText("Live to players").waitFor();
+
     // ---- A freehand mark only the GM sees ----
     await button("Freehand: drag to draw").click();
     await page.getByLabel("GM only").check();
+    await status.getByText("Drawing for your eyes only").waitFor();
+    // The choice is kept for this map, so reopening the tools keeps it.
+    assert.equal(
+      await page.evaluate(() => localStorage.getItem("cf.draw.gm-only.map")),
+      "1",
+    );
     await drag([60, 220], [220, 260]);
     rows = await drawn(3);
     assert.equal(rows[2].kind, "stroke");
@@ -170,25 +182,81 @@ export async function checkMapDrawing(browser, shot) {
     await page.mouse.click(...(await at(175, 125)));
     await page.getByText("3 squares", { exact: true }).first().waitFor();
     await button("Draw: walls, rooms and terrain").click();
+    assert.equal(await page.getByLabel("GM only").isChecked(), true);
 
-    // ---- Erase one, undo the newest, clear the rest ----
+    // ---- A finger drags a shape like a mouse does ----
+    await button("Ellipse: drag a round shape").click();
+    await page.getByLabel("GM only").uncheck();
+    await status.getByText("Live to players").waitFor();
+    const [fx, fy] = await at(400, 200);
+    const [tx, ty] = await at(500, 250);
+    await page.evaluate(
+      async ([fx, fy, tx, ty]) => {
+        const map = document.querySelector(".leaflet-container");
+        // One event a frame, as a finger sends them.
+        const touch = async (type, clientX, clientY) => {
+          map.dispatchEvent(
+            new PointerEvent(type, {
+              pointerType: "touch",
+              pointerId: 7,
+              isPrimary: true,
+              bubbles: true,
+              cancelable: true,
+              clientX,
+              clientY,
+            }),
+          );
+          await new Promise((next) => requestAnimationFrame(next));
+        };
+        await touch("pointerdown", fx, fy);
+        await touch("pointermove", (fx + tx) / 2, (fy + ty) / 2);
+        await touch("pointermove", tx, ty);
+        await touch("pointerup", tx, ty);
+      },
+      [fx, fy, tx, ty],
+    );
+    rows = await drawn(4);
+    assert.equal(rows[3].kind, "ellipse");
+    assert.equal(rows[3].points, "400,200 500,250");
+    assert.equal(rows[3].hidden, undefined);
+
+    // ---- Undo takes back this sitting's work, an erase included ----
+    const kinds = () => saved().then((map) => map.drawings.map((r) => r.kind));
     await button("Erase: click a drawing").click();
     await page.mouse.click(...(await at(350, 150)));
-    rows = await drawn(2);
-    assert.deepEqual(
-      rows.map((row) => row.kind),
-      ["wall", "stroke"],
-    );
+    await drawn(3);
+    assert.deepEqual(await kinds(), ["wall", "stroke", "ellipse"]);
     await button("Undo").click();
-    rows = await drawn(1);
-    assert.equal(rows[0].kind, "wall");
+    rows = await drawn(4);
+    assert.deepEqual(await kinds(), ["wall", "rect", "stroke", "ellipse"]);
+    assert.equal(rows[1].points, "300,100 400,200", "back where it was");
+    assert.equal(rows[1].fill, true);
+    for (const left of [3, 2, 1]) {
+      await button("Undo").click();
+      await drawn(left);
+    }
+    assert.deepEqual(await kinds(), ["wall"]);
+    // A drawing from before the map was opened is never undone.
+    await page.evaluate(() =>
+      window.older({ id: "old", kind: "wall", points: "0,0 50,0" }),
+    );
+    await drawn(2);
+    await button("Undo").click();
+    await drawn(1);
+    assert.equal((await saved()).drawings[0].id, "old");
+    assert.equal(await button("Undo").isDisabled(), true);
+
     page.once("dialog", (dialog) => dialog.accept());
     await button("Clear").click();
     await drawn(0);
     assert.deepEqual(await shapes(gm), []);
     assert.deepEqual(await shapes(player), []);
+    await button("Undo").click();
+    await drawn(1);
     assert.deepEqual(errors, []);
-    console.log("Measure counts squares; erase, undo and clear save at once");
+    console.log(
+      "A finger draws; undo reverses this sitting's drawing, erasing and clearing only",
+    );
   } finally {
     await page.close();
   }

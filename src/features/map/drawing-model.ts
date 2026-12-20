@@ -81,17 +81,22 @@ function enoughPoints(kind: DrawingKind, count: number) {
 
 // ---- Reading and writing rows ------------------------------------------
 
+// A coordinate as it is written: plain decimal digits with an optional sign
+// and fraction. The table reads the very same text (`coordinate` in
+// drawing.rs), so the GM never sees a shape that players are not sent.
+const COORDINATE = /^-?\d+(\.\d+)?$/;
+
 /** `"70,70 350,70"` as points, or null when any part is not a coordinate. */
 export function parsePoints(text: unknown): Point[] | null {
   if (typeof text !== "string") return null;
   const out: Point[] = [];
-  for (const pair of text.split(/\s+/)) {
+  // ASCII white space only, as the table splits it.
+  for (const pair of text.split(/[ \t\n\f\r]+/)) {
     if (!pair) continue;
     const parts = pair.split(",");
-    if (parts.length !== 2) return null;
-    const [x, y] = parts.map((part) => (part.trim() ? Number(part) : NaN));
-    if (x === undefined || y === undefined) return null;
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    if (parts.length !== 2 || !parts.every((part) => COORDINATE.test(part)))
+      return null;
+    const [x, y] = parts.map(Number) as [number, number];
     if (Math.abs(x) > MAX_COORDINATE || Math.abs(y) > MAX_COORDINATE)
       return null;
     out.push({ x, y });
@@ -99,8 +104,10 @@ export function parsePoints(text: unknown): Point[] | null {
   return out;
 }
 
+/** Points as text, to a hundredth of a pixel and never in exponent form. */
 export function formatPoints(points: readonly Point[]) {
-  return points.map((p) => `${p.x},${p.y}`).join(" ");
+  const plain = (value: number) => String(Math.round(value * 100) / 100 || 0);
+  return points.map((p) => `${plain(p.x)},${plain(p.y)}`).join(" ");
 }
 
 function isRow(value: unknown): value is Record<string, unknown> {
@@ -157,26 +164,73 @@ export function drawingRow(drawing: MapDrawing): Record<string, unknown> {
 }
 
 export type DrawingEdit =
-  { add: MapDrawing } | { remove: string } | { clear: true };
+  | { add: MapDrawing }
+  | { remove: string }
+  | { clear: true }
+  /** Rows put back where they were, exactly as they were on disk. */
+  | { restore: unknown[]; at: number };
+
+/** A `drawings` field that is something other than a list of rows. */
+export function drawingsUnreadable(map: Record<string, unknown>) {
+  return map.drawings != null && !Array.isArray(map.drawings);
+}
 
 /**
- * The frontmatter patch for an edit, or null when it changes nothing. Rows
- * are edited as they are on disk: one the editor cannot draw, or a field it
- * does not know, is kept as written.
+ * The frontmatter patch for an edit and the edit that takes it back, or
+ * null when it changes nothing. Rows are edited as they are on disk: one the
+ * editor cannot draw, or a field it does not know, is kept as written. A
+ * field that is not a list is never edited or replaced.
  */
 export function editDrawings(
   map: Record<string, unknown>,
   edit: DrawingEdit,
-): { drawings: unknown[] } | null {
+): { drawings: unknown[]; undo: DrawingEdit } | null {
   const raw = map.drawings ?? [];
-  if (!Array.isArray(raw)) return "clear" in edit ? { drawings: [] } : null;
-  if ("add" in edit) return { drawings: [...raw, drawingRow(edit.add)] };
-  if ("clear" in edit) return raw.length ? { drawings: [] } : null;
+  if (!Array.isArray(raw)) return null;
+  if ("add" in edit)
+    return {
+      drawings: [...raw, drawingRow(edit.add)],
+      undo: { remove: edit.add.id },
+    };
+  if ("clear" in edit)
+    return raw.length ? { drawings: [], undo: { restore: raw, at: 0 } } : null;
+  if ("restore" in edit) {
+    if (!edit.restore.length) return null;
+    const at = Math.min(Math.max(0, edit.at), raw.length);
+    return {
+      drawings: [...raw.slice(0, at), ...edit.restore, ...raw.slice(at)],
+      undo: { clear: true },
+    };
+  }
   const index = raw.findIndex(
     (row, i) => isRow(row) && idOf(row, i) === edit.remove,
   );
   if (index === -1) return null;
-  return { drawings: raw.filter((_, i) => i !== index) };
+  return {
+    drawings: raw.filter((_, i) => i !== index),
+    undo: { restore: [raw[index]], at: index },
+  };
+}
+
+// The most the table sends for one map (MAX_SHAPES and MAX_POINTS in
+// drawing.rs). It stops at the first drawing that does not fit.
+const MAX_SHARED_SHAPES = 2000;
+const MAX_SHARED_POINTS = 40_000;
+
+/**
+ * How many of a map's drawings players are sent, out of those meant for
+ * them. The two differ only on a map with more than the table carries.
+ */
+export function playersReceive(drawings: readonly MapDrawing[]) {
+  const meant = drawings.filter((drawing) => !drawing.hidden);
+  let points = MAX_SHARED_POINTS;
+  let sent = 0;
+  for (const drawing of meant) {
+    if (sent === MAX_SHARED_SHAPES || drawing.points.length > points) break;
+    points -= drawing.points.length;
+    sent++;
+  }
+  return { sent, meant: meant.length };
 }
 
 export function newDrawingId() {

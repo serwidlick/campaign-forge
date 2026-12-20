@@ -28,10 +28,32 @@ test("points are one line of text and nothing else is a point", () => {
     drawing.parsePoints(" 70,70  350,70\n350,280.5 "),
     wall.points,
   );
-  assert.deepEqual(drawing.parsePoints("-5,1e2"), [{ x: -5, y: 100 }]);
+  assert.deepEqual(drawing.parsePoints("-5,0.25"), [{ x: -5, y: 0.25 }]);
   for (const bad of ["70", "70,70,70", "70,", "a,b", "1,2 the vault", "1,NaN"])
     assert.equal(drawing.parsePoints(bad), null, bad);
-  assert.equal(drawing.parsePoints("0,1e9"), null);
+  // Only what the table reads too (`coordinate` in drawing.rs): no
+  // exponents, hex, signs, bare dots, infinities or other white space.
+  for (const bad of [
+    "0,1e2",
+    "0,+5",
+    "0,.5",
+    "0,5.",
+    "0,0x10",
+    "0,Infinity",
+    "0,inf",
+    "0,1000001",
+    "0,0\u00a05,10",
+    "0,1_0",
+  ])
+    assert.equal(drawing.parsePoints(bad), null, bad);
+  // Nothing the editor writes needs a form the table refuses.
+  assert.equal(
+    drawing.formatPoints([
+      { x: 1e-9, y: -0 },
+      { x: 1 / 3, y: 123456.789 },
+    ]),
+    "0,0 0.33,123456.79",
+  );
   assert.equal(drawing.parsePoints([{ x: 1, y: 2 }]), null);
 });
 
@@ -116,18 +138,68 @@ test("editing keeps the rows it does not touch as they are on disk", () => {
   ]);
   assert.equal(drawing.editDrawings(map, { remove: "gone" }), null);
 
-  assert.deepEqual(drawing.editDrawings(map, { clear: true }), {
-    drawings: [],
-  });
+  assert.deepEqual(drawing.editDrawings(map, { clear: true }).drawings, []);
   assert.equal(drawing.editDrawings({}, { clear: true }), null);
   assert.deepEqual(drawing.editDrawings({}, { add: wall }).drawings, [
     drawing.drawingRow(wall),
   ]);
-  // A field that is not a list is not edited, only replaced by clearing it.
-  assert.equal(
-    drawing.editDrawings({ drawings: "notes" }, { add: wall }),
-    null,
+  // A field that is not a list is never edited, and never overwritten.
+  const odd = { drawings: "notes" };
+  assert.equal(drawing.drawingsUnreadable(odd), true);
+  assert.equal(drawing.drawingsUnreadable(map), false);
+  assert.equal(drawing.drawingsUnreadable({}), false);
+  for (const edit of [{ add: wall }, { clear: true }, { remove: "w1" }])
+    assert.equal(drawing.editDrawings(odd, edit), null);
+});
+
+test("every edit comes with the edit that takes it back", () => {
+  const kept = { id: "old", kind: "spiral", points: "?", gm: "my own note" };
+  const map = { drawings: [kept, drawing.drawingRow(wall), { kind: "wall" }] };
+  const apply = (rows, edit) => drawing.editDrawings({ drawings: rows }, edit);
+
+  // Drawing is undone by removing that drawing, wherever it now is.
+  const added = apply(map.drawings, { add: { ...wall, id: "new" } });
+  assert.deepEqual(added.undo, { remove: "new" });
+  assert.deepEqual(apply(added.drawings, added.undo).drawings, map.drawings);
+
+  // An erased row comes back in its place, exactly as it was on disk.
+  const erased = apply(map.drawings, { remove: "old" });
+  const back = apply(erased.drawings, erased.undo);
+  assert.deepEqual(back.drawings, map.drawings);
+  assert.equal(back.drawings[0], kept);
+
+  // So does everything a clear removed.
+  const cleared = apply(map.drawings, { clear: true });
+  assert.deepEqual(
+    apply(cleared.drawings, cleared.undo).drawings,
+    map.drawings,
   );
+
+  // A place that no longer exists puts the row at the end.
+  assert.deepEqual(
+    apply([map.drawings[1]], { restore: [kept], at: 9 }).drawings,
+    [map.drawings[1], kept],
+  );
+  assert.equal(apply(map.drawings, { restore: [], at: 0 }), null);
+});
+
+test("the GM is told when players are sent fewer drawings than meant", () => {
+  const dot = (hidden) => ({ ...wall, points: [wall.points[0]], hidden });
+  const few = [dot(false), dot(true), dot(false)];
+  assert.deepEqual(drawing.playersReceive(few), { sent: 2, meant: 2 });
+  // The table carries 2,000 shapes; GM-only ones do not count.
+  const many = [...Array(2001).fill(dot(false)), ...Array(50).fill(dot(true))];
+  assert.deepEqual(drawing.playersReceive(many), { sent: 2000, meant: 2001 });
+  assert.deepEqual(drawing.playersReceive(many.slice(1)), {
+    sent: 2000,
+    meant: 2000,
+  });
+  // And 40,000 points, stopping at the first drawing that does not fit.
+  const long = { ...wall, points: Array(30_000).fill(wall.points[0]) };
+  assert.deepEqual(drawing.playersReceive([long, long, dot(false)]), {
+    sent: 1,
+    meant: 3,
+  });
 });
 
 test("points snap to the corners, edges and centres of the grid", () => {

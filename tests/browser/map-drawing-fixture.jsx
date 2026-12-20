@@ -45,6 +45,18 @@ window.saveMap = ({ extra, baseVersion }) => {
   };
   return structuredClone(page);
 };
+const show = () =>
+  useCampaignStore.setState({ selected: page, elements: [page] });
+// The map is shared with the players, as the GM would from its page.
+window.share = () => {
+  page = { ...page, shared: true };
+  show();
+};
+// A drawing that was on the map before it was opened this time.
+window.older = (row) => {
+  page = { ...page, drawings: [row, ...(page.drawings ?? [])] };
+  show();
+};
 useCampaignStore.setState({
   campaign: { id: "fixture", name: "Test room" },
   selectedId: page.id,

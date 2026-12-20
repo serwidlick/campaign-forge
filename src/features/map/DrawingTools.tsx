@@ -2,8 +2,10 @@ import {
   BrickWall,
   Circle,
   Eraser,
+  EyeOff,
   Pencil,
   Pentagon,
+  Radio,
   Square,
   Trash2,
   Undo2,
@@ -83,6 +85,9 @@ export function DrawingBar({
   tools,
   count,
   hasGrid,
+  audience,
+  reach,
+  canUndo,
   onUndo,
   onClear,
 }: {
@@ -90,7 +95,12 @@ export function DrawingBar({
   /** Drawings saved on the map. */
   count: number;
   hasGrid: boolean;
-  /** Removes the newest drawing. */
+  audience: DrawingAudience;
+  /** How many of the drawings meant for players the table sends them. */
+  reach: { sent: number; meant: number };
+  /** Something was drawn, erased or cleared since the map was opened. */
+  canUndo: boolean;
+  /** Takes back the last of those. */
   onUndo: () => void;
   onClear: () => void;
 }) {
@@ -181,6 +191,7 @@ export function DrawingBar({
         GM only
       </label>
 
+      <WhoSees hidden={style.hidden} audience={audience} />
       <span className="text-[11px] text-ink-500">{hintFor(tool, corners)}</span>
       <span className="flex-1" />
 
@@ -198,8 +209,8 @@ export function DrawingBar({
         size="sm"
         variant="ghost"
         onClick={onUndo}
-        disabled={count === 0}
-        title="Remove the newest drawing"
+        disabled={!canUndo}
+        title="Take back the last thing you drew, erased or cleared since opening this map"
       >
         <Undo2 size={14} /> Undo
       </Button>
@@ -212,7 +223,80 @@ export function DrawingBar({
       >
         <Trash2 size={14} /> Clear
       </Button>
+      {reach.sent < reach.meant && (
+        <p role="alert" className="w-full text-amber-300">
+          Players are sent only the first {reach.sent} of the {reach.meant}{" "}
+          drawings meant for them: this map has more than the table carries.
+          Erase some, or redraw many small strokes as fewer shapes, so they see
+          the rest.
+        </p>
+      )}
     </div>
+  );
+}
+
+/**
+ * Who is given a drawing the moment it is finished: `shared`, players who
+ * can open the map; `board`, players in a shared encounter fought on it;
+ * `screen`, only a screen showing such an encounter's battle map; null, no
+ * one yet.
+ */
+export type DrawingAudience = "shared" | "board" | "screen" | null;
+
+const LIVE: Record<Exclude<DrawingAudience, null>, [string, string]> = {
+  shared: [
+    "Live to players",
+    "This map is shared: players see each shape as soon as you finish it. Tick GM only to keep what you draw next to yourself.",
+  ],
+  board: [
+    "Live on the battle board",
+    "A shared encounter is fought on this map: its players see each shape as soon as you finish it. Tick GM only to keep what you draw next to yourself.",
+  ],
+  screen: [
+    "Shows on a screen",
+    "An encounter is fought on this map: a screen showing its battle map gets each shape as soon as you finish it. Tick GM only to keep what you draw next to yourself.",
+  ],
+};
+
+/** Says, before the GM draws, who will see the next shape. */
+function WhoSees({
+  hidden,
+  audience,
+}: {
+  hidden: boolean;
+  audience: DrawingAudience;
+}) {
+  const pill =
+    "flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium";
+  if (hidden)
+    return (
+      <span
+        role="status"
+        className={`${pill} border-ink-600 text-ink-300`}
+        title="What you draw now stays with you. This choice is remembered for this map until you untick GM only."
+      >
+        <EyeOff size={12} /> Drawing for your eyes only
+      </span>
+    );
+  if (!audience)
+    return (
+      <span
+        role="status"
+        className="text-[11px] text-ink-500"
+        title="Drawings are part of the map's picture: players see them once the map, or an encounter fought on it, is shared."
+      >
+        Not shown to players yet
+      </span>
+    );
+  const [label, detail] = LIVE[audience];
+  return (
+    <span
+      role="status"
+      className={`${pill} border-amber-400/60 bg-amber-400/10 text-amber-200`}
+      title={detail}
+    >
+      <Radio size={12} /> {label}
+    </span>
   );
 }
 
