@@ -1,6 +1,12 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { ArrowLeft, ArrowRight, Keyboard, Monitor, User } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import appIcon from "@/assets/icon.png";
 import { useTableStore } from "@/stores/table-store";
@@ -87,6 +93,21 @@ export function TvWelcomeScreen({
     )?.focus();
   }, [asPlayer, ready]);
 
+  // A table that stops hosting takes its row away, and one that loses its
+  // address has its row switched off. If focus was on it, select would do
+  // nothing until an arrow was pressed: move to the row now in its place,
+  // else the last one, else the address.
+  const held = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (asPlayer || held.current === null) return;
+    const active = document.activeElement;
+    if (active !== document.body && !active?.matches("button:disabled")) return;
+    const rows = Array.from(
+      list.current?.querySelectorAll<HTMLElement>("button:enabled") ?? [],
+    );
+    (rows[Math.min(held.current, rows.length - 1)] ?? address.current)?.focus();
+  }, [asPlayer, rooms]);
+
   if (asPlayer) return <TvPlayerJoin onBack={() => setAsPlayer(false)} />;
 
   return (
@@ -124,35 +145,38 @@ export function TvWelcomeScreen({
             aria-live="polite"
             className="-m-1 flex min-h-0 flex-col gap-2 overflow-y-auto p-1"
           >
-            {rooms.map(({ id, name, system, addresses: [host], endpoints }) => (
-              <li key={id}>
-                <button
-                  type="button"
-                  disabled={!host}
-                  onClick={() =>
-                    host && onShowTable({ address: host, endpoints, name })
-                  }
-                  className="flex w-full items-center gap-4 rounded-xl border border-ink-700 bg-ink-900 px-5 py-3 text-left focus:border-ember-400 focus:bg-ink-850 disabled:opacity-50"
-                >
-                  <Monitor
-                    aria-hidden
-                    className="size-6 shrink-0 text-ember-400"
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-lg font-semibold">
-                      {name}
+            {rooms.map(
+              ({ id, name, system, addresses: [host], endpoints }, row) => (
+                <li key={id}>
+                  <button
+                    type="button"
+                    disabled={!host}
+                    onFocus={() => (held.current = row)}
+                    onClick={() =>
+                      host && onShowTable({ address: host, endpoints, name })
+                    }
+                    className="flex w-full items-center gap-4 rounded-xl border border-ink-700 bg-ink-900 px-5 py-3 text-left focus:border-ember-400 focus:bg-ink-850 disabled:opacity-50"
+                  >
+                    <Monitor
+                      aria-hidden
+                      className="size-6 shrink-0 text-ember-400"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-lg font-semibold">
+                        {name}
+                      </span>
+                      <span className="block truncate text-sm text-ink-300">
+                        {system ? `${system} · ` : ""}
+                        {host ?? "Finding its address…"}
+                      </span>
                     </span>
-                    <span className="block truncate text-sm text-ink-300">
-                      {system ? `${system} · ` : ""}
-                      {host ?? "Finding its address…"}
+                    <span className="flex shrink-0 items-center gap-2 text-sm font-medium text-ember-300">
+                      Show here <ArrowRight aria-hidden className="size-5" />
                     </span>
-                  </span>
-                  <span className="flex shrink-0 items-center gap-2 text-sm font-medium text-ember-300">
-                    Show here <ArrowRight aria-hidden className="size-5" />
-                  </span>
-                </button>
-              </li>
-            ))}
+                  </button>
+                </li>
+              ),
+            )}
           </ul>
         ) : (
           <p className="rounded-xl border border-dashed border-ink-700 px-5 py-6 text-base text-ink-300">
@@ -168,6 +192,7 @@ export function TvWelcomeScreen({
           ref={address}
           type="button"
           data-tv-start
+          onFocus={() => (held.current = null)}
           onClick={onEnterAddress}
           className={ACTION}
         >
@@ -175,6 +200,7 @@ export function TvWelcomeScreen({
         </button>
         <button
           type="button"
+          onFocus={() => (held.current = null)}
           onClick={() => setAsPlayer(true)}
           className={ACTION}
         >

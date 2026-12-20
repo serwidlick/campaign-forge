@@ -9,7 +9,7 @@ import {
 } from "react";
 
 import { Button } from "@/components/Button";
-import { isMobile } from "@/lib/platform";
+import { isMobile, isTv } from "@/lib/platform";
 import markup from "../../../src-tauri/web/screen.html?raw";
 import { startScreen, type ScreenView } from "../../../src-tauri/web/screen.js";
 import { ScreenLobby, type ScreenTable } from "./ScreenLobby";
@@ -49,6 +49,16 @@ export function InstalledScreen({
   );
 }
 
+// The TV sizes in src/index.css stop at the frame: its document is the
+// receiver page, with its own styles. On a TV, give its pairing and waiting
+// pages the same ten-foot type, safe margin and focus ring. Only while they
+// show: what the GM presents keeps the sizes the GM previewed.
+const TV_STYLE = `
+  :root[data-tv] { font-size: clamp(18px, 2vw, 40px); }
+  :root[data-tv] main { padding: 5vh 5vw; }
+  :root[data-tv] :focus { outline: 0.2rem solid var(--gold); outline-offset: 0.2rem; }
+`;
+
 function controls(doc: Document) {
   return Array.from(doc.querySelectorAll<HTMLElement>("input,button")).filter(
     (item) => item.getClientRects().length,
@@ -84,6 +94,12 @@ function Display({
     if (!view || !view.document.getElementById("code")) return;
     const doc = view.document;
     stop.current?.();
+    if (isTv) {
+      const style = doc.createElement("style");
+      style.textContent = TV_STYLE;
+      doc.head.append(style);
+      doc.documentElement.toggleAttribute("data-tv", !presenting);
+    }
     const dispose = startScreen(view, screenTransport(host), setScreen);
     let timer: number;
     function wake() {
@@ -128,6 +144,11 @@ function Display({
 
   useEffect(() => {
     if (presenting) frame.current?.contentWindow?.focus();
+    if (isTv)
+      frame.current?.contentDocument?.documentElement.toggleAttribute(
+        "data-tv",
+        !presenting,
+      );
   }, [presenting]);
 
   return (
@@ -159,7 +180,7 @@ function Display({
             if (next instanceof HTMLButtonElement) next.focus();
           }
         }}
-        className={`absolute inset-x-0 top-[env(safe-area-inset-top)] flex flex-wrap items-center justify-end gap-1 bg-linear-to-b from-black/90 to-transparent p-3 pb-6 transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 [&>button]:min-h-9 [&>button]:text-white [&>button:hover]:bg-white/15 ${presenting && !awake ? "pointer-events-none opacity-0" : ""}`}
+        className={`absolute inset-x-0 top-[env(safe-area-inset-top)] flex flex-wrap items-center justify-end gap-1 bg-linear-to-b from-black/90 to-transparent p-3 pb-6 transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 [&>button]:min-h-9 [&>button]:text-white [&>button:hover]:bg-white/15 ${isTv ? "px-[5vw] pt-[5vh]" : ""} ${presenting && !awake ? "pointer-events-none opacity-0" : ""}`}
       >
         {!presenting && (
           <Button
