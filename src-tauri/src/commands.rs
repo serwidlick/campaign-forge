@@ -126,11 +126,12 @@ pub fn list_plugins(state: State<'_, AppState>) -> CommandResult<Vec<PluginSetti
 #[tauri::command]
 pub fn set_plugin_audience(
     state: State<'_, AppState>,
+    campaign_id: String,
     id: String,
     audience: Audience,
 ) -> CommandResult<Vec<PluginSetting>> {
     state
-        .set_plugin_audience(&id, audience)
+        .set_plugin_audience(&campaign_id, &id, audience)
         .map_err(to_command_error)
 }
 

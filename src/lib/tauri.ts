@@ -701,9 +701,14 @@ export const plugins = {
   list() {
     return call<PluginSetting[]>("list_plugins");
   },
-  /** Saves one plugin's audience in `campaign.json`; answers the new list. */
-  setAudience(id: string, audience: PluginAudience) {
-    return call<PluginSetting[]>("set_plugin_audience", { id, audience });
+  /** Saves one plugin's audience in `campaign.json`; answers the new list.
+   *  Refused if `campaignId` is no longer the open campaign. */
+  setAudience(campaignId: string, id: string, audience: PluginAudience) {
+    return call<PluginSetting[]>("set_plugin_audience", {
+      campaignId,
+      id,
+      audience,
+    });
   },
 };
 

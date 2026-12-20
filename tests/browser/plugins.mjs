@@ -1,4 +1,4 @@
-/* global process, window */
+/* global document, process, window */
 // Exercise the GM plugin menu and the player surfaces against in-memory
 // audiences. Set PLUGIN_SHOTS to a folder to also save screenshots there.
 import assert from "node:assert/strict";
@@ -74,6 +74,79 @@ try {
     .getByText(/could not be written/)
     .waitFor();
   assert.equal(await audience("Off").getAttribute("aria-checked"), "true");
+  await page.evaluate(() => {
+    window.failure = null;
+  });
+
+  // An overlay closed by the GM stays closed when the plugin comes back.
+  await audience("Everyone").click();
+  await playerButton.click();
+  await player.getByText("Back to the table").waitFor();
+  await audience("GM only").click();
+  await playerButton.waitFor({ state: "detached" });
+  await audience("Everyone").click();
+  await playerButton.waitFor();
+  assert.equal(await player.getByText("Back to the table").count(), 0);
+
+  // The switch is one tab stop, and the arrows move the choice. Focus
+  // stays on the group for the length of a slow save.
+  const focused = () =>
+    page.evaluate(() =>
+      document.activeElement?.getAttribute("role") === "radio"
+        ? document.activeElement.textContent
+        : null,
+    );
+  assert.equal(await gm.locator('[role="radio"][tabindex="0"]').count(), 1);
+  await page.evaluate(() => {
+    window.saveDelay = 400;
+  });
+  await audience("Everyone").focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await focused(), "GM only");
+  // A second key during the save changes nothing.
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await focused(), "GM only");
+  await gm
+    .locator('[role="radio"][aria-checked="true"]')
+    .getByText("GM only")
+    .waitFor();
+  assert.equal(await focused(), "GM only");
+  await page.keyboard.press("ArrowLeft");
+  await gm
+    .locator('[role="radio"][aria-checked="true"]')
+    .getByText("Everyone")
+    .waitFor();
+  await page.keyboard.press("Home");
+  await gm
+    .locator('[role="radio"][aria-checked="true"]')
+    .getByText("Off")
+    .waitFor();
+  assert.equal(await focused(), "Off");
+  await page.keyboard.press("ArrowLeft");
+  await gm
+    .locator('[role="radio"][aria-checked="true"]')
+    .getByText("Players only")
+    .waitFor();
+  assert.equal(await gm.locator('[role="radio"][tabindex="0"]').count(), 1);
+  await page.evaluate(() => {
+    window.saveDelay = 0;
+  });
+
+  // A list that could not be read says so, and stops saying so once a
+  // later read works.
+  await page.evaluate(() => {
+    window.listFailure = "campaign.json could not be read";
+    window.touchCampaign();
+  });
+  await gm
+    .getByRole("alert")
+    .getByText(/could not be read/)
+    .waitFor();
+  await page.evaluate(() => {
+    window.listFailure = null;
+    window.touchCampaign();
+  });
+  await gm.getByRole("alert").waitFor({ state: "detached" });
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

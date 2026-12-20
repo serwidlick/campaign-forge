@@ -6,7 +6,7 @@ import { errorMessage, plugins as pluginsApi } from "@/lib/tauri";
 import type { PluginAudience, PluginSetting } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
 
-import { AUDIENCES, audienceHint, onForGm } from "./plugin-model";
+import { AUDIENCES, audienceHint, onForGm, radioTarget } from "./plugin-model";
 import { surfaceOf } from "./surfaces";
 
 /**
@@ -29,7 +29,10 @@ export function PluginsScreen({ onClose }: { onClose: () => void }) {
     let stale = false;
     pluginsApi.list().then(
       (list) => {
-        if (!stale) setSettings(list);
+        if (stale) return;
+        setSettings(list);
+        // An earlier failure to load is over.
+        setError(null);
       },
       (e: unknown) => {
         if (!stale) setError(errorMessage(e));
@@ -41,10 +44,11 @@ export function PluginsScreen({ onClose }: { onClose: () => void }) {
   }, [campaignId, campaignStamp]);
 
   async function choose(id: string, audience: PluginAudience) {
+    if (!campaignId || saving !== null) return;
     setSaving(id);
     setError(null);
     try {
-      setSettings(await pluginsApi.setAudience(id, audience));
+      setSettings(await pluginsApi.setAudience(campaignId, id, audience));
       // The store's copy of campaign.json is now behind the file.
       await reloadCampaignMeta();
     } catch (e) {
@@ -111,6 +115,25 @@ export function PluginsScreen({ onClose }: { onClose: () => void }) {
                   <div
                     role="radiogroup"
                     aria-label={`Who has ${plugin.name}`}
+                    aria-busy={saving === plugin.id}
+                    onKeyDown={(e) => {
+                      // One tab stop; the arrows move and choose, as in any
+                      // radio group.
+                      const at = AUDIENCES.findIndex(
+                        (a) => a.id === plugin.audience,
+                      );
+                      const to = radioTarget(e.key, at, AUDIENCES.length);
+                      const next = to === null ? undefined : AUDIENCES[to];
+                      if (!next) return;
+                      e.preventDefault();
+                      // Mid-save the choice stays put, and so does focus.
+                      if (saving !== null) return;
+                      e.currentTarget
+                        .querySelectorAll<HTMLElement>('[role="radio"]')
+                        [to ?? 0]?.focus();
+                      if (next.id !== plugin.audience)
+                        void choose(plugin.id, next.id);
+                    }}
                     className="flex overflow-hidden rounded-md border border-ink-700"
                   >
                     {AUDIENCES.map((choice) => {
@@ -121,12 +144,15 @@ export function PluginsScreen({ onClose }: { onClose: () => void }) {
                           type="button"
                           role="radio"
                           aria-checked={checked}
+                          tabIndex={checked ? 0 : -1}
                           title={choice.hint}
-                          disabled={saving === plugin.id}
+                          // Not `disabled`: that would drop keyboard focus
+                          // for the length of the save.
+                          aria-disabled={saving === plugin.id}
                           onClick={() => {
                             if (!checked) void choose(plugin.id, choice.id);
                           }}
-                          className={`border-r border-ink-700 px-2.5 py-1 text-xs font-medium transition-colors last:border-r-0 disabled:cursor-wait ${
+                          className={`border-r border-ink-700 px-2.5 py-1 text-xs font-medium transition-colors last:border-r-0 aria-disabled:cursor-wait ${
                             checked
                               ? choice.id === "off"
                                 ? "bg-ink-700 text-ink-100"
