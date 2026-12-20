@@ -398,7 +398,8 @@ body {
   font-family: var(--font-sans);
 }
 
-.leaflet-container.cf-tool-active {
+.leaflet-container.cf-tool-active,
+.leaflet-container.cf-draw-active {
   cursor: crosshair;
 }
 

@@ -1,3 +1,4 @@
+import { readDrawings, type MapDrawing } from "./drawing-model";
 import { readFog, type MapFog } from "./fog-model";
 import { rowId } from "@/lib/row-id";
 import { DEFAULT_PIN_COLOR, mapColor, pathColor } from "./map-display";
@@ -20,6 +21,7 @@ export {
  *   pins:   [{ id, x, y, label, element, shared, icon, color }]   (x, y in image pixels, top-left origin)
  *   routes: [{ id, name, color, points: [{ x, y }], shared }]
  *   territories: [{ id, name, color, element, points: [{ x, y }], shared }]
+ *   drawings: [{ id, kind, points, color, width, fill, hidden }]   (see drawing-model.ts)
  *
  * A pin or territory linked to another map nests that map inside this one.
  * `shared` means players may see that item when the map itself is shared.
@@ -117,6 +119,8 @@ export interface MapData {
   pins: MapPin[];
   routes: MapRoute[];
   territories: MapTerritory[];
+  /** Walls, strokes and shapes drawn on the map, bottom first. */
+  drawings: MapDrawing[];
 }
 
 /** Marker colours offered in the pin editor. */
@@ -356,6 +360,7 @@ export function readMap(e: Record<string, unknown>): MapData {
     pins,
     routes,
     territories,
+    drawings: readDrawings(e.drawings),
   };
 }
 

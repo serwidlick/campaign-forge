@@ -2,7 +2,7 @@
 //! projection never contains the original path, reveal geometry or metadata.
 use std::collections::HashSet;
 
-use super::{Viewer, audience_matches, map};
+use super::{Viewer, audience_matches, drawing, map};
 use crate::storage::{
     AppState, ElementMeta, Extra, TableEntry,
     fog::{INVALID, Mask, Point, dimensions},
@@ -72,6 +72,10 @@ pub(crate) fn overlay(extra: &Extra, mask: &Mask, visible: &HashSet<String>) -> 
             .map(|mark| map::player_mark(kind, mark.source, mark.color, mark.link))
             .collect();
         output.insert(kind.key().into(), Value::Array(safe));
+    }
+    if extra.contains_key(drawing::KEY) {
+        let shapes = drawing::public(extra, Some(mask));
+        output.insert(drawing::KEY.into(), drawing::values(&shapes));
     }
     output
 }

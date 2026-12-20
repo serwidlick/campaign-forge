@@ -2,14 +2,16 @@
 //! fight is played on, and whether a player may move a token.
 //!
 //! An encounter names its map privately (`battle.map`). Players never get
-//! that reference or the map page. They get a `board`: the picture, its size
-//! and its grid, which is all a token needs. Pins, routes, territories and
-//! everything else on the map stay with the GM unless the map is shared in
-//! its own right.
+//! that reference or the map page. They get a `board`: the picture, its size,
+//! its grid and the public shapes drawn on it (`drawing.rs`), which is all a
+//! fight needs. Pins, routes, territories and everything else on the map
+//! stay with the GM unless the map is shared in its own right.
 
 use std::collections::HashMap;
 
 use serde_json::{Value, json};
+
+use super::drawing;
 
 use crate::storage::{Extra, TableEntry};
 
@@ -77,7 +79,13 @@ pub(super) fn board_of(map: &Extra) -> Option<Value> {
     if let Some(color) = grid.get("color").and_then(Value::as_str) {
         lines["color"] = json!(color);
     }
-    Some(json!({ "image": image, "width": width, "height": height, "grid": lines }))
+    let mut board = json!({ "image": image, "width": width, "height": height, "grid": lines });
+    // What the GM drew on the map is part of its picture.
+    let drawings = drawing::public(map, None);
+    if !drawings.is_empty() {
+        board[drawing::KEY] = drawing::values(&drawings);
+    }
+    Some(board)
 }
 
 /// Every map that can be a board, by id. A map with conflict copies is not
@@ -270,6 +278,62 @@ mod tests {
                 "grid": { "size": 50.0, "offsetX": 20.0, "offsetY": 40.0, "color": "#ffffff" },
             })
         );
+    }
+
+    #[test]
+    fn drawings_survive_a_save_and_players_get_the_public_ones_with_the_board() {
+        let (folder, state, fight, cellar) = table();
+        let drawings = json!([
+            { "id": "w1", "kind": "wall", "points": "0,0 100,0 100,50", "color": "#2b2b2b",
+              "width": 6 },
+            { "id": "t1", "kind": "area", "points": "0,0 50,0 50,50", "color": "#3f7a4f",
+              "width": 2, "fill": true },
+            { "id": "s1", "kind": "wall", "points": "150,0 150,50", "color": "#aa3311",
+              "width": 6, "hidden": true, "note": "secret door" },
+        ]);
+        let mut page = state.read_element(&cellar).unwrap();
+        page.meta.extra.insert("drawings".into(), drawings.clone());
+        state
+            .save_element(SaveElementInput {
+                id: page.meta.id,
+                name: page.meta.name,
+                tags: page.meta.tags,
+                body: page.body,
+                extra: Some(page.meta.extra),
+                base_version: Some(page.version),
+            })
+            .unwrap();
+
+        // The campaign folder holds every row exactly as the GM drew it.
+        assert_eq!(
+            state.read_element(&cellar).unwrap().meta.extra["drawings"],
+            drawings
+        );
+        let file = std::fs::read_dir(folder.path().join("elements/map"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        let text = std::fs::read_to_string(file.path()).unwrap();
+        assert!(text.contains("0,0 100,0 100,50"), "{text}");
+
+        let shared = shared_summaries(&state, Some(&MIRA)).unwrap();
+        let board = &shared
+            .iter()
+            .find(|p| p.meta.id == fight)
+            .unwrap()
+            .meta
+            .extra[BOARD];
+        assert_eq!(
+            board["drawings"],
+            json!([
+                { "id": "w1", "kind": "wall", "points": "0,0 100,0 100,50",
+                  "color": "#2b2b2b", "width": 6.0 },
+                { "id": "t1", "kind": "area", "points": "0,0 50,0 50,50",
+                  "color": "#3f7a4f", "width": 2.0, "fill": true },
+            ])
+        );
+        assert!(!board.to_string().contains("secret"));
     }
 
     #[test]

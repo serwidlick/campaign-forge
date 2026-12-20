@@ -37,6 +37,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub mod battle;
+mod drawing;
 pub(crate) mod fog;
 mod handout;
 mod map;
@@ -701,7 +702,7 @@ fn sanitize_extra(kind: &str, extra: &mut Extra, visible: &HashSet<String>) {
         extra.remove("combatants");
     }
     if kind != "map" {
-        for key in ["image", "pins", "routes", "territories"] {
+        for key in ["image", "pins", "routes", "territories", drawing::KEY] {
             extra.remove(key);
         }
     }
@@ -1048,6 +1049,26 @@ mod tests {
         assert!(!json!(extra).to_string().contains("hidden"));
         assert_eq!(extra["routes"].as_array().unwrap().len(), 1);
         assert!(extra["territories"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_shared_map_shows_its_drawings_except_hidden_ones_and_other_pages_show_none() {
+        let page = json!({
+            "drawings": [
+                { "id": "w", "kind": "wall", "points": "0,0 70,0", "gm": "hidden note" },
+                { "id": "s", "kind": "wall", "points": "0,0 0,70", "hidden": true }
+            ]
+        });
+        let mut map: Extra = serde_json::from_value(page.clone()).unwrap();
+        sanitize_extra("map", &mut map, &visible(&[]));
+        assert_eq!(
+            map["drawings"],
+            json!([{ "id": "w", "kind": "wall", "points": "0,0 70,0",
+                     "color": "#2b2b2b", "width": 4.0 }])
+        );
+        let mut location: Extra = serde_json::from_value(page).unwrap();
+        sanitize_extra("location", &mut location, &visible(&[]));
+        assert!(!location.contains_key("drawings"));
     }
 
     #[test]

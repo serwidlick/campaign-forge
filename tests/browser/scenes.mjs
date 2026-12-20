@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { launchScenes, openTvCopy } from "./scene-harness.mjs";
 import { checkMaps } from "./maps.mjs";
+import { checkMapDrawing } from "./map-drawing.mjs";
 import { checkSceneControls } from "./scene-controls.mjs";
 import { checkSceneQueue } from "./scene-queue.mjs";
 import { checkSceneFog } from "./scene-fog.mjs";
@@ -846,6 +847,7 @@ try {
   await checkEncounter(page, modules);
   assert.deepEqual(errors, []);
   await checkMaps(browser);
+  await checkMapDrawing(browser);
 } catch (e) {
   // Preserve the failing assertion even if the page is mid-navigation.
   try {

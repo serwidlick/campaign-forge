@@ -4,9 +4,12 @@
 //! The GM selects the encounter and its map for the screen independently
 //! of page sharing. Fogged maps are refused. Only combatants ticked Show on
 //! screen can have a letter on their token. Portraits are never drawn.
-use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Rect, Transform};
+use tiny_skia::{
+    FillRule, LineCap, LineJoin, Mask, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform,
+};
 
 use super::super::battle as rules;
+use super::super::drawing::{self, Shape};
 use super::raster::rgba;
 use super::text::{self, Style};
 use super::*;
@@ -36,6 +39,8 @@ pub(super) struct Board {
     pub(super) size: f64,
     offset: [f64; 2],
     color: u32,
+    /// The public shapes the GM drew on the map. Part of what is verified.
+    drawings: Vec<Shape>,
     tokens: Vec<Token>,
 }
 
@@ -161,6 +166,7 @@ impl Sources {
                 grid["grid"]["offsetY"].as_f64().unwrap_or_default(),
             ],
             color: grid_color(&grid),
+            drawings: drawing::public(&map.meta.extra, None),
             tokens: Vec::new(),
         };
         let rows = data
@@ -259,6 +265,50 @@ pub(super) fn draw(tile: &mut Pixmap, board: &Board, [left, top, scale]: [f64; 3
         if y >= y0 && y + weight <= y1 {
             fill(x0, y, x1 - x0, weight);
         }
+    }
+    // Shapes are in map pixels and never spill over the letterbox.
+    let place = Transform::from_row(
+        scale as f32,
+        0.0,
+        0.0,
+        scale as f32,
+        left as f32,
+        top as f32,
+    );
+    let inside = Rect::from_ltrb(x0, y0, x1, y1).and_then(|rect| {
+        let mut clip = Mask::new(tile.width(), tile.height())?;
+        clip.fill_path(
+            &PathBuilder::from_rect(rect),
+            FillRule::Winding,
+            false,
+            Transform::identity(),
+        );
+        Some(clip)
+    });
+    for shape in &board.drawings {
+        let Some(path) = shape.path() else { continue };
+        if shape.fill {
+            tile.fill_path(
+                &path,
+                &rgba(shape.color, drawing::FILL_ALPHA),
+                FillRule::EvenOdd,
+                place,
+                inside.as_ref(),
+            );
+        }
+        let stroke = Stroke {
+            width: shape.width as f32,
+            line_cap: LineCap::Round,
+            line_join: LineJoin::Round,
+            ..Stroke::default()
+        };
+        tile.stroke_path(
+            &path,
+            &rgba(shape.color, 255),
+            &stroke,
+            place,
+            inside.as_ref(),
+        );
     }
     for token in &board.tokens {
         let centre = |origin: f64, offset: f64, index: i64| {

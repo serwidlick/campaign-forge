@@ -2,6 +2,7 @@ import L from "leaflet";
 import {
   CloudFog,
   Footprints,
+  Grid2x2Plus,
   Grid3x3,
   Hand,
   ImagePlus,
@@ -9,6 +10,7 @@ import {
   Lock,
   LockOpen,
   MapPin,
+  PencilRuler,
   Route as RouteIcon,
   Ruler,
   Scaling,
@@ -56,7 +58,15 @@ import {
   type Point,
   type RouteSnap,
 } from "./map-model";
+import {
+  editDrawings,
+  paperPng,
+  squaresBetween,
+  type DrawingEdit,
+} from "./drawing-model";
+import { BlankMapForm, DrawingBar, type BlankMapChoice } from "./DrawingTools";
 import { useMapAnnotations } from "./leaflet-annotations";
+import { SegmentButton, ToolButton } from "./MapToolButtons";
 import { TravelSettingsPanel } from "./TravelSettings";
 import { formatTravelTime, travelOf } from "./travel-model";
 import {
@@ -71,6 +81,7 @@ import {
 } from "./MapSidebar";
 import { useMapView } from "./use-map-view";
 import { useMapImport } from "./use-map-import";
+import { useDrawingTools } from "./use-drawing-tools";
 import { useMapTools } from "./use-map-tools";
 
 const FogEditor = lazy(() => import("./FogEditor"));
@@ -78,7 +89,8 @@ const MAP_HEIGHT = 520;
 
 /**
  * Image map with pins, routes, territories, a calibrated scale and a
- * measuring tool. A pin or territory linked to another map nests it.
+ * measuring tool. A pin or territory linked to another map nests it. A
+ * battle map can be started blank and drawn in place: walls, rooms, terrain.
  * Leaflet runs in CRS.Simple so coordinates are image pixels; we flip y so
  * stored points use a top-left origin like any image editor would.
  */
@@ -143,6 +155,18 @@ export function MapPanel({ element }: { element: Element }) {
     [campaign?.id, element.id, saveElement, setError],
   );
 
+  const saveDrawing = useCallback(
+    (edit: DrawingEdit) => {
+      const state = useCampaignStore.getState();
+      const current = shownElement(state, element.id);
+      if (state.campaign?.id !== campaign?.id || current?.type !== "map")
+        return;
+      const patch = editDrawings(current, edit);
+      if (patch) return saveElement(element.id, patch);
+    },
+    [campaign?.id, element.id, saveElement],
+  );
+
   // The grid being adjusted is drawn before it is saved.
   const [gridDraft, setGridDraft] = useState<MapGrid | null>(null);
   const shown = useMemo(
@@ -191,8 +215,48 @@ export function MapPanel({ element }: { element: Element }) {
       fogOpen || (!canEditFog && "fog" in element),
     );
   const subMaps = useMemo(() => subMapsOf(data, pages), [data, pages]);
+
+  // ---- Drawing ---------------------------------------------------------
+  const [drawOpen, setDrawOpen] = useState(false);
+  const draw = useDrawingTools(shown, view, saveDrawing);
+  const closeDrawing = () => {
+    draw.pick(null);
+    setDrawOpen(false);
+  };
+  /** One of the map's own tools: the pencil goes back in its box. */
+  const choose = (next: Parameters<typeof pickTool>[0]) => {
+    closeDrawing();
+    pickTool(next);
+  };
+  const [blankOpen, setBlankOpen] = useState(false);
+  const [blankBusy, setBlankBusy] = useState(false);
+  async function createBlank(choice: BlankMapChoice) {
+    setBlankBusy(true);
+    try {
+      const picture = await storage.importMapImageBytes(
+        element.id,
+        paperPng(choice.width, choice.height, choice.paper),
+      );
+      if (useCampaignStore.getState().campaign?.id !== campaign?.id) return;
+      await saveElement(element.id, {
+        image: picture.path,
+        width: picture.width,
+        height: picture.height,
+        grid: choice.grid,
+      });
+      setBlankOpen(false);
+      // A blank sheet is for drawing on: hand over the wall tool.
+      setDrawOpen(true);
+      draw.pick("wall");
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBlankBusy(false);
+    }
+  }
+
   useMapAnnotations(data, view, (id) => void navigate(id, { pane: false }), {
-    active: tool === "pan" && !fogOpen,
+    active: tool === "pan" && !fogOpen && draw.tool === null,
     selection,
     select,
     movePin: (id, point) => saveMark({ group: "pins", id, patch: point }),
@@ -220,10 +284,20 @@ export function MapPanel({ element }: { element: Element }) {
         : 0
       : pathPixelLength(measure);
   const measureDistance = data.scale ? toDistance(measurePx, data.scale) : null;
+  const [measureFrom, measureTo] = measure;
+  // On a battle map a straight measurement is also counted in squares.
+  const squares =
+    data.grid && measureMode === "crow" && measureFrom && measureTo
+      ? squaresBetween(data.grid, measureFrom, measureTo)
+      : null;
+  const squaresLabel =
+    squares === null ? "" : `${squares} square${squares === 1 ? "" : "s"}`;
   const measureLabel =
     measureDistance !== null && data.scale
-      ? formatDistance(measureDistance, data.scale.unit)
-      : `${Math.round(measurePx)} px`;
+      ? [squaresLabel, formatDistance(measureDistance, data.scale.unit)]
+          .filter(Boolean)
+          .join(" · ")
+      : squaresLabel || `${Math.round(measurePx)} px`;
 
   // ---- Render drafts: route being drawn, measurement, scale points -----
   useEffect(() => {
@@ -476,15 +550,15 @@ export function MapPanel({ element }: { element: Element }) {
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-1 border-b border-ink-800 px-2 py-1.5">
         <ToolButton
-          active={tool === "pan"}
-          onClick={() => pickTool("pan")}
+          active={tool === "pan" && draw.tool === null}
+          onClick={() => choose("pan")}
           label="Pan"
         >
           <Hand size={14} />
         </ToolButton>
         <ToolButton
           active={tool === "pin"}
-          onClick={() => pickTool("pin")}
+          onClick={() => choose("pin")}
           label="Add pin"
           disabled={!data.image}
         >
@@ -492,7 +566,7 @@ export function MapPanel({ element }: { element: Element }) {
         </ToolButton>
         <ToolButton
           active={tool === "route"}
-          onClick={() => pickTool("route")}
+          onClick={() => choose("route")}
           label="Draw route"
           disabled={!data.image}
         >
@@ -500,7 +574,7 @@ export function MapPanel({ element }: { element: Element }) {
         </ToolButton>
         <ToolButton
           active={tool === "territory"}
-          onClick={() => pickTool("territory")}
+          onClick={() => choose("territory")}
           label="Draw territory"
           disabled={!data.image}
         >
@@ -508,7 +582,7 @@ export function MapPanel({ element }: { element: Element }) {
         </ToolButton>
         <ToolButton
           active={tool === "measure"}
-          onClick={() => pickTool("measure")}
+          onClick={() => choose("measure")}
           label="Measure"
           disabled={!data.image}
         >
@@ -516,7 +590,7 @@ export function MapPanel({ element }: { element: Element }) {
         </ToolButton>
         <ToolButton
           active={tool === "scale"}
-          onClick={() => pickTool("scale")}
+          onClick={() => choose("scale")}
           label="Set scale"
           disabled={!data.image}
         >
@@ -527,12 +601,29 @@ export function MapPanel({ element }: { element: Element }) {
           active={!!gridDraft}
           onClick={() => {
             cancelTool();
+            closeDrawing();
             setGridDraft(gridDraft ? null : (data.grid ?? DEFAULT_GRID));
           }}
           label="Grid"
           disabled={!data.image}
         >
           <Grid3x3 size={14} />
+        </ToolButton>
+        <ToolButton
+          active={drawOpen}
+          onClick={() => {
+            cancelTool();
+            setGridDraft(null);
+            if (drawOpen) closeDrawing();
+            else {
+              setDrawOpen(true);
+              draw.pick("wall");
+            }
+          }}
+          label="Draw: walls, rooms and terrain"
+          disabled={!data.image || fogOpen}
+        >
+          <PencilRuler size={14} />
         </ToolButton>
 
         <span className="mx-1 h-4 w-px bg-ink-800" />
@@ -589,6 +680,7 @@ export function MapPanel({ element }: { element: Element }) {
           className={data.fog ? "text-ember-300" : ""}
           onClick={() => {
             cancelTool();
+            closeDrawing();
             setFogOpen(true);
           }}
         >
@@ -604,6 +696,18 @@ export function MapPanel({ element }: { element: Element }) {
         >
           <Footprints size={14} /> Paces
         </Button>
+        {!data.image && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setBlankOpen((v) => !v)}
+            aria-pressed={blankOpen}
+            disabled={importing}
+            title="Start from a plain sheet with a grid and draw the map here"
+          >
+            <Grid2x2Plus size={14} /> Blank map
+          </Button>
+        )}
         <Button
           size="sm"
           variant="ghost"
@@ -618,6 +722,35 @@ export function MapPanel({ element }: { element: Element }) {
               : "Import image"}
         </Button>
       </div>
+
+      {blankOpen && !data.image && (
+        <BlankMapForm
+          busy={blankBusy}
+          onCreate={(choice) => void createBlank(choice)}
+          onCancel={() => setBlankOpen(false)}
+        />
+      )}
+      {drawOpen && data.image && (
+        <DrawingBar
+          tools={{
+            ...draw,
+            pick: (next) => {
+              cancelTool();
+              draw.pick(next);
+            },
+          }}
+          count={data.drawings.length}
+          hasGrid={!!data.grid}
+          onUndo={() => {
+            const last = data.drawings[data.drawings.length - 1];
+            if (last) void saveDrawing({ remove: last.id });
+          }}
+          onClear={() => {
+            if (window.confirm("Remove every drawing from this map?"))
+              void saveDrawing({ clear: true });
+          }}
+        />
+      )}
 
       {("fog" in element || fogNotice) && (
         <div
@@ -651,7 +784,8 @@ export function MapPanel({ element }: { element: Element }) {
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 text-sm text-ink-600">
             <span>Import an image to start this map.</span>
             <span className="text-xs text-ink-700">
-              You can also drop an image here from Explorer or a browser.
+              You can also drop an image here from Explorer or a browser, or
+              press Blank map to draw a battle map from scratch.
             </span>
           </div>
         )}
@@ -1052,65 +1186,5 @@ export function MapPanel({ element }: { element: Element }) {
         />
       )}
     </section>
-  );
-}
-
-function ToolButton({
-  active,
-  onClick,
-  label,
-  disabled,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  label: string;
-  disabled?: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      title={label}
-      aria-label={label}
-      aria-pressed={active}
-      className={`rounded-md p-1.5 transition-colors disabled:opacity-30 ${
-        active
-          ? "bg-ember-500/25 text-ember-200"
-          : "text-ink-300 hover:bg-ink-800"
-      }`}
-    >
-      {children}
-    </button>
-  );
-}
-
-function SegmentButton({
-  active,
-  onClick,
-  disabled,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  disabled?: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      aria-pressed={active}
-      className={`px-2.5 py-1 disabled:opacity-40 ${
-        active
-          ? "bg-ember-500/25 text-ember-200"
-          : "text-ink-300 hover:bg-ink-800"
-      }`}
-    >
-      {children}
-    </button>
   );
 }
