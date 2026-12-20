@@ -5,16 +5,20 @@
 //   node scripts/build-site.mjs          write the pages
 //   node scripts/build-site.mjs --check  exit 1 if `site/` is out of date
 //
+// Both also fail when `site/` holds a file that is neither built here nor
+// named in `KEPT`, since everything in that folder is published.
+//
 // `site-src/site.config.json` is the one place the product's name lives.
 // `site-src/layout.html` wraps every page in `site-src/pages/` whose first
 // line is a `<!--meta {...}-->` comment; a page with `"layout": false` is a
-// whole document of its own and only has its tokens filled in.
+// whole document of its own and only has its tokens filled in, and a page
+// with `"publish": false` is not built at all.
 //
 // Tokens: {{name}} {{appName}} {{repo}} {{repoUrl}} {{tagline}} {{root}}
 // {{title}} {{description}} {{content}}, {{current:<nav>}} for the active
-// nav link, and {{shot:<id>|<alt>|<caption>}} for a screenshot slot, which
-// is the image `site/shots/<id>.(png|webp|jpg)` when that file exists and a
-// labelled placeholder when it does not.
+// nav link, and {{shot:<id>|<alt>}} or {{shot:<id>|<alt>|<caption>}} for a
+// screenshot, which is the image `site/shots/<id>.(png|webp|jpg)` when that
+// file exists and nothing at all when it does not.
 import { existsSync } from "node:fs";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
@@ -27,7 +31,20 @@ const SHOT_TYPES = ["png", "webp", "jpg"];
 
 // Files copied into the site from elsewhere in the repository, so there is
 // one copy to update.
-const COPIES = [["src-tauri/web/marked.umd.js", "vendor/marked.umd.js"]];
+const COPIES = [
+  ["src-tauri/web/marked.umd.js", "vendor/marked.umd.js"],
+  ["src-tauri/web/purify.min.js", "vendor/purify.min.js"],
+];
+
+// Files in `site/` that are written by hand, not built. Screenshots in
+// `site/shots/` are the only other files allowed there.
+const KEPT = [
+  "download.js",
+  "icon.png",
+  "scrollbars.css",
+  "site.css",
+  "tips.css",
+];
 
 const oneLine = (text) => text.replace(/\s+/g, " ").trim();
 const lf = (text) => text.replace(/\r\n/g, "\n");
@@ -40,12 +57,12 @@ function escapeHtml(text) {
     .replace(/"/g, "&quot;");
 }
 
-async function pagesIn(dir) {
+async function filesIn(dir) {
   const found = [];
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) found.push(...(await pagesIn(path)));
-    else if (entry.name.endsWith(".html")) found.push(path);
+    if (entry.isDirectory()) found.push(...(await filesIn(path)));
+    else found.push(path);
   }
   return found.sort();
 }
@@ -54,28 +71,21 @@ function shot(id, alt, caption, root) {
   const type = SHOT_TYPES.find((t) =>
     existsSync(join(OUT, "shots", `${id}.${t}`)),
   );
-  if (type) {
-    return (
-      `<figure class="shot"><img src="${root}shots/${id}.${type}" alt="${alt}" ` +
-      `loading="lazy" decoding="async" /><figcaption>${caption}</figcaption></figure>`
-    );
-  }
+  if (!type) return "";
   return (
-    `<figure class="shot placeholder"><div class="window" role="img" ` +
-    `aria-label="Placeholder for a screenshot: ${alt}">` +
-    `<div class="window-bar">shots/${id}.png</div><div class="shot-body">` +
-    `<span class="shot-tag">Screenshot placeholder</span>` +
-    `<span class="shot-what">${alt}</span></div></div>` +
-    `<figcaption>${caption}</figcaption></figure>`
+    `<figure class="shot"><img src="${root}shots/${id}.${type}" alt="${alt}" ` +
+    `loading="lazy" decoding="async" />` +
+    (caption ? `<figcaption>${caption}</figcaption>` : "") +
+    `</figure>`
   );
 }
 
 function fill(text, values) {
   return text
     .replace(
-      /\{\{shot:([\w-]+)\|([^|}]+)\|([^}]+)\}\}/g,
+      /\{\{shot:([\w-]+)\|([^|}]+)(?:\|([^}]+))?\}\}/g,
       (_, id, alt, caption) =>
-        shot(id, oneLine(alt), oneLine(caption), values.root),
+        shot(id, oneLine(alt), oneLine(caption ?? ""), values.root),
     )
     .replace(/\{\{current:([\w-]+)\}\}/g, (_, nav) =>
       nav === values.nav ? ' aria-current="page"' : "",
@@ -103,12 +113,14 @@ export async function renderSite() {
 
   const files = new Map();
   const pagesDir = join(SRC, "pages");
-  for (const path of await pagesIn(pagesDir)) {
+  for (const path of await filesIn(pagesDir)) {
+    if (!path.endsWith(".html")) continue;
     const out = relative(pagesDir, path).replace(/\\/g, "/");
     const source = lf(await readFile(path, "utf8"));
     const match = /^<!--meta (.*?)-->\n/s.exec(source);
     if (!match) throw new Error(`${out}: missing the <!--meta {...}--> line`);
     const meta = JSON.parse(match[1]);
+    if (meta.publish === false) continue;
     const root = "../".repeat(out.split("/").length - 1);
     const values = {
       ...shared,
@@ -142,6 +154,39 @@ export async function staleFiles() {
   return stale;
 }
 
+/**
+ * What is wrong with the set of files in `site/`: files nothing accounts
+ * for, which would be published all the same, and hand-written files that
+ * have gone missing.
+ */
+export async function strayFiles() {
+  const built = new Set((await renderSite()).keys());
+  const present = (await filesIn(OUT)).map((path) =>
+    relative(OUT, path).replace(/\\/g, "/"),
+  );
+  const shotPath = new RegExp(`^shots/[\\w-]+\\.(${SHOT_TYPES.join("|")})$`);
+  return {
+    orphans: present.filter(
+      (path) =>
+        !built.has(path) && !KEPT.includes(path) && !shotPath.test(path),
+    ),
+    missing: KEPT.filter((path) => !present.includes(path)),
+  };
+}
+
+function reportStrays({ orphans, missing }) {
+  if (orphans.length) {
+    console.error(
+      `site/ holds files the build does not produce (${orphans.join(", ")}). ` +
+        "Delete them, or list them in KEPT in scripts/build-site.mjs.",
+    );
+  }
+  if (missing.length) {
+    console.error(`site/ is missing ${missing.join(", ")}.`);
+  }
+  return orphans.length + missing.length > 0;
+}
+
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
@@ -154,6 +199,7 @@ if (
       );
       process.exit(1);
     }
+    if (reportStrays(await strayFiles())) process.exit(1);
     console.log("site/ is up to date.");
   } else {
     const files = await renderSite();
@@ -163,5 +209,6 @@ if (
       await writeFile(target, text);
     }
     console.log(`Wrote ${files.size} files to site/.`);
+    if (reportStrays(await strayFiles())) process.exit(1);
   }
 }
