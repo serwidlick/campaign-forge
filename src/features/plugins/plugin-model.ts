@@ -19,11 +19,15 @@ export const AUDIENCES: readonly AudienceChoice[] = [
     label: "Everyone",
     hint: "You and every player at the table have it.",
   },
-  { id: "gm", label: "GM only", hint: "Only you have it." },
+  {
+    id: "gm",
+    label: "GM only",
+    hint: "Only GMs have it: you and anyone seated as a GM.",
+  },
   {
     id: "players",
     label: "Players only",
-    hint: "Players at the table have it; you do not.",
+    hint: "Players at the table have it; you and other GMs do not.",
   },
 ];
 
