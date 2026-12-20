@@ -15,9 +15,18 @@ import { startScreen, type ScreenView } from "../../../src-tauri/web/screen.js";
 import { ScreenLobby, type ScreenTable } from "./ScreenLobby";
 import { screenTransport } from "./screen-transport";
 
-export function InstalledScreen({ onExit }: { onExit: () => void }) {
-  const [host, setHost] = useState<ScreenTable>();
-  const back = useEffectEvent(() => (host ? setHost(undefined) : onExit()));
+export function InstalledScreen({
+  table,
+  onExit,
+}: {
+  /** A table chosen before coming here (the TV’s first screen): there is no
+   *  lobby to go back to, so Back leaves screen mode. */
+  table?: ScreenTable;
+  onExit: () => void;
+}) {
+  const [host, setHost] = useState(table);
+  const leave = () => (table ? onExit() : setHost(undefined));
+  const back = useEffectEvent(() => (host ? leave() : onExit()));
 
   // Keep a single Back handler while navigating between the lobby and TV.
   useEffect(() => {
@@ -34,7 +43,7 @@ export function InstalledScreen({ onExit }: { onExit: () => void }) {
     if (!host) window.campaignForgeDisplay?.postMessage("lobby");
   }, [host]);
   return host ? (
-    <Display host={host} onBack={() => setHost(undefined)} onExit={onExit} />
+    <Display host={host} onBack={leave} onExit={onExit} />
   ) : (
     <ScreenLobby onSelect={setHost} onExit={onExit} />
   );
