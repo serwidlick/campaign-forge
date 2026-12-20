@@ -236,6 +236,8 @@ async fn live<R: tauri::Runtime>(
     let mut identity = None;
     let mut previous_version = 0;
     let mut previous_spot = None;
+    // The plugins this socket was last told are on for its player.
+    let mut previous_plugins = None;
     let mut heartbeat = tokio::time::interval(Duration::from_secs(15));
     heartbeat.tick().await;
     let mut last_pong = Instant::now();
@@ -295,6 +297,19 @@ async fn live<R: tauri::Runtime>(
         } else {
             s.games.frame_since(&mut games_seen)
         };
+        // A player hears which plugins are on for players: all of them on a
+        // new identity, then again whenever the GM changes the set.
+        let plugins = if who.gm {
+            None
+        } else {
+            let now = state
+                .current_campaign()
+                .map(|meta| share::plugins::for_players(&meta.extra))
+                .unwrap_or_default();
+            let told = (reset || previous_plugins.as_ref() != Some(&now)).then(|| now.clone());
+            previous_plugins = Some(now);
+            told
+        };
         if reset
             || delta.is_some()
             || (who.gm && changed)
@@ -303,6 +318,7 @@ async fn live<R: tauri::Runtime>(
             || !chat.is_empty()
             || !acks.is_empty()
             || games_frame.is_some()
+            || plugins.is_some()
             || !game_acks.is_empty()
         {
             let response = TableChange {
@@ -333,6 +349,7 @@ async fn live<R: tauri::Runtime>(
                 general_typing: chat.general_typing,
                 message_rules: chat.rules,
                 games: games_frame,
+                plugins,
                 game_acks: (!game_acks.is_empty()).then(|| std::mem::take(&mut game_acks)),
             };
             let Ok(json) = serde_json::to_string(&response) else {

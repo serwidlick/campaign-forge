@@ -26,6 +26,8 @@ import type { Cut, Scene } from "@/features/scenes/model";
 import { inTauri, isMobile, type PickedFile } from "./platform";
 import type {
   CampaignMeta,
+  PluginAudience,
+  PluginSetting,
   ChatAck,
   ConversationSummary,
   DeviceIdentity,
@@ -694,6 +696,17 @@ export function deviceIdentity() {
  * controls that read or steer the table (status, spotlight, pairing) also
  * follow a GM to a second device; starting and stopping the table do not.
  */
+/** The campaign's plugins: which exist and who each is switched on for. */
+export const plugins = {
+  list() {
+    return call<PluginSetting[]>("list_plugins");
+  },
+  /** Saves one plugin's audience in `campaign.json`; answers the new list. */
+  setAudience(id: string, audience: PluginAudience) {
+    return call<PluginSetting[]>("set_plugin_audience", { id, audience });
+  },
+};
+
 export const table = {
   /** Starts hosting; `broadcast` lists the table on the network from the
    *  start (on unless said otherwise). */

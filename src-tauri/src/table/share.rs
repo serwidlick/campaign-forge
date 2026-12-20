@@ -33,6 +33,9 @@
 //! - Who is at the table ([`roster`]) is public to everyone there: display
 //!   names (cleaned and cut short), roles and here/away. Never tokens,
 //!   connection ids, devices or timestamps.
+//! - Plugins ([`plugins`]) reach a player only when the GM switched them on
+//!   for everyone or for players. GM-only, off, unknown and malformed
+//!   entries are never mentioned to a player's device.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -41,6 +44,7 @@ pub(crate) mod fog;
 mod handout;
 mod map;
 mod markdown;
+pub mod plugins;
 pub mod roster;
 pub(crate) mod scene;
 

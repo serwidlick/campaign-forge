@@ -151,6 +151,20 @@ pub async fn call(app: &AppHandle, command: &str, args_json: Value) -> Result<Va
     match command {
         "get_campaign" => ok(state.current_campaign()),
         "list_elements" => ok(state.list_elements().map_err(storage_error)?),
+        "list_plugins" => ok(state.list_plugins().map_err(storage_error)?),
+        "set_plugin_audience" => {
+            #[derive(Deserialize)]
+            struct SetAudience {
+                id: String,
+                audience: crate::storage::plugins::Audience,
+            }
+            let a: SetAudience = args(args_json)?;
+            let plugins = state
+                .set_plugin_audience(&a.id, a.audience)
+                .map_err(storage_error)?;
+            notify(app, DiskChanges::campaign());
+            ok(plugins)
+        }
         "read_element" => {
             let a: Id = args(args_json)?;
             ok(state.read_element(&a.id).map_err(storage_error)?)

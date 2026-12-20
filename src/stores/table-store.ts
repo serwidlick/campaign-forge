@@ -17,6 +17,7 @@ import type {
   FoundTable,
   HostStatus,
   RosterEntry,
+  SharedPlugin,
   TableChange,
   TableCommand,
   TableSession,
@@ -71,6 +72,8 @@ interface TableState {
   /** Grows when the games should come into view (an invitation taken up
    *  from someone's card). */
   gamesShow: number;
+  /** The plugins the joined table's GM has switched on for players. */
+  plugins: SharedPlugin[];
 
   error: string | null;
 
@@ -191,6 +194,7 @@ export const useTableStore = create<TableState>((set, get) => {
         get().chat?.receive(next);
         get().games?.connected(true);
         get().games?.receive(next);
+        if (next.plugins) set({ plugins: next.plugins });
         const session = get().session;
         if (session) {
           const playerId =
@@ -280,7 +284,13 @@ export const useTableStore = create<TableState>((set, get) => {
     loopGeneration += 1;
     get().chat?.dispose();
     get().games?.dispose();
-    set({ chat: null, games: null, gamesEnabled: false, gamesTurns: 0 });
+    set({
+      chat: null,
+      games: null,
+      gamesEnabled: false,
+      gamesTurns: 0,
+      plugins: [],
+    });
     if (get().session?.gm) exitGm();
     set({
       session: null,
@@ -325,6 +335,7 @@ export const useTableStore = create<TableState>((set, get) => {
       gamesEnabled: false,
       gamesTurns: 0,
       gamesShow: 0,
+      plugins: [],
     });
     set({
       session,
@@ -351,6 +362,7 @@ export const useTableStore = create<TableState>((set, get) => {
     gamesEnabled: false,
     gamesTurns: 0,
     gamesShow: 0,
+    plugins: [],
     hosting: null,
     hostBusy: false,
     remindBeforeHosting: loadBackupReminder(),
