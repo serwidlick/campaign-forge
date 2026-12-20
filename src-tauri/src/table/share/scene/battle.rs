@@ -4,9 +4,7 @@
 //! The GM selects the encounter and its map for the screen independently
 //! of page sharing. Fogged maps are refused. Only combatants ticked Show on
 //! screen can have a letter on their token. Portraits are never drawn.
-use tiny_skia::{
-    FillRule, LineCap, LineJoin, Mask, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform,
-};
+use tiny_skia::{FillRule, Mask, Paint, PathBuilder, Pixmap, Rect, Transform};
 
 use super::super::battle as rules;
 use super::super::drawing::{self, Shape};
@@ -166,7 +164,7 @@ impl Sources {
                 grid["grid"]["offsetY"].as_f64().unwrap_or_default(),
             ],
             color: grid_color(&grid),
-            drawings: drawing::public(&map.meta.extra, None),
+            drawings: drawing::public(&map.meta.extra),
             tokens: Vec::new(),
         };
         let rows = data
@@ -285,31 +283,7 @@ pub(super) fn draw(tile: &mut Pixmap, board: &Board, [left, top, scale]: [f64; 3
         );
         Some(clip)
     });
-    for shape in &board.drawings {
-        let Some(path) = shape.path() else { continue };
-        if shape.fill {
-            tile.fill_path(
-                &path,
-                &rgba(shape.color, drawing::FILL_ALPHA),
-                FillRule::EvenOdd,
-                place,
-                inside.as_ref(),
-            );
-        }
-        let stroke = Stroke {
-            width: shape.width as f32,
-            line_cap: LineCap::Round,
-            line_join: LineJoin::Round,
-            ..Stroke::default()
-        };
-        tile.stroke_path(
-            &path,
-            &rgba(shape.color, 255),
-            &stroke,
-            place,
-            inside.as_ref(),
-        );
-    }
+    drawing::paint(tile, &board.drawings, place, inside.as_ref());
     for token in &board.tokens {
         let centre = |origin: f64, offset: f64, index: i64| {
             (origin + (offset + (index as f64 + 0.5) * board.size) * scale) as f32

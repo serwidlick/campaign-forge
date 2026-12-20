@@ -5,6 +5,10 @@
 //! never sent a row from disk. Each public shape is rebuilt from the fields
 //! a client can draw, with every coordinate parsed as a number first.
 //!
+//! A fogged map sends no shapes at all. The host paints them into the
+//! protected picture before the fog covers it (`fog.rs`), so a wall shows
+//! exactly as far as the map is revealed and nothing of it is sent beyond.
+//!
 //! On disk (`drawing-model.ts` writes the same rows):
 //!
 //!   drawings:
@@ -18,11 +22,9 @@
 
 use serde::Serialize;
 use serde_json::{Value, json};
+use tiny_skia::{FillRule, LineCap, LineJoin, Mask, Pixmap, Stroke, Transform};
 
-use crate::storage::{
-    Extra,
-    fog::{Mask, Point},
-};
+use crate::storage::{Extra, fog::Point};
 
 pub(super) const KEY: &str = "drawings";
 /// A map with more than this is not drawn by hand. The rest is left out.
@@ -34,7 +36,7 @@ const DEFAULT_WIDTH: f64 = 4.0;
 const MAX_WIDTH: f64 = 400.0;
 /// How solid a filled shape is, out of 255 (`FILL_OPACITY` in
 /// drawing-model.ts).
-pub(super) const FILL_ALPHA: u8 = 89;
+const FILL_ALPHA: u8 = 89;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -85,16 +87,26 @@ pub(super) struct Shape {
     pub fill: bool,
 }
 
+/// A coordinate as the editor writes it: plain decimal digits, with an
+/// optional sign and fraction. `parsePoints` in drawing-model.ts accepts
+/// exactly the same text, so a GM never sees a shape players are not sent.
+fn coordinate(text: &str) -> Option<f64> {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, "0"));
+    let plain = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    if !plain(whole) || !plain(fraction) {
+        return None;
+    }
+    text.parse::<f64>()
+        .ok()
+        .filter(|n| n.abs() <= MAX_COORDINATE)
+}
+
 fn points(text: &str) -> Option<Vec<Point>> {
     text.split_ascii_whitespace()
         .map(|pair| {
             let (x, y) = pair.split_once(',')?;
-            let read = |n: &str| {
-                n.parse::<f64>()
-                    .ok()
-                    .filter(|n| n.is_finite() && n.abs() <= MAX_COORDINATE)
-            };
-            Some([read(x)?, read(y)?])
+            Some([coordinate(x)?, coordinate(y)?])
         })
         .collect()
 }
@@ -151,20 +163,8 @@ impl Shape {
         })
     }
 
-    /// The corners that bound the shape, for a fog check. An ellipse is
-    /// tested by its box, which is never smaller than the ellipse.
-    fn outline(&self) -> Vec<Point> {
-        match self.kind {
-            Kind::Rect | Kind::Ellipse => {
-                let ([x0, y0], [x1, y1]) = (self.points[0], self.points[1]);
-                vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
-            }
-            _ => self.points.clone(),
-        }
-    }
-
-    /// The shape as a path in image pixels, for the screen renderer.
-    pub fn path(&self) -> Option<tiny_skia::Path> {
+    /// The shape as a path in image pixels, for the host's own pictures.
+    fn path(&self) -> Option<tiny_skia::Path> {
         let at = |[x, y]: Point| (x as f32, y as f32);
         let ((x0, y0), (x1, y1)) = (at(self.points[0]), at(self.points[1]));
         match self.kind {
@@ -213,10 +213,9 @@ impl Shape {
     }
 }
 
-/// The drawings of a map that its viewers may see. Behind a fog mask, only a
-/// shape that lies entirely in the revealed part: a wall running into the
-/// dark would give the hidden room away.
-pub(super) fn public(map: &Extra, mask: Option<&Mask>) -> Vec<Shape> {
+/// The drawings of a map that its viewers may see. On a fogged map these are
+/// only ever painted under the fog (`paint`), never sent.
+pub(super) fn public(map: &Extra) -> Vec<Shape> {
     let Some(rows) = map.get(KEY).and_then(Value::as_array) else {
         return Vec::new();
     };
@@ -225,9 +224,6 @@ pub(super) fn public(map: &Extra, mask: Option<&Mask>) -> Vec<Shape> {
     for shape in rows.iter().filter_map(Shape::read) {
         if shapes.len() == MAX_SHAPES || shape.points.len() > remaining {
             break;
-        }
-        if mask.is_some_and(|mask| !mask.covers(&shape.outline(), shape.kind.closed())) {
-            continue;
         }
         remaining -= shape.points.len();
         shapes.push(shape);
@@ -240,10 +236,39 @@ pub(super) fn values(shapes: &[Shape]) -> Value {
 }
 
 /// Replaces a map's drawings with the public ones.
-pub(super) fn sanitize(map: &mut Extra, mask: Option<&Mask>) {
+pub(super) fn sanitize(map: &mut Extra) {
     if map.contains_key(KEY) {
-        let shapes = public(map, mask);
+        let shapes = public(map);
         map.insert(KEY.into(), values(&shapes));
+    }
+}
+
+/// Paints shapes onto a picture, as every client draws them: a see-through
+/// fill under a round-ended line. `place` maps image pixels to the picture.
+pub(super) fn paint(picture: &mut Pixmap, shapes: &[Shape], place: Transform, clip: Option<&Mask>) {
+    let ink = |color: u32, alpha: u8| {
+        let mut paint = tiny_skia::Paint::default();
+        paint.set_color_rgba8((color >> 16) as u8, (color >> 8) as u8, color as u8, alpha);
+        paint
+    };
+    for shape in shapes {
+        let Some(path) = shape.path() else { continue };
+        if shape.fill {
+            picture.fill_path(
+                &path,
+                &ink(shape.color, FILL_ALPHA),
+                FillRule::EvenOdd,
+                place,
+                clip,
+            );
+        }
+        let stroke = Stroke {
+            width: shape.width as f32,
+            line_cap: LineCap::Round,
+            line_join: LineJoin::Round,
+            ..Stroke::default()
+        };
+        picture.stroke_path(&path, &ink(shape.color, 255), &stroke, place, clip);
     }
 }
 
@@ -262,7 +287,7 @@ mod tests {
               "width": 8, "note": "secret door behind this", "fill": true },
             { "id": "r1", "kind": "rect", "points": "0,0 140,70", "fill": true },
         ]));
-        sanitize(&mut extra, None);
+        sanitize(&mut extra);
         assert_eq!(
             extra[KEY],
             json!([
@@ -287,11 +312,20 @@ mod tests {
             { "kind": "trap", "points": "0,0 10,10" },
             { "kind": "stroke", "points": "0,0 NaN,10" },
             { "kind": "stroke", "points": "0,0 1e9,10" },
+            // Forms a number parser would take and the editor never writes.
+            { "kind": "stroke", "points": "0,0 1e2,10" },
+            { "kind": "stroke", "points": "0,0 +5,10" },
+            { "kind": "stroke", "points": "0,0 .5,10" },
+            { "kind": "stroke", "points": "0,0 5.,10" },
+            { "kind": "stroke", "points": "0,0 0x10,10" },
+            { "kind": "stroke", "points": "0,0 inf,10" },
+            { "kind": "stroke", "points": "0,0 1000001,10" },
+            { "kind": "stroke", "points": "0,0\u{a0}5,10" },
             "a note",
             { "kind": "ellipse", "points": "0,0 10,10", "hidden": false,
               "id": "not an id: the cult meets here", "width": 9000, "color": "red" },
         ]));
-        let shapes = public(&extra, None);
+        let shapes = public(&extra);
         assert_eq!(shapes.len(), 1);
         let text = values(&shapes).to_string();
         assert!(!text.contains("cult") && !text.contains("vault"));
@@ -303,36 +337,11 @@ mod tests {
     #[test]
     fn a_map_without_drawings_gains_none_and_other_shapes_are_dropped() {
         let mut none = Extra::new();
-        sanitize(&mut none, None);
+        sanitize(&mut none);
         assert!(!none.contains_key(KEY));
         let mut wrong = map(json!("draw the vault"));
-        sanitize(&mut wrong, None);
+        sanitize(&mut wrong);
         assert_eq!(wrong[KEY], json!([]));
-    }
-
-    #[test]
-    fn only_drawings_inside_the_revealed_part_of_a_fogged_map_are_public() {
-        let fogged: Extra = serde_json::from_value(json!({
-            "width": 200, "height": 100, "shared": false,
-            "fog": {
-                "version": 1, "published": true, "imageDigest": "0".repeat(64),
-                "revealed": [{ "outer": [[0, 0], [100, 0], [100, 100], [0, 100]] }],
-            },
-            "drawings": [
-                { "id": "in", "kind": "wall", "points": "10,10 90,10" },
-                { "id": "out", "kind": "wall", "points": "120,10 190,10" },
-                { "id": "across", "kind": "wall", "points": "50,50 150,50" },
-                { "id": "room", "kind": "rect", "points": "20,20 80,80", "fill": true },
-                { "id": "pool", "kind": "ellipse", "points": "60,60 140,90" },
-            ],
-        }))
-        .unwrap();
-        let mask = Mask::read(&fogged).unwrap();
-        let ids: Vec<_> = public(&fogged, Some(&mask))
-            .into_iter()
-            .filter_map(|shape| shape.id)
-            .collect();
-        assert_eq!(ids, ["in", "room"]);
     }
 
     #[test]
@@ -340,8 +349,8 @@ mod tests {
         let rows: Vec<_> = (0..MAX_SHAPES + 5)
             .map(|_| json!({ "kind": "wall", "points": "0,0 1,1" }))
             .collect();
-        assert_eq!(public(&map(json!(rows)), None).len(), MAX_SHAPES);
+        assert_eq!(public(&map(json!(rows))).len(), MAX_SHAPES);
         let long = vec!["1,1"; MAX_POINTS + 1].join(" ");
-        assert!(public(&map(json!([{ "kind": "stroke", "points": long }])), None).is_empty());
+        assert!(public(&map(json!([{ "kind": "stroke", "points": long }]))).is_empty());
     }
 }

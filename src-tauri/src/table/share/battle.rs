@@ -81,7 +81,7 @@ pub(super) fn board_of(map: &Extra) -> Option<Value> {
     }
     let mut board = json!({ "image": image, "width": width, "height": height, "grid": lines });
     // What the GM drew on the map is part of its picture.
-    let drawings = drawing::public(map, None);
+    let drawings = drawing::public(map);
     if !drawings.is_empty() {
         board[drawing::KEY] = drawing::values(&drawings);
     }

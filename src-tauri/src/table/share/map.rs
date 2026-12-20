@@ -246,5 +246,5 @@ pub(super) fn sanitize(extra: &mut Extra, visible: &HashSet<String>) {
             .collect();
         extra.insert(kind.key().into(), Value::Array(public));
     }
-    super::drawing::sanitize(extra, None);
+    super::drawing::sanitize(extra);
 }
