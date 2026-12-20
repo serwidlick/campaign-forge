@@ -142,13 +142,18 @@ chatOf(GM);
 chatOf(MIRA);
 
 createRoot(document.getElementById("board")).render(
+  // The player's side is on the left, under the bubbles, which float at
+  // the window's left edge: the menu stays readable beside an open card.
   <div className="flex min-h-0 flex-1 bg-ink-950 text-ink-100">
-    <section aria-label="GM view" className="min-h-0 flex-[3]">
-      <PluginsScreen onClose={() => {}} />
-    </section>
     <div className="flex min-h-0 flex-[2] flex-col">
       <Player />
       <Seats />
     </div>
+    <section
+      aria-label="GM view"
+      className="min-h-0 flex-[3] border-l border-ink-800"
+    >
+      <PluginsScreen onClose={() => {}} />
+    </section>
   </div>,
 );

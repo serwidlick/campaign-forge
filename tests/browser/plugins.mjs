@@ -17,7 +17,11 @@ try {
   await mount(page, "tests/browser/plugins-fixture.jsx", {});
   await page.goto("http://127.0.0.1/");
   const shot = async (name) => {
-    if (shots) await page.screenshot({ path: path.join(shots, name) });
+    if (!shots) return;
+    // Let hover tips and arriving messages settle before the picture.
+    await page.mouse.move(1270, 710);
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: path.join(shots, name) });
   };
 
   const gm = page.getByRole("region", { name: "GM view" });
