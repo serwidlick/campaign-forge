@@ -7,7 +7,7 @@ import {
   PlayerPluginPanel,
 } from "@/features/plugins/PlayerPlugins";
 import { openPlugin } from "@/features/plugins/plugin-model";
-import { surfaceOf } from "@/features/plugins/surfaces";
+import { hasPanel } from "@/features/plugins/surfaces";
 import { remoteSource } from "@/features/player/player-model";
 import { readCalendar } from "@/features/timeline/calendar-model";
 import { useTableStore } from "@/stores/table-store";
@@ -29,7 +29,7 @@ export function TableScreen() {
   // A plugin lies over the player view like the games do. It is looked up
   // in what the GM has on for players, so switching it off closes it.
   const [pluginId, setPluginId] = useState<string | null>(null);
-  const plugin = openPlugin(plugins, pluginId, (id) => surfaceOf(id) !== null);
+  const plugin = openPlugin(plugins, pluginId, hasPanel);
   // The games lie over the player view, so what the player had open on
   // the table is still there when they come back. The GM switching the
   // games off hides them; the GM showing something brings the player back

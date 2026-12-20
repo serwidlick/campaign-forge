@@ -44,14 +44,24 @@ function isGm(role) {
   return role === "host" || role === "gm";
 }
 
-/** Whether you may write to `them` under `rules`. Everyone may write in
- *  the general conversation. */
+/** What the Chat plugin leaves you able to do, as the host tells this
+ *  device: "all" (anyone), "side" (the GMs among themselves, or the
+ *  players) or "off". A host from before the plugin says nothing: all. */
+function chatAccess(rules) {
+  return rules?.chat === "off" || rules?.chat === "side" ? rules.chat : "all";
+}
+
+/** Whether you may write to `them` under `rules`. Where chat is on for
+ *  you, everyone who has it may write in the general conversation. The
+ *  host checks all of this itself; this only keeps the message box
+ *  honest. */
 export function mayMessage(me, them, rules) {
+  const chat = chatAccess(rules);
+  if (chat === "off") return false;
+  if (them?.general) return true;
+  if (chat === "side" && isGm(me?.role) !== isGm(them?.role)) return false;
   return (
-    Boolean(them?.general) ||
-    isGm(me?.role) ||
-    isGm(them?.role) ||
-    rules?.playersMayMessage !== false
+    isGm(me?.role) || isGm(them?.role) || rules?.playersMayMessage !== false
   );
 }
 
@@ -78,7 +88,20 @@ export function composerBlocked(state, me, them) {
   if (!state) return "Messages are not available here.";
   if (!state.online) return "Offline. Messages wait until the table is back.";
   if (!state.synced) return "Connecting…";
+  const chat = chatAccess(state.rules);
+  if (chat === "off") {
+    // A GM can do something about it; a player can only know.
+    return isGm(me?.role)
+      ? "Chat is off for you. Whoever runs the table chooses who has it, under Plugins."
+      : "Chat is switched off at this table.";
+  }
   if (them.general) return null;
+  if (chat === "side" && isGm(me?.role) !== isGm(them.role)) {
+    // Chat is on for your side, which is why you were told "side".
+    return isGm(me?.role)
+      ? "Chat is on for GMs only."
+      : "Chat is on for players only.";
+  }
   if (!mayMessage(me, them, state.rules)) {
     return "The GM has turned off messages between players.";
   }

@@ -591,9 +591,10 @@ pub struct TableChange {
     /// changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub general_typing: Option<Vec<String>>,
-    /// Whether players may message each other, whenever that changes.
+    /// Whether players may message each other, and what the Chat plugin
+    /// leaves this person able to do, whenever either changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub message_rules: Option<messages::MessageRules>,
+    pub message_rules: Option<messages::ChatRules>,
     /// The minigames: the GM's switches and every open room, whenever any
     /// of it changes (the whole picture each time, it is small).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -795,6 +796,8 @@ pub async fn start(
     let (spotlight, spotlight_rx) = watch::channel(Spotlight::default());
     let roster = Arc::new(RosterHub::new(ROSTER_GRACE));
     let messages = Arc::new(MessageHub::default());
+    // Before anyone can connect: who the campaign has chat on for.
+    messages.set_audience(share::chat::audience_now(&app.state::<AppState>()));
     let games = Arc::new(GamesHub::new(game_rules));
     let easy = Arc::new(EasyJoin::default());
     let screen = Arc::new(screen::ScreenHub::new(&app.state::<AppState>())?);

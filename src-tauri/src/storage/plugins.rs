@@ -10,7 +10,8 @@
 //! ```
 //!
 //! Reading is strict: only a known audience word switches a plugin on, so a
-//! typo or a damaged file can never widen who gets one. Writing changes one
+//! typo or a damaged file can never widen who gets one. Every plugin is
+//! off until the GM switches it on, chat included. Writing changes one
 //! entry and leaves the rest alone, including ids this version does not
 //! know (a newer version's plugins survive an older one).
 
@@ -57,6 +58,10 @@ impl Audience {
     pub fn includes_players(self) -> bool {
         matches!(self, Self::Everyone | Self::Players)
     }
+
+    pub fn includes_gm(self) -> bool {
+        matches!(self, Self::Everyone | Self::Gm)
+    }
 }
 
 /// A plugin built into the app. The id is stable: it is what the campaign
@@ -68,12 +73,23 @@ pub struct Plugin {
     pub description: &'static str,
 }
 
+/// The chat plugin's id: the switch for the table's messages
+/// (`table/server/messages.rs`, governed by `table/share/chat.rs`).
+pub const CHAT: &str = "chat";
+
 /// Every plugin this version of the app has.
-pub const BUILT_IN: &[Plugin] = &[Plugin {
-    id: "dice-tray",
-    name: "Dice tray",
-    description: "A tray of dice to roll on your own device. Rolls stay with whoever made them.",
-}];
+pub const BUILT_IN: &[Plugin] = &[
+    Plugin {
+        id: "dice-tray",
+        name: "Dice tray",
+        description: "A tray of dice to roll on your own device. Rolls stay with whoever made them.",
+    },
+    Plugin {
+        id: CHAT,
+        name: "Chat",
+        description: "Messages at the table: one conversation for everyone and private ones between two people, opened from the bubbles. Kept for the session only, never saved.",
+    },
+];
 
 pub fn find(id: &str) -> Option<&'static Plugin> {
     BUILT_IN.iter().find(|p| p.id == id)
@@ -90,9 +106,12 @@ pub struct PluginSetting {
     pub audience: Audience,
 }
 
-/// Who `id` is switched on for. Anything but a known audience word under a
-/// well-formed `plugins` object is off.
+/// Who `id` is switched on for. Anything but a known audience word for a
+/// known plugin, under a well-formed `plugins` object, is off.
 pub fn audience_of(extra: &Extra, id: &str) -> Audience {
+    if find(id).is_none() {
+        return Audience::Off;
+    }
     extra
         .get(SETTINGS_KEY)
         .and_then(Value::as_object)
@@ -177,6 +196,43 @@ mod tests {
     }
 
     #[test]
+    fn chat_is_off_until_the_gm_switches_it_on() {
+        // No setting at all, or settings that do not mention it: off, like
+        // every other plugin, though tables had chat before plugins.
+        assert_eq!(audience_of(&Extra::new(), CHAT), Audience::Off);
+        assert_eq!(audience_of(&extra(json!({})), CHAT), Audience::Off);
+        assert_eq!(
+            audience_of(&extra(json!({ ID: "everyone" })), CHAT),
+            Audience::Off
+        );
+        // The GM's choice is read as written.
+        for (word, audience) in [
+            ("off", Audience::Off),
+            ("gm", Audience::Gm),
+            ("players", Audience::Players),
+            ("everyone", Audience::Everyone),
+        ] {
+            assert_eq!(audience_of(&extra(json!({ CHAT: word })), CHAT), audience);
+        }
+        // A damaged entry or a damaged setting never switches it on.
+        for bad in [
+            json!({ CHAT: "Everyone" }),
+            json!({ CHAT: true }),
+            json!({ CHAT: null }),
+            json!([CHAT]),
+            json!("everyone"),
+            json!(null),
+        ] {
+            assert_eq!(
+                audience_of(&extra(bad.clone()), CHAT),
+                Audience::Off,
+                "{bad}"
+            );
+        }
+        assert_eq!(audience_of(&Extra::new(), "no-such-plugin"), Audience::Off);
+    }
+
+    #[test]
     fn each_audience_word_is_read() {
         for (word, audience) in [
             ("off", Audience::Off),
@@ -211,6 +267,10 @@ mod tests {
         assert!(Audience::Everyone.includes_players());
         assert!(!Audience::Gm.includes_players());
         assert!(Audience::Players.includes_players());
+        assert!(!Audience::Off.includes_gm());
+        assert!(Audience::Everyone.includes_gm());
+        assert!(Audience::Gm.includes_gm());
+        assert!(!Audience::Players.includes_gm());
     }
 
     #[test]

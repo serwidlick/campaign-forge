@@ -40,6 +40,23 @@ export function onForPlayers(audience: PluginAudience): boolean {
 }
 
 /**
+ * Who a plugin is switched on for, read from the campaign's settings as
+ * Rust reads them: only one of the four words under a `plugins` object
+ * counts, and anything else is off.
+ */
+export function audienceIn(
+  campaign: Record<string, unknown> | null | undefined,
+  id: string,
+): PluginAudience {
+  const settings = campaign?.plugins;
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
+    return "off";
+  }
+  const word = (settings as Record<string, unknown>)[id];
+  return AUDIENCES.find((a) => a.id === word)?.id ?? "off";
+}
+
+/**
  * The plugin a player has open, if the GM still has it on for them and this
  * version of the app can show it. The GM switching it off closes it.
  */

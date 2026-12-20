@@ -21,6 +21,7 @@ import { CARD_GAP, placeCard } from "../src/lib/presence/placement.js";
 import { setHapticDriver } from "../src/lib/presence/haptics.js";
 import {
   composerBlocked,
+  mayMessage,
   messageVisible,
   typingWords,
 } from "../src/lib/presence/messages.js";
@@ -769,4 +770,135 @@ test("every snapshot is a new generation, so the card treats it as history", () 
   );
   applyFrame(s, snapshot([]));
   assert.ok(conversationView(s, BO, ME).generation > first);
+});
+
+// ---- The Chat plugin: what the host's `messageRules.chat` allows ----------
+
+const HOST = { key: "host", role: "host" };
+const HELPER = { key: "player:helper", role: "gm", name: "Ava" };
+const PLAYER = { key: ME, role: "player", name: "Me" };
+const OTHER = { key: BO, role: "player", name: "Bo" };
+const TABLE = { key: GENERAL, general: true };
+
+test("chat on for everyone is as it was, and an older host says nothing", () => {
+  for (const rules of [
+    { playersMayMessage: true },
+    { playersMayMessage: true, chat: "all" },
+    // Not a word this version knows: read as the open default, since the
+    // host enforces the real rule either way.
+    { playersMayMessage: true, chat: "everyone" },
+    undefined,
+  ]) {
+    assert.equal(mayMessage(PLAYER, TABLE, rules), true);
+    assert.equal(mayMessage(PLAYER, HOST, rules), true);
+    assert.equal(mayMessage(HOST, PLAYER, rules), true);
+    assert.equal(mayMessage(PLAYER, OTHER, rules), true);
+  }
+});
+
+test("chat off closes every message box, the table's included", () => {
+  const rules = { playersMayMessage: true, chat: "off" };
+  const state = { online: true, synced: true, rules };
+  for (const [me, them] of [
+    [PLAYER, TABLE],
+    [PLAYER, HOST],
+    [PLAYER, OTHER],
+    [HOST, PLAYER],
+    [HOST, HELPER],
+    [HOST, TABLE],
+  ]) {
+    assert.equal(mayMessage(me, them, rules), false);
+    // A player is told it is off; a GM is also told where it is changed.
+    assert.match(
+      composerBlocked(state, me, them),
+      me === HOST ? /off for you.*under Plugins/ : /switched off/,
+    );
+  }
+});
+
+test("chat for one side only lets that side write among themselves", () => {
+  const rules = { playersMayMessage: true, chat: "side" };
+  const state = { online: true, synced: true, rules };
+  // Players only, from a player's seat.
+  assert.equal(mayMessage(PLAYER, TABLE, rules), true);
+  assert.equal(mayMessage(PLAYER, OTHER, rules), true);
+  assert.equal(mayMessage(PLAYER, HOST, rules), false);
+  assert.equal(mayMessage(PLAYER, HELPER, rules), false);
+  assert.equal(composerBlocked(state, PLAYER, TABLE), null);
+  assert.equal(composerBlocked(state, PLAYER, OTHER), null);
+  assert.match(composerBlocked(state, PLAYER, HOST), /players only/);
+  // GM only, from a GM's seat.
+  assert.equal(mayMessage(HOST, TABLE, rules), true);
+  assert.equal(mayMessage(HOST, HELPER, rules), true);
+  assert.equal(mayMessage(HELPER, HOST, rules), true);
+  assert.equal(mayMessage(HOST, PLAYER, rules), false);
+  assert.match(composerBlocked(state, HOST, PLAYER), /GMs only/);
+  // The players' own switch still applies within their side.
+  const quiet = { playersMayMessage: false, chat: "side" };
+  assert.equal(mayMessage(PLAYER, OTHER, quiet), false);
+  assert.equal(mayMessage(PLAYER, TABLE, quiet), true);
+  assert.match(
+    composerBlocked({ ...state, rules: quiet }, PLAYER, OTHER),
+    /between players/,
+  );
+});
+
+test("the GM switching chat away mid-session empties this device", () => {
+  const s = emptyChats();
+  applyFrame(
+    s,
+    snapshot(
+      [
+        { cid: "g", with: GENERAL, messages: [message(1, BO, "hi all")] },
+        { cid: "h", with: "host", messages: [message(1, "host", "psst")] },
+      ],
+      { messageRules: { playersMayMessage: true, chat: "all" } },
+    ),
+  );
+  assert.equal(s.byWith.has(GENERAL), true);
+  queueSend(s, { to: "host", text: "on my way", clientId: "c1", now: 0 });
+
+  // Chat goes GM only: the host ends both conversations and says so.
+  const { changed } = applyFrame(s, {
+    chats: {
+      conversations: [
+        { cid: "g", ended: true },
+        { cid: "h", ended: true },
+      ],
+    },
+    messageRules: { playersMayMessage: true, chat: "off" },
+  });
+  assert.equal(changed, true);
+  assert.equal(s.byWith.size, 0, "no Table bubble, no conversations");
+  assert.equal(s.rules.chat, "off");
+  assert.deepEqual(unreadCounts(s), { per: {}, total: 0, muted: [] });
+  // What was on its way is shown as not sent, never resent later.
+  assert.equal(s.pending.get("c1").status, "failed");
+  assert.deepEqual(dueSends(s, 1), []);
+
+  // Back on for everyone: a new, empty conversation under a new id.
+  applyFrame(s, {
+    chats: { conversations: [{ cid: "g2", with: GENERAL, messages: [] }] },
+    messageRules: { playersMayMessage: true, chat: "all" },
+  });
+  assert.equal(s.byWith.get(GENERAL).cid, "g2");
+  assert.deepEqual(conversationView(s, GENERAL).items, []);
+  assert.equal(s.rules.chat, "all");
+});
+
+test("someone chat is off for starts with nothing at all", () => {
+  const s = emptyChats();
+  applyFrame(
+    s,
+    snapshot([], { messageRules: { playersMayMessage: true, chat: "off" } }),
+  );
+  assert.equal(s.synced, true);
+  assert.equal(s.byWith.has(GENERAL), false);
+  assert.match(
+    composerBlocked({ online: true, synced: true, rules: s.rules }, PLAYER, {
+      ...HOST,
+      name: "GM",
+    }),
+    /switched off/,
+  );
 });

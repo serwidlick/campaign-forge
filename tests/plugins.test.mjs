@@ -29,3 +29,41 @@ test("a player's open plugin closes when the GM switches it off", () => {
   const newer = { id: "from-a-newer-host", name: "Newer" };
   assert.equal(openPlugin([newer], "from-a-newer-host", known), null);
 });
+
+test("chat has its place on the bubbles and no panel of its own", async () => {
+  const { surfaceOf, hasPanel } = await loadModule(
+    "/src/features/plugins/surfaces.ts",
+  );
+  assert.equal(hasPanel("dice-tray"), true);
+  assert.equal(hasPanel("chat"), false);
+  assert.match(surfaceOf("chat").where, /bubbles/);
+  // So a player with chat on is offered no banner button for it, and it
+  // can never be the open panel.
+  const chat = { id: "chat", name: "Chat" };
+  assert.equal(openPlugin([chat], "chat", hasPanel), null);
+  assert.equal(hasPanel("from-a-newer-host"), false);
+});
+
+test("a plugin's audience is read from the campaign as strictly as Rust reads it", async () => {
+  const { audienceIn } = await loadModule(
+    "/src/features/plugins/plugin-model.ts",
+  );
+  // A campaign that has never chosen has chat off, like every plugin.
+  assert.equal(audienceIn(null, "chat"), "off");
+  assert.equal(audienceIn({}, "chat"), "off");
+  assert.equal(audienceIn({ plugins: {} }, "chat"), "off");
+  assert.equal(audienceIn({ plugins: { "dice-tray": "gm" } }, "chat"), "off");
+  for (const word of ["off", "everyone", "gm", "players"]) {
+    assert.equal(audienceIn({ plugins: { chat: word } }, "chat"), word);
+  }
+  // Anything damaged is off, never on.
+  for (const plugins of [
+    { chat: "Everyone" },
+    { chat: true },
+    { chat: ["everyone"] },
+    ["chat"],
+    "everyone",
+  ]) {
+    assert.equal(audienceIn({ plugins }, "chat"), "off");
+  }
+});

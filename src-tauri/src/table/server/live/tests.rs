@@ -1,4 +1,5 @@
 use super::*;
+mod chat_plugin;
 mod screens;
 mod sheets;
 use futures_util::{SinkExt, StreamExt};
@@ -464,6 +465,11 @@ async fn plain_table_with_code(code: &str) -> Table {
             "test".into(),
             None,
         )
+        .unwrap();
+    // Chat is a plugin, off in a new campaign. The tests of messages and
+    // of game invitations are about a table whose GM has switched it on.
+    app.state::<AppState>()
+        .set_plugin_audience("chat", crate::storage::plugins::Audience::Everyone)
         .unwrap();
     let (stop, closing) = watch::channel(false);
     let (spotlight_tx, spotlight) = watch::channel(Spotlight::default());
@@ -1653,6 +1659,9 @@ async fn players_are_told_which_plugins_are_on_for_them() {
     };
     let table = plain_table().await;
     let state = table.app.state::<AppState>();
+    // The test table has chat switched on; this test is about a plugin
+    // that is off, so chat is put back to how a new campaign has it.
+    state.set_plugin_audience("chat", Audience::Off).unwrap();
     let set = |audience| {
         state.set_plugin_audience("dice-tray", audience).unwrap();
     };

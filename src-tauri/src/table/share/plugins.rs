@@ -33,7 +33,7 @@ pub fn for_players(extra: &Extra) -> Vec<SharedPlugin> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::plugins::SETTINGS_KEY;
+    use crate::storage::plugins::{CHAT, SETTINGS_KEY};
     use serde_json::{Value, json};
 
     fn ids(plugins: Value) -> Vec<String> {
@@ -53,6 +53,24 @@ mod tests {
     }
 
     #[test]
+    fn chat_is_listed_for_players_only_when_switched_on_for_them() {
+        let listed = |plugins: Option<Value>| {
+            let mut extra = Extra::new();
+            if let Some(plugins) = plugins {
+                extra.insert(SETTINGS_KEY.to_owned(), plugins);
+            }
+            for_players(&extra).iter().any(|p| p.id == CHAT)
+        };
+        assert!(!listed(None));
+        assert!(!listed(Some(json!({}))));
+        assert!(listed(Some(json!({"chat": "everyone"}))));
+        assert!(listed(Some(json!({"chat": "players"}))));
+        assert!(!listed(Some(json!({"chat": "gm"}))));
+        assert!(!listed(Some(json!({"chat": "off"}))));
+        assert!(!listed(Some(json!({"chat": "nonsense"}))));
+    }
+
+    #[test]
     fn unknown_ids_and_malformed_settings_reach_nobody() {
         assert!(ids(json!({"not-in-this-version": "everyone"})).is_empty());
         assert!(ids(json!({"dice-tray": "EVERYONE"})).is_empty());
@@ -64,7 +82,10 @@ mod tests {
     #[test]
     fn a_player_is_sent_the_id_and_name_only() {
         let mut extra = Extra::new();
-        extra.insert(SETTINGS_KEY.to_owned(), json!({"dice-tray": "everyone"}));
+        extra.insert(
+            SETTINGS_KEY.to_owned(),
+            json!({"dice-tray": "everyone", "chat": "gm"}),
+        );
         assert_eq!(
             serde_json::to_value(for_players(&extra)).unwrap(),
             json!([{"id": "dice-tray", "name": "Dice tray"}])
