@@ -724,8 +724,9 @@ html[data-tv] :is(input, textarea, select, .leaflet-container):focus {
   outline-offset: -0.2rem;
 }
 /* A map is passed over like any control until select is pressed on it
-   (src/lib/tv-navigation.ts); say so, since nothing else would. */
-html[data-tv] .leaflet-container:focus::after {
+   (src/lib/tv-navigation.ts); say so, since nothing else would. Only on a
+   map whose arrows do pan it, which use-map-view.ts marks. */
+html[data-tv] .leaflet-container[data-keyboard-pan]:focus::after {
   content: "Press OK to move the map";
   position: absolute;
   bottom: 1rem;

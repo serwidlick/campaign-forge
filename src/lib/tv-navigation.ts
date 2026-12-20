@@ -117,17 +117,53 @@ function controls(scope: ParentNode): HTMLElement[] {
   );
 }
 
-/** An open dialog, or a panel lying over the screen, keeps focus to itself. */
-function scopeOf(doc: Document): HTMLElement {
-  const layers = doc.querySelectorAll<HTMLElement>(
-    "dialog[open], [role='dialog'], [data-tv-scope]",
+/** A map whose arrows pan it: `use-map-view.ts` marks it while they do. */
+const PANNABLE = ".leaflet-container[data-keyboard-pan]";
+
+/**
+ * An open dialog, or a panel lying over the screen, keeps focus to itself.
+ * One that is mounted but not showing (a closed popover) does not count:
+ * it has nothing to focus, and would leave the arrows with nowhere to go.
+ */
+export function scopeOf(doc: Document): HTMLElement {
+  const layers = Array.from(
+    doc.querySelectorAll<HTMLElement>(
+      "dialog[open], [role='dialog'], [data-tv-scope]",
+    ),
+  ).filter(
+    (layer) => layer.getClientRects().length > 0 && !layer.closest("[inert]"),
   );
   return layers[layers.length - 1] ?? doc.body;
 }
 
+/**
+ * Whether the caret in a rich-text field sits at the end the arrow points
+ * to, with no text left to move through: the arrow then leaves the field.
+ */
+function atEdge(item: HTMLElement, direction: Direction): boolean {
+  const doc = item.ownerDocument;
+  const selection = doc.getSelection();
+  if (
+    !selection ||
+    !selection.isCollapsed ||
+    selection.rangeCount === 0 ||
+    !item.contains(selection.anchorNode)
+  )
+    return false;
+  const caret = selection.getRangeAt(0);
+  const rest = doc.createRange();
+  rest.selectNodeContents(item);
+  if (direction === "up" || direction === "left")
+    rest.setEnd(caret.startContainer, caret.startOffset);
+  else rest.setStart(caret.endContainer, caret.endOffset);
+  return rest.toString().trim().length === 0;
+}
+
 /** Whether the focused control wants this arrow for itself. */
-function keepsArrow(item: HTMLElement, direction: Direction): boolean {
-  if (item.isContentEditable) return true;
+export function keepsArrow(item: HTMLElement, direction: Direction): boolean {
+  // A rich-text field moves its caret, and lets go at its first and last
+  // character, as a text area does. Otherwise a remote could not leave it.
+  if (item.isContentEditable) return !atEdge(item, direction);
   const sideways = direction === "left" || direction === "right";
   if (item instanceof HTMLInputElement && item.type === "range")
     return sideways;
@@ -149,7 +185,7 @@ function keepsArrow(item: HTMLElement, direction: Direction): boolean {
     : end < item.value.length;
 }
 
-function scroller(from: HTMLElement, down: boolean): HTMLElement | null {
+export function scroller(from: HTMLElement, down: boolean): HTMLElement | null {
   for (let node = from.parentElement; node; node = node.parentElement) {
     if (node.scrollHeight <= node.clientHeight + 1) continue;
     const overflow = getComputedStyle(node).overflowY;
@@ -258,12 +294,13 @@ export function installTvNavigation(view: Window = window): () => void {
   // Leaflet takes the arrows on a focused map to pan it, and stops them
   // there, which would trap a remote on the map. So a focused map is passed
   // over like any control until select is pressed on it; then the arrows
-  // pan, and select again lets go.
+  // pan, and select again lets go. A map whose arrows do not pan is an
+  // ordinary control: there is nothing to switch on.
   function onMapKey(event: KeyboardEvent) {
     const active = doc.activeElement;
     if (
       !(active instanceof HTMLElement) ||
-      !active.classList.contains("leaflet-container") ||
+      !active.matches(PANNABLE) ||
       event.target !== active
     )
       return;
@@ -296,6 +333,9 @@ export function installTvNavigation(view: Window = window): () => void {
       return;
     // A screen's own handler already moved focus for this press.
     if (doc.activeElement !== event.target) return;
+    // The arrows belong to the map being panned, whether or not it took
+    // this one.
+    if (panning && panning === doc.activeElement) return;
     move(direction, event);
   }
 
