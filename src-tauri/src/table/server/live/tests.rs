@@ -1734,6 +1734,11 @@ async fn a_device_paired_mid_socket_is_told_its_plugins_again() {
     let table = plain_table().await;
     let state = table.app.state::<AppState>();
     let campaign = state.current_campaign().unwrap().id;
+    // The test table has chat switched on; this test is about one plugin,
+    // so chat is put back to how a new campaign has it.
+    state
+        .set_plugin_audience(&campaign, "chat", Audience::Off)
+        .unwrap();
     state
         .set_plugin_audience(&campaign, "dice-tray", Audience::Players)
         .unwrap();
