@@ -47,15 +47,7 @@ fn left() -> Value {
     json!([{"outer":[[0,0],[50,0],[50,50],[0,50]],"holes":[[[20,20],[30,20],[30,30],[20,30]]]}])
 }
 
-async fn gm(table: &Table, input: Value) -> Result<Value, String> {
-    screen::library(
-        table.served.app.clone(),
-        Some(table.served.screen.clone()),
-        None,
-        playback_input(input),
-    )
-    .await
-}
+use super::library as gm;
 
 async fn begin(table: &Table, page: &Element) -> Value {
     gm(
@@ -183,8 +175,7 @@ async fn selective_map_live_copies_preserve_visibility_for_reads_and_edits() {
         "id":Uuid::new_v4().to_string(),"kind":"map","sourceId":page.meta.id,
         "rect":[0,0,1,1],"fit":"contain","annotations":settings
     });
-    let (show, _) = review(&table, &scene, 1).await;
-    command(s, show).await.unwrap();
+    present(&table, &scene, 1).await;
     paint(&table, 1, &token).await;
     for action in ["readLive", "editLive"] {
         let status = command(s, json!({"action":action})).await.unwrap();
@@ -583,18 +574,13 @@ async fn successive_pin_edits_refresh_only_the_displayed_map_and_preserve_its_ca
     let table = plain_table().await;
     let host = &table.served;
     let page = map(&table, true);
-    let first = pair_display(host, &table.http, &table.origin).await;
-    let second = pending_display(&table, 2).await;
-    command(host, json!({"action":"allow","target":2}))
-        .await
-        .unwrap();
+    let (first, second) = two_displays(&table).await;
     poll_media(&table, &first, None).await;
     poll_media(&table, &second, None).await;
     let gm = table.seat("Map editor").await;
     table.pair(&gm.token, "Map editor", true);
 
-    let (show, _) = review(&table, &sample(), 1).await;
-    command(host, show).await.unwrap();
+    present(&table, &sample(), 1).await;
     let unrelated = paint(&table, 1, &first).await;
     let mut scene = sample();
     let view = json!({"center":[0.25,0.35],"zoom":2.0});
@@ -814,17 +800,12 @@ async fn only_apply_refreshes_the_confirmed_framing_and_concurrent_blank_wins() 
     let state = table.app.state::<AppState>();
     let page = map(&table, true);
     let host = &table.served;
-    let a = pair_display(host, &table.http, &table.origin).await;
-    let b = pending_display(&table, 2).await;
-    command(host, json!({"action":"allow","target":2}))
-        .await
-        .unwrap();
+    let (a, b) = two_displays(&table).await;
     for (target, token, x) in [(1, &a, 0.25), (2, &b, 0.75)] {
         poll_media(&table, token, None).await;
         let mut scene = sample();
         scene["items"][0] = json!({"id":Uuid::new_v4().to_string(),"kind":"map","sourceId":page.meta.id,"rect":[0,0,1,1],"fit":"contain","annotations":crate::storage::scenes::MapAnnotations::default(),"view":{"center":[x,0.5],"zoom":2}});
-        let (show, _) = review(&table, &scene, target).await;
-        command(host, show).await.unwrap();
+        present(&table, &scene, target).await;
         paint(&table, target.into(), token).await;
     }
     let edit = begin(&table, &page).await;

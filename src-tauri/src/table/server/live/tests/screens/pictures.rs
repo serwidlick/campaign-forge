@@ -45,8 +45,7 @@ async fn a_whole_handout_can_be_recovered_but_cannot_grant_a_live_proof() {
     scene["items"][0]["kind"] = json!("handout");
     scene["items"][0]["text"] = Value::Null;
     scene["items"][0]["sourceId"] = json!(id);
-    let (show, _) = review(&table, &scene, 1).await;
-    command(s, show).await.unwrap();
+    present(&table, &scene, 1).await;
     let pending = poll_media(&table, &token, None).await;
     let recover = || command(s, json!({"action":"readLive"}));
     assert!(recover().await.is_err());
@@ -81,14 +80,7 @@ async fn imported_artwork_needs_current_approval_during_preview_fetch_and_renewa
     let s = &table.served;
     let token = pair_display(s, &table.http, &table.origin).await;
     poll_media(&table, &token, None).await;
-    let gm = |input| {
-        screen::library(
-            s.app.clone(),
-            Some(s.screen.clone()),
-            None,
-            playback_input(input),
-        )
-    };
+    let gm = |input| library(&table, input);
     let mut bytes = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgb8(10, 10)
         .write_to(&mut bytes, image::ImageFormat::Png)
@@ -207,6 +199,23 @@ async fn review(table: &Table, scene: &Value, target: u8) -> (Value, String) {
     )
 }
 
+// Preview a scene and show exactly what was reviewed.
+async fn present(table: &Table, scene: &Value, target: u8) {
+    let (show, _) = review(table, scene, target).await;
+    command(&table.served, show).await.unwrap();
+}
+
+// The private scene library, as the GM's own window calls it.
+async fn library(table: &Table, input: Value) -> Result<Value, String> {
+    screen::library(
+        table.served.app.clone(),
+        Some(table.served.screen.clone()),
+        None,
+        playback_input(input),
+    )
+    .await
+}
+
 // A TV waits for the following revision in the same request that carries
 // the paint receipt. Stop waiting once the host records that receipt.
 async fn paint(table: &Table, target: usize, token: &str) -> Value {
@@ -239,15 +248,10 @@ async fn paint(table: &Table, target: usize, token: &str) -> Value {
 async fn gm_pointer_wakes_only_opted_in_confirmed_tvs_without_replacing_the_picture() {
     let table = plain_table().await;
     let s = &table.served;
-    let a = pair_display(s, &table.http, &table.origin).await;
-    let b = pending_display(&table, 2).await;
-    command(s, json!({"action":"allow","target":2}))
-        .await
-        .unwrap();
+    let (a, b) = two_displays(&table).await;
     poll_media(&table, &a, None).await;
     poll_media(&table, &b, None).await;
-    let (show, _) = review(&table, &sample(), 0).await;
-    command(s, show).await.unwrap();
+    present(&table, &sample(), 0).await;
     let (one, two) = tokio::join!(paint(&table, 1, &a), paint(&table, 2, &b));
     let edit = command(s, json!({"action":"editLive","target":0}))
         .await
@@ -347,8 +351,7 @@ async fn slow_tv_receives_overlapping_pings_on_poll_and_frame_renewal() {
     let s = &table.served;
     let token = pair_display(s, &table.http, &table.origin).await;
     poll_media(&table, &token, None).await;
-    let (show, _) = review(&table, &sample(), 1).await;
-    command(s, show).await.unwrap();
+    present(&table, &sample(), 1).await;
     let picture = paint(&table, 1, &token).await;
     let revision = picture["revision"].as_u64().unwrap();
     let poll = |ack: u64, seq: u64| {
@@ -397,11 +400,7 @@ async fn slow_tv_receives_overlapping_pings_on_poll_and_frame_renewal() {
 async fn live_motion_is_opt_in_and_bound_to_each_tvs_confirmed_predecessor() {
     let table = plain_table().await;
     let s = &table.served;
-    let a = pair_display(s, &table.http, &table.origin).await;
-    let b = pending_display(&table, 2).await;
-    command(s, json!({"action":"allow","target":2}))
-        .await
-        .unwrap();
+    let (a, b) = two_displays(&table).await;
     // Different revision histories, then both TVs receive the same picture.
     command(s, json!({"action":"blank","target":1}))
         .await
@@ -410,8 +409,7 @@ async fn live_motion_is_opt_in_and_bound_to_each_tvs_confirmed_predecessor() {
     poll_media(&table, &b, None).await;
     let mut scene = sample();
     scene["items"][0]["rect"] = json!([0.0, 0.0, 0.5, 0.5]);
-    let (show, _) = review(&table, &scene, 0).await;
-    command(s, show).await.unwrap();
+    present(&table, &scene, 0).await;
     let (first, second) = tokio::join!(paint(&table, 1, &a), paint(&table, 2, &b));
     assert_ne!(first["revision"], second["revision"]);
 
@@ -460,8 +458,7 @@ async fn live_motion_is_opt_in_and_bound_to_each_tvs_confirmed_predecessor() {
 
     // A normal, separately previewed Show is never an animated edit.
     scene["items"][0]["rect"] = json!([0.5, 0.5, 0.5, 0.5]);
-    let (show, _) = review(&table, &scene, 1).await;
-    command(s, show).await.unwrap();
+    present(&table, &scene, 1).await;
     let normal = poll_motion(&table, &a, &painted["revision"]).await;
     assert_ne!(normal["frame"], painted["frame"]);
     assert!(normal.get("motion").is_none());
@@ -478,16 +475,11 @@ async fn live_motion_is_opt_in_and_bound_to_each_tvs_confirmed_predecessor() {
 async fn separately_presented_copies_are_independent_even_when_pixels_match() {
     let table = plain_table().await;
     let host = &table.served;
-    let one = pair_display(host, &table.http, &table.origin).await;
-    let two = pending_display(&table, 2).await;
-    command(host, json!({"action":"allow","target":2}))
-        .await
-        .unwrap();
+    let (one, two) = two_displays(&table).await;
     let scene = sample();
     for (target, token) in [(1, &one), (2, &two)] {
         poll_media(&table, token, None).await;
-        let (show, _) = review(&table, &scene, target).await;
-        command(host, show).await.unwrap();
+        present(&table, &scene, target).await;
         paint(&table, usize::from(target), token).await;
         assert!(
             command(host, json!({"action":"editLive","target":target}))
@@ -523,11 +515,7 @@ async fn separately_presented_copies_are_independent_even_when_pixels_match() {
 async fn live_edits_follow_confirmed_frames_and_cannot_move_between_screens() {
     let table = plain_table().await;
     let s = &table.served;
-    let a = pair_display(s, &table.http, &table.origin).await;
-    let b = pending_display(&table, 2).await;
-    command(s, json!({"action":"allow","target":2}))
-        .await
-        .unwrap();
+    let (a, b) = two_displays(&table).await;
     poll_media(&table, &a, None).await;
     poll_media(&table, &b, None).await;
     let scene = sample();
@@ -602,16 +590,11 @@ async fn live_edits_follow_confirmed_frames_and_cannot_move_between_screens() {
 async fn a_missing_second_receipt_stops_the_group_until_both_displays_confirm() {
     let table = plain_table().await;
     let s = &table.served;
-    let a = pair_display(s, &table.http, &table.origin).await;
-    let b = pending_display(&table, 2).await;
-    command(s, json!({"action":"allow","target":2}))
-        .await
-        .unwrap();
+    let (a, b) = two_displays(&table).await;
     poll_media(&table, &a, None).await;
     poll_media(&table, &b, None).await;
     let mut draft = sample();
-    let (show, _) = review(&table, &draft, 0).await;
-    command(s, show).await.unwrap();
+    present(&table, &draft, 0).await;
     tokio::join!(paint(&table, 1, &a), paint(&table, 2, &b));
     let edit = || command(s, json!({"action":"editLive","target":0}));
     let linked = edit().await.unwrap();
@@ -645,11 +628,7 @@ async fn a_missing_second_receipt_stops_the_group_until_both_displays_confirm() 
 async fn a_scene_is_private_until_reviewed_and_each_screen_owns_its_confirmed_copy() {
     let table = plain_table().await;
     let s = &table.served;
-    let first = pair_display(s, &table.http, &table.origin).await;
-    let second = pending_display(&table, 2).await;
-    command(s, json!({"action":"allow","target":2}))
-        .await
-        .unwrap();
+    let (first, second) = two_displays(&table).await;
     let scene = sample();
     poll_media(&table, &first, None).await;
     // An old text-only TV blocks the entire group.
@@ -717,8 +696,7 @@ async fn a_scene_is_private_until_reviewed_and_each_screen_owns_its_confirmed_co
     let mut live = ready["live"].clone();
     assert_eq!(live["notes"], scene["notes"]);
     live["items"][0]["text"] = json!("Meet at dusk");
-    let (show, _) = review(&table, &live, 1).await;
-    command(s, show).await.unwrap();
+    present(&table, &live, 1).await;
     assert!(!frame(&table, &first, &a).await.status().is_success());
     assert_eq!(
         command(s, json!({"action":"editLive","target":2}))
@@ -848,17 +826,9 @@ async fn replacing_the_last_copy_requires_a_new_preview_after_a_private_save() {
     let s = &table.served;
     let token = pair_display(s, &table.http, &table.origin).await;
     poll_media(&table, &token, None).await;
-    let gm = |input| {
-        screen::library(
-            s.app.clone(),
-            Some(s.screen.clone()),
-            None,
-            playback_input(input),
-        )
-    };
+    let gm = |input| library(&table, input);
     let original = gm(json!({"action":"save","scene":sample()})).await.unwrap();
-    let (show, _) = review(&table, &original, 1).await;
-    command(s, show).await.unwrap();
+    present(&table, &original, 1).await;
     let first = paint(&table, 1, &token).await;
     let replacement = sample();
     let (stale, _) = review(&table, &replacement, 1).await;
@@ -908,17 +878,9 @@ async fn disconnect_cannot_skip_a_new_last_copy_warning_between_status_polls() {
     let s = &table.served;
     let token = pair_display(s, &table.http, &table.origin).await;
     poll_media(&table, &token, None).await;
-    let gm = |input| {
-        screen::library(
-            s.app.clone(),
-            Some(s.screen.clone()),
-            None,
-            playback_input(input),
-        )
-    };
+    let gm = |input| library(&table, input);
     let mut scene = gm(json!({"action":"save","scene":sample()})).await.unwrap();
-    let (show, _) = review(&table, &scene, 1).await;
-    command(s, show).await.unwrap();
+    present(&table, &scene, 1).await;
     paint(&table, 1, &token).await;
     let before = command(s, json!({"action":"status"})).await.unwrap();
     assert!(before["variant"].is_null());
@@ -945,25 +907,13 @@ async fn disconnect_cannot_skip_a_new_last_copy_warning_between_status_polls() {
 async fn losing_a_second_tv_changes_the_last_copy_offer_and_saving_the_layout_clears_it() {
     let table = plain_table().await;
     let s = &table.served;
-    let a = pair_display(s, &table.http, &table.origin).await;
-    let b = pending_display(&table, 2).await;
-    command(s, json!({"action":"allow","target":2}))
-        .await
-        .unwrap();
+    let (a, b) = two_displays(&table).await;
     poll_media(&table, &a, None).await;
     poll_media(&table, &b, None).await;
-    let gm = |input| {
-        screen::library(
-            s.app.clone(),
-            Some(s.screen.clone()),
-            None,
-            playback_input(input),
-        )
-    };
+    let gm = |input| library(&table, input);
     let mut draft = gm(json!({"action":"save","scene":sample()})).await.unwrap();
     draft["items"][0]["text"] = json!("Unsaved change");
-    let (show, _) = review(&table, &draft, 0).await;
-    command(s, show).await.unwrap();
+    present(&table, &draft, 0).await;
     tokio::join!(paint(&table, 1, &a), paint(&table, 2, &b));
     let (stale, _) = review(&table, &sample(), 1).await;
     command(s, json!({"action":"blank","target":2}))
@@ -988,17 +938,9 @@ async fn a_disk_edit_invalidates_preview_but_live_edits_continue_until_deletion(
     let s = &table.served;
     let token = pair_display(s, &table.http, &table.origin).await;
     poll_media(&table, &token, None).await;
-    let gm = |input| {
-        screen::library(
-            s.app.clone(),
-            Some(s.screen.clone()),
-            None,
-            playback_input(input),
-        )
-    };
+    let gm = |input| library(&table, input);
     let scene = gm(json!({"action":"save","scene":sample()})).await.unwrap();
-    let (show, _) = review(&table, &scene, 1).await;
-    command(s, show).await.unwrap();
+    present(&table, &scene, 1).await;
     let a = paint(&table, 1, &token).await;
     let (stale, _) = review(&table, &scene, 1).await;
     let mut updated = scene.clone();
@@ -1050,19 +992,8 @@ async fn a_disk_edit_invalidates_preview_but_live_edits_continue_until_deletion(
 async fn deletion_requires_each_confirmed_variant_and_restore_stays_private() {
     let table = plain_table().await;
     let s = &table.served;
-    let a = pair_display(s, &table.http, &table.origin).await;
-    let b = pending_display(&table, 2).await;
-    command(s, json!({"action":"allow","target":2}))
-        .await
-        .unwrap();
-    let gm = |input| {
-        screen::library(
-            s.app.clone(),
-            Some(s.screen.clone()),
-            None,
-            playback_input(input),
-        )
-    };
+    let (a, b) = two_displays(&table).await;
+    let gm = |input| library(&table, input);
     let saved = gm(json!({"action":"save","scene":sample()})).await.unwrap();
     let mut live = saved.clone();
     for (target, token, caption) in [(1, &a, "First"), (2, &b, "Second")] {
