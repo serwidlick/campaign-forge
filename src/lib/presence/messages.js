@@ -83,28 +83,42 @@ export function typingWords(names) {
   );
 }
 
-/** Why the message box is off, or null when it is on. */
-export function composerBlocked(state, me, them) {
-  if (!state) return "Messages are not available here.";
-  if (!state.online) return "Offline. Messages wait until the table is back.";
-  if (!state.synced) return "Connecting…";
-  const chat = chatAccess(state.rules);
+/** Why `rules` keep you from writing to `them`, in words for you, or null
+ *  when they do not: the same answer as `mayMessage`, with its reason.
+ *  The games use it too, since an invitation is a message. */
+export function messagingRefused(me, them, rules) {
+  const chat = chatAccess(rules);
   if (chat === "off") {
-    // A GM can do something about it; a player can only know.
+    // Whoever hosts the table can change it; a GM seated on their own
+    // device knows who can; a player can only know.
+    if (me?.role === "host") {
+      return "Chat is off for you. You can choose who has it under Plugins.";
+    }
     return isGm(me?.role)
       ? "Chat is off for you. Whoever runs the table chooses who has it, under Plugins."
       : "Chat is switched off at this table.";
   }
-  if (them.general) return null;
-  if (chat === "side" && isGm(me?.role) !== isGm(them.role)) {
+  if (them?.general) return null;
+  if (chat === "side" && isGm(me?.role) !== isGm(them?.role)) {
     // Chat is on for your side, which is why you were told "side".
     return isGm(me?.role)
       ? "Chat is on for GMs only."
       : "Chat is on for players only.";
   }
-  if (!mayMessage(me, them, state.rules)) {
+  if (!mayMessage(me, them, rules)) {
     return "The GM has turned off messages between players.";
   }
+  return null;
+}
+
+/** Why the message box is off, or null when it is on. */
+export function composerBlocked(state, me, them) {
+  if (!state) return "Messages are not available here.";
+  if (!state.online) return "Offline. Messages wait until the table is back.";
+  if (!state.synced) return "Connecting…";
+  const refused = messagingRefused(me, them, state.rules);
+  if (refused) return refused;
+  if (them.general) return null;
   if (them.state === "disconnected") {
     return them.name + " is disconnected right now.";
   }

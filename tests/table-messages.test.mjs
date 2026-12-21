@@ -808,12 +808,21 @@ test("chat off closes every message box, the table's included", () => {
     [HOST, TABLE],
   ]) {
     assert.equal(mayMessage(me, them, rules), false);
-    // A player is told it is off; a GM is also told where it is changed.
+    // A player is told it is off; the GM hosting the table is told that
+    // they can change it, and where.
     assert.match(
       composerBlocked(state, me, them),
-      me === HOST ? /off for you.*under Plugins/ : /switched off/,
+      me === HOST
+        ? /off for you\. You can choose.*under Plugins/
+        : /switched off/,
     );
   }
+  // A GM seated on their own device does not hold the switch: they are
+  // told who does.
+  assert.match(
+    composerBlocked(state, HELPER, HOST),
+    /off for you\. Whoever runs the table chooses.*under Plugins/,
+  );
 });
 
 test("chat for one side only lets that side write among themselves", () => {
