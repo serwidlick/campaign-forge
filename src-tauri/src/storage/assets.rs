@@ -190,6 +190,38 @@ pub fn read(root: &Path, rel: &str) -> Result<Vec<u8>, StorageError> {
     fs::read(&full).map_err(|e| StorageError::io(&full, e))
 }
 
+/// Longest edge of a list thumbnail, in pixels. Portrait tiles are at most
+/// 96 CSS pixels wide, so this stays sharp on a high-density display.
+pub const THUMBNAIL_EDGE: u32 = 192;
+
+/// A small PNG of the picture at `rel`, for the tiles in lists. A list of
+/// several hundred elements would otherwise pull every full-size original
+/// through the webview to draw it 30 pixels wide. Nothing is kept: the file
+/// is read and scaled on each call, and the window holds the result.
+///
+/// A picture already this small, or one in a format this build cannot
+/// decode, is returned as it is on disk, exactly as [`read`] would.
+pub fn thumbnail(root: &Path, rel: &str) -> Result<Vec<u8>, StorageError> {
+    let bytes = read(root, rel)?;
+    let Ok(picture) = image::load_from_memory(&bytes) else {
+        return Ok(bytes);
+    };
+    if picture.width() <= THUMBNAIL_EDGE && picture.height() <= THUMBNAIL_EDGE {
+        return Ok(bytes);
+    }
+    let small = picture.thumbnail(THUMBNAIL_EDGE, THUMBNAIL_EDGE);
+    let mut out = Vec::new();
+    let encoder = image::codecs::png::PngEncoder::new_with_quality(
+        &mut out,
+        image::codecs::png::CompressionType::Fast,
+        image::codecs::png::FilterType::Adaptive,
+    );
+    match small.write_with_encoder(encoder) {
+        Ok(()) => Ok(out),
+        Err(_) => Ok(bytes),
+    }
+}
+
 /// Resolves a campaign-relative asset path, refusing anything that is not a
 /// plain path under `assets/`.
 fn checked(root: &Path, rel: &str) -> Result<PathBuf, StorageError> {
@@ -284,7 +316,7 @@ fn unique_path(dir: &Path, slug: &str, ext: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{ImportKind, StorageError, import_image_bytes, read};
+    use super::{ImportKind, StorageError, THUMBNAIL_EDGE, import_image_bytes, read, thumbnail};
 
     #[test]
     fn import_sources_share_inclusive_size_limits() {
@@ -322,6 +354,50 @@ mod tests {
                 "{bad} should be rejected"
             );
         }
+    }
+
+    #[test]
+    fn thumbnail_shrinks_large_pictures_and_passes_the_rest_through() {
+        let root = std::env::temp_dir().join(format!("cf-thumbs-{}", uuid::Uuid::new_v4()));
+        let dir = root.join("assets/images");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // A wide picture keeps its shape and fits the thumbnail edge.
+        let mut wide = Vec::new();
+        image::DynamicImage::new_rgba8(800, 400)
+            .write_to(
+                &mut std::io::Cursor::new(&mut wide),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        std::fs::write(dir.join("wide.png"), &wide).unwrap();
+        let small = thumbnail(&root, "assets/images/wide.png").unwrap();
+        let decoded = image::load_from_memory(&small).unwrap();
+        assert_eq!(
+            (decoded.width(), decoded.height()),
+            (THUMBNAIL_EDGE, THUMBNAIL_EDGE / 2)
+        );
+
+        // Already small, or not a picture this build decodes: the file itself.
+        std::fs::write(dir.join("dot.png"), PNG_1X1).unwrap();
+        assert_eq!(thumbnail(&root, "assets/images/dot.png").unwrap(), PNG_1X1);
+        std::fs::write(dir.join("drawing.svg"), b"<svg/>").unwrap();
+        assert_eq!(
+            thumbnail(&root, "assets/images/drawing.svg").unwrap(),
+            b"<svg/>"
+        );
+
+        // The same path rules as a full read.
+        assert!(matches!(
+            thumbnail(&root, "elements/x.md"),
+            Err(StorageError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            thumbnail(&root, "assets/images/missing.png"),
+            Err(StorageError::Io { .. })
+        ));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

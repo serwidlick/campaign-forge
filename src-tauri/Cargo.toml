@@ -94,6 +94,8 @@ crc32fast = { opt-level = 2 }
 simd-adler32 = { opt-level = 2 }
 adler2 = { opt-level = 2 }
 sha2 = { opt-level = 2 }
+serde_yaml_ng = { opt-level = 2 }
+unsafe-libyaml = { opt-level = 2 }
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
