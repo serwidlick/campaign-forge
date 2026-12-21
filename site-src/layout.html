@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en" class="scroll-gutter">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{{title}}</title>
+    <meta name="description" content="{{description}}" />
+    <meta name="theme-color" content="{{themeColor}}" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="{{name}}" />
+    <meta property="og:title" content="{{title}}" />
+    <meta property="og:description" content="{{description}}" />
+    {{robots}}
+    <link rel="icon" href="{{root}}icon.png?v=2" />
+    <link rel="stylesheet" href="{{root}}scrollbars.css" />
+    <link rel="stylesheet" href="{{root}}site.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <div class="backdrop" aria-hidden="true">
+      <svg viewBox="0 0 800 800">
+        <path
+          d="M400 120c120-6 250 60 282 180 30 116-26 250-140 300-120 52-280 30-354-74-70-98-50-250 40-330 46-40 104-72 172-76z"
+        />
+        <path
+          d="M402 165c98-4 200 50 226 148 24 94-20 202-112 244-98 42-226 24-286-60-56-80-40-202 32-268 38-34 84-60 140-64z"
+        />
+        <path
+          d="M404 210c76-3 152 38 172 114 18 72-16 156-86 188-76 32-174 18-220-46-44-62-30-156 26-206 28-26 64-46 108-50z"
+        />
+        <path
+          d="M406 256c52-2 104 26 118 78 12 50-12 106-60 128-52 22-118 12-150-32-30-42-20-106 18-140 20-18 44-32 74-34z"
+        />
+        <path
+          d="M408 300c30-1 60 16 68 46 8 28-6 60-34 72-30 14-68 8-86-18-18-24-12-60 10-80 12-10 26-18 42-20z"
+        />
+        <path
+          d="M398 74c150-8 312 74 352 224 38 146-32 312-176 376-150 64-350 36-442-94-88-122-62-312 50-412 58-50 130-90 216-94z"
+        />
+        <path
+          d="M394 28c178-10 370 88 418 266 44 172-38 370-208 446-178 76-414 42-524-112-104-144-74-370 60-488 68-60 152-106 254-112z"
+        />
+      </svg>
+    </div>
+
+    <div class="wrap">
+      <header class="site-header">
+        <a class="wordmark" href="{{root}}./"
+          ><img
+            src="{{root}}icon.png?v=2"
+            alt=""
+            width="26"
+            height="26"
+          />{{name}}</a
+        >
+        <nav aria-label="Site">
+          <ul>
+            <li>
+              <a href="{{root}}features.html" {{current:features}}>Features</a>
+            </li>
+            <li><a href="{{root}}./#download">Download</a></li>
+            <li><a href="{{root}}guide/">Guide</a></li>
+            <li><a href="{{repoUrl}}">GitHub</a></li>
+          </ul>
+        </nav>
+      </header>
+
+      <main id="main">{{content}}</main>
+
+      <footer class="site-footer">
+        <div id="footer-version" data-name="{{name}}">{{name}}</div>
+        <nav aria-label="Footer">
+          <ul>
+            <li><a href="{{root}}features.html">Features</a></li>
+            <li><a href="{{root}}guide/">Guide</a></li>
+            <li><a href="{{repoUrl}}">Source</a></li>
+            <li><a href="{{repoUrl}}/releases">All releases</a></li>
+            <li><a href="{{repoUrl}}/issues">Report a problem</a></li>
+          </ul>
+        </nav>
+      </footer>
+    </div>
+  </body>
+</html>

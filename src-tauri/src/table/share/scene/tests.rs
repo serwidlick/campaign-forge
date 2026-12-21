@@ -2035,3 +2035,65 @@ fn a_battle_layer_draws_eligible_tokens_independently_of_page_sharing_and_follow
     assert!(render(&state, &scene).is_err());
     assert!(fingerprint(&state, &scene).is_err());
 }
+
+#[test]
+fn a_battle_layer_draws_the_public_shapes_on_its_map_and_never_a_hidden_one() {
+    let (dir, state) = campaign();
+    let path = "assets/maps/cellar.png";
+    fs::write(dir.path().join(path), bytes()).unwrap();
+    let map = page(
+        &state,
+        "map",
+        json!({
+            "image":path,"width":100,"height":50,"grid":{"size":25},
+            "drawings":[
+                {"id":"w","kind":"wall","points":"5,37 45,37","color":"#00ff00","width":6},
+                {"id":"s","kind":"wall","points":"55,12 95,12","color":"#00ff00","width":6,"hidden":true},
+                {"id":"r","kind":"rect","points":"55,30 95,45","color":"#00ff00","width":2,"fill":true}
+            ]
+        }),
+    );
+    let encounter = page(
+        &state,
+        "encounter",
+        json!({"battle":{"map":map.meta.id},"combatants":[]}),
+    );
+    let board = item("battle", &encounter.meta.id);
+    let preview = layer(&state, &board).unwrap();
+    let png = BASE64_STANDARD
+        .decode(preview["data"].as_str().unwrap())
+        .unwrap();
+    let picture = image::load_from_memory(&png).unwrap().to_rgba8();
+    let at = |x, y| {
+        let pixel = picture.get_pixel(x, y);
+        [pixel[0], pixel[1], pixel[2]]
+    };
+    let green = [0, 255, 0];
+    assert_eq!(at(20, 37), green, "a wall is drawn at its full width");
+    assert_eq!(at(20, 35), green);
+    assert_ne!(at(20, 31), green, "and no wider");
+    assert_ne!(at(70, 12), green, "a hidden wall is not drawn");
+    assert_eq!(at(55, 37), green, "a room has its outline");
+    let inside = at(70, 37);
+    assert!(
+        inside != green && inside[1] > at(70, 20)[1],
+        "and a see-through fill: {inside:?}"
+    );
+
+    // Drawing on the map changes the proof, so a screen never keeps an old one.
+    let scene = layout(vec![board]);
+    let before = fingerprint(&state, &scene).unwrap();
+    let mut saved = state.read_element(&map.meta.id).unwrap();
+    saved.meta.extra["drawings"][0]["points"] = json!("5,37 45,40");
+    state
+        .save_element(crate::storage::SaveElementInput {
+            id: saved.meta.id,
+            name: saved.meta.name,
+            tags: saved.meta.tags,
+            body: saved.body,
+            extra: Some(saved.meta.extra),
+            base_version: Some(saved.version),
+        })
+        .unwrap();
+    assert_ne!(fingerprint(&state, &scene).unwrap(), before);
+}
