@@ -10,7 +10,8 @@
     />
     <link rel="icon" href="../icon.png" />
     <link rel="stylesheet" href="../scrollbars.css" />
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
+    <script src="../vendor/marked.umd.js"></script>
+    <script src="../vendor/purify.min.js"></script>
     <style>
       :root {
         --ink-950: #0e0f13;
@@ -221,18 +222,15 @@
   <body>
     <div class="shell">
       <nav class="scroll-gutter">
-        <a class="brand" href="../"
-          ><img src="../icon.png" alt="" />Campaign Forge</a
-        >
+        <a class="brand" href="../"><img src="../icon.png" alt="" />Campaign Forge</a>
         <h2>Guide</h2>
         <ol id="toc"></ol>
         <h2>Elsewhere</h2>
         <ol>
-          <li><a href="../">Download</a></li>
+          <li><a href="../">Home and download</a></li>
+          <li><a href="../features.html">Features</a></li>
           <li>
-            <a href="https://github.com/serwidlick/campaign-forge"
-              >Source on GitHub</a
-            >
+            <a href="https://github.com/serwidlick/campaign-forge">Source on GitHub</a>
           </li>
         </ol>
       </nav>
@@ -350,7 +348,7 @@
               return r.text();
             })
             .then(function (md) {
-              article.innerHTML = marked.parse(md);
+              article.innerHTML = DOMPurify.sanitize(marked.parse(md));
               rewriteLinks(article);
               renderPager(page);
               edit.innerHTML =
@@ -363,8 +361,7 @@
                 ".md</a> in the repository.";
               var title = article.querySelector("h1");
               document.title =
-                (title ? title.textContent + " · " : "") +
-                "Campaign Forge guide";
+                (title ? title.textContent + " · " : "") + "Campaign Forge guide";
               if (location.hash) {
                 var target = document.getElementById(location.hash.slice(1));
                 if (target) target.scrollIntoView();
