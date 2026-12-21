@@ -96,6 +96,8 @@ pnpm tauri:dev         # run the app
 
 The Android build is the player side only: it boots into the join screen (`src/features/table/PlayerWelcomeScreen.tsx`) and shows the player view once seated. No campaign folder, hosting, assistant or updater. The frontend knows it is the mobile build from `isMobile` in `src/lib/platform.ts`, set at build time from Tauri's `TAURI_ENV_PLATFORM`; Rust gates desktop-only plugins and the keyring with `#[cfg(desktop)]`, and the device key lives in the app's private data directory instead (`src-tauri/src/identity.rs`). Capabilities are split by platform: `capabilities/default.json` is desktop, `capabilities/mobile.json` is Android/iOS.
 
+The same APK runs on Android TV and Google TV. A TV is only known at runtime: `MainActivity.kt` marks the WebView's user agent when the device has the television UI mode or a leanback launcher, and `isTv` in `src/lib/platform.ts` reads it. On a TV the app boots into `src/features/table/TvWelcomeScreen.tsx` (pick a discovered table to use the TV as the table's screen), `<html>` carries `data-tv` for the ten-foot sizes and focus ring in `src/index.css`, and `src/lib/tv-navigation.ts` moves focus with the remote's D-pad. Every screen the mobile build shows must stay reachable with arrows, select and back. To try the TV layout in a desktop browser, run `TAURI_ENV_PLATFORM=android vite` and open the page with `?tv`.
+
 `src-tauri/gen/android/` is the generated Android Studio project and is committed; `MainActivity.kt` holds a Wi-Fi multicast lock so mDNS table discovery works, and the manifest declares the Wi-Fi permissions for it. Re-running `tauri android init` is never needed.
 
 Needs Android Studio's SDK and NDK plus a JDK 17, with `ANDROID_HOME`, `NDK_HOME` and `JAVA_HOME` set.

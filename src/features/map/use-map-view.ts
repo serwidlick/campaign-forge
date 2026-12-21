@@ -120,11 +120,15 @@ export function useMapView(
     drawingPane.style.pointerEvents = "none";
     for (const layer of Object.values(layers)) layer.addTo(map);
     mapRef.current = map;
+    // A TV remote has only arrows: tell its navigation, and the hint it
+    // shows, that arrows pan this map while it has focus.
+    if (map.keyboard.enabled()) el.dataset.keyboardPan = "";
 
     const observer = new ResizeObserver(() => map.invalidateSize());
     observer.observe(el);
     return () => {
       observer.disconnect();
+      delete el.dataset.keyboardPan;
       map.remove();
       mapRef.current = null;
     };

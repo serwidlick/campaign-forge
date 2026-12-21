@@ -703,3 +703,48 @@ body {
     flex-grow: 0;
   }
 }
+
+/* ---- TV ---------------------------------------------------------------
+   The player app on an Android TV (`isTv` in src/lib/platform.ts sets
+   `data-tv` on <html>). Read from across a room and driven by a remote:
+   everything sized in rem grows with the screen, content stays inside the
+   margin a TV may crop, and whatever has focus is unmistakable. A remote
+   has no pointer, so plain :focus is the cursor. */
+html[data-tv] {
+  font-size: clamp(18px, 2vw, 40px);
+}
+html[data-tv] .mobile-safe-area {
+  padding: 5vh 5vw;
+}
+html[data-tv] :focus {
+  outline: 0.2rem solid var(--color-ember-400);
+  outline-offset: 0.15rem;
+  scroll-margin: 3rem;
+}
+html[data-tv] :is(input, textarea, select, .leaflet-container):focus {
+  outline-offset: -0.2rem;
+}
+/* A map is passed over like any control until select is pressed on it
+   (src/lib/tv-navigation.ts); say so, since nothing else would. Only on a
+   map whose arrows do pan it, which use-map-view.ts marks. */
+html[data-tv] .leaflet-container[data-keyboard-pan]:focus::after {
+  content: "Press OK to move the map";
+  position: absolute;
+  bottom: 1rem;
+  left: 50%;
+  z-index: 1000;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.8);
+  padding: 0.35rem 0.9rem;
+  color: #fff;
+  font: 600 0.85rem var(--font-sans);
+  white-space: nowrap;
+  pointer-events: none;
+}
+html[data-tv] .leaflet-container[data-tv-panning] {
+  outline-style: dashed;
+}
+html[data-tv] .leaflet-container[data-tv-panning]::after {
+  content: "Arrows move the map · OK when done";
+}
