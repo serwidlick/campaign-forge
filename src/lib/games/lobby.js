@@ -9,6 +9,8 @@
  *    seq, updatedAt }`; `seats` are person keys in seat order.
  */
 
+import { mayMessage } from "../presence/messages.js";
+
 export function roomOf(frame, id) {
   return frame?.rooms?.find((r) => r.id === id) ?? null;
 }
@@ -155,21 +157,29 @@ export function roomActions(room, game, you, seatedElsewhere = false) {
 export const INVITED = "Invited.";
 
 /** Whether `entry` (a roster entry) can be asked to `room`. The GM runs
- *  the table and does not play; a GM's device shows the GM view. */
-export function canInvite(entry, room) {
+ *  the table and does not play; a GM's device shows the GM view.
+ *
+ *  An invitation is a table message, so `chat` (`{ me, rules }`: your
+ *  roster entry and the message rules this device was told) leaves out
+ *  anyone you may not message: everyone while chat is off for you. The
+ *  host refuses those invitations; this keeps them from being offered.
+ *  Without `chat` nothing is known to be in the way. */
+export function canInvite(entry, room, chat = null) {
   if (!entry || !room || !Array.isArray(room.seats)) return false;
   if (entry.self || entry.stale) return false;
   if (entry.role === "host" || entry.role === "gm") return false;
+  if (chat && !mayMessage(chat.me, entry, chat.rules)) return false;
   return !room.seats.includes(entry.key);
 }
 
 /** Everyone at the table who can be asked to `room`, in roster order:
- *  players and guests not in it yet, never you or the GM. Empty unless the
- *  room is waiting for players. */
-export function invitable(room, roster, you = null) {
+ *  players and guests not in it yet whom you may message (`chat`, as for
+ *  `canInvite`), never you or the GM. Empty unless the room is waiting
+ *  for players. */
+export function invitable(room, roster, you = null, chat = null) {
   if (!room || room.phase !== "waiting") return [];
   return (roster ?? []).filter(
-    (entry) => entry.key !== you && canInvite(entry, room),
+    (entry) => entry.key !== you && canInvite(entry, room, chat),
   );
 }
 

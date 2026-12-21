@@ -26,10 +26,14 @@
  * Invitations are table messages (presence/chat.js) with a room in them:
  * the host writes the words and the recipient's card shows a Join button.
  * Play again opens a fresh room and invites everyone from the last one.
+ * Being messages, invitations follow the message rules the host tells
+ * this device (the Chat plugin, the players' switch): one the host would
+ * refuse is not offered, and Play again leaves it out without a word.
  */
 
 import { GAME_INVITES, registerGameCardActions } from "./card.js";
 import { gameOf, INVITED, roomOf, seatIndex, yourTurn } from "./lobby.js";
+import { mayMessage, messagingRefused } from "../presence/messages.js";
 
 /** How long an answer to a command is waited for before it is given up. */
 const ACK_FOR = 8_000;
@@ -49,6 +53,9 @@ export class TableGames {
   #frame = null;
   #roster = [];
   #you = null;
+  /** The message rules the host last told this device (`messageRules`),
+   *  or null before any: invitations are messages. */
+  #messageRules = null;
   #epoch = 0;
   #online = true;
   /** Commands waiting for their ack, by client id. */
@@ -201,6 +208,10 @@ export class TableGames {
     if (typeof frame.epoch === "number") this.#epoch = frame.epoch;
     if (Array.isArray(frame.roster)) this.#roster = frame.roster;
     let changed = false;
+    if (frame.messageRules && typeof frame.messageRules === "object") {
+      this.#messageRules = { ...frame.messageRules };
+      changed = true;
+    }
     if (frame.games && typeof frame.games === "object") {
       // News from the table: the last refusal has had its say. An ack in
       // this same frame sets a new one below.
@@ -285,7 +296,27 @@ export class TableGames {
     }
     return this.#command(
       { t: "invite", to, room: target },
-      { invite: true, reply },
+      { invite: true, to, reply },
+    );
+  }
+
+  /** What invitations go by, being messages: this person's roster entry
+   *  and the message rules the host told this device. */
+  #chat() {
+    return {
+      me: this.#roster.find((e) => e.key === this.#you) ?? null,
+      rules: this.#messageRules,
+    };
+  }
+
+  /** What the card says of an invitation the host refused. */
+  #inviteRefusal(error, to) {
+    if (error !== "not allowed") return error;
+    const { me, rules } = this.#chat();
+    const them = this.#roster.find((e) => e.key === to) ?? null;
+    return (
+      messagingRefused(me, them, rules) ??
+      "Messages are not allowed there, so the invitation was not sent."
     );
   }
 
@@ -404,8 +435,9 @@ export class TableGames {
     this.#pending.delete(ack.clientId);
     if (ack.error) {
       // An invitation's refusal belongs on the card it was sent from, not
-      // on the lobby.
-      if (p.invite) p.reply?.(ack.error);
+      // on the lobby. One refused as a message (the setting changed after
+      // it was offered) says why in the chat's own words.
+      if (p.invite) p.reply?.(this.#inviteRefusal(ack.error, p.to));
       else {
         this.#error = ack.error;
         p.reply?.(ack.error);
@@ -424,9 +456,14 @@ export class TableGames {
     }
     // Another round: everyone from the last one is asked to this one.
     if (ack.room && Array.isArray(p.invites)) {
-      const present = new Set(this.#roster.map((e) => e.key));
+      // Those still here whom this person may message: an invitation
+      // the host would refuse is not sent, and the room opens all the same.
+      const chat = this.#chat();
       for (const key of p.invites) {
-        if (present.has(key)) this.invite(key, ack.room);
+        const entry = this.#roster.find((e) => e.key === key);
+        if (entry && mayMessage(chat.me, entry, chat.rules)) {
+          this.invite(key, ack.room);
+        }
       }
     }
     if (p.show) {
@@ -468,6 +505,8 @@ export class TableGames {
       ),
       rooms,
       roster: this.#roster,
+      /** Who invitations may go to, being messages (lobby.js). */
+      chat: this.#chat(),
       open,
       game: open ? gameOf(frame, open.game) : null,
       /** The room this person is seated in and still playing, if any. */
@@ -482,6 +521,7 @@ export class TableGames {
     this.#el?.setState?.(this.view());
     this.#presence?.setSectionState?.(GAME_INVITES, {
       room: this.enabled ? this.inviteRoom() : null,
+      rules: this.#messageRules,
     });
     for (const fn of this.#changeListeners) {
       try {
