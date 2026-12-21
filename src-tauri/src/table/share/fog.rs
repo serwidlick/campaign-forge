@@ -2,7 +2,7 @@
 //! projection never contains the original path, reveal geometry or metadata.
 use std::collections::HashSet;
 
-use super::{Viewer, audience_matches, map};
+use super::{Viewer, audience_matches, drawing, map};
 use crate::storage::{
     AppState, ElementMeta, Extra, TableEntry,
     fog::{INVALID, Mask, Point, dimensions},
@@ -140,6 +140,18 @@ pub(crate) fn pixels(
     size: [u32; 2],
     bytes: &[u8],
 ) -> Result<tiny_skia::Pixmap, String> {
+    render(mask, size, bytes, &[])
+}
+
+/// The picture with `shapes` drawn on it and everything unrevealed covered.
+/// The shapes go on first, so the matte covers them like the artwork: a
+/// wall shows as far as the reveal reaches and never over hidden ground.
+fn render(
+    mask: &Mask,
+    size: [u32; 2],
+    bytes: &[u8],
+    shapes: &[drawing::Shape],
+) -> Result<tiny_skia::Pixmap, String> {
     if format!("{:x}", Sha256::digest(bytes)) != mask.image_digest {
         return Err(INVALID.into());
     }
@@ -173,6 +185,7 @@ pub(crate) fn pixels(
         }
     }
     let mut output = super::scene::raster::premultiply(image)?;
+    drawing::paint(&mut output, shapes, Transform::identity(), None);
     // Never crop, scale, interpolate or encode before replacing covered RGB.
     // A partially covered edge receives exactly the same opaque matte.
     for (rgba, a) in output
@@ -189,8 +202,15 @@ pub(crate) fn pixels(
     Ok(output)
 }
 
-pub(crate) fn png(mask: &Mask, size: [u32; 2], bytes: &[u8]) -> Result<Vec<u8>, String> {
-    super::scene::raster::encode(pixels(mask, size, bytes)?)
+/// The picture players are given for a fogged map, with the map's public
+/// drawings painted under the fog. No drawing is sent to them as a shape.
+pub(crate) fn png(
+    mask: &Mask,
+    size: [u32; 2],
+    bytes: &[u8],
+    map: &Extra,
+) -> Result<Vec<u8>, String> {
+    super::scene::raster::encode(render(mask, size, bytes, &drawing::public(map))?)
 }
 
 pub(crate) fn asset(
@@ -231,7 +251,7 @@ pub(crate) fn asset(
     if scenes::matches_screen_media(state, &bytes, None)? {
         return Err(INVALID.into());
     }
-    let output = png(&mask, dimensions(fields)?, &bytes)?;
+    let output = png(&mask, dimensions(fields)?, &bytes, fields)?;
     let (current, _) = lookup()?;
     if current.version != entry.version {
         return Err(INVALID.into());
@@ -460,5 +480,127 @@ mod tests {
         assert!(!mask.covers(&[[4., 5.]], false));
         assert!(mask.covers(&square(1., 3.), true));
         assert!(mask.covers(&[[2., 2.], [9., 2.], [10., 10.]], false));
+    }
+
+    const WALL: [u8; 3] = [0, 0, 255];
+    const FOG: [u8; 3] = [16, 18, 24];
+    const PAPER: [u8; 3] = [255, 255, 255];
+
+    fn room(x0: f64, y0: f64, x1: f64, y1: f64) -> Region {
+        Region {
+            outer: vec![[x0, y0], [x0, y1], [x1, y1], [x1, y0]],
+            holes: vec![],
+        }
+    }
+
+    /// A white 40 by 20 map with `revealed` uncovered and `drawings` on it,
+    /// as the picture a player is given.
+    fn fogged(revealed: Vec<Region>, drawings: Value) -> impl Fn(u32, u32) -> [u8; 3] {
+        let image = image::RgbImage::from_pixel(40, 20, image::Rgb(PAPER));
+        let mut file = Cursor::new(Vec::new());
+        image.write_to(&mut file, image::ImageFormat::Png).unwrap();
+        let bytes = file.into_inner();
+        let mask = Mask {
+            version: 1,
+            published: true,
+            image_digest: format!("{:x}", Sha256::digest(&bytes)),
+            revealed,
+        };
+        let map: Extra = serde_json::from_value(json!({ "drawings": drawings })).unwrap();
+        let shown = png(&mask, [40, 20], &bytes, &map).unwrap();
+        let picture = image::load_from_memory(&shown).unwrap().to_rgb8();
+        move |x, y| picture.get_pixel(x, y).0
+    }
+
+    fn wall(points: &str, width: u32) -> Value {
+        json!({ "kind": "wall", "points": points, "color": "#0000ff", "width": width })
+    }
+
+    #[test]
+    fn a_wall_on_the_edge_of_a_revealed_room_shows_up_to_the_edge_and_no_further() {
+        let at = fogged(vec![room(0., 0., 20., 20.)], json!([wall("20,2 20,18", 4)]));
+        assert_eq!(at(17, 10), PAPER);
+        assert_eq!(at(18, 10), WALL);
+        assert_eq!(at(19, 10), WALL, "the half of the wall inside the room");
+        assert_eq!(at(20, 10), FOG, "the half over hidden ground is covered");
+        assert_eq!(at(21, 10), FOG);
+
+        // A thick wall just inside the edge never paints over the fog.
+        let at = fogged(
+            vec![room(0., 0., 20., 20.)],
+            json!([wall("17,2 17,18", 10)]),
+        );
+        assert_eq!(at(19, 10), WALL);
+        for x in 20..40 {
+            assert_eq!(at(x, 10), FOG, "{x}");
+        }
+    }
+
+    #[test]
+    fn a_wall_across_two_revealed_rooms_shows_in_both_and_not_between_them() {
+        let across = json!([wall("2,10 18,10", 2)]);
+        let at = fogged(
+            vec![room(0., 0., 10., 20.), room(10., 0., 20., 20.)],
+            across.clone(),
+        );
+        for x in [3, 9, 10, 16] {
+            assert_eq!(at(x, 10), WALL, "{x}");
+        }
+
+        let at = fogged(vec![room(0., 0., 8., 20.), room(12., 0., 20., 20.)], across);
+        assert_eq!(at(7, 10), WALL);
+        for x in 8..12 {
+            assert_eq!(at(x, 10), FOG, "the unrevealed gap at {x}");
+        }
+        assert_eq!(at(12, 10), WALL);
+    }
+
+    #[test]
+    fn a_perimeter_drawn_as_one_line_shows_on_the_inside_of_its_room() {
+        let at = fogged(
+            vec![room(10., 5., 30., 15.)],
+            json!([wall("10,5 30,5 30,15 10,15 10,5", 4)]),
+        );
+        assert_eq!(at(20, 4), FOG);
+        assert_eq!(at(20, 5), WALL);
+        assert_eq!(at(20, 6), WALL);
+        assert_eq!(at(20, 7), PAPER);
+        assert_eq!(at(9, 10), FOG);
+        assert_eq!(at(10, 10), WALL);
+        assert_eq!(at(29, 10), WALL);
+        assert_eq!(at(30, 10), FOG);
+        assert_eq!(at(20, 14), WALL);
+        assert_eq!(at(20, 15), FOG);
+        assert_eq!(at(20, 10), PAPER);
+    }
+
+    #[test]
+    fn drawings_in_the_fog_and_gm_only_drawings_are_never_painted_or_sent() {
+        let mut secret = wall("5,5 15,5", 4);
+        secret["hidden"] = json!(true);
+        let drawings = json!([wall("24,2 38,18", 6), secret, {
+            "kind": "rect", "points": "22,2 38,18", "color": "#0000ff", "width": 2, "fill": true
+        }]);
+        let at = fogged(vec![room(0., 0., 20., 20.)], drawings.clone());
+        for y in 0..20 {
+            for x in 0..40 {
+                let expected = if x < 20 { PAPER } else { FOG };
+                assert_eq!(at(x, y), expected, "{x},{y}");
+            }
+        }
+
+        // A fogged map's projection carries no shapes, whatever is revealed.
+        let map: Extra = serde_json::from_value(json!({
+            "width": 40, "height": 20, "drawings": drawings, "pins": [],
+        }))
+        .unwrap();
+        let mask = Mask {
+            version: 1,
+            published: true,
+            image_digest: "0".repeat(64),
+            revealed: vec![room(0., 0., 40., 20.)],
+        };
+        let sent = overlay(&map, &mask, &HashSet::new());
+        assert!(sent.contains_key("pins") && !sent.contains_key(drawing::KEY));
     }
 }
