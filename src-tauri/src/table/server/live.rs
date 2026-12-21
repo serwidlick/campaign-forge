@@ -287,6 +287,9 @@ async fn live<R: tauri::Runtime>(
             chat_view.reset();
             games_seen = 0;
         }
+        // Who has chat is read from the campaign for every frame, so a
+        // change by the GM is in force before anything more is sent.
+        s.messages.set_audience(share::chat::audience_now(&state));
         let chat = s
             .messages
             .frame_for(&who.roster_key, &mut chat_view, Instant::now());
@@ -450,6 +453,10 @@ fn handle_command<R: tauri::Runtime>(
     view: &mut ChatView,
     command: Command,
 ) -> Option<Ack> {
+    // Who has chat, as the campaign says right now: read before the seats
+    // lock, and in force for this command.
+    s.messages
+        .set_audience(share::chat::audience_now(&s.app.state::<AppState>()));
     let seats = s.players.lock().unwrap_or_else(PoisonError::into_inner);
     // A seat removed meanwhile: the socket closes on its next check.
     let seat = seats.get(token)?;

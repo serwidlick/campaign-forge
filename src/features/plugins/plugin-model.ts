@@ -19,11 +19,15 @@ export const AUDIENCES: readonly AudienceChoice[] = [
     label: "Everyone",
     hint: "You and every player at the table have it.",
   },
-  { id: "gm", label: "GM only", hint: "Only you have it." },
+  {
+    id: "gm",
+    label: "GM only",
+    hint: "Only GMs have it: you and anyone seated as a GM.",
+  },
   {
     id: "players",
     label: "Players only",
-    hint: "Players at the table have it; you do not.",
+    hint: "Players at the table have it; you and other GMs do not.",
   },
 ];
 
@@ -37,6 +41,23 @@ export function onForGm(audience: PluginAudience): boolean {
 
 export function onForPlayers(audience: PluginAudience): boolean {
   return audience === "everyone" || audience === "players";
+}
+
+/**
+ * Who a plugin is switched on for, read from the campaign's settings as
+ * Rust reads them: only one of the four words under a `plugins` object
+ * counts, and anything else is off.
+ */
+export function audienceIn(
+  campaign: Record<string, unknown> | null | undefined,
+  id: string,
+): PluginAudience {
+  const settings = campaign?.plugins;
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
+    return "off";
+  }
+  const word = (settings as Record<string, unknown>)[id];
+  return AUDIENCES.find((a) => a.id === word)?.id ?? "off";
 }
 
 /**

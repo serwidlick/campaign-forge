@@ -36,10 +36,15 @@
 //! - Plugins ([`plugins`]) reach a player only when the GM switched them on
 //!   for everyone or for players. GM-only, off, unknown and malformed
 //!   entries are never mentioned to a player's device.
+//! - The table's messages ([`chat`]) reach only the people the Chat plugin
+//!   is on for: everyone, the GMs among themselves, the players among
+//!   themselves, or nobody. The host checks it on every send and every
+//!   frame, and again when the GM changes the setting.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub mod battle;
+pub mod chat;
 mod drawing;
 pub(crate) mod fog;
 mod handout;

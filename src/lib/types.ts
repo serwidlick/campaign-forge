@@ -1062,6 +1062,12 @@ export interface ChatAck {
 
 export interface MessageRules {
   playersMayMessage: boolean;
+  /**
+   * What the Chat plugin leaves this person able to do, on frames from
+   * the table: chat with anyone, with their own side only (the GMs, or
+   * the players), or not at all. Absent means "all".
+   */
+  chat?: "all" | "side" | "off";
 }
 
 /** A message or game command a device sends on its live socket. */

@@ -10,6 +10,16 @@
 //! they are in; the host keeps the choice per person, so their devices
 //! agree, and the devices decide what a mute silences.
 //!
+//! Who has chat at all is the Chat plugin's audience, a campaign setting
+//! (`storage/plugins.rs`). The rule is `share::chat`; the hub holds the
+//! audience as last read (`set_audience`) and asks the rule on every send,
+//! typing lease, seen report, mute and frame. Someone chat is not on for
+//! is sent no conversation, not even the general one, and nothing they
+//! send is taken. A change of audience ends the private conversations it
+//! no longer allows, and starts the general conversation afresh whenever
+//! it lets a side in that was shut out: what was said without them stays
+//! unseen by them.
+//!
 //! Locking: a command takes the seats lock (to check the sender's identity
 //! epoch and read their person key), then this hub's lock, and releases
 //! both. The roster task takes the hub lock on its own, after its seats
@@ -24,7 +34,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
+use super::super::share::chat::{self, Access};
 use super::super::share::{RosterEntry, roster::RosterRole};
+use crate::storage::plugins::Audience;
 
 /// The hosting GM's person key.
 pub const HOST_KEY: &str = "host";
@@ -251,6 +263,17 @@ impl Default for MessageRules {
     }
 }
 
+/// The rules as one person's devices are told them: the players' switch,
+/// and what the Chat plugin's audience leaves this person able to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatRules {
+    pub players_may_message: bool,
+    /// A host from before the plugin says nothing, which means all.
+    #[serde(default)]
+    pub chat: Access,
+}
+
 /// A message on its way in: who it is for, the conversation it continues
 /// (if the sender knew one), the sender's own id for it, and its text.
 #[derive(Debug, Clone)]
@@ -402,6 +425,12 @@ struct Hub {
     /// People on the roster as last published, and their roles.
     present: HashMap<String, RosterRole>,
     rules: MessageRules,
+    /// Who the Chat plugin is on for, as last read from the campaign.
+    audience: Audience,
+    /// Whether the GM side and the player side have each had chat for the
+    /// whole life of the general conversation, so could have read all of
+    /// it. A side let back in after being shut out gets a fresh one.
+    general_read_by: (bool, bool),
     conversations: HashMap<String, Conversation>,
     /// The live conversation between two people, by their sorted pair.
     by_pair: HashMap<(String, String), String>,
@@ -431,6 +460,10 @@ impl Default for Hub {
             revision: 0,
             present: HashMap::new(),
             rules: MessageRules::default(),
+            // Until the server says otherwise (it does before anyone can
+            // connect): as tables were before the plugin.
+            audience: Audience::Everyone,
+            general_read_by: (true, true),
             conversations,
             by_pair: HashMap::new(),
             general,
@@ -460,18 +493,24 @@ fn allowed(from: RosterRole, to: RosterRole, rules: MessageRules) -> bool {
     gm(from) || gm(to) || rules.players_may_message
 }
 
-/// Whether a typing lease still stands: both present, and the pair allowed
-/// (the general conversation asks only that the writer is present).
-fn lease_allowed(lease: &Lease, roles: &HashMap<String, RosterRole>, rules: MessageRules) -> bool {
+/// Whether a typing lease still stands: both present, chat on for both,
+/// and the pair allowed (the general conversation asks only that the
+/// writer is present and has chat).
+fn lease_allowed(
+    lease: &Lease,
+    roles: &HashMap<String, RosterRole>,
+    rules: MessageRules,
+    audience: Audience,
+) -> bool {
     let Some(&from) = roles.get(&lease.from) else {
         return false;
     };
     if lease.to == GENERAL_KEY {
-        return true;
+        return chat::admits(audience, from);
     }
     roles
         .get(&lease.to)
-        .is_some_and(|&to| allowed(from, to, rules))
+        .is_some_and(|&to| chat::may_exchange(audience, from, to) && allowed(from, to, rules))
 }
 
 /// Trims and checks a message's text.
@@ -511,7 +550,7 @@ pub struct ChatView {
     sent: HashMap<String, Sent>,
     typing: Option<Vec<String>>,
     general_typing: Option<Vec<String>>,
-    rules: Option<MessageRules>,
+    rules: Option<ChatRules>,
     last_seen_report: Option<Instant>,
 }
 
@@ -542,19 +581,26 @@ pub fn unix_now() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-/// Expires typing leases on time, and tells the hosting window what changed
-/// for it, until the table closes.
+/// Expires typing leases on time, takes the Chat plugin's audience whenever
+/// the campaign changes, and tells the hosting window what changed for it,
+/// until the table closes.
 pub async fn run<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     hub: Arc<MessageHub>,
     mut closing: watch::Receiver<bool>,
 ) {
-    use tauri::Emitter;
+    use tauri::{Emitter, Manager};
     let mut revision = hub.subscribe();
+    let state = app.state::<crate::storage::AppState>();
+    let mut campaign = state.changes();
     loop {
         if *closing.borrow_and_update() {
             break;
         }
+        // The GM changing who has chat reaches the hub here even with
+        // nobody connected, so the hosting window's own view follows.
+        campaign.borrow_and_update();
+        hub.set_audience(chat::audience_now(&state));
         let now = Instant::now();
         let next = hub.expire(now);
         let frame = hub.host_changes(now);
@@ -569,6 +615,7 @@ pub async fn run<R: tauri::Runtime>(
         };
         tokio::select! {
             result = revision.changed() => if result.is_err() { break },
+            result = campaign.changed() => if result.is_err() { break },
             result = closing.changed() => if result.is_err() { break },
             () = expiry => {}
         }
@@ -591,7 +638,7 @@ pub struct ChatFrame {
     #[serde(rename = "generalTyping", skip_serializing_if = "Option::is_none")]
     pub general_typing: Option<Vec<String>>,
     #[serde(rename = "messageRules", skip_serializing_if = "Option::is_none")]
-    pub rules: Option<MessageRules>,
+    pub rules: Option<ChatRules>,
 }
 
 impl ChatFrame {
@@ -721,11 +768,33 @@ impl MessageHub {
             }
         }
         hub.present = present;
-        // Roles may have changed (a player made GM): drop typing the rules no
-        // longer allow, and whatever people who left were writing.
-        let rules = hub.rules;
-        let roles = hub.present.clone();
-        hub.leases.retain(|_, l| lease_allowed(l, &roles, rules));
+        // Roles may have changed (a player made GM): end the conversations
+        // chat's audience no longer allows, drop typing the rules no longer
+        // allow, and whatever people who left were writing.
+        hub.enforce();
+        self.commit(hub);
+    }
+
+    /// Takes the Chat plugin's audience as the campaign has it now. Called
+    /// before every command and every frame, so a change takes effect on
+    /// the very next thing anyone sends or is sent; costs nothing when
+    /// nothing changed.
+    pub fn set_audience(&self, audience: Audience) {
+        let mut hub = self.hub();
+        if hub.audience == audience {
+            return;
+        }
+        hub.audience = audience;
+        // While chat is off nothing is said, so nobody misses anything.
+        if audience != Audience::Off {
+            let now = (audience.includes_gm(), audience.includes_players());
+            let read = hub.general_read_by;
+            if (now.0 && !read.0) || (now.1 && !read.1) {
+                hub.restart_general();
+            }
+            hub.general_read_by = now;
+        }
+        hub.enforce();
         self.commit(hub);
     }
 
@@ -740,8 +809,7 @@ impl MessageHub {
             return;
         }
         hub.rules = rules;
-        let roles = hub.present.clone();
-        hub.leases.retain(|_, l| lease_allowed(l, &roles, rules));
+        hub.enforce();
         self.commit(hub);
     }
 
@@ -789,6 +857,10 @@ impl MessageHub {
         if to == from {
             return Refusal::Invalid.ack(client_id);
         }
+        // Chat is not on for the sender: nothing of theirs is taken.
+        if !chat::admits(hub.audience, from_role) {
+            return Refusal::NotAllowed.ack(client_id);
+        }
         // The conversation this continues: the general one, or the pair's
         // (which may not exist yet).
         let current = if to == GENERAL_KEY {
@@ -797,7 +869,7 @@ impl MessageHub {
             let Some(&to_role) = hub.present.get(to) else {
                 return Refusal::NotAtTable.ack(client_id);
             };
-            if !allowed(from_role, to_role, hub.rules) {
+            if !hub.may(from_role, to_role) {
                 return Refusal::NotAllowed.ack(client_id);
             }
             hub.by_pair.get(&pair(from, to)).cloned()
@@ -882,11 +954,14 @@ impl MessageHub {
         let Some(&f) = hub.present.get(from) else {
             return;
         };
+        if !chat::admits(hub.audience, f) {
+            return;
+        }
         if to != GENERAL_KEY {
             let Some(&t) = hub.present.get(to) else {
                 return;
             };
-            if from == to || !allowed(f, t, hub.rules) {
+            if from == to || !hub.may(f, t) {
                 return;
             }
         }
@@ -942,17 +1017,21 @@ impl MessageHub {
         view.last_seen_report = Some(now);
         let mut hub = self.hub();
         let rules = hub.rules;
+        let audience = hub.audience;
         let roles = hub.present.clone();
         let Some(c) = hub.conversations.get_mut(cid) else {
             return;
         };
-        if !c.has(from) || !roles.contains_key(from) {
+        let Some(&role) = roles.get(from) else {
+            return;
+        };
+        if !c.has(from) || !chat::admits(audience, role) {
             return;
         }
         if !c.is_general() {
             let other = c.other(from).to_owned();
-            match (roles.get(from), roles.get(&other)) {
-                (Some(f), Some(t)) if allowed(*f, *t, rules) => {}
+            match roles.get(&other) {
+                Some(&t) if chat::may_exchange(audience, role, t) && allowed(role, t, rules) => {}
                 _ => return,
             }
         }
@@ -973,7 +1052,11 @@ impl MessageHub {
     /// and at the table. Returns whether the choice was taken.
     pub fn mute(&self, from: &str, cid: &str, on: bool) -> bool {
         let mut hub = self.hub();
-        if !hub.present.contains_key(from)
+        // Someone chat is not on for has no conversations to mute.
+        if !hub
+            .present
+            .get(from)
+            .is_some_and(|&role| chat::admits(hub.audience, role))
             || !hub.conversations.get(cid).is_some_and(|c| c.has(from))
         {
             return false;
@@ -1053,8 +1136,14 @@ impl MessageHub {
         let snapshot = !view.started;
         view.started = true;
 
-        let mut mine: Vec<&Conversation> =
-            hub.conversations.values().filter(|c| c.has(key)).collect();
+        // Someone chat is not on for has no conversations: a snapshot says
+        // so by being empty, and changes end whatever they were sent before.
+        let admitted = hub.admits(key);
+        let mut mine: Vec<&Conversation> = hub
+            .conversations
+            .values()
+            .filter(|c| admitted && c.has(key))
+            .collect();
         mine.sort_by(|a, b| a.cid.cmp(&b.cid));
         if snapshot {
             let conversations = snapshot_within_budget(&hub, &mine, key, SNAPSHOT_BUDGET);
@@ -1118,7 +1207,7 @@ impl MessageHub {
         let mut typing: Vec<String> = hub
             .leases
             .values()
-            .filter(|l| l.to == key && l.expires > now)
+            .filter(|l| admitted && l.to == key && l.expires > now)
             .map(|l| l.from.clone())
             .collect();
         typing.sort();
@@ -1131,7 +1220,7 @@ impl MessageHub {
         let mut general_typing: Vec<String> = hub
             .leases
             .values()
-            .filter(|l| l.to == GENERAL_KEY && l.from != key && l.expires > now)
+            .filter(|l| admitted && l.to == GENERAL_KEY && l.from != key && l.expires > now)
             .map(|l| l.from.clone())
             .collect();
         general_typing.sort();
@@ -1140,9 +1229,13 @@ impl MessageHub {
             view.general_typing = Some(general_typing.clone());
             frame.general_typing = Some(general_typing);
         }
-        if view.rules != Some(hub.rules) {
-            view.rules = Some(hub.rules);
-            frame.rules = Some(hub.rules);
+        let rules = ChatRules {
+            players_may_message: hub.rules.players_may_message,
+            chat: hub.access(key),
+        };
+        if view.rules != Some(rules) {
+            view.rules = Some(rules);
+            frame.rules = Some(rules);
         }
         frame
     }
@@ -1165,6 +1258,68 @@ fn sent_of(hub: &Hub, c: &Conversation, key: &str) -> Sent {
 }
 
 impl Hub {
+    /// Whether chat is on for `key`. Someone the roster has not published
+    /// yet has no role to judge by: they have chat only when everyone does.
+    fn admits(&self, key: &str) -> bool {
+        match self.present.get(key) {
+            Some(&role) => chat::admits(self.audience, role),
+            None => self.audience == Audience::Everyone,
+        }
+    }
+
+    /// What `key`'s devices are told chat lets them do.
+    fn access(&self, key: &str) -> Access {
+        match self.present.get(key) {
+            Some(&role) => chat::access(self.audience, role),
+            None if self.audience == Audience::Everyone => Access::All,
+            None => Access::Off,
+        }
+    }
+
+    /// Whether `from` may message (or type to, or mark seen) `to`: chat is
+    /// on for both, and the players' switch allows the pair.
+    fn may(&self, from: RosterRole, to: RosterRole) -> bool {
+        chat::may_exchange(self.audience, from, to) && allowed(from, to, self.rules)
+    }
+
+    /// Brings what is kept into line with chat's audience and the rules as
+    /// they are now: ends every private conversation the audience does not
+    /// allow, and every typing lease that no longer stands. The players'
+    /// switch ends no conversation, only typing.
+    fn enforce(&mut self) {
+        let audience = self.audience;
+        let gone: Vec<String> = self
+            .conversations
+            .values()
+            .filter(|c| !c.is_general())
+            .filter(|c| {
+                !matches!(
+                    (self.present.get(&c.a), self.present.get(&c.b)),
+                    (Some(&a), Some(&b)) if chat::may_exchange(audience, a, b)
+                )
+            })
+            .map(|c| c.cid.clone())
+            .collect();
+        for cid in gone {
+            self.end(&cid);
+        }
+        let rules = self.rules;
+        let roles = &self.present;
+        self.leases
+            .retain(|_, l| lease_allowed(l, roles, rules, audience));
+    }
+
+    /// Ends the general conversation and starts an empty one under a new
+    /// id, read by nobody yet.
+    fn restart_general(&mut self) {
+        let old = std::mem::replace(&mut self.general, uuid::Uuid::new_v4().to_string());
+        self.end(&old);
+        self.conversations.insert(
+            self.general.clone(),
+            Conversation::general(self.general.clone()),
+        );
+    }
+
     fn is_muted(&self, key: &str, cid: &str) -> bool {
         self.muted.get(key).is_some_and(|set| set.contains(cid))
     }
@@ -1265,6 +1420,9 @@ fn snapshot_within_budget(
     }
     out
 }
+
+#[cfg(test)]
+mod audience_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1646,7 +1804,13 @@ mod tests {
         assert!(!chats.conversations[0].muted);
         assert_eq!(first.typing, Some(vec![]));
         assert_eq!(first.general_typing, Some(vec![]));
-        assert_eq!(first.rules, Some(MessageRules::default()));
+        assert_eq!(
+            first.rules,
+            Some(ChatRules {
+                players_may_message: true,
+                chat: Access::All,
+            })
+        );
         assert!(hub.frame_for("player:a", &mut v, Instant::now()).is_empty());
     }
 

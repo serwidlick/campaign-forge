@@ -11,7 +11,10 @@
  * - `acks`: answers to this socket's sends, by `clientId`;
  * - `typing`: who is typing to this person now;
  * - `generalTyping`: who else is writing in the general conversation;
- * - `messageRules`: `{ playersMayMessage }`;
+ * - `messageRules`: `{ playersMayMessage, chat }`, where `chat` is what
+ *   the Chat plugin leaves this person able to do ("all", "side" or
+ *   "off"; absent from a host older than the plugin, meaning all). With
+ *   chat off for this person the host sends no conversations at all;
  * - `epoch` (with `you`): the seat's identity epoch.
  *
  * One conversation is with `GENERAL` rather than a person: everyone at the

@@ -17,12 +17,21 @@ try {
   await mount(page, "tests/browser/plugins-fixture.jsx", {});
   await page.goto("http://127.0.0.1/");
   const shot = async (name) => {
-    if (shots) await page.screenshot({ path: path.join(shots, name) });
+    if (!shots) return;
+    // Let hover tips and arriving messages settle before the picture.
+    await page.mouse.move(1270, 710);
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: path.join(shots, name) });
   };
 
   const gm = page.getByRole("region", { name: "GM view" });
   const player = page.getByRole("region", { name: "Player view" });
-  const audience = (name) => gm.getByRole("radio", { name, exact: true });
+  // Each plugin is a row of the menu with its own audience switch.
+  const row = (plugin) => gm.getByRole("region", { name: plugin, exact: true });
+  const audienceOf = (plugin) => (name) =>
+    row(plugin).getByRole("radio", { name, exact: true });
+  const audience = audienceOf("Dice tray");
+  const dice = row("Dice tray");
   const openForGm = gm.getByRole("button", { name: "Open Dice tray" });
   const playerButton = player.getByRole("button", { name: "Dice tray" });
 
@@ -63,6 +72,11 @@ try {
     await page.evaluate(() => window.writes.map((w) => w.audience)),
     ["gm", "players", "everyone", "off"],
   );
+  // Chat was not touched by any of that.
+  assert.equal(
+    await audienceOf("Chat")("Off").getAttribute("aria-checked"),
+    "true",
+  );
 
   // A refused save is shown and leaves the choice where it was.
   await page.evaluate(() => {
@@ -96,7 +110,7 @@ try {
         ? document.activeElement.textContent
         : null,
     );
-  assert.equal(await gm.locator('[role="radio"][tabindex="0"]').count(), 1);
+  assert.equal(await dice.locator('[role="radio"][tabindex="0"]').count(), 1);
   await page.evaluate(() => {
     window.saveDelay = 400;
   });
@@ -106,28 +120,28 @@ try {
   // A second key during the save changes nothing.
   await page.keyboard.press("ArrowRight");
   assert.equal(await focused(), "GM only");
-  await gm
+  await dice
     .locator('[role="radio"][aria-checked="true"]')
     .getByText("GM only")
     .waitFor();
   assert.equal(await focused(), "GM only");
   await page.keyboard.press("ArrowLeft");
-  await gm
+  await dice
     .locator('[role="radio"][aria-checked="true"]')
     .getByText("Everyone")
     .waitFor();
   await page.keyboard.press("Home");
-  await gm
+  await dice
     .locator('[role="radio"][aria-checked="true"]')
     .getByText("Off")
     .waitFor();
   assert.equal(await focused(), "Off");
   await page.keyboard.press("ArrowLeft");
-  await gm
+  await dice
     .locator('[role="radio"][aria-checked="true"]')
     .getByText("Players only")
     .waitFor();
-  assert.equal(await gm.locator('[role="radio"][tabindex="0"]').count(), 1);
+  assert.equal(await dice.locator('[role="radio"][tabindex="0"]').count(), 1);
   await page.evaluate(() => {
     window.saveDelay = 0;
   });
@@ -147,6 +161,125 @@ try {
     window.touchCampaign();
   });
   await gm.getByRole("alert").waitFor({ state: "detached" });
+  // ---- Chat: the switch for the table's messages --------------------------
+  // It lives on the presence bubbles, which float over every screen, so
+  // it has no panel to open and no button in the player's banner.
+  const chat = audienceOf("Chat");
+  const bubbles = page.locator("table-presence");
+  const tableBubble = bubbles.getByRole("button", { name: /^Table chat/ });
+  const card = bubbles.getByRole("dialog");
+  const log = card.getByRole("log");
+  const sit = (label) =>
+    page
+      .getByRole("group", { name: "Whose window" })
+      .getByRole("button", { name: label })
+      .click();
+  const closeCard = async () => {
+    await card.getByRole("button", { name: "Close" }).click();
+    await card.waitFor({ state: "detached" });
+  };
+  const say = async (text) => {
+    await card.getByRole("textbox").fill(text);
+    await card.getByRole("button", { name: "Send" }).click();
+    await log.getByText(text).waitFor();
+  };
+  // Off until the GM switches it on. Nothing looks broken meanwhile: the
+  // menu says what off means, there is no Table bubble, and a person's
+  // card says chat is off and where the GM changes that.
+  assert.equal(await chat("Off").getAttribute("aria-checked"), "true");
+  await row("Chat")
+    .getByText(/nobody at the table can send or read messages/)
+    .waitFor();
+  await bubbles.getByRole("button", { name: /^Mira/ }).click();
+  await card.getByText(/Chat is off for you.*under Plugins/).waitFor();
+  assert.equal(await card.getByRole("textbox").isDisabled(), true);
+  assert.equal(await tableBubble.count(), 0);
+  await shot("chat-off.png");
+  await closeCard();
+  await sit("Mira's window");
+  await bubbles.getByRole("button", { name: /^Game Master/ }).click();
+  await card.getByText("Chat is switched off at this table.").waitFor();
+  await closeCard();
+  assert.equal(await tableBubble.count(), 0);
+  await sit("The GM's window");
+
+  // The GM switches it on for everyone.
+  await chat("Everyone").click();
+  await row("Chat")
+    .getByText(/on the bubbles/)
+    .waitFor();
+  assert.equal(await gm.getByRole("button", { name: "Open Chat" }).count(), 0);
+  assert.equal(await player.getByRole("button", { name: "Chat" }).count(), 0);
+
+  // The GM writes to the table from the Table bubble.
+  await tableBubble.click();
+  await say("Roll for initiative");
+  await shot("chat-gm.png");
+  await closeCard();
+
+  // In Mira's window the bubble counts it as unread; she reads and answers.
+  await sit("Mira's window");
+  await bubbles
+    .getByRole("button", { name: /^Table chat.*1 unread message$/ })
+    .waitFor();
+  await tableBubble.click();
+  await log.getByText("Roll for initiative").waitFor();
+  await log.getByText("Game Master").waitFor();
+  await say("Seventeen");
+  await bubbles
+    .getByRole("button", { name: /^Table chat, everyone at the table$/ })
+    .waitFor();
+  await shot("chat-player.png");
+  await closeCard();
+
+  // Players only: the GM's window loses the conversation, and its message
+  // boxes say why. Mira keeps hers and what was said in it.
+  await chat("Players only").click();
+  await tableBubble.waitFor();
+  await tableBubble.click();
+  await log.getByText("Roll for initiative").waitFor();
+  await say("Do not tell the GM");
+  await closeCard();
+  // The GM is not someone she can write to any more.
+  await bubbles.getByRole("button", { name: /^Game Master/ }).click();
+  await card.getByText("Chat is on for players only.").waitFor();
+  assert.equal(await card.getByRole("textbox").isDisabled(), true);
+  await closeCard();
+  await sit("The GM's window");
+  await bubbles.getByRole("button", { name: /^Mira/ }).waitFor();
+  await tableBubble.waitFor({ state: "detached" });
+  await bubbles.getByRole("button", { name: /^Mira/ }).click();
+  await card.getByText(/Chat is off for you/).waitFor();
+  assert.equal(await card.getByRole("textbox").isDisabled(), true);
+  await closeCard();
+
+  // GM only: the GM has a conversation again, a fresh one with nothing the
+  // players said among themselves; Mira has none.
+  await chat("GM only").click();
+  await tableBubble.click();
+  await card.getByText("Say something to everyone at the table.").waitFor();
+  assert.equal(await log.getByText("Do not tell the GM").count(), 0);
+  assert.equal(await log.getByText("Roll for initiative").count(), 0);
+  await closeCard();
+  await sit("Mira's window");
+  await bubbles.getByRole("button", { name: /^Game Master/ }).waitFor();
+  await tableBubble.waitFor({ state: "detached" });
+
+  // Off closes a card that is open; on again brings an empty conversation.
+  await chat("Everyone").click();
+  await tableBubble.click();
+  await card.getByText("Say something to everyone at the table.").waitFor();
+  await chat("Off").click();
+  await tableBubble.waitFor({ state: "detached" });
+  await sit("The GM's window");
+  await bubbles.getByRole("button", { name: /^Mira/ }).waitFor();
+  await tableBubble.waitFor({ state: "detached" });
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.writes.filter((w) => w.id === "chat").map((w) => w.audience),
+    ),
+    ["everyone", "players", "gm", "everyone", "off"],
+  );
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

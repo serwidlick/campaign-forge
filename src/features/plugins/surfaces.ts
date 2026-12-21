@@ -7,21 +7,47 @@
  * To add a plugin: list it in `BUILT_IN` (src-tauri/src/storage/plugins.rs)
  * and give it a surface here. The same surface serves the GM's Plugins
  * screen and the player view.
+ *
+ * A plugin that already has its place on screen has no panel to open and
+ * says where it is instead (`where`). Chat is one: it lives on the
+ * presence bubbles that float over every screen (src/lib/presence/), so
+ * it stays within reach while the map or a scene is showing, with its
+ * unread counts on the bubbles.
  */
-import { Dice5, type LucideIcon } from "lucide-react";
+import { Dice5, MessagesSquare, type LucideIcon } from "lucide-react";
 import type { ComponentType } from "react";
 
 import { DiceTray } from "./DiceTray";
 
 export interface PluginSurface {
   icon: LucideIcon;
-  Surface: ComponentType;
+  /** The panel it opens in, for a plugin that has one. */
+  Surface?: ComponentType;
+  /** Where to find it, for a plugin that is already on screen. */
+  where?: string;
+  /** What being off means, for a plugin whose absence would be missed. */
+  whenOff?: string;
 }
 
 const SURFACES = new Map<string, PluginSurface>([
   ["dice-tray", { icon: Dice5, Surface: DiceTray }],
+  [
+    "chat",
+    {
+      icon: MessagesSquare,
+      where:
+        "Chat is on the bubbles at the edge of the window while a table is open: Table is the conversation for everyone, and each person's bubble is a private one. Unread messages are counted on the bubbles.",
+      whenOff:
+        "While chat is off nobody at the table can send or read messages, and the Table bubble is hidden. Tables from before plugins had chat for everyone: choose Everyone to have that back.",
+    },
+  ],
 ]);
 
 export function surfaceOf(id: string): PluginSurface | null {
   return SURFACES.get(id) ?? null;
+}
+
+/** Whether this version of the app has a panel to open for `id`. */
+export function hasPanel(id: string): boolean {
+  return SURFACES.get(id)?.Surface !== undefined;
 }

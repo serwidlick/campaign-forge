@@ -93,8 +93,13 @@ export function PluginsScreen({ onClose }: { onClose: () => void }) {
         {settings?.map((plugin) => {
           const surface = surfaceOf(plugin.id);
           const Icon = surface?.icon ?? Puzzle;
-          const usable = surface !== null && onForGm(plugin.audience);
+          const Surface = surface?.Surface;
+          const usable = Surface !== undefined && onForGm(plugin.audience);
           const open = usable && openId === plugin.id;
+          // A plugin with its own place on screen says where, while it is
+          // on for anyone.
+          const where =
+            plugin.audience !== "off" ? surface?.where : surface?.whenOff;
           return (
             <section
               key={plugin.id}
@@ -170,11 +175,16 @@ export function PluginsScreen({ onClose }: { onClose: () => void }) {
                   </span>
                 </div>
               </div>
+              {where && (
+                <p className="mt-3 border-t border-ink-800 pt-3 text-xs text-ink-400">
+                  {where}
+                </p>
+              )}
               {usable && (
                 <div className="mt-3 border-t border-ink-800 pt-3">
                   {open ? (
                     <>
-                      <surface.Surface />
+                      <Surface />
                       <Button
                         variant="ghost"
                         size="sm"

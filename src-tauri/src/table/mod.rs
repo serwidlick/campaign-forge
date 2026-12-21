@@ -595,6 +595,13 @@ pub async fn scene_command(
 
 // ---- Messages (the hosting window) ------------------------------------------
 
+/// Who the Chat plugin is on for in the open campaign right now. Each
+/// command below reads it before taking the host lock and hands it to the
+/// hub, so the GM's own sends are checked against the setting as it is.
+fn chat_audience(app: &AppHandle) -> crate::storage::plugins::Audience {
+    share::chat::audience_now(&app.state::<AppState>())
+}
+
 fn hosting(table: &TableState) -> CommandResult<std::sync::MutexGuard<'_, Option<Host>>> {
     let guard = lock(&table.host)?;
     if guard.is_none() {
@@ -607,14 +614,17 @@ fn hosting(table: &TableState) -> CommandResult<std::sync::MutexGuard<'_, Option
 /// none of these commands is reachable from `/api/gm/call`.
 #[tauri::command]
 pub fn table_send_message(
+    app: AppHandle,
     table: State<'_, TableState>,
     to: String,
     cid: Option<String>,
     text: String,
     client_id: String,
 ) -> CommandResult<server::messages::ChatAck> {
+    let audience = chat_audience(&app);
     let guard = hosting(&table)?;
     let host = guard.as_ref().expect("checked");
+    host.messages.set_audience(audience);
     Ok(host.messages.send(
         0,
         server::messages::HOST_KEY,
@@ -631,9 +641,16 @@ pub fn table_send_message(
 }
 
 #[tauri::command]
-pub fn table_set_typing(table: State<'_, TableState>, to: String, on: bool) -> CommandResult<()> {
+pub fn table_set_typing(
+    app: AppHandle,
+    table: State<'_, TableState>,
+    to: String,
+    on: bool,
+) -> CommandResult<()> {
+    let audience = chat_audience(&app);
     let guard = hosting(&table)?;
     let host = guard.as_ref().expect("checked");
+    host.messages.set_audience(audience);
     host.messages.typing(
         0,
         server::messages::HOST_KEY,
@@ -645,9 +662,16 @@ pub fn table_set_typing(table: State<'_, TableState>, to: String, on: bool) -> C
 }
 
 #[tauri::command]
-pub fn table_mark_seen(table: State<'_, TableState>, cid: String, seq: u64) -> CommandResult<()> {
+pub fn table_mark_seen(
+    app: AppHandle,
+    table: State<'_, TableState>,
+    cid: String,
+    seq: u64,
+) -> CommandResult<()> {
+    let audience = chat_audience(&app);
     let guard = hosting(&table)?;
     let host = guard.as_ref().expect("checked");
+    host.messages.set_audience(audience);
     let mut view = lock(&host.host_seen)?;
     host.messages.seen(
         &mut view,
@@ -661,9 +685,16 @@ pub fn table_mark_seen(table: State<'_, TableState>, cid: String, seq: u64) -> C
 
 /// The hosting GM mutes (or unmutes) one of their conversations.
 #[tauri::command]
-pub fn table_mute_chat(table: State<'_, TableState>, cid: String, on: bool) -> CommandResult<()> {
+pub fn table_mute_chat(
+    app: AppHandle,
+    table: State<'_, TableState>,
+    cid: String,
+    on: bool,
+) -> CommandResult<()> {
+    let audience = chat_audience(&app);
     let guard = hosting(&table)?;
     let host = guard.as_ref().expect("checked");
+    host.messages.set_audience(audience);
     host.messages
         .mute(server::messages::HOST_KEY, &cid, on)
         .then_some(())
@@ -730,9 +761,14 @@ pub fn table_message_rules(
 /// The hosting GM's conversations, typing and rules as they are now; the
 /// `table://chats` event then carries what changes.
 #[tauri::command]
-pub fn table_chats(table: State<'_, TableState>) -> CommandResult<server::messages::ChatFrame> {
+pub fn table_chats(
+    app: AppHandle,
+    table: State<'_, TableState>,
+) -> CommandResult<server::messages::ChatFrame> {
+    let audience = chat_audience(&app);
     let guard = hosting(&table)?;
     let host = guard.as_ref().expect("checked");
+    host.messages.set_audience(audience);
     Ok(host.messages.host_snapshot(std::time::Instant::now()))
 }
 

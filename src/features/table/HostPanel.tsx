@@ -28,6 +28,7 @@ import {
   withGm,
   withoutDevice,
 } from "./players-model";
+import { audienceIn, onForPlayers } from "@/features/plugins/plugin-model";
 import { useCampaignStore } from "@/stores/campaign-store";
 import { useTableStore } from "@/stores/table-store";
 import { tableAddresses } from "./table-address";
@@ -683,7 +684,20 @@ function PlayerMessagesToggle() {
   );
   const refreshHost = useTableStore((s) => s.refreshHost);
   const [pending, setPending] = useState<boolean | null>(null);
+  // Chat is a plugin, off until switched on. Say so here, where the GM
+  // looks for it, rather than show a switch that would do nothing.
+  const chat = useCampaignStore((s) => audienceIn(s.campaign, "chat"));
   if (!hostingHere || fromHost === undefined) return null;
+  if (!onForPlayers(chat)) {
+    return (
+      <p className="text-xs text-ink-400">
+        {chat === "off"
+          ? "Chat is switched off, so nobody at the table can send messages."
+          : "Chat is on for GMs only, so players cannot send messages."}{" "}
+        Choose who has it under Plugins.
+      </p>
+    );
+  }
   const allowed = pending ?? fromHost;
   return (
     <label className="flex items-center gap-2 text-xs text-ink-400">

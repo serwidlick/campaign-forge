@@ -7,8 +7,9 @@ import { surfaceOf } from "./surfaces";
 
 /**
  * A button in the player's banner for each plugin the GM has switched on
- * for players and this version of the app can show. Nothing when there are
- * none, so a table without plugins looks as it always did.
+ * for players and this version of the app has a panel for. Nothing when
+ * there are none, so a table without plugins looks as it always did. A
+ * plugin with its own place on screen (chat, on the bubbles) gets none.
  */
 export function PlayerPluginButtons({
   plugins,
@@ -21,7 +22,7 @@ export function PlayerPluginButtons({
     <>
       {plugins.map((plugin) => {
         const surface = surfaceOf(plugin.id);
-        if (!surface) return null;
+        if (!surface?.Surface) return null;
         return (
           <Button
             key={plugin.id}
@@ -47,7 +48,7 @@ export function PlayerPluginPanel({
   onClose: () => void;
 }) {
   const surface = surfaceOf(plugin.id);
-  if (!surface) return null;
+  if (!surface?.Surface) return null;
   return (
     <div className="absolute inset-0 z-20 flex flex-col bg-ink-950">
       <div className="flex items-center gap-3 border-b border-ink-800 bg-ink-900 px-3 py-2">
