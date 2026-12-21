@@ -8,6 +8,7 @@ import {
   FileUp,
   Library,
   PanelsTopLeft,
+  Puzzle,
   MonitorPlay,
   Map as MapIcon,
   Radio,
@@ -37,6 +38,7 @@ import { ThemePicker } from "@/components/ThemePicker";
 import { deferredPanel } from "@/components/deferred-panel";
 import { JournalList } from "@/features/journal/JournalList";
 import { isShared, localPreviewSource } from "@/features/player/player-model";
+import { PluginsScreen } from "@/features/plugins/PluginsScreen";
 import { Portrait } from "@/features/images/Portrait";
 import { portraitOf } from "@/features/images/portrait-model";
 import { SceneDialog } from "@/features/scenes/SceneDialog";
@@ -145,7 +147,14 @@ export function BibleScreen() {
   // ("Continue and host"); the request is consumed here so a later campaign
   // opens on its elements as usual.
   const [view, updateView] = useState<
-    "elements" | "timeline" | "graph" | "journal" | "table" | "import" | "trash"
+    | "elements"
+    | "timeline"
+    | "graph"
+    | "journal"
+    | "table"
+    | "plugins"
+    | "import"
+    | "trash"
   >(() => useCampaignStore.getState().landing ?? "elements");
   const setLanding = useCampaignStore((s) => s.setLanding);
   useEffect(() => setLanding(null), [setLanding]);
@@ -192,7 +201,9 @@ export function BibleScreen() {
       useCampaignStore.subscribe((next, previous) => {
         if (next.mainVisit === previous.mainVisit) return;
         updateView((v) =>
-          v === "graph" || v === "table" || v === "import" ? "elements" : v,
+          v === "graph" || v === "table" || v === "plugins" || v === "import"
+            ? "elements"
+            : v,
         );
         updateCalendarOpen(false);
       }),
@@ -669,6 +680,14 @@ export function BibleScreen() {
             tone={agentOpen ? "accent" : "default"}
             onClick={toggleAgent}
           />
+          <RailButton
+            label="Plugins"
+            icon={<Puzzle size={18} />}
+            active={view === "plugins"}
+            onClick={() =>
+              setView((v) => (v === "plugins" ? "elements" : "plugins"))
+            }
+          />
           <RailSpacer />
           <RailButton
             label="Preview"
@@ -1065,19 +1084,21 @@ export function BibleScreen() {
               <span className="truncate text-ink-400">
                 {view === "table"
                   ? "Table"
-                  : view === "graph"
-                    ? "Graph"
-                    : view === "timeline"
-                      ? "Timeline"
-                      : view === "journal"
-                        ? "Journal"
-                        : view === "import"
-                          ? "Import a PDF"
-                          : view === "trash"
-                            ? "Recently deleted"
-                            : filter
-                              ? filterNames(filter).plural
-                              : "Everything"}
+                  : view === "plugins"
+                    ? "Plugins"
+                    : view === "graph"
+                      ? "Graph"
+                      : view === "timeline"
+                        ? "Timeline"
+                        : view === "journal"
+                          ? "Journal"
+                          : view === "import"
+                            ? "Import a PDF"
+                            : view === "trash"
+                              ? "Recently deleted"
+                              : filter
+                                ? filterNames(filter).plural
+                                : "Everything"}
               </span>
               <span className="flex-1" />
               {view === "elements" &&
@@ -1152,6 +1173,8 @@ export function BibleScreen() {
                     qrChoice={qrChoice}
                     setQrChoice={setQrChoice}
                   />
+                ) : view === "plugins" ? (
+                  <PluginsScreen onClose={() => setView("elements")} />
                 ) : view === "graph" ? (
                   <GraphPanel />
                 ) : view === "import" ? (

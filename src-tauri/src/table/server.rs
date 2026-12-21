@@ -601,6 +601,11 @@ pub struct TableChange {
     /// Answers to this socket's game commands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game_acks: Option<Vec<games::GameAck>>,
+    /// The plugins switched on for this player, on a socket's first frame
+    /// and whenever the set changes. Never sent to a GM's device, which
+    /// reads the settings themselves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugins: Option<Vec<share::plugins::SharedPlugin>>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

@@ -2,6 +2,11 @@ import { useMemo, useState } from "react";
 
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { PlayerScreen } from "@/features/player/PlayerScreen";
+import {
+  PlayerPluginButtons,
+  PlayerPluginPanel,
+} from "@/features/plugins/PlayerPlugins";
+import { usePlayerPlugin } from "@/features/plugins/use-player-plugin";
 import { remoteSource } from "@/features/player/player-model";
 import { readCalendar } from "@/features/timeline/calendar-model";
 import { useTableStore } from "@/stores/table-store";
@@ -19,6 +24,14 @@ export function TableScreen() {
   const gamesEnabled = useTableStore((s) => s.gamesEnabled);
   const gamesTurns = useTableStore((s) => s.gamesTurns);
   const gamesShow = useTableStore((s) => s.gamesShow);
+  const plugins = useTableStore((s) => s.plugins);
+  // A plugin lies over the player view like the games do. The GM switching
+  // it off closes it for good, and so does anything that covers it.
+  const {
+    plugin,
+    open: openPluginById,
+    close: closePlugin,
+  } = usePlayerPlugin(plugins);
   // The games lie over the player view, so what the player had open on
   // the table is still there when they come back. The GM switching the
   // games off hides them; the GM showing something brings the player back
@@ -30,13 +43,18 @@ export function TableScreen() {
   );
   if ((spotlight?.seq ?? null) !== spotlightSeen) {
     setSpotlightSeen(spotlight?.seq ?? null);
-    if (spotlight) setPlaying(false);
+    if (spotlight) {
+      setPlaying(false);
+      closePlugin();
+    }
   }
   // Taking up an invitation from someone's card brings the games up.
   const [showSeen, setShowSeen] = useState(gamesShow);
   if (gamesShow !== showSeen) {
     setShowSeen(gamesShow);
     setPlaying(true);
+    // The games cover the plugin; it does not come back when they close.
+    closePlugin();
   }
   const showingGames = playing && gamesEnabled && games !== null;
 
@@ -73,11 +91,17 @@ export function TableScreen() {
         subtitle={session.info.system ?? undefined}
         banner={banner}
         bannerExtra={
-          <TableGamesButton
-            enabled={gamesEnabled}
-            turns={gamesTurns}
-            onClick={() => setPlaying(true)}
-          />
+          <>
+            <PlayerPluginButtons plugins={plugins} onOpen={openPluginById} />
+            <TableGamesButton
+              enabled={gamesEnabled}
+              turns={gamesTurns}
+              onClick={() => {
+                setPlaying(true);
+                closePlugin();
+              }}
+            />
+          </>
         }
         exitLabel="Leave table"
         onExit={() => void leave()}
@@ -87,6 +111,9 @@ export function TableScreen() {
       />
       {showingGames && (
         <TableGamesPanel games={games} onClose={() => setPlaying(false)} />
+      )}
+      {plugin && !showingGames && (
+        <PlayerPluginPanel plugin={plugin} onClose={closePlugin} />
       )}
     </div>
   );

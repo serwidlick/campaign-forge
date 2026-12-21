@@ -1642,3 +1642,110 @@ async fn game_commands_change_every_players_picture_and_answer_the_sender() {
     );
     table.close().await;
 }
+
+#[tokio::test]
+async fn players_are_told_which_plugins_are_on_for_them() {
+    use crate::storage::plugins::Audience;
+    let ids = |f: &TableChange| {
+        f.plugins
+            .as_ref()
+            .map(|p| p.iter().map(|p| p.id.clone()).collect::<Vec<_>>())
+    };
+    let table = plain_table().await;
+    let state = table.app.state::<AppState>();
+    let campaign = state.current_campaign().unwrap().id;
+    let set = |audience| {
+        state
+            .set_plugin_audience(&campaign, "dice-tray", audience)
+            .unwrap();
+    };
+
+    // Nothing is on: the first frame says so, rather than saying nothing.
+    let mira = table.seat("Mira").await;
+    let mut socket = connect(&table.origin, &table.http, None, &mira.token, true).await;
+    let first = receive(&mut socket).await;
+    assert_eq!(ids(&first), Some(Vec::new()));
+    drain(&mut socket).await;
+
+    set(Audience::Everyone);
+    let on = frame_until(&mut socket, |f| f.plugins.is_some()).await;
+    assert_eq!(ids(&on), Some(vec!["dice-tray".to_owned()]));
+    assert_eq!(on.plugins.unwrap()[0].name, "Dice tray");
+
+    // Players only is the same set for a player: nothing to say.
+    set(Audience::Players);
+    silent(&mut socket).await;
+
+    // GM only takes it away from the players at the table.
+    set(Audience::Gm);
+    let off = frame_until(&mut socket, |f| f.plugins.is_some()).await;
+    assert_eq!(ids(&off), Some(Vec::new()));
+    set(Audience::Off);
+    silent(&mut socket).await;
+
+    // A player who sits down later starts with what is on now.
+    set(Audience::Players);
+    let bo = table.seat("Bo").await;
+    let mut late = connect(&table.origin, &table.http, None, &bo.token, true).await;
+    assert_eq!(
+        ids(&receive(&mut late).await),
+        Some(vec!["dice-tray".to_owned()])
+    );
+
+    // A GM's device reads the settings themselves and is sent no list.
+    let gm = table.seat("Ava").await;
+    table.pair(&gm.token, "Ava", true);
+    let mut gm_socket = connect(&table.origin, &table.http, None, &gm.token, false).await;
+    assert!(receive(&mut gm_socket).await.plugins.is_none());
+
+    // The same GM device looking at the player view is a player there.
+    let mut as_player = connect(&table.origin, &table.http, None, &gm.token, true).await;
+    assert_eq!(
+        ids(&receive(&mut as_player).await),
+        Some(vec!["dice-tray".to_owned()])
+    );
+    table.close().await;
+}
+
+#[tokio::test]
+async fn a_device_paired_mid_socket_is_told_its_plugins_again() {
+    use crate::storage::plugins::Audience;
+    let ids = |f: &TableChange| {
+        f.plugins
+            .as_ref()
+            .map(|p| p.iter().map(|p| p.id.clone()).collect::<Vec<_>>())
+    };
+    let table = plain_table().await;
+    let state = table.app.state::<AppState>();
+    let campaign = state.current_campaign().unwrap().id;
+    state
+        .set_plugin_audience(&campaign, "dice-tray", Audience::Players)
+        .unwrap();
+
+    let cy = table.seat("Cy").await;
+    let mut socket = connect(&table.origin, &table.http, None, &cy.token, false).await;
+    let first = receive(&mut socket).await;
+    assert_eq!(ids(&first), Some(vec!["dice-tray".to_owned()]));
+    drain(&mut socket).await;
+
+    // Paired as a player: a new identity starts over with the full list,
+    // though the set itself has not changed.
+    table.pair(&cy.token, "Cy", false);
+    let renewed = frame_until(&mut socket, |f| f.player_name.is_some()).await;
+    assert_eq!(ids(&renewed), Some(vec!["dice-tray".to_owned()]));
+    drain(&mut socket).await;
+
+    // Paired as a GM: the device reads the settings itself from here on,
+    // and a change to the set sends it no list.
+    table.pair(&cy.token, "Cy", true);
+    let promoted = frame_until(&mut socket, |f| f.player_name.is_some()).await;
+    assert!(promoted.gm);
+    assert!(promoted.plugins.is_none());
+    drain(&mut socket).await;
+    state
+        .set_plugin_audience(&campaign, "dice-tray", Audience::Gm)
+        .unwrap();
+    let after = frame_until(&mut socket, |f| f.changes.is_some()).await;
+    assert!(after.plugins.is_none());
+    table.close().await;
+}

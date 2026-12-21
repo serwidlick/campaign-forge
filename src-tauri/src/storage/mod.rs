@@ -29,6 +29,7 @@ pub(crate) mod fog;
 mod frontmatter;
 mod links;
 mod model;
+pub mod plugins;
 pub(crate) mod scenes;
 mod search;
 mod sheets;
@@ -420,6 +421,34 @@ impl AppState {
     ) -> Result<CampaignMeta, StorageError> {
         self.edit_campaign(name, system, |_| Ok((extra.unwrap_or_default(), ())))
             .map(|(meta, ())| meta)
+    }
+
+    /// Every built-in plugin with who it is switched on for here.
+    pub fn list_plugins(&self) -> Result<Vec<plugins::PluginSetting>, StorageError> {
+        let meta = self
+            .current_campaign()
+            .ok_or(StorageError::NoCampaignOpen)?;
+        Ok(plugins::list(&meta.extra))
+    }
+
+    /// Switches one plugin on for an audience, or off, in `campaign.json`.
+    /// `campaign_id` is the campaign the GM was looking at: a choice made
+    /// for one campaign never lands in another opened since.
+    pub fn set_plugin_audience(
+        &self,
+        campaign_id: &str,
+        id: &str,
+        audience: plugins::Audience,
+    ) -> Result<Vec<plugins::PluginSetting>, StorageError> {
+        self.edit_campaign(None, None, |current| {
+            if campaign_id != current.id {
+                return Err(StorageError::InvalidInput(
+                    "the open campaign changed".into(),
+                ));
+            }
+            Ok((plugins::patch(&current.extra, id, audience)?, ()))
+        })
+        .map(|(meta, ())| plugins::list(&meta.extra))
     }
 
     /// Keep a read-modify-write (e.g. binding a device) under one lock. Read
@@ -1607,6 +1636,101 @@ mod tests {
         assert_eq!(read.meta.extra["number"], 3);
         let listed = fresh.list_elements().unwrap();
         assert_eq!(listed[0].meta.extra["arc"], "arc-1");
+    }
+
+    #[test]
+    fn plugin_audiences_are_saved_in_the_campaign_file() {
+        use plugins::Audience;
+        use serde_json::json;
+
+        let root = TempRoot::new("plugins");
+        let state = AppState::default();
+        assert!(state.list_plugins().is_err());
+        state
+            .create_campaign(root.path(), "Plugins".into(), None)
+            .unwrap();
+        assert!(
+            state
+                .list_plugins()
+                .unwrap()
+                .iter()
+                .all(|p| p.audience == Audience::Off)
+        );
+
+        // Another setting, and a plugin only a newer version knows.
+        let mut other = Extra::new();
+        other.insert("calendar".into(), json!({"days": 30}));
+        other.insert("plugins".into(), json!({"from-the-future": "gm"}));
+        state.update_campaign(None, None, Some(other)).unwrap();
+
+        let campaign = state.current_campaign().unwrap().id;
+        let before = state.version();
+        let listed = state
+            .set_plugin_audience(&campaign, "dice-tray", Audience::Players)
+            .unwrap();
+        assert_eq!(listed[0].id, "dice-tray");
+        assert_eq!(listed[0].audience, Audience::Players);
+        // Seated players hear of it: the change counter moved.
+        assert!(state.version() > before);
+
+        // It is in the file the GM can open, beside what was already there.
+        let file = std::fs::read_to_string(root.0.join("campaign.json")).unwrap();
+        let on_disk: serde_json::Value = serde_json::from_str(&file).unwrap();
+        assert_eq!(
+            on_disk["plugins"],
+            json!({"from-the-future": "gm", "dice-tray": "players"})
+        );
+        assert_eq!(on_disk["calendar"], json!({"days": 30}));
+
+        // A hand edit on disk is picked up, not overwritten from memory.
+        std::fs::write(
+            root.0.join("campaign.json"),
+            file.replace(
+                "\"from-the-future\": \"gm\"",
+                "\"from-the-future\": \"off\"",
+            ),
+        )
+        .unwrap();
+        state
+            .set_plugin_audience(&campaign, "dice-tray", Audience::Gm)
+            .unwrap();
+        let reopened = AppState::default();
+        reopened.open_campaign(root.path()).unwrap();
+        let extra = reopened.current_campaign().unwrap().extra;
+        assert_eq!(
+            extra["plugins"],
+            json!({"from-the-future": "off", "dice-tray": "gm"})
+        );
+        assert_eq!(reopened.list_plugins().unwrap()[0].audience, Audience::Gm);
+
+        assert!(
+            state
+                .set_plugin_audience(&campaign, "no-such-plugin", Audience::Everyone)
+                .is_err()
+        );
+
+        // A choice made for this campaign never lands in one opened since.
+        let other_root = TempRoot::new("plugins-other");
+        state
+            .create_campaign(other_root.path(), "Other".into(), None)
+            .unwrap();
+        let untouched = std::fs::read_to_string(other_root.0.join("campaign.json")).unwrap();
+        assert!(
+            state
+                .set_plugin_audience(&campaign, "dice-tray", Audience::Everyone)
+                .is_err()
+        );
+        assert_eq!(
+            std::fs::read_to_string(other_root.0.join("campaign.json")).unwrap(),
+            untouched
+        );
+        assert!(
+            state
+                .list_plugins()
+                .unwrap()
+                .iter()
+                .all(|p| p.audience == Audience::Off)
+        );
     }
 
     #[test]

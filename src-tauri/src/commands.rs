@@ -7,6 +7,7 @@ use base64::prelude::*;
 use tauri::{AppHandle, State};
 
 use crate::pdf::{self, PdfText};
+use crate::storage::plugins::{Audience, PluginSetting};
 use crate::storage::{
     AppState, CampaignMeta, CampaignPatch, Conversation, ConversationSummary, Element,
     ElementSummary, Extra, ImportKind, ImportedDocument, ImportedImage, MAX_IMAGE_BYTES,
@@ -115,6 +116,23 @@ pub fn get_campaign(state: State<'_, AppState>) -> CommandResult<Option<Campaign
 #[tauri::command]
 pub async fn patch_campaign(app: AppHandle, input: CampaignPatch) -> CommandResult<CampaignMeta> {
     crate::table::patch_campaign(app, input).await
+}
+
+#[tauri::command]
+pub fn list_plugins(state: State<'_, AppState>) -> CommandResult<Vec<PluginSetting>> {
+    state.list_plugins().map_err(to_command_error)
+}
+
+#[tauri::command]
+pub fn set_plugin_audience(
+    state: State<'_, AppState>,
+    campaign_id: String,
+    id: String,
+    audience: Audience,
+) -> CommandResult<Vec<PluginSetting>> {
+    state
+        .set_plugin_audience(&campaign_id, &id, audience)
+        .map_err(to_command_error)
 }
 
 #[tauri::command]

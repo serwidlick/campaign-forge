@@ -933,6 +933,29 @@ export interface TableChange {
   games?: GamesFrame;
   /** Answers to this socket's game commands. */
   gameAcks?: GameAck[];
+  /** The plugins switched on for this player: on the first frame and
+   *  whenever the GM changes the set. Players only. */
+  plugins?: SharedPlugin[];
+}
+
+// ---- Plugins ---------------------------------------------------------------
+// Mirrors src-tauri/src/storage/plugins.rs and src-tauri/src/table/share/plugins.rs.
+
+/** Who a plugin is switched on for. */
+export type PluginAudience = "off" | "everyone" | "gm" | "players";
+
+/** A built-in plugin and its audience in the open campaign. */
+export interface PluginSetting {
+  id: string;
+  name: string;
+  description: string;
+  audience: PluginAudience;
+}
+
+/** A plugin as a seated player hears of it. */
+export interface SharedPlugin {
+  id: string;
+  name: string;
 }
 
 // ---- Minigames at the table ------------------------------------------------

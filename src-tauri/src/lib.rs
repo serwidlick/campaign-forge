@@ -48,6 +48,8 @@ pub fn run() {
             commands::probe_campaigns,
             commands::get_campaign,
             commands::patch_campaign,
+            commands::list_plugins,
+            commands::set_plugin_audience,
             commands::list_elements,
             commands::read_element,
             commands::create_element,
