@@ -287,8 +287,7 @@ async fn scene_latency() {
         let seat = table.seat("GM").await;
         table.pair(&seat.token, "GM", true);
         let sample = asset(&table);
-        let (show, _) = review(&table, &sample, 0).await;
-        command(&table.served, show).await.unwrap();
+        present(&table, &sample, 0).await;
         let first = join_all(
             tokens
                 .iter()

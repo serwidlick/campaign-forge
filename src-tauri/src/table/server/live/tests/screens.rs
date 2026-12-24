@@ -233,6 +233,17 @@ async fn pending_display(table: &Table, target: u8) -> String {
     paired["token"].as_str().unwrap().to_owned()
 }
 
+// The first TV is paired outright; the second is paired and then allowed.
+async fn two_displays(table: &Table) -> (String, String) {
+    let s = &table.served;
+    let first = pair_display(s, &table.http, &table.origin).await;
+    let second = pending_display(table, 2).await;
+    command(s, json!({"action":"allow","target":2}))
+        .await
+        .unwrap();
+    (first, second)
+}
+
 async fn tv_frame(table: &Table, token: &str) -> Value {
     read(
         request(
@@ -424,11 +435,7 @@ async fn all_screens_approval_is_bound_to_the_reviewed_set_of_approved_tvs() {
 async fn sound_test_wakes_blank_polls_and_only_serves_the_current_test() {
     let table = plain_table().await;
     let s = &table.served;
-    let first = pair_display(s, &table.http, &table.origin).await;
-    let second = pending_display(&table, 2).await;
-    command(s, json!({"action":"allow", "target":2}))
-        .await
-        .unwrap();
+    let (first, second) = two_displays(&table).await;
     let poll = |token, ack: Value| {
         request(
             &table.http,
@@ -546,11 +553,7 @@ async fn sound_test_wakes_blank_polls_and_only_serves_the_current_test() {
 async fn all_screens_waits_for_individual_receipts_and_blanks_every_tv() {
     let table = plain_table().await;
     let s = &table.served;
-    let first = pair_display(s, &table.http, &table.origin).await;
-    let second = pending_display(&table, 2).await;
-    command(s, json!({"action":"allow","target":2}))
-        .await
-        .unwrap();
+    let (first, second) = two_displays(&table).await;
     let shown = command(s, prepare_show(&table, 0, "Together").await)
         .await
         .unwrap();

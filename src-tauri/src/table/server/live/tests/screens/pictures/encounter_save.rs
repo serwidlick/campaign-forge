@@ -227,11 +227,7 @@ async fn changing_player_character_sharing_keeps_the_live_battle_and_turn_order(
 async fn sharing_a_turn_source_updates_its_map_pin_without_dropping_either_display() {
     let table = plain_table().await;
     let host = &table.served;
-    let first = pair_display(host, &table.http, &table.origin).await;
-    let second = pending_display(&table, 2).await;
-    command(host, json!({"action":"allow","target":2}))
-        .await
-        .unwrap();
+    let (first, second) = two_displays(&table).await;
     let gm = table.seat("Encounter editor").await;
     table.pair(&gm.token, "Encounter editor", true);
     let state = table.app.state::<AppState>();
@@ -251,8 +247,7 @@ async fn sharing_a_turn_source_updates_its_map_pin_without_dropping_either_displ
     });
     scene["items"][0]["rect"][2] = json!(0.7);
     poll_media(&table, &second, None).await;
-    let (show, _) = review(&table, &scene, 2).await;
-    command(host, show).await.unwrap();
+    present(&table, &scene, 2).await;
     let board = paint(&table, 2, &second).await;
 
     // Screen 1 also uses the encounter indirectly as a pin destination.
@@ -292,8 +287,7 @@ async fn a_map_edit_cannot_approve_a_changed_grid_on_the_same_battle_display() {
         "id":Uuid::new_v4().to_string(),"kind":"map","sourceId":id,
         "rect":[0.5,0,0.5,1],"fit":"contain","annotations":crate::storage::scenes::MapAnnotations::default()
     });
-    let (show, _) = review(&table, &scene, 1).await;
-    command(host, show).await.unwrap();
+    present(&table, &scene, 1).await;
     let original = paint(&table, 1, &tv).await;
     map.meta.extra.insert("shared".into(), json!(false));
     let mut map = save(&table, &gm.token, map).await;
@@ -355,8 +349,7 @@ async fn event_notes_keep_the_date_while_a_pin_update_cannot_approve_a_new_count
         "id":Uuid::new_v4().to_string(),"kind":"date","sourceId":event.meta.id,
         "rect":[0.5,0,0.5,1],"fit":"contain","annotations":crate::storage::scenes::MapAnnotations::default()
     });
-    let (show, _) = review(&table, &scene, 1).await;
-    command(host, show).await.unwrap();
+    present(&table, &scene, 1).await;
     let original = paint(&table, 1, &tv).await;
     event.body = "GM notes".into();
     let mut event = save(&table, &gm.token, event).await;
@@ -394,8 +387,7 @@ async fn sharing_an_encounter_during_a_turn_edit_cannot_approve_a_hidden_handout
         "id":Uuid::new_v4().to_string(),"kind":"handout","sourceId":note.meta.id,
         "rect":[0.5,0,0.5,1],"fit":"contain","annotations":crate::storage::scenes::MapAnnotations::default()
     });
-    let (show, _) = review(&table, &scene, 1).await;
-    command(host, show).await.unwrap();
+    present(&table, &scene, 1).await;
     let original = paint(&table, 1, &tv).await;
 
     // The GM approved the hidden label. A turn change cannot grant a
@@ -413,11 +405,7 @@ async fn sharing_an_encounter_during_a_turn_edit_cannot_approve_a_hidden_handout
 async fn the_65th_public_token_preserves_the_save_and_withdraws_only_the_affected_board() {
     let table = plain_table().await;
     let host = &table.served;
-    let token = pair_display(host, &table.http, &table.origin).await;
-    let other = pending_display(&table, 2).await;
-    command(host, json!({"action":"allow","target":2}))
-        .await
-        .unwrap();
+    let (token, other) = two_displays(&table).await;
     poll_media(&table, &token, None).await;
     poll_media(&table, &other, None).await;
     let gm = table.seat("Encounter editor").await;
@@ -458,8 +446,7 @@ async fn the_65th_public_token_preserves_the_save_and_withdraws_only_the_affecte
         "id":Uuid::new_v4().to_string(),"kind":"battle","sourceId":encounter.meta.id,
         "rect":[0,0,1,1],"fit":"contain","annotations":crate::storage::scenes::MapAnnotations::default()
     });
-    let (show, _) = review(&table, &scene, 1).await;
-    command(host, show).await.unwrap();
+    present(&table, &scene, 1).await;
     let first = paint(&table, 1, &token).await;
     let (other_show, _) = review(&table, &sample(), 2).await;
     command(host, other_show).await.unwrap();

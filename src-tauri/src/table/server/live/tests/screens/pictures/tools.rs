@@ -4,15 +4,10 @@ use super::*;
 async fn tool_ownership_is_atomic_bound_to_the_gm_and_safe_after_a_delayed_clear() {
     let table = plain_table().await;
     let s = &table.served;
-    let a = pair_display(s, &table.http, &table.origin).await;
-    let b = pending_display(&table, 2).await;
-    command(s, json!({"action":"allow","target":2}))
-        .await
-        .unwrap();
+    let (a, b) = two_displays(&table).await;
     poll_media(&table, &a, None).await;
     poll_media(&table, &b, None).await;
-    let (show, _) = review(&table, &sample(), 0).await;
-    command(s, show).await.unwrap();
+    present(&table, &sample(), 0).await;
     let (one, two) = tokio::join!(paint(&table, 1, &a), paint(&table, 2, &b));
     let poll = |token, prior: &Value| {
         request(
