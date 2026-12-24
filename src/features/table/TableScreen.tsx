@@ -25,6 +25,7 @@ export function TableScreen() {
   const gamesTurns = useTableStore((s) => s.gamesTurns);
   const gamesShow = useTableStore((s) => s.gamesShow);
   const plugins = useTableStore((s) => s.plugins);
+  const readMarks = useTableStore((s) => s.readMarks);
   // A plugin lies over the player view like the games do. The GM switching
   // it off closes it for good, and so does anything that covers it.
   const {
@@ -65,8 +66,15 @@ export function TableScreen() {
         session?.playerName ?? "",
         session?.playerId ?? null,
         session?.info.players ?? [],
+        readMarks ?? undefined,
       ),
-    [elements, session?.playerName, session?.playerId, session?.info.players],
+    [
+      elements,
+      session?.playerName,
+      session?.playerId,
+      session?.info.players,
+      readMarks,
+    ],
   );
   const calendar = useMemo(
     () => readCalendar({ calendar: session?.info.calendar ?? undefined }),
