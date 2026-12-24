@@ -40,6 +40,8 @@ import { JournalList } from "@/features/journal/JournalList";
 import { isShared, localPreviewSource } from "@/features/player/player-model";
 import { PluginsScreen } from "@/features/plugins/PluginsScreen";
 import { portraitOf } from "@/features/images/portrait-model";
+import { OpenPrep } from "@/features/prep/open-prep";
+import { AUTO_PREP, type PrepChoice } from "@/features/prep/prep-model";
 import { SceneDialog } from "@/features/scenes/SceneDialog";
 import { HostPanel, StartHosting } from "@/features/table/HostPanel";
 import { ScreenControls } from "@/features/table/ScreenControls";
@@ -103,6 +105,9 @@ const PlayerScreen = deferredPanel(
 const ImportPdfPanel = deferredPanel(() =>
   import("@/features/import/ImportPdfPanel").then((m) => m.ImportPdfPanel),
 );
+const PrepPanel = deferredPanel(() =>
+  import("@/features/prep/PrepPanel").then((m) => m.PrepPanel),
+);
 const ScenesPanel = deferredPanel(() =>
   import("@/features/scenes/ScenesPanel").then((m) => m.ScenesPanel),
 );
@@ -153,6 +158,7 @@ export function BibleScreen() {
     | "table"
     | "plugins"
     | "import"
+    | "prep"
     | "trash"
   >(() => useCampaignStore.getState().landing ?? "elements");
   const setLanding = useCampaignStore((s) => s.setLanding);
@@ -200,13 +206,30 @@ export function BibleScreen() {
       useCampaignStore.subscribe((next, previous) => {
         if (next.mainVisit === previous.mainVisit) return;
         updateView((v) =>
-          v === "graph" || v === "table" || v === "plugins" || v === "import"
+          v === "graph" ||
+          v === "table" ||
+          v === "plugins" ||
+          v === "import" ||
+          v === "prep"
             ? "elements"
             : v,
         );
         updateCalendarOpen(false);
       }),
     [],
+  );
+  /** Prep's sessions, kept here so a look at the player preview does not
+   *  forget them. Each opening is a fresh page. */
+  const [prepChoice, setPrepChoice] = useState<PrepChoice>(AUTO_PREP);
+  const [prepVisit, setPrepVisit] = useState(0);
+  const openPrep = useCallback(
+    (next?: string) => {
+      cancelNavigation();
+      setPrepChoice({ ...AUTO_PREP, next: next ?? null });
+      setPrepVisit((n) => n + 1);
+      updateView("prep");
+    },
+    [cancelNavigation],
   );
   const [playerPreview, setPlayerPreview] = useState(false);
   const [previewAs, setPreviewAs] = useState<string | null>(null);
@@ -600,6 +623,7 @@ export function BibleScreen() {
   const listKind = view === "elements" ? filter?.kind : undefined;
   const bibleActive =
     view === "import" ||
+    view === "prep" ||
     (view === "elements" && listKind !== "map" && listKind !== "encounter");
   const seated = hosting?.players.length ?? 0;
 
@@ -994,11 +1018,13 @@ export function BibleScreen() {
                           ? "Journal"
                           : view === "import"
                             ? "Import a PDF"
-                            : view === "trash"
-                              ? "Recently deleted"
-                              : filter
-                                ? filterNames(filter).plural
-                                : "Everything"}
+                            : view === "prep"
+                              ? "Prep next session"
+                              : view === "trash"
+                                ? "Recently deleted"
+                                : filter
+                                  ? filterNames(filter).plural
+                                  : "Everything"}
               </span>
               <span className="flex-1" />
               {view === "elements" &&
@@ -1079,6 +1105,13 @@ export function BibleScreen() {
                   <GraphPanel />
                 ) : view === "import" ? (
                   <ImportPdfPanel onClose={() => setView("elements")} />
+                ) : view === "prep" ? (
+                  <PrepPanel
+                    key={`${campaign.id}:${campaign.path}:${prepVisit}`}
+                    choice={prepChoice}
+                    onChoose={setPrepChoice}
+                    onClose={() => setView("elements")}
+                  />
                 ) : calendarOpen && view === "timeline" ? (
                   <CalendarSettings onClose={() => setCalendarOpen(false)} />
                 ) : view === "elements" && filter === null && !selected ? (
@@ -1178,7 +1211,7 @@ export function BibleScreen() {
   );
   return (
     <SceneScreens.Provider value={screens}>
-      {workspaceView}
+      <OpenPrep.Provider value={openPrep}>{workspaceView}</OpenPrep.Provider>
     </SceneScreens.Provider>
   );
 }

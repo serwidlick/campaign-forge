@@ -34,6 +34,22 @@ Ways to write one:
 
 Entries are ordinary elements, so they take @-links, pictures and sharing like anything else. You can share an entry with the group as a recap. The [export plan](plans/campaign-and-handout-exports.md) covers proposed printable recaps and arc collections.
 
+## Prep next session
+
+**Prep next session** gathers what you need for the next evening on one page. Open it from the top of the **Everything** view, or from a planned session's panel, which picks that session as the next one. The page follows fixed rules over your own files. It changes nothing and does not use the assistant.
+
+At the top are the two sessions it is about. The **last session** is the played one with the highest number, or the latest date if none has a number. The **next session** is the planned one with the lowest number above that, or else the earliest date from today onwards. Pick another in either menu; your choice lasts until you close the page.
+
+- **Last time** shows every journal entry that belongs to the last session, newest first and in full. Without one, it shows the session's own page. Pictures are marked, not shown; open the entry to see how it is written.
+- **Unfinished beats** are the last session's beats you have not ticked off.
+- **Quests in play** are the quests linked from either session, their journal entries or their arcs. The page does not know whether a quest is over.
+- **Characters likely** lists NPCs with the reasons they may appear: they are in an encounter on an unfinished beat of either session, or linked from the next session, the last session, its journal entries, a quest in play or the next session's arc.
+- **Planned for next time** shows the next session's beats.
+
+Only links and encounters count. A name typed into a beat finds nobody, so type **@** in the next session's notes to link the people you expect.
+
+Click the name of a session, journal entry, encounter, quest or character to open it in place of the page, or Ctrl+click to open it beside the page and keep both in view. Beats have no page of their own; open their session to change them. Players never see this page.
+
 ## Showing play on the timeline
 
 Sessions and journal entries with an in-world date, and events, all appear on the [timeline](timeline-and-calendar.md).
