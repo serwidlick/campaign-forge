@@ -93,7 +93,7 @@ The part between the `---` lines is YAML frontmatter. Keys the app knows:
 | `image`, `width`, `height`, `fit`, `scale`, `pins`, `routes`, `territories`, `fog` | map       | See [maps](maps.md). Pins, routes and territories each carry `shared`.                               |
 | `file`, `fileName`, `fileBytes`                                                    | document  | The PDF under `assets/docs/`.                                                                        |
 
-Unknown keys are preserved, so other tools can add their own.
+Unknown keys are preserved, so other tools can add their own. If you share the page, players' devices receive most keys the app does not recognise, so keep private details out of them. Players never receive `relations`, `secret` or `theory`, or a `status` on anything but an arc, session or encounter. The app reserves these names for future features. A page with a `secret` or `theory` key, or with either as its `type`, cannot be shared. The author of a note can still read it.
 
 Links in bodies look like `[Name](cf://element/<id>)`. The id is the target's `id`. The text is just the label that was current when the link was made.
 

@@ -31,7 +31,10 @@ pub(super) fn published<D: AsRef<str>>(
     read_digest: impl FnOnce() -> Option<D>,
     viewer: Option<&Viewer<'_>>,
 ) -> Option<Mask> {
-    if meta.kind != "map" || !audience_matches(&meta.extra, viewer) {
+    if meta.kind != "map"
+        || super::gm_only(&meta.kind, &meta.extra)
+        || !audience_matches(&meta.extra, viewer)
+    {
         return None;
     }
     let mask = Mask::read(&meta.extra).ok()?;

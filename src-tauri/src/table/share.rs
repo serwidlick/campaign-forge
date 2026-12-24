@@ -30,6 +30,10 @@
 //!   author always receives their own notes, whole, shared or not, and is
 //!   the only player who may change or delete them; sharing one sends it
 //!   to everyone like any other element. The GM sees every note.
+//! - Pages for secrets and player theories are the GM's, by kind or by
+//!   frontmatter key, whatever their sharing says. Those keys, `relations`
+//!   and a `status` that isn't part of play never reach a player. No
+//!   feature writes these yet: hosts must know the rule a release earlier.
 //! - Who is at the table ([`roster`]) is public to everyone there: display
 //!   names (cleaned and cut short), roles and here/away. Never tokens,
 //!   connection ids, devices or timestamps.
@@ -103,6 +107,29 @@ pub fn visible_to(extra: &Extra, viewer: Option<&Viewer<'_>>) -> bool {
     is_shared(extra) && !scene::protected(extra) && audience_matches(extra, viewer)
 }
 
+/// Kinds, and the frontmatter keys of the same names, that ordinary sharing
+/// must never send.
+const GM_ONLY: [&str; 2] = ["secret", "theory"];
+
+/// A page ordinary sharing refuses, whatever `shared` and `audience` say.
+fn gm_only(kind: &str, extra: &Extra) -> bool {
+    GM_ONLY
+        .iter()
+        .any(|name| kind.trim().eq_ignore_ascii_case(name) || extra.contains_key(*name))
+}
+
+/// [`visible_to`] for a whole page. Map details have no kind and use
+/// `visible_to` directly.
+fn page_visible_to(kind: &str, extra: &Extra, viewer: Option<&Viewer<'_>>) -> bool {
+    !gm_only(kind, extra) && visible_to(extra, viewer)
+}
+
+/// Players see how far an arc, session or encounter has got. On any other
+/// page, `status` is the GM's own record.
+fn has_public_status(kind: &str) -> bool {
+    matches!(kind, "arc" | "session" | "encounter")
+}
+
 fn audience_matches(extra: &Extra, viewer: Option<&Viewer<'_>>) -> bool {
     // Only a missing field or an explicitly empty list means everyone.
     // Filtering malformed entries could turn a restriction into a broadcast.
@@ -152,7 +179,7 @@ pub fn is_own_note(kind: &str, extra: &Extra, viewer: &Viewer<'_>) -> bool {
 
 /// Shared with this viewer, or a note of their own.
 fn can_see(kind: &str, extra: &Extra, viewer: Option<&Viewer<'_>>) -> bool {
-    visible_to(extra, viewer)
+    page_visible_to(kind, extra, viewer)
         || (!scene::protected(extra) && viewer.is_some_and(|v| is_own_note(kind, extra, v)))
 }
 
@@ -315,7 +342,7 @@ pub(crate) fn screen_handout(state: &AppState, id: &str) -> Result<ScreenHandout
     let mut pages = HashMap::new();
     let campaign = state
         .visit_live_elements(|element| {
-            let public = visible_to(&element.meta.extra, None);
+            let public = page_visible_to(&element.meta.kind, &element.meta.extra, None);
             pages
                 .entry(element.meta.id.to_ascii_lowercase())
                 .and_modify(|entry| *entry = None)
@@ -495,7 +522,7 @@ pub fn delete_note(state: &AppState, id: &str, viewer: &Viewer<'_>) -> Result<bo
 /// Whether a player may edit a character's sheet: the element is shared,
 /// is a character, and its sheet names them as `owner`.
 pub fn can_edit_sheet(e: &Element, viewer: &Viewer<'_>) -> bool {
-    if e.meta.kind != "character" || !visible_to(&e.meta.extra, Some(viewer)) {
+    if e.meta.kind != "character" || !page_visible_to(&e.meta.kind, &e.meta.extra, Some(viewer)) {
         return false;
     }
     sheet_owner(&e.meta.extra).is_some_and(|o| {
@@ -707,6 +734,13 @@ fn sanitize_extra(kind: &str, extra: &mut Extra, visible: &HashSet<String>) {
     // The map a fight is played on is the GM's reference. Players are given
     // a board instead (`battle::project`).
     extra.remove("battle");
+    extra.remove("relations");
+    for key in GM_ONLY {
+        extra.remove(key);
+    }
+    if !has_public_status(kind) {
+        extra.remove("status");
+    }
     if kind != "encounter" {
         extra.remove("combatants");
     }
@@ -1078,6 +1112,229 @@ mod tests {
         let mut location: Extra = serde_json::from_value(page).unwrap();
         sanitize_extra("location", &mut location, &visible(&[]));
         assert!(!location.contains_key("drawings"));
+    }
+
+    #[test]
+    fn private_fields_are_removed_from_every_kind_of_page() {
+        for kind in [
+            "arc",
+            "session",
+            "encounter",
+            "journal",
+            "note",
+            "character",
+            "creature",
+            "faction",
+            "location",
+            "map",
+            "item",
+            "document",
+            "quest",
+            "event",
+            "lore",
+            "custom",
+        ] {
+            let mut extra: Extra = serde_json::from_value(json!({
+                "status": "active", "custom": "kept",
+                "relations": [{ "id": "r1", "element": B, "label": "secretly serves" }],
+                "secret": { "learned": [] }, "theory": { "pins": [] }
+            }))
+            .unwrap();
+            sanitize_extra(kind, &mut extra, &visible(&[A, B]));
+            for key in ["relations", "secret", "theory"] {
+                assert!(!extra.contains_key(key), "{kind} sent {key}");
+            }
+            // A quest changed to lore must not start sending its status.
+            let play = matches!(kind, "arc" | "session" | "encounter");
+            assert_eq!(extra.contains_key("status"), play, "{kind}");
+            assert_eq!(extra["custom"], "kept");
+        }
+    }
+
+    #[test]
+    fn relations_stay_on_disk_and_out_of_every_player_response() {
+        let folder = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        state
+            .create_campaign(folder.path().to_str().unwrap().into(), "Table".into(), None)
+            .unwrap();
+        let mira = Viewer {
+            name: "Mira",
+            player_id: Some(A),
+        };
+        let relations = json!([{
+            "id": "row-1", "element": B, "label": "secretly serves", "inverse": "served by"
+        }]);
+        let clean = |response: Value| {
+            let raw = response.to_string();
+            for private in ["relations", "row-1", B, "secretly serves", "served by"] {
+                assert!(!raw.contains(private), "{private} in {raw}");
+            }
+        };
+        let fields = |value: Value| Some(serde_json::from_value::<Extra>(value).unwrap());
+
+        let ivel = state
+            .create_element(
+                "character",
+                "Ivel",
+                fields(json!({
+                    "shared": true, "relations": relations.clone(),
+                    "sheet": { "owner": A, "hp": { "max": 10, "current": 10 } }
+                })),
+            )
+            .unwrap();
+        for viewer in [None, Some(&mira)] {
+            let list = shared_summaries(&state, viewer).unwrap();
+            assert_eq!(list.len(), 1);
+            clean(json!(list));
+            clean(json!(
+                shared_element(&state, &ivel.meta.id, viewer)
+                    .unwrap()
+                    .unwrap()
+            ));
+        }
+        let saved = update_sheet(
+            &state,
+            &ivel.meta.id,
+            &mira,
+            json!({ "version": 1, "changes": [{ "path": ["hp", "current"], "value": 4 }] }),
+            &ivel.version,
+            true,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(saved.meta.extra["sheet"]["hp"]["current"], 4);
+        clean(json!(saved));
+
+        let note = state
+            .create_element(
+                NOTE_KIND,
+                "Ledger",
+                fields(json!({ "author": A, "relations": relations.clone() })),
+            )
+            .unwrap();
+        let input = NoteInput {
+            body: "Paid twice.".into(),
+            ..Default::default()
+        };
+        let saved = update_note(&state, &note.meta.id, &mira, input)
+            .unwrap()
+            .unwrap();
+        clean(json!(saved));
+
+        // A player's save must not delete what they were not shown.
+        for id in [&ivel.meta.id, &note.meta.id] {
+            let page = state.read_element(id).unwrap();
+            assert_eq!(page.meta.extra["relations"], relations);
+        }
+    }
+
+    #[test]
+    fn secret_and_theory_pages_cannot_be_shared() {
+        let folder = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        state
+            .create_campaign(folder.path().to_str().unwrap().into(), "Table".into(), None)
+            .unwrap();
+        let mira = Viewer {
+            name: "Mira",
+            player_id: Some(A),
+        };
+        let mut ids = Vec::new();
+        for (kind, extra) in [
+            ("secret", json!({ "shared": true })),
+            ("theory", json!({ "shared": true, "audience": [A] })),
+            // Another kind keeps the old frontmatter, however it is written.
+            (
+                "lore",
+                json!({ "shared": true, "secret": { "learned": [] } }),
+            ),
+            ("location", json!({ "shared": true, "theory": null })),
+            (
+                "character",
+                json!({ "shared": true, "secret": {}, "sheet": { "owner": A } }),
+            ),
+        ] {
+            let fields = serde_json::from_value(extra).unwrap();
+            let page = state.create_element(kind, "Hidden", Some(fields)).unwrap();
+            assert!(!can_edit_sheet(&page, &mira));
+            ids.push(page.meta.id);
+        }
+        let links = ids
+            .iter()
+            .map(|id| format!("[Name](cf://element/{id})"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let fields = serde_json::from_value(json!({ "shared": true })).unwrap();
+        let open = state.create_element("lore", "Open", Some(fields)).unwrap();
+        state
+            .save_element_unseen(SaveElementInput {
+                id: open.meta.id.clone(),
+                name: open.meta.name.clone(),
+                tags: Vec::new(),
+                body: links,
+                extra: None,
+                base_version: None,
+            })
+            .unwrap();
+        for viewer in [None, Some(&mira)] {
+            let list = shared_summaries(&state, viewer).unwrap();
+            assert_eq!(list.len(), 1, "{list:?}");
+            assert_eq!(list[0].meta.id, open.meta.id);
+            assert!(list[0].links.is_empty());
+            for id in &ids {
+                assert!(shared_element(&state, id, viewer).unwrap().is_none());
+            }
+            let page = shared_element(&state, &open.meta.id, viewer)
+                .unwrap()
+                .unwrap();
+            assert!(!page.body.contains("Name"), "{}", page.body);
+        }
+        // A TV shows the same text as players, without the hidden names.
+        let handout = screen_handout(&state, &open.meta.id).unwrap();
+        assert!(!handout.text.contains("Name"), "{}", handout.text);
+    }
+
+    #[test]
+    fn a_players_own_note_stays_theirs_without_its_private_fields() {
+        let extra: Extra =
+            serde_json::from_value(json!({ "author": A, "shared": true, "secret": {} })).unwrap();
+        let mira = Viewer {
+            name: "Mira",
+            player_id: Some(A),
+        };
+        assert!(can_see(NOTE_KIND, &extra, Some(&mira)));
+        assert!(!can_see(NOTE_KIND, &extra, None));
+    }
+
+    #[test]
+    fn private_records_do_not_change_an_approved_page() {
+        let page = |kind: &str, extra: Value| Element {
+            meta: serde_json::from_value(json!({
+                "id": A, "type": kind, "name": "Page", "createdAt": "", "updatedAt": ""
+            }))
+            .map(|mut meta: crate::storage::ElementMeta| {
+                meta.extra = serde_json::from_value(extra).unwrap();
+                meta
+            })
+            .unwrap(),
+            links: Vec::new(),
+            body: "Text".into(),
+            version: "1".into(),
+        };
+        let revision = |kind, extra| scene::scene_revision(&page(kind, extra)).unwrap();
+        let plain = revision("quest", json!({}));
+        assert_eq!(
+            plain,
+            revision("quest", json!({ "relations": [{ "id": "r" }] }))
+        );
+        assert_eq!(plain, revision("quest", json!({ "status": "dropped" })));
+        assert_ne!(plain, revision("quest", json!({ "other": 1 })));
+        // An encounter's status is on screen, so it still counts.
+        assert_ne!(
+            revision("encounter", json!({ "status": "planned" })),
+            revision("encounter", json!({ "status": "running" }))
+        );
     }
 
     #[test]
