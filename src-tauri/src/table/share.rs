@@ -1122,6 +1122,7 @@ mod tests {
             "encounter",
             "journal",
             "note",
+            "random-table",
             "character",
             "creature",
             "faction",
@@ -1293,6 +1294,59 @@ mod tests {
         // A TV shows the same text as players, without the hidden names.
         let handout = screen_handout(&state, &open.meta.id).unwrap();
         assert!(!handout.text.contains("Name"), "{}", handout.text);
+    }
+
+    #[test]
+    fn a_shared_random_table_reveals_nothing_until_the_gm_writes_for_players() {
+        let folder = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        state
+            .create_campaign(folder.path().to_str().unwrap().into(), "Table".into(), None)
+            .unwrap();
+        let mira = Viewer {
+            name: "Mira",
+            player_id: Some(A),
+        };
+        let shared = || Some(serde_json::from_value::<Extra>(json!({ "shared": true })).unwrap());
+        // The linked page is shared too, so only the section keeps its label out.
+        let inn = state.create_element("location", "Inn", shared()).unwrap();
+        let page = state
+            .create_element("random-table", "Dockside rumours", shared())
+            .unwrap();
+        let body = format!(
+            "| d6  | Rumour |\n| --- | --- |\n| 1-3 | Smugglers land `2d6` crates |\n\
+             | 4-6 | Ask at [the back door](cf://element/{}) |\n\n\
+             ## Notes\n\nThe captain lies.\n\n## Players know\n\n",
+            inn.meta.id
+        );
+        let saved = state
+            .save_element_unseen(SaveElementInput {
+                id: page.meta.id.clone(),
+                name: page.meta.name.clone(),
+                tags: vec!["harbour".into()],
+                body: body.clone(),
+                extra: None,
+                base_version: None,
+            })
+            .unwrap();
+        assert_eq!(saved.body.trim_end(), body.trim_end());
+        for viewer in [None, Some(&mira)] {
+            let list = shared_summaries(&state, viewer).unwrap();
+            let summary = list.iter().find(|e| e.meta.id == page.meta.id).unwrap();
+            assert_eq!(summary.meta.name, "Dockside rumours");
+            assert!(summary.links.is_empty());
+            let open = shared_element(&state, &page.meta.id, viewer)
+                .unwrap()
+                .unwrap();
+            assert!(open.body.trim().is_empty(), "{}", open.body);
+            assert!(open.links.is_empty());
+            let raw = json!([list, open]).to_string();
+            for private in ["Rumour", "d6", "Smugglers", "back door", "captain"] {
+                assert!(!raw.contains(private), "{private} in {raw}");
+            }
+        }
+        let handout = screen_handout(&state, &page.meta.id);
+        assert!(!handout.is_ok_and(|h| h.text.contains("Rumour") || h.text.contains("back door")));
     }
 
     #[test]

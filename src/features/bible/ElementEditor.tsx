@@ -20,6 +20,7 @@ import {
   kindById,
   type Element,
   type ElementSummary,
+  RANDOM_TABLE_KIND,
 } from "@/lib/types";
 import {
   registerEditorFlush,
@@ -50,13 +51,15 @@ import {
   shareDraft,
 } from "./player-section";
 import { MentionPopup } from "./MentionPopup";
+import { PageLinkPicker } from "./PageLinkPicker";
 
 const AUTOSAVE_MS = 600;
 
 interface Props {
   element: Element;
-  /** Kind-specific controls rendered between the header and the body. */
-  panel?: React.ReactNode;
+  /** Kind-specific controls rendered between the header and the body. One
+   *  that depends on the body is given the text as typed, saved or not. */
+  panel?: React.ReactNode | ((body: string) => React.ReactNode);
 }
 
 function getMentionItems(query: string): ElementSummary[] {
@@ -121,6 +124,8 @@ export function ElementEditor({ element, panel }: Props) {
   const [mentionKeysRef] = useState<{ current: MentionKeyHandler | null }>(
     () => ({ current: null }),
   );
+  /** The body as it stands in the editor, ahead of the saved one. */
+  const [draftBody, setDraftBody] = useState(element.body);
   const pending = useRef<ElementPatch>({});
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -146,8 +151,10 @@ export function ElementEditor({ element, panel }: Props) {
 
   const queue = useCallback(
     (patch: ElementPatch) => {
-      if (patch.body !== undefined)
+      if (patch.body !== undefined) {
         setPlayersSection(playerSectionStatus(patch.body));
+        setDraftBody(patch.body);
+      }
       pending.current = { ...pending.current, ...patch };
       setEditing(element.id, true);
       setStatus("dirty");
@@ -252,9 +259,14 @@ export function ElementEditor({ element, panel }: Props) {
     };
   }, []);
 
-  const [source, setSource] = useState(() =>
+  const [sourceBody, setSource] = useState(() =>
     needsMarkdownSource(element.body) ? element.body : null,
   );
+  // The rich editor cannot start a table, so a random table always opens as
+  // source, even while it has none.
+  const source =
+    sourceBody ?? (element.type === RANDOM_TABLE_KIND ? draftBody : null);
+  const sourceField = useRef<HTMLTextAreaElement>(null);
   function updateSource(body: string) {
     setSource(body);
     queue({ body });
@@ -276,7 +288,7 @@ export function ElementEditor({ element, panel }: Props) {
         keyHandler: mentionKeysRef,
       }),
     ],
-    content: source === null ? element.body : "",
+    content: sourceBody === null ? element.body : "",
     contentType: "markdown",
     editorProps: {
       attributes: { class: "tiptap", spellcheck: "true" },
@@ -558,26 +570,37 @@ export function ElementEditor({ element, panel }: Props) {
       </div>
 
       <div className="flex-1 overflow-y-auto px-8 py-6">
-        {panel && <div className="mx-auto mb-8 max-w-3xl">{panel}</div>}
+        {panel && (
+          <div className="mx-auto mb-8 max-w-3xl">
+            {typeof panel === "function" ? panel(draftBody) : panel}
+          </div>
+        )}
         <div className={`mx-auto max-w-3xl ${linkMode ? "link-mode" : ""}`}>
           {source === null ? (
             <EditorContent editor={editor} />
           ) : (
-            <label className="block space-y-2">
-              <span className="block text-xs text-ink-400">
-                Markdown source preserves formatting the rich editor cannot
-                display.
-              </span>
-              <textarea
-                value={source.replace(/\r\n?/g, "\n")}
-                aria-label="Markdown source"
-                onChange={(event) =>
-                  updateSource(applySourceEdit(source, event.target.value))
-                }
-                rows={Math.max(15, Math.min(60, source.split("\n").length + 2))}
-                className="w-full resize-y rounded border border-ink-700 bg-ink-900 p-3 font-mono text-sm leading-relaxed text-ink-100 focus:border-ember-500 focus:outline-none"
-              />
-            </label>
+            <div className="space-y-2">
+              <PageLinkPicker field={sourceField} />
+              <label className="block space-y-2">
+                <span className="block text-xs text-ink-400">
+                  Markdown source preserves formatting the rich editor cannot
+                  display.
+                </span>
+                <textarea
+                  ref={sourceField}
+                  value={source.replace(/\r\n?/g, "\n")}
+                  aria-label="Markdown source"
+                  onChange={(event) =>
+                    updateSource(applySourceEdit(source, event.target.value))
+                  }
+                  rows={Math.max(
+                    15,
+                    Math.min(60, source.split("\n").length + 2),
+                  )}
+                  className="w-full resize-y rounded border border-ink-700 bg-ink-900 p-3 font-mono text-sm leading-relaxed text-ink-100 focus:border-ember-500 focus:outline-none"
+                />
+              </label>
+            </div>
           )}
         </div>
 
