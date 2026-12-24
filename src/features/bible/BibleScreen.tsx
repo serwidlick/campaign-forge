@@ -39,7 +39,6 @@ import { deferredPanel } from "@/components/deferred-panel";
 import { JournalList } from "@/features/journal/JournalList";
 import { isShared, localPreviewSource } from "@/features/player/player-model";
 import { PluginsScreen } from "@/features/plugins/PluginsScreen";
-import { Portrait } from "@/features/images/Portrait";
 import { portraitOf } from "@/features/images/portrait-model";
 import { SceneDialog } from "@/features/scenes/SceneDialog";
 import { HostPanel, StartHosting } from "@/features/table/HostPanel";
@@ -64,14 +63,13 @@ import { playersOf } from "@/features/table/players-model";
 import { calendarOf } from "@/features/timeline/calendar-model";
 import { CalendarSettings } from "@/features/timeline/CalendarSettings";
 import { TimelineList } from "@/features/timeline/TimelineList";
-import { displayName, sortForList } from "@/features/sessions/session-model";
+import { sortForList } from "@/features/sessions/session-model";
 import { inTauri, isMobile } from "@/lib/platform";
 import { storage } from "@/lib/tauri";
 import {
   DEFAULT_CHARACTER_ROLE,
   ELEMENT_FAMILIES,
   ELEMENT_KINDS,
-  elementLabel,
   filterNames,
   filtersForKind,
   kindById,
@@ -84,6 +82,7 @@ import {
 import { flushCampaignSaves, useCampaignStore } from "@/stores/campaign-store";
 import { useTableStore } from "@/stores/table-store";
 
+import { ElementList, type NoteHit } from "./ElementList";
 import { OverviewPanel } from "./OverviewPanel";
 import { TrashList } from "./TrashList";
 
@@ -407,7 +406,7 @@ export function BibleScreen() {
     if (!needle) return [];
     const listed = new Set(visible.map((e) => e.id));
     const byId = new Map(elements.map((e) => [e.id, e]));
-    const out: { element: ElementSummary; snippet: string }[] = [];
+    const out: NoteHit[] = [];
     for (const hit of bodyHits) {
       if (listed.has(hit.id)) continue;
       if (!hit.snippet.toLowerCase().includes(needle)) continue;
@@ -963,113 +962,14 @@ export function BibleScreen() {
                   </form>
                 )}
 
-                <ul className="flex-1 overflow-y-auto py-1">
-                  {visible.length === 0 && noteHits.length === 0 && (
-                    <li className="px-4 py-6 text-center text-sm text-ink-500">
-                      {elements.length === 0
-                        ? "Nothing here yet. Create your first element."
-                        : "No matches."}
-                    </li>
-                  )}
-                  {visible.map((e) => (
-                    <li key={e.id}>
-                      <button
-                        type="button"
-                        onClick={(ev) =>
-                          void navigate(e.id, {
-                            pane: ev.ctrlKey || ev.metaKey,
-                          })
-                        }
-                        title="Click to open · Ctrl+click to open beside the current element"
-                        className={`flex w-full items-center gap-3 px-4 py-2 text-left transition-colors ${
-                          e.id === selectedId
-                            ? "bg-ink-700/60"
-                            : "hover:bg-ink-800"
-                        }`}
-                      >
-                        <Portrait
-                          path={portraitOf(e)}
-                          name={e.name}
-                          kind={e.type}
-                          size={30}
-                          scope="local"
-                          load={storage.readAsset}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 text-sm text-ink-100">
-                            <span className="truncate">{displayName(e)}</span>
-                            {isShared(e) && (
-                              <span
-                                title="Shared with players"
-                                className="shrink-0 text-ember-400/80"
-                              >
-                                <Eye size={12} />
-                              </span>
-                            )}
-                          </div>
-                          <div className="truncate text-[11px] text-ink-500">
-                            {elementLabel(e)}
-                            {e.tags.length > 0 && <> · {e.tags.join(", ")}</>}
-                          </div>
-                        </div>
-                      </button>
-                    </li>
-                  ))}
-                  {noteHits.length > 0 && (
-                    <li
-                      className="mt-2 border-t border-ink-800 px-4 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wider text-ink-600"
-                      aria-label="Matches in notes"
-                    >
-                      In notes
-                    </li>
-                  )}
-                  {noteHits.map(({ element: e, snippet }) => (
-                    <li key={e.id}>
-                      <button
-                        type="button"
-                        onClick={(ev) =>
-                          void navigate(e.id, {
-                            pane: ev.ctrlKey || ev.metaKey,
-                          })
-                        }
-                        title="Click to open · Ctrl+click to open beside the current element"
-                        className={`flex w-full items-start gap-3 px-4 py-2 text-left transition-colors ${
-                          e.id === selectedId
-                            ? "bg-ink-700/60"
-                            : "hover:bg-ink-800"
-                        }`}
-                      >
-                        <Portrait
-                          path={portraitOf(e)}
-                          name={e.name}
-                          kind={e.type}
-                          size={30}
-                          scope="local"
-                          load={storage.readAsset}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 text-sm text-ink-100">
-                            <span className="truncate">{displayName(e)}</span>
-                            <span className="shrink-0 text-[11px] text-ink-500">
-                              {elementLabel(e)}
-                            </span>
-                            {isShared(e) && (
-                              <span
-                                title="Shared with players"
-                                className="shrink-0 text-ember-400/80"
-                              >
-                                <Eye size={12} />
-                              </span>
-                            )}
-                          </div>
-                          <p className="line-clamp-2 text-[11px] leading-snug text-ink-400">
-                            {highlight(snippet, query)}
-                          </p>
-                        </div>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+                <ElementList
+                  rows={visible}
+                  noteHits={noteHits}
+                  selectedId={selectedId}
+                  query={query}
+                  campaignEmpty={elements.length === 0}
+                  onOpen={navigate}
+                />
               </>
             )}
           </Panel>
@@ -1285,28 +1185,6 @@ export function BibleScreen() {
 
 /** How long the GM pauses typing before the notes are searched. */
 const BODY_SEARCH_DELAY_MS = 180;
-
-/** The excerpt with every occurrence of the search phrase marked. */
-function highlight(text: string, query: string): ReactNode {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return text;
-  const lower = text.toLowerCase();
-  const parts: ReactNode[] = [];
-  let from = 0;
-  for (;;) {
-    const at = lower.indexOf(needle, from);
-    if (at === -1) break;
-    if (at > from) parts.push(text.slice(from, at));
-    parts.push(
-      <mark key={at} className="rounded-sm bg-ember-500/25 px-0.5 text-ink-100">
-        {text.slice(at, at + needle.length)}
-      </mark>,
-    );
-    from = at + needle.length;
-  }
-  if (from < text.length) parts.push(text.slice(from));
-  return parts;
-}
 
 /** A stable key for a sidebar row: the kind, plus the role for characters. */
 function filterKey(f: ListFilter): string {

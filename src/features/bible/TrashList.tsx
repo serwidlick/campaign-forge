@@ -53,8 +53,8 @@ export function TrashList() {
                 name={e.name}
                 kind={e.type}
                 size={30}
-                scope="local"
-                load={storage.readAsset}
+                scope="thumb"
+                load={storage.readThumbnail}
               />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-sm text-ink-100">{e.name}</div>

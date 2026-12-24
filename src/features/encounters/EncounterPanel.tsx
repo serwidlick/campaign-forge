@@ -281,8 +281,8 @@ export function EncounterPanel({ element }: { element: Element }) {
                     name={e.name}
                     kind={e.type}
                     size={24}
-                    scope="local"
-                    load={storage.readAsset}
+                    scope="thumb"
+                    load={storage.readThumbnail}
                   />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm text-ink-100">

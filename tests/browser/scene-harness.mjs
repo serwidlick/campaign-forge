@@ -36,6 +36,7 @@ export async function launchScenes() {
    checkSceneLayers=(campaignId,scene)=>sceneCommand({action:"checkScene",campaignId,scene}),
    errorMessage=e=>e.message||String(e),storage={
    readAsset:async path=>window.readAsset(path),
+   readThumbnail:async path=>window.readAsset(path),
    readElement:async id=>structuredClone(id==="encounter" ? window.encounterFile : window.sessionFile),
    saveElement:async input=>window.saveEncounter(input),
    updateCampaign:async input=>{window.calendarSaves=(window.calendarSaves??0)+1;window.savedSettings=input;return {id:input.campaignId,...input.extra}},

@@ -135,14 +135,28 @@ pub fn set_plugin_audience(
         .map_err(to_command_error)
 }
 
-#[tauri::command]
-pub fn list_elements(state: State<'_, AppState>) -> CommandResult<Vec<ElementSummary>> {
-    state.list_elements().map_err(to_command_error)
+/// Runs a storage read on the blocking pool. A plain command runs on the
+/// main thread, where a scan of every element file, or one large image,
+/// freezes the window until the disk answers.
+async fn off_main_thread<T: Send + 'static>(
+    app: AppHandle,
+    read: impl FnOnce(&AppState) -> Result<T, StorageError> + Send + 'static,
+) -> CommandResult<T> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || read(&app.state::<AppState>()))
+        .await
+        .map_err(|e| format!("Reading the campaign was interrupted: {e}"))?
+        .map_err(to_command_error)
 }
 
 #[tauri::command]
-pub fn read_element(state: State<'_, AppState>, id: String) -> CommandResult<Element> {
-    state.read_element(&id).map_err(to_command_error)
+pub async fn list_elements(app: AppHandle) -> CommandResult<Vec<ElementSummary>> {
+    off_main_thread(app, AppState::list_elements).await
+}
+
+#[tauri::command]
+pub async fn read_element(app: AppHandle, id: String) -> CommandResult<Element> {
+    off_main_thread(app, move |state| state.read_element(&id)).await
 }
 
 #[tauri::command]
@@ -384,14 +398,15 @@ pub fn save_document_text(
 }
 
 #[tauri::command]
-pub fn search_elements(
-    state: State<'_, AppState>,
+pub async fn search_elements(
+    app: AppHandle,
     query: String,
     limit: Option<usize>,
 ) -> CommandResult<Vec<SearchHit>> {
-    state
-        .search_elements(&query, limit.unwrap_or(20).clamp(1, 100))
-        .map_err(to_command_error)
+    off_main_thread(app, move |state| {
+        state.search_elements(&query, limit.unwrap_or(20).clamp(1, 100))
+    })
+    .await
 }
 
 /// Imports an image from base64-encoded bytes (a File dropped from a browser).
@@ -441,9 +456,20 @@ pub async fn import_map_image_from_url(
 
 /// Returns raw bytes; the frontend receives an `ArrayBuffer`.
 #[tauri::command]
-pub fn read_asset(state: State<'_, AppState>, path: String) -> CommandResult<tauri::ipc::Response> {
-    let bytes = state.read_asset(&path).map_err(to_command_error)?;
-    Ok(tauri::ipc::Response::new(bytes))
+pub async fn read_asset(app: AppHandle, path: String) -> CommandResult<tauri::ipc::Response> {
+    off_main_thread(app, move |state| state.read_asset(&path))
+        .await
+        .map(tauri::ipc::Response::new)
+}
+
+/// A small PNG of a campaign picture, for the tiles in lists. Returns raw
+/// bytes like [`read_asset`], which it falls back to for a picture that is
+/// already small or cannot be scaled.
+#[tauri::command]
+pub async fn read_thumbnail(app: AppHandle, path: String) -> CommandResult<tauri::ipc::Response> {
+    off_main_thread(app, move |state| state.read_thumbnail(&path))
+        .await
+        .map(tauri::ipc::Response::new)
 }
 
 /// Shared elements exactly as the table server would send them: the GM's

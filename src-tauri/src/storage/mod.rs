@@ -897,10 +897,15 @@ impl AppState {
         conversations::delete(&self.root()?, id)
     }
 
+    /// Reads without holding the storage lock: a large map image must not
+    /// make a save or a player's request wait for the disk.
     pub fn read_asset(&self, rel: &str) -> Result<Vec<u8>, StorageError> {
-        let guard = self.lock()?;
-        let open = guard.as_ref().ok_or(StorageError::NoCampaignOpen)?;
-        assets::read(&open.root, rel)
+        assets::read(&self.root()?, rel)
+    }
+
+    /// A small copy of a picture for list tiles. See [`assets::thumbnail`].
+    pub fn read_thumbnail(&self, rel: &str) -> Result<Vec<u8>, StorageError> {
+        assets::thumbnail(&self.root()?, rel)
     }
 
     /// Text kept beside a PDF under `assets/docs/` (pages separated by form

@@ -662,6 +662,18 @@ export const storage = {
       : ipc<ArrayBuffer>("read_asset", { path });
   },
 
+  /**
+   * A small copy of a picture, for the tiles in lists: a list of several
+   * hundred elements must not read every full-size original to draw each
+   * one 30 pixels wide. A GM working from another machine still gets the
+   * original, over the table.
+   */
+  readThumbnail(path: string) {
+    return remoteGm
+      ? ipc<ArrayBuffer>("table_gm_asset", { path })
+      : ipc<ArrayBuffer>("read_thumbnail", { path });
+  },
+
   readSharedAsset(path: string, playerId?: string) {
     return ipc<ArrayBuffer>("read_shared_asset", {
       path,

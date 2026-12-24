@@ -64,6 +64,7 @@ pub fn run() {
             commands::import_map_image_bytes,
             commands::import_map_image_from_url,
             commands::read_asset,
+            commands::read_thumbnail,
             commands::import_element_image,
             commands::import_element_image_bytes,
             commands::import_document,
