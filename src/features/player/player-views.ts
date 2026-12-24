@@ -4,10 +4,6 @@
  * Everything here works on the summaries the player already holds, so the
  * Home screen costs no extra reads except the last session's recap.
  */
-import {
-  bySessionNumber,
-  readSession,
-} from "@/features/sessions/session-model";
 import { readSheet5e } from "@/features/templates/dnd5e-model";
 import { newPages } from "@/lib/read-marks.js";
 import { characterRoleOf, type ElementSummary } from "@/lib/types";
@@ -147,25 +143,6 @@ export function defaultSelection(
   }
   if (view === "map") return sharedMaps(elements)[0]?.id ?? null;
   return null;
-}
-
-/** The most recent played session: highest number, else latest date. */
-export function latestPlayedSession(
-  elements: ElementSummary[],
-): ElementSummary | null {
-  const played = elements.filter(
-    (e) => e.type === "session" && readSession(e).status === "played",
-  );
-  if (played.length === 0) return null;
-  const numbered = played.filter((e) => readSession(e).number !== null);
-  if (numbered.length > 0) {
-    return numbered.sort(bySessionNumber)[numbered.length - 1] ?? null;
-  }
-  return (
-    played.sort((a, b) =>
-      (readSession(b).date ?? "").localeCompare(readSession(a).date ?? ""),
-    )[0] ?? null
-  );
 }
 
 export function sharedQuests(elements: ElementSummary[]): ElementSummary[] {

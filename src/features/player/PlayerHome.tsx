@@ -6,7 +6,11 @@ import { Portrait } from "@/features/images/Portrait";
 import { portraitOf, usePortraitUrl } from "@/features/images/portrait-model";
 import { formatIsoDate } from "@/features/journal/journal-model";
 import { readMap } from "@/features/map/map-model";
-import { displayName, readSession } from "@/features/sessions/session-model";
+import {
+  displayName,
+  latestPlayedSession,
+  readSession,
+} from "@/features/sessions/session-model";
 import {
   proficiencyBonus,
   readSheet5e,
@@ -21,7 +25,6 @@ import {
   byName,
   greeting,
   hitPoints,
-  latestPlayedSession,
   ownCharacter,
   partyCharacters,
   sharedMaps,

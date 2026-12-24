@@ -3,17 +3,19 @@ import {
   ArrowUp,
   CheckCircle2,
   Circle,
+  ClipboardList,
   Flag,
   Plus,
   Swords,
   Trash2,
 } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useContext, useMemo, useState } from "react";
 
 import { Button } from "@/components/Button";
 import { useElementDraft } from "@/features/bible/use-element-draft";
 import type { Element } from "@/lib/types";
 import { JournalSection } from "@/features/journal/JournalSection";
+import { OpenPrep } from "@/features/prep/open-prep";
 import { useCampaignStore } from "@/stores/campaign-store";
 
 import {
@@ -42,6 +44,7 @@ export function SessionPanel({ element }: { element: Element }) {
   const campaign = useCampaignStore((s) => s.campaign);
   const calendar = useMemo(() => calendarOf(campaign), [campaign]);
   const navigate = useCampaignStore((s) => s.navigate);
+  const openPrep = useContext(OpenPrep);
 
   const session = useMemo(() => readSession(element), [element]);
   const encounters = useMemo(
@@ -165,6 +168,18 @@ export function SessionPanel({ element }: { element: Element }) {
         >
           Open arc →
         </button>
+      )}
+
+      {openPrep && session.status === "planned" && (
+        <div className="mt-3">
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => openPrep(element.id)}
+          >
+            <ClipboardList size={14} /> Prep next session
+          </Button>
+        </div>
       )}
 
       {/* ---- Beats ---------------------------------------------------- */}
