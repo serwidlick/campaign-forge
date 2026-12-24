@@ -38,6 +38,7 @@ import {
 
 import { Portrait } from "@/features/images/Portrait";
 import { portraitOf } from "@/features/images/portrait-model";
+import { pageUrlTransform } from "@/lib/markdown-urls";
 import { openExternal } from "@/lib/platform";
 import { useNarrow } from "@/lib/use-media-query";
 
@@ -1002,6 +1003,7 @@ function PlayerElementView({
             <div className="chat-md text-[15px] text-ink-200">
               <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
+                urlTransform={pageUrlTransform}
                 components={{
                   a: ({ href, children }) => {
                     const id = elementIdFromHref(href);
