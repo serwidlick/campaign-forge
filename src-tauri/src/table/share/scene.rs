@@ -99,7 +99,7 @@ pub(crate) fn protected(extra: &Extra) -> bool {
 /// A link can point to a published fog map, never to its raw image.
 pub(crate) fn map_link_visible(state: &AppState, meta: &ElementMeta) -> bool {
     if !protected(&meta.extra) {
-        return super::visible_to(&meta.extra, None);
+        return super::page_visible_to(&meta.kind, &meta.extra, None);
     }
     let read_digest = || {
         let path = meta.extra.get("image")?.as_str()?;
@@ -496,8 +496,9 @@ fn bind(hash: &mut Sha256, value: &impl Serialize) -> Result<(), String> {
 
 /// Player access changes the file version, even when the GM's chosen
 /// content hasn't changed. Keep storage's full version for writes and
-/// protected maps. Only top-level sharing and the edit timestamp are
-/// irrelevant to the ordinary scene source. Row and pin flags still count.
+/// protected maps. Top-level sharing, the edit timestamp, relations and a
+/// status that isn't part of play are irrelevant to the ordinary scene
+/// source. Row and pin flags still count.
 pub(crate) fn scene_revision(page: &Element) -> Result<String, String> {
     let meta = &page.meta;
     if protected(&meta.extra) {
@@ -506,7 +507,11 @@ pub(crate) fn scene_revision(page: &Element) -> Result<String, String> {
     let fields: std::collections::BTreeMap<_, _> = meta
         .extra
         .iter()
-        .filter(|(key, _)| !matches!(key.as_str(), "shared" | "audience"))
+        .filter(|(key, _)| match key.as_str() {
+            "shared" | "audience" | "relations" => false,
+            "status" => super::has_public_status(&meta.kind),
+            _ => true,
+        })
         .collect();
     let mut hash = Sha256::new();
     bind(
