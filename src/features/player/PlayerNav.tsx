@@ -19,6 +19,34 @@ const ICONS: Record<PlayerView, typeof Home> = {
   notes: PenLine,
 };
 
+/** A dot for a page this device has not opened, read out as "New". */
+export function NewDot() {
+  return (
+    <span className="shrink-0">
+      <span aria-hidden className="block h-2 w-2 rounded-full bg-ember-500" />
+      <span className="sr-only">New</span>
+    </span>
+  );
+}
+
+/** How many pages are new, as a pill beside their area. */
+function NewCount({
+  count,
+  className = "",
+}: {
+  count: number;
+  className?: string;
+}) {
+  return (
+    <span
+      className={`min-w-[18px] rounded-full bg-ember-500 px-1.5 text-center text-[11px] font-semibold leading-[18px] text-ink-950 ${className}`}
+    >
+      {count}
+      <span className="sr-only"> new</span>
+    </span>
+  );
+}
+
 /**
  * The player's areas down the left of a wide window: labelled, since
  * players visit rarely and should not have to learn icons. The campaign
@@ -27,6 +55,7 @@ const ICONS: Record<PlayerView, typeof Home> = {
 export function PlayerRail({
   view,
   counts,
+  unread,
   title,
   subtitle,
   status,
@@ -34,8 +63,10 @@ export function PlayerRail({
   children,
 }: {
   view: PlayerView;
-  /** A short figure beside a view: HP for the character, a count for Lore. */
+  /** A short figure beside a view: HP for the character, how many notes. */
   counts: Partial<Record<PlayerView, string>>;
+  /** New pages, counted beside "What do we know?" in place of its figure. */
+  unread: number;
   title: string;
   subtitle?: string;
   /** "At the table as Priya", when sitting at one. */
@@ -77,12 +108,16 @@ export function PlayerRail({
           >
             <Icon size={15} className={active ? "text-ember-300" : ""} />
             <span className="flex-1">{v.label}</span>
-            {counts[v.id] && (
-              <span
-                className={`text-[11px] ${active ? "text-ember-300" : "text-ink-500"}`}
-              >
-                {counts[v.id]}
-              </span>
+            {v.id === "lore" && unread > 0 ? (
+              <NewCount count={unread} />
+            ) : (
+              counts[v.id] && (
+                <span
+                  className={`text-[11px] ${active ? "text-ember-300" : "text-ink-500"}`}
+                >
+                  {counts[v.id]}
+                </span>
+              )
             )}
           </button>
         );
@@ -100,12 +135,15 @@ export function PlayerRail({
   );
 }
 
-/** The phone's tab bar: the five areas that fit, Story folded into Lore. */
+/** The phone's tab bar: the five areas that fit, Story folded into Known. */
 export function PlayerTabs({
   view,
+  unread,
   onView,
 }: {
   view: PlayerView;
+  /** New pages, counted on the Known tab. */
+  unread: number;
   onView: (view: PlayerView) => void;
 }) {
   const current = tabForView(view);
@@ -123,12 +161,18 @@ export function PlayerTabs({
             type="button"
             aria-current={active ? "page" : undefined}
             onClick={() => onView(v.id)}
-            className={`flex h-12 flex-col items-center justify-center gap-0.5 rounded-lg text-[10px] font-medium ${
+            className={`relative flex h-12 flex-col items-center justify-center gap-0.5 rounded-lg text-[10px] font-medium ${
               active ? "text-ember-300" : "text-ink-400"
             }`}
           >
             <Icon size={19} />
-            {v.id === "character" ? "Character" : v.label}
+            <span>{v.short ?? v.label}</span>
+            {v.id === "lore" && unread > 0 && (
+              <NewCount
+                count={unread}
+                className="absolute top-0.5 left-[calc(50%+4px)]"
+              />
+            )}
           </button>
         );
       })}

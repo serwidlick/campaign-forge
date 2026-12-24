@@ -1023,6 +1023,7 @@ fn player_routes<R: tauri::Runtime>() -> Router<Served<R>> {
         .route("/api/rooms", get(rooms))
         .route("/api/challenge", get(challenge))
         .route("/table-live.js", get(live_script))
+        .route("/read-marks.js", get(read_marks))
         .route("/table-presence.js", get(presence_script))
         .route("/table-presence.css", get(presence_style))
         .route("/presence/{file}", get(presence_module))
@@ -1047,6 +1048,10 @@ async fn sheet_edits() -> Response {
 
 async fn live_script() -> Response {
     served(JS, include_str!("../../../src/lib/table-live.js"), None)
+}
+
+async fn read_marks() -> Response {
+    served(JS, include_str!("../../../src/lib/read-marks.js"), None)
 }
 
 async fn scrollbars_style() -> Response {

@@ -1,5 +1,12 @@
 import { ArrowLeft, Eye, Plus, Search, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -59,7 +66,7 @@ import { useTableCharacterShortcuts } from "@/features/table/table-character-sho
 
 import { PlayerHome } from "./PlayerHome";
 import { PlayerMap } from "./PlayerMap";
-import { PlayerRail, PlayerTabs } from "./PlayerNav";
+import { NewDot, PlayerRail, PlayerTabs } from "./PlayerNav";
 import { PlayerNoteEditor } from "./PlayerNoteEditor";
 import {
   noteAuthorLabel,
@@ -69,6 +76,7 @@ import {
 } from "./player-model";
 import type { PlayerSource } from "./player-model";
 import { afterPlayerSaves, flushPlayerEditors } from "./player-saves";
+import { useReadMarks } from "./use-read-marks";
 import {
   PLAYER_VIEWS,
   defaultSelection,
@@ -76,9 +84,13 @@ import {
   inView,
   kindsOfView,
   ownCharacter,
+  unreadPages,
   viewForElement,
   type PlayerView,
 } from "./player-views";
+
+/** Picked in place of a kind: only the pages this device has not opened. */
+const NEW = "new";
 
 interface Props {
   source: PlayerSource;
@@ -103,7 +115,8 @@ interface Props {
  *
  * Home comes first: what the GM is showing, your character, the map, the
  * party and last session. The other areas each list part of what is
- * shared beside a reader; Lore is all of it, with the kinds down the side.
+ * shared beside a reader; "What do we know?" (`lore`) is all of it, with the
+ * kinds down the side.
  * Wide screens show the areas as a labelled rail with list and reader
  * beside it. A phone shows one pane at a time over a tab bar: the list
  * with the kinds as a strip of chips above it, and the reader in its place
@@ -122,10 +135,11 @@ export function PlayerScreen({
   tableCharacterShortcuts = false,
 }: Props) {
   const [view, setView] = useState<PlayerView>("home");
-  const [kindFilter, setKindFilter] = useState<string | null>(null);
+  // A kind, NEW, or everything.
+  const [filter, setFilter] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  // Typing on Home carries the words into Lore's search box, which then
-  // takes the focus so the next keystroke lands there.
+  // Typing on Home carries the words into the search box of everything
+  // shared, which then takes the focus so the next keystroke lands there.
   const [searchFocus, setSearchFocus] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // The GM's spotlight: adopt it once per nonce, during render, so it does
@@ -177,6 +191,20 @@ export function PlayerScreen({
     return map;
   }, [elements]);
 
+  const readMarks = source.readMarks;
+  const read = useReadMarks(readMarks);
+  const unread = useMemo(
+    () => unreadPages(elements, read, me),
+    [elements, read, me],
+  );
+  const unreadIds = useMemo(() => new Set(unread.map((e) => e.id)), [unread]);
+  // Reading a page takes its mark away. Under the New filter its row stays
+  // until the player moves on, or it would vanish from under their focus.
+  const [pickedNew, setPickedNew] = useState<string | null>(null);
+  const kindFilter = filter === NEW ? null : filter;
+  const onlyNew = filter === NEW && read !== null;
+  const newFilterRef = useRef<HTMLButtonElement>(null);
+
   const inScope = useMemo(
     () => elements.filter((e) => inView(view, e)),
     [elements, view],
@@ -187,12 +215,15 @@ export function PlayerScreen({
     const filtered = inScope.filter(
       (e) =>
         (!kindFilter || e.type === kindFilter) &&
+        (!onlyNew ||
+          unreadIds.has(e.id) ||
+          (e.id === pickedNew && e.id === selectedId)) &&
         (!q ||
           e.name.toLowerCase().includes(q) ||
           e.tags.some((t) => t.toLowerCase().includes(q))),
     );
     return sortForList(filtered, kindFilter);
-  }, [inScope, kindFilter, query]);
+  }, [inScope, kindFilter, onlyNew, unreadIds, pickedNew, selectedId, query]);
 
   // Re-read whenever the source changes too, so a GM un-sharing something
   // while previewing sees it vanish.
@@ -218,7 +249,7 @@ export function PlayerScreen({
     (next: PlayerView) =>
       afterPlayerSaves(() => {
         setView(next);
-        setKindFilter(null);
+        setFilter(null);
         setQuery("");
         setSearchFocus(false);
         setSelectedId(defaultSelection(next, elements, me));
@@ -231,22 +262,37 @@ export function PlayerScreen({
     (id: string) =>
       afterPlayerSaves(() => {
         const e = elements.find((item) => item.id === id);
-        const target = e ? viewForElement(e) : view;
+        // Working through what is new stays in the list of what is new.
+        const stay = !e || (onlyNew && inView(view, e));
+        const target = stay ? view : viewForElement(e);
+        if (onlyNew && unreadIds.has(id)) setPickedNew(id);
         if (target !== view) {
           setView(target);
-          setKindFilter(null);
+          setFilter(null);
           setQuery("");
         }
         setSelectedId(id);
       }),
-    [elements, view],
+    [elements, view, onlyNew, unreadIds],
+  );
+
+  const showNew = useCallback(
+    () =>
+      afterPlayerSaves(() => {
+        setView("lore");
+        setFilter(NEW);
+        setSelectedId(null);
+        setQuery("");
+        setSearchFocus(false);
+      }),
+    [],
   );
 
   const search = useCallback(
     (q: string) =>
       afterPlayerSaves(() => {
         setView("lore");
-        setKindFilter(null);
+        setFilter(null);
         setSelectedId(null);
         setQuery(q);
         setSearchFocus(true);
@@ -268,6 +314,12 @@ export function PlayerScreen({
       ? opened?.element
       : undefined
     : null;
+  // Read once its body is on screen, however the player got there: not when
+  // it is picked, nor when a load ends after they have gone elsewhere.
+  const shownId = element?.id;
+  useEffect(() => {
+    if (shownId && read) readMarks?.open([shownId]);
+  }, [shownId, read, readMarks]);
   const narrow = useNarrow();
   const kinds = kindsOfView(view);
 
@@ -288,7 +340,7 @@ export function PlayerScreen({
       // Open it at once; the list catches up with the next refresh.
       setOpened({ id: created.id, element: created });
       setSelectedId(created.id);
-      if (kindFilter !== null && kindFilter !== "note") setKindFilter("note");
+      if (filter !== null && filter !== "note") setFilter("note");
     } catch (err) {
       setNoteError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -395,7 +447,24 @@ export function PlayerScreen({
             : view === "map"
               ? "No map has been shared."
               : "Nothing here yet."
-        : "No matches.";
+        : onlyNew && unread.length === 0
+          ? "Nothing new. You have opened everything here."
+          : "No matches.";
+
+  function markAllRead() {
+    readMarks?.open(unread.map((e) => e.id));
+    // The button goes with the marks; keep a keyboard or remote in place.
+    newFilterRef.current?.focus();
+  }
+
+  const newBar = view === "lore" && unread.length > 0 && (
+    <div className="flex items-center justify-between gap-2 border-b border-ink-800 px-3 py-1">
+      <span className="text-xs text-ink-400">{unread.length} new</span>
+      <Button size="sm" variant="ghost" onClick={markAllRead}>
+        Mark all as read
+      </Button>
+    </div>
+  );
 
   const list = (
     <ul className="flex-1 overflow-y-auto py-1">
@@ -429,6 +498,7 @@ export function PlayerScreen({
                 {rowSubtitle(e, source)}
               </div>
             </div>
+            {unreadIds.has(e.id) && <NewDot />}
           </button>
         </li>
       ))}
@@ -473,7 +543,7 @@ export function PlayerScreen({
         (counts.get(k.id) ?? 0) > 0,
     ),
   })).filter(({ kinds }) => kinds.length > 0);
-  // One kind needs no filter strip; Lore's kinds live in their own column.
+  // One kind needs no filter strip; "What do we know?" has its own column.
   const chips = view !== "lore" && families.flatMap((f) => f.kinds).length > 1;
 
   const home = (
@@ -482,9 +552,11 @@ export function PlayerScreen({
       title={title}
       subtitle={subtitle}
       showing={showing}
+      unread={unread}
       narrow={narrow}
       onOpen={open}
       onView={go}
+      onNew={showNew}
       onSearch={search}
     />
   );
@@ -535,9 +607,18 @@ export function PlayerScreen({
       <KindChip
         label="Everything"
         count={inScope.length}
-        active={kindFilter === null}
-        onClick={() => setKindFilter(null)}
+        active={!onlyNew && kindFilter === null}
+        onClick={() => setFilter(null)}
       />
+      {view === "lore" && read && (
+        <KindChip
+          label="New"
+          count={unread.length}
+          active={onlyNew}
+          onClick={() => setFilter(NEW)}
+          buttonRef={newFilterRef}
+        />
+      )}
       {families.flatMap(({ kinds }) =>
         kinds.map((k) => (
           <KindChip
@@ -545,7 +626,7 @@ export function PlayerScreen({
             label={k.plural}
             count={counts.get(k.id) ?? 0}
             active={kindFilter === k.id}
-            onClick={() => setKindFilter(k.id)}
+            onClick={() => setFilter(k.id)}
           />
         )),
       )}
@@ -613,17 +694,19 @@ export function PlayerScreen({
                 {!banner && exitControls}
               </header>
               {(chips || view === "lore") && kindChips}
+              {newBar}
               {searchBox}
               {list}
             </div>
           )}
-          <PlayerTabs view={view} onView={go} />
+          <PlayerTabs view={view} unread={unread.length} onView={go} />
         </>
       ) : (
         <div className="flex min-h-0 flex-1">
           <PlayerRail
             view={view}
             counts={railCounts}
+            unread={unread.length}
             title={title}
             subtitle={subtitle}
             status={
@@ -663,9 +746,18 @@ export function PlayerScreen({
                     <KindRow
                       label="Everything"
                       count={inScope.length}
-                      active={kindFilter === null}
-                      onClick={() => setKindFilter(null)}
+                      active={!onlyNew && kindFilter === null}
+                      onClick={() => setFilter(null)}
                     />
+                    {read && (
+                      <KindRow
+                        label="New"
+                        count={unread.length}
+                        active={onlyNew}
+                        onClick={() => setFilter(NEW)}
+                        buttonRef={newFilterRef}
+                      />
+                    )}
                     {families.map(({ family, kinds }) => (
                       <div key={family.id} className="mt-3">
                         <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-ink-600">
@@ -677,7 +769,7 @@ export function PlayerScreen({
                             label={k.plural}
                             count={counts.get(k.id) ?? 0}
                             active={kindFilter === k.id}
-                            onClick={() => setKindFilter(k.id)}
+                            onClick={() => setFilter(k.id)}
                           />
                         ))}
                       </div>
@@ -689,6 +781,7 @@ export function PlayerScreen({
               {/* List */}
               <section className="flex w-[300px] shrink-0 flex-col border-r border-ink-800 bg-ink-850">
                 {chips && kindChips}
+                {newBar}
                 {searchBox}
                 {list}
               </section>
@@ -740,15 +833,19 @@ function KindChip({
   count,
   active,
   onClick,
+  buttonRef,
 }: {
   label: string;
   count: number;
   active: boolean;
   onClick: () => void;
+  buttonRef?: Ref<HTMLButtonElement>;
 }) {
   return (
     <button
+      ref={buttonRef}
       type="button"
+      aria-pressed={active}
       onClick={onClick}
       className={`flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs whitespace-nowrap transition-colors ${
         active
@@ -769,15 +866,19 @@ function KindRow({
   count,
   active,
   onClick,
+  buttonRef,
 }: {
   label: string;
   count: number;
   active: boolean;
   onClick: () => void;
+  buttonRef?: Ref<HTMLButtonElement>;
 }) {
   return (
     <button
+      ref={buttonRef}
       type="button"
+      aria-pressed={active}
       onClick={onClick}
       className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-sm transition-colors ${
         active ? "bg-ink-700/60 text-ink-100" : "text-ink-300 hover:bg-ink-800"

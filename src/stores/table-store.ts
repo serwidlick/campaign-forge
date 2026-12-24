@@ -3,6 +3,7 @@ import { create } from "zustand";
 
 import { flushPlayerEditors } from "@/features/player/player-saves";
 import { inTauri, isMobile } from "@/lib/platform";
+import { ReadMarks } from "@/lib/read-marks.js";
 import { TableGames } from "@/lib/table-games.js";
 import { TableChat } from "@/lib/table-presence.js";
 import {
@@ -74,6 +75,10 @@ interface TableState {
   gamesShow: number;
   /** The plugins the joined table's GM has switched on for players. */
   plugins: SharedPlugin[];
+  /** Which shared pages this device has opened, while seated at a table.
+   *  Fed with the frames in order, so a list is never taken for complete
+   *  when it is not, and never for someone else's. */
+  readMarks: ReadMarks | null;
 
   error: string | null;
 
@@ -230,6 +235,13 @@ export const useTableStore = create<TableState>((set, get) => {
         if (next.delta) {
           set({ elements: applyDelta(get().elements, next.delta) });
         }
+        // Every socket and every change of person starts with a reset: the
+        // whole list. A GM's seat keeps no marks.
+        const seated = get().session;
+        if (seated?.gm) get().readMarks?.seat(null, "");
+        else if (seated)
+          get().readMarks?.seat(seated.playerId, seated.playerName);
+        if (next.delta?.reset) get().readMarks?.list(get().elements);
         // Frames on one socket arrive in order and each new socket starts
         // with the roster, so the latest one always replaces ours.
         if (next.roster) {
@@ -290,6 +302,7 @@ export const useTableStore = create<TableState>((set, get) => {
       gamesEnabled: false,
       gamesTurns: 0,
       plugins: [],
+      readMarks: null,
     });
     if (get().session?.gm) exitGm();
     set({
@@ -308,10 +321,18 @@ export const useTableStore = create<TableState>((set, get) => {
     }
   }
 
-  async function attach(session: TableSession) {
+  /** `joinedAs`: the name typed to join; the GM may call the player another. */
+  async function attach(
+    session: TableSession,
+    joinedAs: string = session.playerName,
+  ) {
     const generation = ++loopGeneration;
     get().chat?.dispose();
     get().games?.dispose();
+    // Seated as joined, so a pairing in the first frame is seen as one.
+    const readMarks = new ReadMarks();
+    if (!session.gm)
+      readMarks.seat(session.playerId, session.playerName, joinedAs);
     // Message and game commands go out on the joined table's live socket.
     const games = new TableGames({
       send: (command: TableCommand) => table.liveSend(command),
@@ -336,6 +357,7 @@ export const useTableStore = create<TableState>((set, get) => {
       gamesTurns: 0,
       gamesShow: 0,
       plugins: [],
+      readMarks,
     });
     set({
       session,
@@ -363,6 +385,7 @@ export const useTableStore = create<TableState>((set, get) => {
     gamesTurns: 0,
     gamesShow: 0,
     plugins: [],
+    readMarks: null,
     hosting: null,
     hostBusy: false,
     remindBeforeHosting: loadBackupReminder(),
@@ -529,7 +552,7 @@ export const useTableStore = create<TableState>((set, get) => {
       try {
         const session = await table.join(address, name, code, endpoints);
         set({ notice: null });
-        await attach(session);
+        await attach(session, name);
         void get().stopDiscovery();
         return true;
       } catch (err) {

@@ -9,9 +9,10 @@ import {
   readSession,
 } from "@/features/sessions/session-model";
 import { readSheet5e } from "@/features/templates/dnd5e-model";
+import { newPages } from "@/lib/read-marks.js";
 import { characterRoleOf, type ElementSummary } from "@/lib/types";
 
-import { ownsCharacter } from "./player-model";
+import { ownsCharacter, ownsNote } from "./player-model";
 
 export type PlayerView =
   "home" | "character" | "map" | "story" | "lore" | "notes";
@@ -25,16 +26,23 @@ export interface Me {
 export interface PlayerViewInfo {
   id: PlayerView;
   label: string;
+  /** The label under a phone's tab, where the full one does not fit. */
+  short?: string;
   /** Shown in the phone's tab bar; the rest are reached from Home. */
   tab: boolean;
 }
 
 export const PLAYER_VIEWS: readonly PlayerViewInfo[] = [
   { id: "home", label: "Home", tab: true },
-  { id: "character", label: "My character", tab: true },
+  {
+    id: "character",
+    label: "My character",
+    short: "Character",
+    tab: true,
+  },
   { id: "map", label: "Map", tab: true },
   { id: "story", label: "Story", tab: false },
-  { id: "lore", label: "Lore", tab: true },
+  { id: "lore", label: "What do we know?", short: "Known", tab: true },
   { id: "notes", label: "My notes", tab: true },
 ];
 
@@ -166,12 +174,28 @@ export function sharedQuests(elements: ElementSummary[]): ElementSummary[] {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Whatever the GM shared or changed last. */
-export function recentlyShared(
+/**
+ * The pages this device has not opened yet, by name. The player's own notes
+ * and character are never among them; none at all while `read` is null.
+ */
+export function unreadPages(
   elements: ElementSummary[],
-  limit: number,
+  read: ReadonlySet<string> | null,
+  me: Me,
 ): ElementSummary[] {
-  return elements.slice().sort(byUpdatedDesc).slice(0, limit);
+  return byName(
+    newPages(
+      elements,
+      read,
+      (e) =>
+        ownsCharacter(e, me.playerName, me.playerId) ||
+        ownsNote(e, me.playerName, me.playerId),
+    ),
+  );
+}
+
+export function byName(elements: ElementSummary[]): ElementSummary[] {
+  return elements.slice().sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function byUpdatedDesc(a: ElementSummary, b: ElementSummary): number {
