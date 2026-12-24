@@ -410,21 +410,31 @@ fn instance_of(fullname: &str) -> String {
 /// the address players are told (and the QR code) points at the Wi-Fi
 /// rather than at a VPN.
 pub fn lan_ipv4_addresses() -> Vec<Ipv4Addr> {
-    let mut found: Vec<(u8, Ipv4Addr)> = local_ip_address::list_afinet_netifas()
-        .map(|ifs| {
-            ifs.into_iter()
-                .filter_map(|(name, ip)| match ip {
-                    IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_link_local() => {
-                        Some((address_rank(&name, v4), v4))
-                    }
-                    _ => None,
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let adapters = if_addrs::get_if_addrs().unwrap_or_default();
+    usable_addresses(adapters.iter().filter_map(|adapter| match adapter.ip() {
+        IpAddr::V4(ip) => Some((adapter.name.as_str(), ip, adapter.is_oper_up())),
+        IpAddr::V6(_) => None,
+    }))
+}
+
+/// Orders `(adapter, address, up)` candidates best first. An adapter that
+/// is down can keep its last address: Windows leaves a disconnected Wi-Fi
+/// card its old lease. Nothing answers there, and a player told to dial it
+/// only times out, so those are dropped unless no adapter reports up.
+fn usable_addresses<'a>(
+    adapters: impl IntoIterator<Item = (&'a str, Ipv4Addr, bool)>,
+) -> Vec<Ipv4Addr> {
+    let mut found: Vec<(bool, u8, Ipv4Addr)> = adapters
+        .into_iter()
+        .filter(|(_, ip, _)| !ip.is_loopback() && !ip.is_link_local())
+        .map(|(name, ip, up)| (up, address_rank(name, ip), ip))
+        .collect();
+    if found.iter().any(|(up, ..)| *up) {
+        found.retain(|(up, ..)| *up);
+    }
     found.sort();
     let mut out: Vec<Ipv4Addr> = Vec::new();
-    for (_, ip) in found {
+    for (.., ip) in found {
         if !out.contains(&ip) {
             out.push(ip);
         }
@@ -523,6 +533,27 @@ mod discovery_tests {
         assert!(IPS_KEY.len() + 1 + value.len() <= TXT_MAX);
         assert!(value.starts_with("192.168.0.200,192.168.1.200,"));
         assert!(!value.ends_with(','));
+    }
+
+    #[test]
+    fn a_host_never_offers_the_address_of_an_adapter_that_is_down() {
+        let ip = |s: &str| s.parse::<Ipv4Addr>().unwrap();
+        // A disconnected Wi-Fi card keeps a lease that sorts before the
+        // wired address players can actually reach.
+        assert_eq!(
+            usable_addresses([
+                ("WiFi", ip("192.168.0.132"), false),
+                ("Ethernet 2", ip("192.168.0.147"), true),
+                ("Tailscale", ip("100.120.185.45"), true),
+                ("Loopback", ip("127.0.0.1"), true),
+            ]),
+            [ip("192.168.0.147"), ip("100.120.185.45")]
+        );
+        // With no adapter reporting up, guessing beats offering nothing.
+        assert_eq!(
+            usable_addresses([("WiFi", ip("192.168.0.132"), false)]),
+            [ip("192.168.0.132")]
+        );
     }
 
     #[test]
