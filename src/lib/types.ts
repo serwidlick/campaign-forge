@@ -36,7 +36,8 @@ export interface ElementMeta {
   tags: string[];
   createdAt: string;
   updatedAt: string;
-  /** Path relative to the campaign root, forward slashes. */
+  /** Path relative to the campaign root, forward slashes. Missing on pages
+   *  a player receives. */
   path: string;
   /**
    * Kind-specific frontmatter fields, flattened onto the object by the Rust
@@ -187,6 +188,7 @@ export const RESERVED_ELEMENT_KEYS = new Set([
   "tags",
   "createdAt",
   "updatedAt",
+  "playerUpdatedAt",
   "path",
   "links",
   "body",

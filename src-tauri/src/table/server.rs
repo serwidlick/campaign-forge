@@ -1934,8 +1934,16 @@ async fn update_sheet<R: tauri::Runtime>(
             )
         })?;
     let patch = method == axum::http::Method::PATCH;
-    match share::update_sheet(&state, &id, &who.viewer(), sheet, base, patch)
-        .map_err(storage_error)?
+    match share::update_sheet(
+        &state,
+        &id,
+        &who.viewer(),
+        who.map_fog_v1,
+        sheet,
+        base,
+        patch,
+    )
+    .map_err(storage_error)?
     {
         Some(e) => Ok(Json(e)),
         None => Err(ApiError(
@@ -1988,7 +1996,7 @@ async fn create_note(
 ) -> Result<Json<Element>, ApiError> {
     let who = authed(&s, &headers)?;
     let state = s.app.state::<AppState>();
-    share::create_note(&state, &who.viewer(), input)
+    share::create_note(&state, &who.viewer(), who.map_fog_v1, input)
         .map(Json)
         .map_err(storage_error)
 }
@@ -2002,7 +2010,9 @@ async fn update_note(
 ) -> Result<Json<Element>, ApiError> {
     let who = authed(&s, &headers)?;
     let state = s.app.state::<AppState>();
-    match share::update_note(&state, &id, &who.viewer(), input).map_err(storage_error)? {
+    match share::update_note(&state, &id, &who.viewer(), who.map_fog_v1, input)
+        .map_err(storage_error)?
+    {
         Some(e) => Ok(Json(e)),
         None => Err(ApiError(
             StatusCode::FORBIDDEN,

@@ -38,15 +38,16 @@ mod trash;
 #[cfg(desktop)]
 pub(crate) mod upgrade;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use tokio::sync::watch;
 
 pub(crate) use assets::ImportKind;
 pub use assets::{ImportedDocument, ImportedImage, MAX_DOCUMENT_BYTES, MAX_IMAGE_BYTES};
 pub use conversations::{Conversation, ConversationSummary};
+pub(crate) use elements::version_of;
 pub use error::StorageError;
 pub(crate) use frontmatter::body_content;
 pub use links::extract_links;
@@ -81,13 +82,18 @@ struct OpenCampaign {
 }
 
 impl OpenCampaign {
+    /// Ids of the pages every player can see.
+    fn public_ids(&self) -> HashSet<String> {
+        crate::table::share::public_ids(self.table_index.values())
+    }
+
     fn write_fields(
         &mut self,
         path: PathBuf,
         page: &Element,
         fields: Extra,
     ) -> Result<Element, StorageError> {
-        let version = elements::write_fields(&self.root, &path, page, fields)?;
+        let version = elements::write_fields(&self.root, &path, page, fields, &self.public_ids())?;
         let saved = elements::read(&self.root, &path)?;
         if version != saved.version || page.meta.id != saved.meta.id {
             return Err(StorageError::Conflict(page.meta.id.clone()));
@@ -112,15 +118,18 @@ pub struct TableEntry {
     pub duplicate: bool,
     pub summary: ElementSummary,
     pub player_links: Vec<String>,
+    /// The page's text, when a player may be able to see some of it. The
+    /// table compares each player's part to tell a public edit from a
+    /// private one.
+    pub body: Arc<str>,
     pub version: String,
 }
 
 impl TableEntry {
     fn at(root: &Path, element: &Element) -> Self {
-        let player_links = if !element.links.is_empty()
-            && (crate::table::share::is_shared(&element.meta.extra)
-                || element.meta.extra.contains_key("fog"))
-        {
+        let shareable = crate::table::share::is_shared(&element.meta.extra)
+            || element.meta.extra.contains_key("fog");
+        let player_links = if !element.links.is_empty() && shareable {
             extract_links(&crate::table::share::player_body(&element.body).0)
         } else {
             Vec::new()
@@ -130,6 +139,11 @@ impl TableEntry {
             image_digest: fog::source_digest(root, &element.meta.extra),
             duplicate: false,
             player_links,
+            body: if shareable || element.meta.kind == crate::table::share::NOTE_KIND {
+                element.body.as_str().into()
+            } else {
+                Arc::default()
+            },
             version: element.version.clone(),
         }
     }
@@ -664,7 +678,7 @@ impl AppState {
         {
             open.check_assets(extra)?;
         }
-        let saved = elements::save(&open.root, &path, input, editing)?;
+        let saved = elements::save(&open.root, &path, input, editing, &open.public_ids())?;
         open.table_index
             .insert(saved.meta.id.clone(), TableEntry::at(&open.root, &saved));
         if record {
@@ -694,7 +708,8 @@ impl AppState {
                 "Finish the fog draft first.".into(),
             ));
         }
-        let changed = elements::change_kind(&open.root, &old, kind, base_version)?;
+        let changed =
+            elements::change_kind(&open.root, &old, kind, base_version, &open.public_ids())?;
         let new = open.root.join(&changed.meta.path);
         open.seen.remove(&old);
         open.seen.insert(new.clone(), changed.version.clone());

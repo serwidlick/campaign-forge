@@ -50,12 +50,23 @@ pub(super) fn published<D: AsRef<str>>(
     .then_some(mask)
 }
 
-fn reference(entry: &TableEntry, mask: &Mask) -> String {
+/// Where players fetch the protected picture. The address changes with
+/// everything painted into the picture and with nothing else, so it does
+/// not reveal an edit to the parts of the map that stay with the GM.
+pub(super) fn reference(meta: &ElementMeta, mask: &Mask) -> String {
     let mut key = Sha256::new();
-    key.update(b"revealed-map-v1");
-    key.update(entry.summary.meta.id.as_bytes());
-    key.update(entry.version.as_bytes());
-    key.update(mask.image_digest.as_bytes());
+    key.update(b"revealed-map-v2");
+    key.update(
+        json!([
+            meta.id,
+            mask.image_digest,
+            mask.revealed,
+            meta.extra.get("width"),
+            meta.extra.get("height"),
+            drawing::revealed(&meta.extra, mask),
+        ])
+        .to_string(),
+    );
     format!("{PREFIX}{:x}.png", key.finalize())
 }
 
@@ -79,12 +90,11 @@ pub(crate) fn overlay(extra: &Extra, mask: &Mask, visible: &HashSet<String>) -> 
     output
 }
 
-pub(super) fn project(entry: &mut TableEntry, mask: &Mask, visible: &HashSet<String>) {
-    let path = reference(entry, mask);
-    let meta = &mut entry.summary.meta;
-    let mut clean = overlay(&meta.extra, mask, visible);
+/// The fields of a protected map that players receive, without its picture.
+pub(super) fn public_fields(extra: &Extra, mask: &Mask, visible: &HashSet<String>) -> Extra {
+    let mut clean = overlay(extra, mask, visible);
     for key in ["width", "height", "fit"] {
-        if let Some(value) = meta.extra.get(key).filter(|v| {
+        if let Some(value) = extra.get(key).filter(|v| {
             if key == "fit" {
                 v.is_string()
             } else {
@@ -94,7 +104,7 @@ pub(super) fn project(entry: &mut TableEntry, mask: &Mask, visible: &HashSet<Str
             clean.insert(key.into(), value.clone());
         }
     }
-    if let Some(scale) = meta.extra.get("scale") {
+    if let Some(scale) = extra.get("scale") {
         clean.insert(
             "scale".into(),
             Value::Object(map::display_fields(
@@ -104,8 +114,15 @@ pub(super) fn project(entry: &mut TableEntry, mask: &Mask, visible: &HashSet<Str
             )),
         );
     }
-    clean.insert("image".into(), json!(path));
     clean.insert("shared".into(), json!(true));
+    clean
+}
+
+pub(super) fn project(entry: &mut TableEntry, mask: &Mask, visible: &HashSet<String>) {
+    let meta = &mut entry.summary.meta;
+    let path = reference(meta, mask);
+    let mut clean = public_fields(&meta.extra, mask, visible);
+    clean.insert("image".into(), json!(path));
     meta.extra = clean;
     meta.path.clear();
 }
@@ -241,7 +258,7 @@ pub(crate) fn asset(
                     || entry.image_digest.as_deref(),
                     viewer,
                 )?;
-                (reference(&entry, &mask) == path).then_some((entry, mask))
+                (reference(&entry.summary.meta, &mask) == path).then_some((entry, mask))
             })
             .ok_or(INVALID)
     };
