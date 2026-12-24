@@ -231,6 +231,31 @@ pub(super) fn public(map: &Extra) -> Vec<Shape> {
     shapes
 }
 
+/// The public drawings that can show through a mask, without their ids.
+/// Changing any other drawing leaves the protected picture as it was.
+pub(super) fn revealed(map: &Extra, mask: &crate::storage::fog::Mask) -> Value {
+    let bounds = |points: &[Point]| {
+        points.iter().fold(
+            [f64::MAX, f64::MAX, f64::MIN, f64::MIN],
+            |[l, t, r, b], [x, y]| [l.min(*x), t.min(*y), r.max(*x), b.max(*y)],
+        )
+    };
+    let open: Vec<_> = mask.revealed.iter().map(|r| bounds(&r.outer)).collect();
+    let mut shapes = public(map);
+    shapes.retain(|shape| {
+        let [l, t, r, b] = bounds(&shape.points);
+        // The line is painted around the points, with a soft edge.
+        let edge = shape.width / 2.0 + 1.0;
+        open.iter().any(|[ol, ot, or, ob]| {
+            l - edge <= *or && r + edge >= *ol && t - edge <= *ob && b + edge >= *ot
+        })
+    });
+    for shape in &mut shapes {
+        shape.id = None;
+    }
+    values(&shapes)
+}
+
 pub(super) fn values(shapes: &[Shape]) -> Value {
     Value::Array(shapes.iter().map(Shape::value).collect())
 }

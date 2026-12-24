@@ -1770,3 +1770,44 @@ async fn a_device_paired_mid_socket_is_told_its_plugins_again() {
     assert!(after.plugins.is_none());
     table.close().await;
 }
+
+#[test]
+fn a_private_edit_sends_players_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let state = AppState::default();
+    let root = folder.path().to_str().unwrap().to_owned();
+    state.create_campaign(root, "Table".into(), None).unwrap();
+    let extra = serde_json::from_value(json!({"shared": true})).unwrap();
+    let page = state
+        .create_element("location", "Harbor", Some(extra))
+        .unwrap();
+    let save = |body: &str| {
+        let page = state.read_element(&page.meta.id).unwrap();
+        state
+            .save_element(crate::storage::SaveElementInput {
+                id: page.meta.id,
+                name: page.meta.name,
+                tags: page.meta.tags,
+                body: body.into(),
+                extra: Some(page.meta.extra),
+                base_version: Some(page.version),
+            })
+            .unwrap();
+    };
+    let mut view = PlayerView::default();
+    let mut frame = |reset| {
+        let update = view.update(share::shared_versions(&state, None, true).unwrap(), reset);
+        (update.upserts.len(), update.removed.len())
+    };
+    save("Smugglers\n\n## Players know\n\nDocks");
+    assert_eq!(frame(true), (1, 0));
+    save("Pirates\n\n## Players know\n\nDocks");
+    assert_eq!(frame(false), (0, 0));
+    // Only the text differs, which the page list does not carry.
+    save("Pirates\n\n## Players know\n\nOld docks");
+    assert_eq!(frame(false), (1, 0));
+    assert_eq!(frame(false), (0, 0));
+    assert_eq!(frame(true), (1, 0));
+    state.delete_element(&page.meta.id).unwrap();
+    assert_eq!(frame(false), (0, 1));
+}

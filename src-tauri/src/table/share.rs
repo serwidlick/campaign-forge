@@ -16,6 +16,13 @@
 //! - Map details require a public sharing flag and a valid audience.
 //!   Ordinary player maps strip inaccessible links. Protected maps and
 //!   screens withhold the whole detail for an inaccessible link.
+//! - A page's file path stays with the GM: a renamed page keeps its old file
+//!   name, which can give away what it was called before.
+//! - The time a page was last changed is the last time players could see it
+//!   change ([`last_public_change`]), so it does not reveal a private edit.
+//!   The `version` they get covers only what they were sent
+//!   ([`player_version`]); [`save_base`] turns it back into the file's own,
+//!   and refuses a save only when what it would overwrite has changed.
 //! - Sessions lose their prep `beats`; an `arc` link is dropped unless visible.
 //! - Journal entries scoped to a private arc or session fall back to the
 //!   campaign scope.
@@ -81,7 +88,8 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::storage::{
-    AppState, Element, ElementSummary, Extra, SaveElementInput, StorageError, extract_links,
+    AppState, Element, ElementMeta, ElementSummary, Extra, SaveElementInput, StorageError,
+    TableEntry, extract_links,
 };
 
 /// The kind of a note: a page anyone at the table may write.
@@ -183,12 +191,51 @@ fn can_see(kind: &str, extra: &Extra, viewer: Option<&Viewer<'_>>) -> bool {
         || (!scene::protected(extra) && viewer.is_some_and(|v| is_own_note(kind, extra, v)))
 }
 
-/// Ids of every element the viewer may see in the open campaign.
-fn shared_ids(all: &[ElementSummary], viewer: Option<&Viewer<'_>>) -> HashSet<String> {
-    all.iter()
-        .filter(|e| can_see(&e.meta.kind, &e.meta.extra, viewer))
-        .map(|e| e.meta.id.clone())
-        .collect()
+/// Ids of every element the viewer may see.
+pub(super) fn shared_ids(all: &[Shared]) -> HashSet<String> {
+    all.iter().map(|s| s.summary.meta.id.clone()).collect()
+}
+
+/// A page as one viewer may see it.
+pub(super) struct Shared {
+    pub summary: ElementSummary,
+    /// The file's own version. Never sent to a player.
+    pub version: String,
+    /// The whole text, before anything is withheld.
+    body: std::sync::Arc<str>,
+    own_note: bool,
+}
+
+impl Shared {
+    /// Changes whenever this viewer would read something different.
+    pub fn player_version(&self, visible: &HashSet<String>) -> String {
+        let body = player_text(&self.body, visible, self.own_note);
+        player_version(&self.summary.meta, &body)
+    }
+}
+
+/// A fingerprint of what a player receives of a page, sent to them in place
+/// of the file's version. That one changes with every private edit.
+///
+/// On a character or a note, a second part after a `-` covers only what the
+/// player's own save replaces. Clients send the whole back unread.
+fn player_version(meta: &ElementMeta, body: &str) -> String {
+    let extra: BTreeMap<_, _> = meta.extra.iter().collect();
+    // Writing a page can add a line end to its text.
+    let body = body.trim();
+    let seen = json!([meta.id, meta.kind, meta.name, meta.tags, extra, body]);
+    let page = crate::storage::version_of(&seen.to_string());
+    let own = match meta.kind.as_str() {
+        "character" => json!(meta.extra.get("sheet")),
+        NOTE_KIND => json!([meta.name, is_shared(&meta.extra), body]),
+        _ => return page,
+    };
+    format!("{page}-{}", crate::storage::version_of(&own.to_string()))
+}
+
+/// The part of a [`player_version`] a save is checked against.
+fn save_part(version: &str) -> Option<&str> {
+    version.split_once('-').map(|(_, own)| own)
 }
 
 /// Summaries of all shared elements, sanitised.
@@ -207,7 +254,7 @@ pub(super) fn shared_summaries_for(
     state.refresh_table()?;
     Ok(shared_versions(state, viewer, capable)?
         .into_iter()
-        .map(|(summary, _)| summary)
+        .map(|shared| shared.summary)
         .collect())
 }
 
@@ -215,7 +262,7 @@ pub(super) fn shared_versions(
     state: &AppState,
     viewer: Option<&Viewer<'_>>,
     capable: bool,
-) -> Result<Vec<(ElementSummary, String)>, StorageError> {
+) -> Result<Vec<Shared>, StorageError> {
     let entries = state.table_entries()?;
     let boards = battle::boards(&entries);
     let mut originals = fog::Originals::default();
@@ -266,15 +313,22 @@ pub(super) fn shared_versions(
             originals.strip(state, &mut entry.summary.meta.extra);
         }
         let mut summary = entry.summary;
-        if !viewer.is_some_and(|v| is_own_note(&summary.meta.kind, &summary.meta.extra, v)) {
+        let own_note =
+            viewer.is_some_and(|v| is_own_note(&summary.meta.kind, &summary.meta.extra, v));
+        if !own_note {
             summary.links = entry.player_links;
         }
         let played_on = battle::map_of(&summary.meta.kind, &summary.meta.extra);
         let mut summary = sanitize_summary(summary, &visible);
         battle::project(&mut summary.meta.extra, played_on.as_deref(), &boards);
-        summaries.push((summary, entry.version));
+        summaries.push(Shared {
+            summary,
+            version: entry.version,
+            body: entry.body,
+            own_note,
+        });
     }
-    summaries.sort_by(|(a, _), (b, _)| {
+    summaries.sort_by(|Shared { summary: a, .. }, Shared { summary: b, .. }| {
         (&a.meta.kind, &a.meta.name, &a.meta.id).cmp(&(&b.meta.kind, &b.meta.name, &b.meta.id))
     });
     Ok(summaries)
@@ -295,22 +349,75 @@ pub(super) fn shared_element_for(
     viewer: Option<&Viewer<'_>>,
     capable: bool,
 ) -> Result<Option<Element>, StorageError> {
+    Ok(read_shared(state, id, viewer, capable)?.map(|(element, _)| element))
+}
+
+/// One shared element as the viewer receives it, with its file's version.
+fn read_shared(
+    state: &AppState,
+    id: &str,
+    viewer: Option<&Viewer<'_>>,
+    capable: bool,
+) -> Result<Option<(Element, String)>, StorageError> {
     state.refresh_table()?;
     let all = shared_versions(state, viewer, capable)?;
-    let visible = all
-        .iter()
-        .map(|(summary, _)| summary.meta.id.clone())
-        .collect::<HashSet<_>>();
-    let Some((summary, version)) = all.into_iter().find(|(s, _)| s.meta.id == id) else {
+    let Some(shared) = all.iter().find(|s| s.summary.meta.id == id) else {
         return Ok(None);
     };
-    let mut element = state.read_element(id)?;
-    if element.meta.id != id || element.version != version {
+    let element = state.read_element(id)?;
+    if element.meta.id != id || element.version != shared.version {
         return Ok(None);
     }
+    let version = element.version.clone();
+    Ok(Some((project_element(&all, element, viewer), version)))
+}
+
+/// The viewer's copy of `element`, given everything they may see.
+fn project_element(all: &[Shared], mut element: Element, viewer: Option<&Viewer<'_>>) -> Element {
     let own = viewer.is_some_and(|v| is_own_note(&element.meta.kind, &element.meta.extra, v));
-    element.meta = summary.meta;
-    Ok(Some(sanitize_element(element, &visible, own)))
+    if let Some(shared) = all
+        .iter()
+        .find(|s| s.summary.meta.id == element.meta.id && s.version == element.version)
+    {
+        element.meta = shared.summary.meta.clone();
+    }
+    sanitize_element(element, &shared_ids(all), own)
+}
+
+/// The answer to a player's save: the same copy, with the same version, as
+/// the next read of the page gives them.
+fn saved_copy(
+    state: &AppState,
+    saved: Element,
+    viewer: &Viewer<'_>,
+    capable: bool,
+) -> Result<Element, StorageError> {
+    state.refresh_table()?;
+    let all = shared_versions(state, Some(viewer), capable)?;
+    Ok(project_element(&all, saved, Some(viewer)))
+}
+
+/// The file version a player's save starts from. While what the save would
+/// replace is as they last saw it, that is the current one, whatever else on
+/// the page has changed: the save keeps the rest as it is in the file.
+/// Otherwise their own is kept, and the save is a conflict.
+/// Read the page to change after this, never before: the save then fails if
+/// the file changes at any point in between.
+fn save_base(
+    state: &AppState,
+    id: &str,
+    viewer: &Viewer<'_>,
+    capable: bool,
+    base: &str,
+) -> Result<String, StorageError> {
+    Ok(match read_shared(state, id, Some(viewer), capable)? {
+        Some((seen, version))
+            if save_part(base).is_some_and(|own| save_part(&seen.version) == Some(own)) =>
+        {
+            version
+        }
+        _ => base.to_owned(),
+    })
 }
 
 /// Only title and text may go to the display. The warning and approval
@@ -434,6 +541,7 @@ pub struct NoteInput {
 pub fn create_note(
     state: &AppState,
     viewer: &Viewer<'_>,
+    capable: bool,
     input: NoteInput,
 ) -> Result<Element, StorageError> {
     let name = input.name.trim();
@@ -460,9 +568,7 @@ pub fn create_note(
         extra: Some(created.meta.extra.clone()),
         base_version: Some(created.version.clone()),
     })?;
-    let all = state.list_elements()?;
-    let visible = shared_ids(&all, Some(viewer));
-    Ok(sanitize_element(saved, &visible, true))
+    saved_copy(state, saved, viewer, capable)
 }
 
 /// Replaces the title, body and sharing of a note the viewer wrote. `None`
@@ -471,8 +577,13 @@ pub fn update_note(
     state: &AppState,
     id: &str,
     viewer: &Viewer<'_>,
+    capable: bool,
     input: NoteInput,
 ) -> Result<Option<Element>, StorageError> {
+    let base_version = match &input.base_version {
+        Some(base) => Some(save_base(state, id, viewer, capable, base)?),
+        None => None,
+    };
     let element = match state.read_element(id) {
         Ok(e) => e,
         Err(StorageError::ElementNotFound(_)) => return Ok(None),
@@ -497,11 +608,9 @@ pub fn update_note(
         tags: element.meta.tags.clone(),
         body: input.body,
         extra: Some(extra),
-        base_version: input.base_version,
+        base_version,
     })?;
-    let all = state.list_elements()?;
-    let visible = shared_ids(&all, Some(viewer));
-    Ok(Some(sanitize_element(saved, &visible, true)))
+    saved_copy(state, saved, viewer, capable).map(Some)
 }
 
 /// Deletes a note the viewer wrote, file and all. `false` when there is no
@@ -549,16 +658,16 @@ pub fn update_sheet(
     state: &AppState,
     id: &str,
     viewer: &Viewer<'_>,
+    capable: bool,
     sheet: Value,
     base_version: &str,
     patch: bool,
 ) -> Result<Option<Element>, StorageError> {
-    let Some(saved) = state.save_player_sheet(id, viewer, sheet, base_version, patch)? else {
+    let base = save_base(state, id, viewer, capable, base_version)?;
+    let Some(saved) = state.save_player_sheet(id, viewer, sheet, &base, patch)? else {
         return Ok(None);
     };
-    let all = state.list_elements()?;
-    let visible = shared_ids(&all, Some(viewer));
-    Ok(Some(sanitize_element(saved, &visible, false)))
+    saved_copy(state, saved, viewer, capable).map(Some)
 }
 
 /// Checks a player's token move and prepares the save that makes it. Only
@@ -575,9 +684,13 @@ pub fn token_move(
     state.refresh_table()?;
     // The player's own copy says whether they can see the encounter at all
     // and which board, if any, they are playing on.
-    let Some((shared, version)) = shared_versions(state, Some(viewer), true)?
+    let Some(Shared {
+        summary: shared,
+        version,
+        ..
+    }) = shared_versions(state, Some(viewer), true)?
         .into_iter()
-        .find(|(summary, _)| summary.meta.id == id && summary.meta.kind == "encounter")
+        .find(|s| s.summary.meta.id == id && s.summary.meta.kind == "encounter")
     else {
         return Ok(Err(battle::Refusal::NotShared));
     };
@@ -652,22 +765,114 @@ pub fn shared_asset_paths(
     Ok(out)
 }
 
+/// Ids of the pages every player can see.
+pub(crate) fn public_ids<'a>(entries: impl IntoIterator<Item = &'a TableEntry>) -> HashSet<String> {
+    entries
+        .into_iter()
+        .filter(|entry| !entry.duplicate)
+        .map(|entry| &entry.summary.meta)
+        .filter(|meta| page_visible_to(&meta.kind, &meta.extra, None))
+        .map(|meta| meta.id.clone())
+        .collect()
+}
+
+/// What a save should store as `playerUpdatedAt`: the time players last saw
+/// this page change, or `None` when that is the save itself or when no player
+/// can see the page. `public` holds the ids every player can see. A link only
+/// some players can see counts as hidden, so a doubtful change stays private.
+///
+/// The save's own `updatedAt` follows after a `/`. App versions that do not
+/// know the key keep it but move `updatedAt` on, which [`player_time`] spots.
+pub(crate) fn last_public_change(
+    before: &Element,
+    meta: &ElementMeta,
+    body: &str,
+    public: &HashSet<String>,
+) -> Option<String> {
+    let after = public_view(meta, body, public)?;
+    if public_view(&before.meta, &before.body, public)? != after {
+        return None;
+    }
+    let seen = player_time(&before.meta).unwrap_or(&before.meta.updated_at);
+    Some(format!("{seen}/{}", meta.updated_at))
+}
+
+/// The time stored by [`last_public_change`], unless the page has been saved
+/// since without it. Players then get the newer time.
+fn player_time(meta: &ElementMeta) -> Option<&str> {
+    let (seen, saved) = meta.player_updated_at.as_deref()?.split_once('/')?;
+    (saved == meta.updated_at).then_some(seen)
+}
+
+type PublicView<'a> = (&'a str, &'a str, &'a [String], Extra, String);
+
+/// Everything players can be shown of a page, or `None` when none can see it.
+fn public_view<'a>(
+    meta: &'a ElementMeta,
+    body: &str,
+    public: &HashSet<String>,
+) -> Option<PublicView<'a>> {
+    let mut extra = if scene::protected(&meta.extra) {
+        let mask = crate::storage::fog::Mask::read(&meta.extra)
+            .ok()
+            .filter(|mask| mask.published)?;
+        let mut fields = fog::public_fields(&meta.extra, &mask, public);
+        fields.insert("picture".into(), json!(fog::reference(meta, &mask)));
+        if let Some(audience) = meta.extra.get("audience") {
+            fields.insert("audience".into(), audience.clone());
+        }
+        fields
+    } else {
+        let withheld = gm_only(&meta.kind, &meta.extra);
+        // A note's author can read it even when nobody else may.
+        if meta.kind != NOTE_KIND && (withheld || !is_shared(&meta.extra)) {
+            return None;
+        }
+        let mut fields = meta.extra.clone();
+        if withheld {
+            fields.insert("shared".into(), json!(false));
+        }
+        fields
+    };
+    sanitize_extra(&meta.kind, &mut extra, public);
+    let body = markdown::project(body, Some(public)).0.trim().to_owned();
+    Some((&meta.kind, &meta.name, &meta.tags, extra, body))
+}
+
+/// The file's name and the time of a private edit stay with the GM.
+fn drop_file_details(meta: &mut ElementMeta) {
+    meta.path.clear();
+    if let Some(seen) = player_time(meta).map(str::to_owned) {
+        meta.updated_at = seen;
+    }
+    meta.player_updated_at = None;
+}
+
 fn sanitize_summary(mut e: ElementSummary, visible: &HashSet<String>) -> ElementSummary {
     e.links.retain(|id| visible.contains(id));
+    drop_file_details(&mut e.meta);
     sanitize_extra(&e.meta.kind, &mut e.meta.extra, visible);
     e
 }
 
 fn sanitize_element(mut e: Element, visible: &HashSet<String>, own_note: bool) -> Element {
+    drop_file_details(&mut e.meta);
     sanitize_extra(&e.meta.kind, &mut e.meta.extra, visible);
-    // An editor will write its input back on the next edit. A redacted draft
-    // would permanently replace the author's note, even on a title change.
-    if !own_note {
-        e.body = markdown::project(&e.body, Some(visible)).0;
-    }
+    e.body = player_text(&e.body, visible, own_note);
     e.links = extract_links(&e.body);
     e.links.retain(|id| visible.contains(id));
+    e.version = player_version(&e.meta, &e.body);
     e
+}
+
+fn player_text(body: &str, visible: &HashSet<String>, own_note: bool) -> String {
+    // An editor will write its input back on the next edit. A redacted draft
+    // would permanently replace the author's note, even on a title change.
+    if own_note {
+        body.to_owned()
+    } else {
+        markdown::project(body, Some(visible)).0
+    }
 }
 
 /// Public-section Markdown for the backlink index, before audience filtering.
@@ -884,6 +1089,386 @@ mod tests {
     }
 
     #[test]
+    fn a_renamed_page_never_sends_its_old_file_name() {
+        let folder = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        let root = folder.path().to_str().unwrap().to_owned();
+        state.create_campaign(root, "Table".into(), None).unwrap();
+        let mira = Viewer {
+            name: "Mira",
+            player_id: Some(A),
+        };
+        let private = |response: Value| {
+            let text = response.to_string();
+            assert!(response.get("path").is_none(), "{text}");
+            assert!(!text.contains("varro"), "{text}");
+        };
+
+        let extra = json!({"shared": true, "sheet": {"owner": A, "level": 1}});
+        let page = state
+            .create_element(
+                "character",
+                "Count Varro",
+                Some(serde_json::from_value(extra).unwrap()),
+            )
+            .unwrap();
+        let id = page.meta.id.clone();
+        let renamed = state
+            .save_element(SaveElementInput {
+                id: id.clone(),
+                name: "Masked stranger".into(),
+                tags: Vec::new(),
+                body: "A stranger in a mask.".into(),
+                extra: None,
+                base_version: Some(page.version),
+            })
+            .unwrap();
+        // The GM's own copy still names the file.
+        assert_eq!(renamed.meta.path, "elements/character/count-varro.md");
+
+        // `None` is the GM's preview as anyone.
+        for viewer in [None, Some(&mira)] {
+            let list = shared_summaries(&state, viewer).unwrap();
+            assert_eq!(list.len(), 1);
+            private(serde_json::to_value(&list[0]).unwrap());
+            let one = shared_element(&state, &id, viewer).unwrap().unwrap();
+            private(serde_json::to_value(one).unwrap());
+        }
+        let sheet = json!({"owner": A, "level": 2});
+        let saved = update_sheet(&state, &id, &mira, true, sheet, &renamed.version, false)
+            .unwrap()
+            .unwrap();
+        private(serde_json::to_value(saved).unwrap());
+
+        let input = |name: &str| NoteInput {
+            name: name.into(),
+            ..NoteInput::default()
+        };
+        let note = create_note(&state, &mira, true, input("About varro")).unwrap();
+        assert!(note.meta.path.is_empty());
+        let note = update_note(&state, &note.meta.id, &mira, true, input("About him"))
+            .unwrap()
+            .unwrap();
+        private(serde_json::to_value(note).unwrap());
+    }
+
+    const OLD: &str = "2020-01-01T00:00:00Z";
+
+    /// A campaign whose pages all say they were last changed long ago, as
+    /// files from before `playerUpdatedAt` do.
+    fn aged(pages: &[(&str, &str, Value)]) -> (tempfile::TempDir, AppState, Vec<String>) {
+        let folder = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        let root = folder.path().to_str().unwrap().to_owned();
+        state.create_campaign(root, "Table".into(), None).unwrap();
+        let mut ids = Vec::new();
+        for (kind, name, extra) in pages {
+            let extra = serde_json::from_value(extra.clone()).unwrap();
+            let page = state.create_element(kind, name, Some(extra)).unwrap();
+            let path = folder.path().join(&page.meta.path);
+            let text = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(&path, text.replace(&page.meta.updated_at, OLD)).unwrap();
+            ids.push(page.meta.id);
+        }
+        state.refresh_table().unwrap();
+        (folder, state, ids)
+    }
+
+    fn edit(state: &AppState, id: &str, change: impl FnOnce(&mut Element)) -> Element {
+        let mut page = state.read_element(id).unwrap();
+        change(&mut page);
+        state
+            .save_element(SaveElementInput {
+                id: page.meta.id,
+                name: page.meta.name,
+                tags: page.meta.tags,
+                body: page.body,
+                extra: Some(page.meta.extra),
+                base_version: Some(page.version),
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn a_private_edit_changes_nothing_in_the_page_list() {
+        let (folder, state, ids) = aged(&[
+            ("session", "The ball", json!({"shared": true})),
+            (
+                "encounter",
+                "Ambush",
+                json!({"shared": true, "combatants": [{"name": "Ogre", "hp": 30}]}),
+            ),
+            ("character", "Varro", json!({})),
+            ("character", "Dara", json!({})),
+            // Sharing refuses this one, so a link to it is hidden as well.
+            ("secret", "The heir", json!({"shared": true})),
+        ]);
+        let list = || serde_json::to_value(shared_summaries(&state, None).unwrap()).unwrap();
+        let link = |id: &str| format!("Secret\n\n## Players know\n\n[X](cf://element/{id})");
+        let path = state.read_element(&ids[0]).unwrap().meta.path;
+        let file = folder.path().join(path);
+        let text = std::fs::read_to_string(&file).unwrap();
+        let start = text.find("# The ball").unwrap();
+        std::fs::write(&file, format!("{}{}", &text[..start], link(&ids[2]))).unwrap();
+        let before = list();
+        assert_eq!(before[1]["updatedAt"], OLD);
+
+        // Prep, text outside the public section, and which hidden page a
+        // redacted link points at. Twice, so the kept time is kept again.
+        for (beat, target) in [("Varro arrives", &ids[3]), ("Varro unmasks", &ids[4])] {
+            let saved = edit(&state, &ids[0], |page| {
+                page.meta
+                    .extra
+                    .insert("beats".into(), json!([{"text": beat}]));
+                page.body = link(target).replace("Secret", beat);
+            });
+            assert_eq!(player_time(&saved.meta), Some(OLD));
+            assert_ne!(saved.meta.updated_at, OLD);
+            assert_eq!(list(), before);
+        }
+        edit(&state, &ids[1], |page| {
+            page.meta.extra["combatants"][0]["hp"] = json!(4);
+        });
+        assert_eq!(list(), before);
+        let one = shared_element(&state, &ids[0], None).unwrap().unwrap();
+        let one = serde_json::to_value(one).unwrap();
+        assert_eq!(one["updatedAt"], OLD);
+        assert!(one.get("playerUpdatedAt").is_none());
+
+        // A change players can see moves the time on.
+        let saved = edit(&state, &ids[0], |page| page.body += " danced.");
+        assert!(saved.meta.player_updated_at.is_none());
+        assert_eq!(list()[1]["updatedAt"], json!(saved.meta.updated_at));
+    }
+
+    #[test]
+    fn a_player_can_save_after_a_private_edit_but_not_over_a_visible_one() {
+        let mira = Viewer {
+            name: "Mira",
+            player_id: Some(A),
+        };
+        let sheet = json!({"owner": A, "level": 1});
+        let (_folder, state, ids) =
+            aged(&[("character", "Ash", json!({"shared": true, "sheet": sheet}))]);
+        let id = &ids[0];
+        edit(&state, id, |page| {
+            page.body = "Secret\n\n## Players know\n\nA ranger.".into();
+        });
+        let read = || shared_element(&state, id, Some(&mira)).unwrap().unwrap();
+        let level = |n: u32, base: &str| {
+            let sheet = json!({"owner": A, "level": n});
+            update_sheet(&state, id, &mira, true, sheet, base, false)
+        };
+
+        let first = read();
+        assert_ne!(first.version, state.read_element(id).unwrap().version);
+        edit(&state, id, |page| {
+            page.body = page.body.replace("Secret", "Spy")
+        });
+        assert_eq!(read().version, first.version);
+        let saved = level(2, &first.version).unwrap().unwrap();
+        // The next read agrees with the answer to the save.
+        assert_eq!(saved.version, read().version);
+        assert_ne!(saved.version, first.version);
+        // The GM's private edit is still there.
+        assert!(state.read_element(id).unwrap().body.contains("Spy"));
+
+        edit(&state, id, |page| {
+            page.meta.extra["sheet"]["level"] = json!(9);
+        });
+        let late = level(3, &saved.version);
+        assert!(matches!(late, Err(StorageError::Conflict(_))));
+
+        // An author's note works the same way, and a stale one is refused.
+        let input = |body: &str, base: Option<&str>| NoteInput {
+            name: "Clues".into(),
+            body: body.into(),
+            base_version: base.map(str::to_owned),
+            ..NoteInput::default()
+        };
+        let note = create_note(&state, &mira, true, input("One", None)).unwrap();
+        let note_id = &note.meta.id;
+        let again = shared_element(&state, note_id, Some(&mira)).unwrap();
+        assert_eq!(again.unwrap().version, note.version);
+        let update =
+            |body, base: &str| update_note(&state, note_id, &mira, true, input(body, Some(base)));
+        let second = update("Two", &note.version).unwrap().unwrap();
+        assert!(matches!(
+            update("Three", &note.version),
+            Err(StorageError::Conflict(_))
+        ));
+        assert!(update("Three", &second.version).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_player_save_only_conflicts_over_what_it_replaces() {
+        let mira = Viewer {
+            name: "Mira",
+            player_id: Some(A),
+        };
+        let sheet = json!({"owner": A, "level": 1});
+        let note = json!({"author": A, "shared": true});
+        let (_folder, state, ids) = aged(&[
+            ("character", "Ash", json!({"shared": true, "sheet": sheet})),
+            ("location", "Harbor", json!({})),
+            (NOTE_KIND, "Clues", note),
+        ]);
+        let (id, note_id) = (&ids[0], &ids[2]);
+        edit(&state, id, |page| {
+            page.body = format!("From [Harbor](cf://element/{}).", ids[1]);
+        });
+        let read = |id: &str| shared_element(&state, id, Some(&mira)).unwrap().unwrap();
+        let level = |n: u32, base: &str| {
+            let sheet = json!({"owner": A, "level": n});
+            update_sheet(&state, id, &mira, true, sheet, base, false)
+        };
+
+        // The character reads differently, but the sheet is untouched.
+        let loaded = read(id);
+        edit(&state, &ids[1], |page| {
+            page.meta.extra.insert("shared".into(), json!(true));
+        });
+        assert!(read(id).body.contains("Harbor"));
+        assert_ne!(read(id).version, loaded.version);
+        assert!(level(2, &loaded.version).unwrap().is_some());
+        // So is a visible edit next to the sheet, which the save keeps.
+        let loaded = read(id);
+        edit(&state, id, |page| page.body = "A ranger.".into());
+        let saved = level(3, &loaded.version).unwrap().unwrap();
+        assert!(saved.body.contains("A ranger."));
+        edit(&state, id, |page| {
+            page.meta.extra["sheet"]["level"] = json!(9);
+        });
+        let late = level(4, &saved.version);
+        assert!(matches!(late, Err(StorageError::Conflict(_))));
+
+        // A note's save replaces its title, text and sharing, not its tags.
+        let update = |base: &str| {
+            let input = NoteInput {
+                body: "Mine".into(),
+                base_version: Some(base.into()),
+                ..NoteInput::default()
+            };
+            update_note(&state, note_id, &mira, true, input)
+        };
+        let loaded = read(note_id);
+        edit(&state, note_id, |page| page.meta.tags = vec!["clue".into()]);
+        assert_ne!(read(note_id).version, loaded.version);
+        let saved = update(&loaded.version).unwrap().unwrap();
+        assert_eq!(saved.meta.tags, ["clue"]);
+        let changes: [fn(&mut Element); 3] = [
+            |page| page.meta.name = "Old clues".into(),
+            |page| page.body = "Theirs".into(),
+            |page| page.meta.extra["shared"] = json!(false),
+        ];
+        for change in changes {
+            let loaded = read(note_id);
+            edit(&state, note_id, change);
+            let late = update(&loaded.version);
+            assert!(matches!(late, Err(StorageError::Conflict(_))));
+        }
+    }
+
+    #[test]
+    fn a_kept_time_is_dropped_once_an_older_app_saves_the_page() {
+        let (folder, state, ids) = aged(&[("location", "Harbor", json!({"shared": true}))]);
+        let id = &ids[0];
+        edit(&state, id, |page| {
+            page.body = "## Players know\n\nDocks".into()
+        });
+        let private = |text: &str| {
+            edit(&state, id, |page| {
+                page.body = format!("{text}\n\n## Players know\n\nDocks");
+            })
+        };
+        let time = || {
+            let list = shared_summaries(&state, None).unwrap();
+            list[0].meta.updated_at.clone()
+        };
+        let saved = private("Smugglers");
+        assert!(player_time(&saved.meta).is_some());
+
+        // Version 0.7.4 keeps the key it does not know and stamps the page.
+        let later = "2099-01-01T00:00:00Z";
+        let path = folder.path().join(&saved.meta.path);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let stamp = format!("updatedAt: {}", saved.meta.updated_at);
+        let text = text
+            .lines()
+            .map(|line| match line {
+                line if line.replace(['"', '\''], "") == stamp => format!("updatedAt: {later}\n"),
+                line => line.replace("Docks", "Old docks") + "\n",
+            })
+            .collect::<String>();
+        assert!(text.contains(later) && text.contains("playerUpdatedAt"));
+        std::fs::write(&path, text).unwrap();
+        assert_eq!(time(), later);
+
+        // The next private edit here keeps that time, not the stale one.
+        let saved = edit(&state, id, |page| {
+            page.body = page.body.replace("Smugglers", "Pirates");
+        });
+        assert_ne!(saved.meta.updated_at, later);
+        assert_eq!(time(), later);
+    }
+
+    #[test]
+    fn sharing_a_page_counts_as_a_public_change() {
+        let (_folder, state, ids) = aged(&[("location", "Harbor", json!({}))]);
+        // Nobody can see it, so there is no time to keep.
+        let private = edit(&state, &ids[0], |page| page.body = "Smugglers".into());
+        assert!(private.meta.player_updated_at.is_none());
+        let shared = edit(&state, &ids[0], |page| {
+            page.meta.extra.insert("shared".into(), json!(true));
+        });
+        assert!(shared.meta.player_updated_at.is_none());
+        // Text without a public section is all public.
+        let edited = edit(&state, &ids[0], |page| page.body = "Docks".into());
+        assert!(edited.meta.player_updated_at.is_none());
+    }
+
+    #[test]
+    fn a_covered_map_only_moves_on_when_its_public_part_changes() {
+        let page = |change: &dyn Fn(&mut Value)| {
+            let mut value = json!({
+                "id": A, "type": "map", "name": "Keep", "createdAt": OLD, "updatedAt": OLD,
+                "body": "", "shared": false, "image": "assets/keep.png",
+                "width": 100, "height": 100, "pins": [],
+                "fog": {"version": 1, "published": true, "imageDigest": "a".repeat(64), "revealed": []},
+            });
+            change(&mut value);
+            serde_json::from_value::<Element>(value).unwrap()
+        };
+        let before = page(&|_| {});
+        let kept = |after: Element| last_public_change(&before, &after.meta, "", &visible(&[]));
+        let covered =
+            page(&|v| v["pins"] = json!([{"x": 5, "y": 5, "label": "Trap", "shared": true}]));
+        let same = Some(format!("{OLD}/{OLD}"));
+        assert_eq!(kept(covered), same);
+        assert_eq!(kept(page(&|v| v["notes"] = json!("x"))), same);
+        assert!(kept(page(&|v| v["name"] = json!("Old keep"))).is_none());
+        assert!(kept(page(&|v| v["fog"]["published"] = json!(false))).is_none());
+
+        // The picture's address follows what shows in the picture.
+        let open =
+            json!([{"outer": [[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]], "holes": []}]);
+        let address = |change: &dyn Fn(&mut Value)| {
+            let map = page(&|v| {
+                v["fog"]["revealed"] = open.clone();
+                change(v);
+            });
+            let mask = crate::storage::fog::Mask::read(&map.meta.extra).unwrap();
+            fog::reference(&map.meta, &mask)
+        };
+        let wall = |points: &str| json!([{"kind": "wall", "points": points, "width": 2}]);
+        let plain = address(&|_| {});
+        assert_eq!(address(&|v| v["notes"] = json!("x")), plain);
+        assert_eq!(address(&|v| v["drawings"] = wall("60,60 90,90")), plain);
+        assert_ne!(address(&|v| v["drawings"] = wall("5,5 90,90")), plain);
+        assert_ne!(address(&|v| v["fog"]["revealed"] = json!([])), plain);
+    }
+
+    #[test]
     fn link_index_and_table_share_the_same_uuid_rules() {
         let body = format!("🧙 [旅館](cf://element/{}) — café", B.to_uppercase());
         assert_eq!(extract_links(&body), vec![B]);
@@ -1004,6 +1589,7 @@ mod tests {
         let saved = create_note(
             &state,
             &author,
+            true,
             NoteInput {
                 name: "Note".into(),
                 body: body.clone(),
@@ -1023,6 +1609,7 @@ mod tests {
             &state,
             id,
             &author,
+            true,
             NoteInput {
                 name: "Renamed".into(),
                 body: original.body,
@@ -1197,6 +1784,7 @@ mod tests {
             &state,
             &ivel.meta.id,
             &mira,
+            true,
             json!({ "version": 1, "changes": [{ "path": ["hp", "current"], "value": 4 }] }),
             &ivel.version,
             true,
@@ -1217,7 +1805,7 @@ mod tests {
             body: "Paid twice.".into(),
             ..Default::default()
         };
-        let saved = update_note(&state, &note.meta.id, &mira, input)
+        let saved = update_note(&state, &note.meta.id, &mira, true, input)
             .unwrap()
             .unwrap();
         clean(json!(saved));

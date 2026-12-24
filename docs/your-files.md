@@ -82,6 +82,7 @@ The part between the `---` lines is YAML frontmatter. Keys the app knows:
 | `tags`                                                                             | all       | List of strings.                                                                                     |
 | `shared`                                                                           | all       | `true` shares an ordinary element. Maps with fog keep this false and use `fog.published`.            |
 | `audience`                                                                         | all       | Paired player IDs. An empty or missing list means everyone when shared. Invalid lists block sharing. |
+| `playerUpdatedAt`                                                                  | all       | Kept by the app after a private edit. See below.                                                     |
 | `portrait`                                                                         | all       | Path of the picture under `assets/images/`.                                                          |
 | `role`, `sheet`                                                                    | character | PC or NPC role and the D&D 5e character sheet.                                                       |
 | `statblock`                                                                        | creature  | [D&D 5e creature stats, traits and actions](world-bible.md#creature-stat-blocks).                    |
@@ -94,6 +95,8 @@ The part between the `---` lines is YAML frontmatter. Keys the app knows:
 | `file`, `fileName`, `fileBytes`                                                    | document  | The PDF under `assets/docs/`.                                                                        |
 
 Unknown keys are preserved, so other tools can add their own. If you share the page, players' devices receive most keys the app does not recognise, so keep private details out of them. Players never receive `relations`, `secret` or `theory`, or a `status` on anything but an arc, session or encounter. The app reserves these names for future features. A page with a `secret` or `theory` key, or with either as its `type`, cannot be shared. The author of a note can still read it.
+
+`playerUpdatedAt` appears when your latest edits changed nothing players can see. It holds two times separated by `/`: when players last saw the page change, and the `updatedAt` it was saved with. Players get the first as the page's date, so a private edit does not show. If the second no longer matches `updatedAt`, the app ignores the key. You never need to edit it, and it is safe to delete.
 
 Links in bodies look like `[Name](cf://element/<id>)`. The id is the target's `id`. The text is just the label that was current when the link was made.
 

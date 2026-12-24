@@ -17,30 +17,54 @@ static NEXT_SOCKET: AtomicU64 = AtomicU64::new(1);
 /// The stream retains only the previous authorized view. Reconnection always
 /// starts with a replacement snapshot, including after host or role changes.
 #[derive(Default)]
-struct PlayerView(HashMap<String, [u8; 32]>);
+struct PlayerView(HashMap<String, Sent>);
+
+/// A page as this player last had it.
+struct Sent {
+    /// The file's version, kept only to skip the work for unchanged files.
+    file: String,
+    summary: [u8; 32],
+    /// What they would read on opening the page.
+    page: String,
+}
 
 impl PlayerView {
-    fn update(&mut self, entries: Vec<(ElementSummary, String)>, reset: bool) -> PlayerDelta {
+    fn update(&mut self, entries: Vec<share::Shared>, reset: bool) -> PlayerDelta {
         let mut next = HashMap::with_capacity(entries.len());
         let mut upserts = Vec::new();
-        for (summary, version) in entries {
+        let visible = share::shared_ids(&entries);
+        for shared in entries {
             // A link or map pin can change visibility without its own file changing.
-            let mut digest = Sha256::new();
-            digest.update(version.as_bytes());
-            digest.update(serde_json::to_vec(&summary).expect("serializable summary"));
-            let stamp = digest.finalize().into();
-            let id = summary.meta.id.clone();
-            if reset || self.0.get(&id) != Some(&stamp) {
-                upserts.push(summary);
+            let summary = serde_json::to_vec(&shared.summary).expect("serializable summary");
+            let summary = Sha256::digest(summary).into();
+            let id = shared.summary.meta.id.clone();
+            let before = self.0.remove(&id);
+            let same = before.as_ref().is_some_and(|b| b.summary == summary);
+            let page = match before {
+                Some(before) if same && before.file == shared.version => before.page,
+                // A changed file is news only if this player's part changed.
+                before => {
+                    let page = shared.player_version(&visible);
+                    if !reset && !(same && before.is_some_and(|b| b.page == page)) {
+                        upserts.push(shared.summary.clone());
+                    }
+                    page
+                }
+            };
+            if reset {
+                upserts.push(shared.summary);
             }
-            next.insert(id, stamp);
+            next.insert(
+                id,
+                Sent {
+                    file: shared.version,
+                    summary,
+                    page,
+                },
+            );
         }
-        let removed = self
-            .0
-            .keys()
-            .filter(|id| !next.contains_key(*id))
-            .cloned()
-            .collect();
+        // Whatever was not taken out above is no longer visible.
+        let removed = self.0.drain().map(|(id, _)| id).collect();
         self.0 = next;
         PlayerDelta {
             reset,
