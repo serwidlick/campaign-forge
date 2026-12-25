@@ -106,6 +106,18 @@ A [random table](world-bible.md#random-tables) has `type: random-table` and no k
 
 `campaign.json` holds the campaign's name, system, creation dates and settings: `rules` (`dnd5e` or `generic`), the `calendar` (months, weekdays, eras, today) and `travel` (hours per day and the list of paces).
 
+`tableSafety` holds the [safety settings](playing-at-the-table.md#safety):
+
+```json
+"tableSafety": {
+  "pause": true,
+  "lines": [{ "id": "6d0f2c1e-8a44-4b0e-9a53-0b7f3f3a1c22", "text": "Harm to children" }],
+  "veils": []
+}
+```
+
+The pause button is on unless `pause` is `false`. Each entry needs an `id` of its own, a UUID like the one above, and a `text` of up to 200 characters on one line. Campaign Forge ignores an entry it can’t read, tells the GM how many there are and leaves them in the file. If `tableSafety` isn’t an object, fix it by hand before changing anything in the app. The list is readable by anyone who has the folder or a [backup](#backups-and-cloud-drives) of it. Pauses, and answers to **Ask the table** that the GM hasn’t added to the list, are never written to disk.
+
 ## Assistant conversations
 
 `conversations/` holds one JSON file per [assistant](assistant.md) conversation: its title and dates, the chat as you saw it, and the exact transcript sent to Anthropic, which the app replays when you reopen it. They are GM-only and never shown to players. Deleting a file removes that conversation from the list; the rest of the campaign does not depend on them. If you keep the campaign in git and do not want them tracked, add `conversations/` to your `.gitignore`.
