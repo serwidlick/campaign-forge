@@ -232,6 +232,9 @@ export const ELEMENT_FAMILIES: { id: ElementFamily; label: string }[] = [
   { id: "story", label: "Story" },
 ];
 
+/** A page whose first table can be rolled. The id is in campaign files. */
+export const RANDOM_TABLE_KIND = "random-table";
+
 export const ELEMENT_KINDS: ElementKind[] = [
   { id: "arc", label: "Arc", plural: "Arcs", family: "play" },
   { id: "session", label: "Session", plural: "Sessions", family: "play" },
@@ -243,6 +246,12 @@ export const ELEMENT_KINDS: ElementKind[] = [
     family: "play",
   },
   { id: "note", label: "Note", plural: "Notes", family: "play" },
+  {
+    id: RANDOM_TABLE_KIND,
+    label: "Random table",
+    plural: "Random tables",
+    family: "play",
+  },
   {
     id: "character",
     label: "Character",
