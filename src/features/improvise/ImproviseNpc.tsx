@@ -205,7 +205,7 @@ function Line({ npc, line }: { npc: Npc; line: NpcLine }) {
 }
 
 /** One line as it reads aloud, with links to pages that open them. */
-function LineText({ text }: { text: string }) {
+export function LineText({ text }: { text: string }) {
   const navigate = useCampaignStore((s) => s.navigate);
   return Lexer.lexInline(tidyLine(text)).map((token, i) => {
     const id = token.type === "link" ? elementIdFromHref(token.href) : null;

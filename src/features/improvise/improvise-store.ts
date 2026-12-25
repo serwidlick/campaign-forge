@@ -67,7 +67,7 @@ export const textOf = (npc: Npc): NpcText => ({
 });
 
 /** Links to pages of a known other kind need no read: they are just links. */
-async function readPage(id: string): Promise<TablePage> {
+export async function readPage(id: string): Promise<TablePage> {
   const known = useCampaignStore.getState().elements.find((e) => e.id === id);
   if (known && known.type !== RANDOM_TABLE_KIND)
     return { id, type: known.type, name: known.name, body: "" };

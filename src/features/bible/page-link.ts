@@ -308,12 +308,22 @@ export function insertPageLink(
   const from = Math.min(start, offset);
   const kept = text.length - Math.max(start, offset);
   const typed = next.slice(from, next.length - kept);
+  typeOver(field, from, value.length - kept, typed);
+  field.setSelectionRange(caret, caret);
+}
+
+/** Replaces part of a text area as if it had been typed. */
+export function typeOver(
+  field: HTMLTextAreaElement,
+  from: number,
+  to: number,
+  typed: string,
+) {
   field.focus();
-  field.setSelectionRange(from, value.length - kept);
+  field.setSelectionRange(from, to);
   // The only way to insert text that the browser's undo still understands.
   if (!field.ownerDocument.execCommand("insertText", false, typed)) {
-    field.setRangeText(typed, from, value.length - kept, "end");
+    field.setRangeText(typed, from, to, "end");
     field.dispatchEvent(new Event("input", { bubbles: true }));
   }
-  field.setSelectionRange(caret, caret);
 }

@@ -7,6 +7,8 @@ import {
   type TurnAction,
 } from "@/features/encounters/scene-turn";
 import type { FogWrite } from "@/features/map/fog-model";
+import { newestEntry } from "@/features/journal/journal-model";
+import { readSolo } from "@/features/solo/solo-setting";
 
 import { rulesOf, type RulesId } from "@/features/templates/rulesets";
 import { templateFor } from "@/features/templates/templates";
@@ -266,6 +268,32 @@ export function registerEditorFlush(flush: () => void) {
   return () => {
     editorFlushes.delete(flush);
   };
+}
+
+/** What an editor did with a block: `unclear` means it could not tell which
+ *  part of the page players can read. */
+export type InsertOutcome = "inserted" | "unclear" | "failed";
+type BlockInsert = (markdown: string) => InsertOutcome;
+
+const blockInserts = new Map<string, BlockInsert>();
+
+/** An open editor offers to put a block into its own draft. */
+export function registerBlockInsert(id: string, insert: BlockInsert) {
+  blockInserts.set(id, insert);
+  return () => {
+    if (blockInserts.get(id) === insert) blockInserts.delete(id);
+  };
+}
+
+/** Add a block to the page in the main column, through its editor. */
+export function insertBlock(
+  id: string,
+  markdown: string,
+): InsertOutcome | "closed" | "conflict" | "loading" {
+  const { selectedId, conflicts } = useCampaignStore.getState();
+  if (selectedId !== id) return "closed";
+  if (conflicts[id]) return "conflict";
+  return blockInserts.get(id)?.(markdown) ?? "loading";
 }
 
 export function flushOpenEditors() {
@@ -669,10 +697,14 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     const opening = session;
     const initialChoice = mainChoice;
     const layout = readLayout(campaign);
+    // Read now: the workspace clears `landing` as soon as it appears.
+    const onJournal = readSolo(campaign).enabled && !get().landing;
     await Promise.all([get().refreshElements(), get().refreshTrash()]);
     if (opening !== session) return;
     const ids = new Set(get().elements.map((e) => e.id));
-    const main = layout.selectedId;
+    const main = onJournal
+      ? (newestEntry(get().elements)?.id ?? null)
+      : layout.selectedId;
     const sides = [...new Set(layout.paneIds)]
       .filter((id) => id !== main && ids.has(id))
       .slice(0, MAX_PANES);

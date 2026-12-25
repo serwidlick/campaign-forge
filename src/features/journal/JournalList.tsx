@@ -2,11 +2,14 @@ import { Plus } from "lucide-react";
 import { Fragment, useMemo, useState } from "react";
 
 import { Button } from "@/components/Button";
+import { readSolo } from "@/features/solo/solo-setting";
+import { useSoloStore } from "@/features/solo/solo-store";
 import { useCampaignStore } from "@/stores/campaign-store";
 
 import {
   byDateDesc,
   defaultEntryName,
+  entryOn,
   formatIsoDate,
   formatIsoMonth,
   isJournal,
@@ -22,6 +25,11 @@ export function JournalList({ selectedId }: { selectedId: string | null }) {
   const elements = useCampaignStore((s) => s.elements);
   const navigate = useCampaignStore((s) => s.navigate);
   const createElement = useCampaignStore((s) => s.createElement);
+
+  const solo = useCampaignStore((s) => readSolo(s.campaign).enabled);
+  const setSolo = useSoloStore((s) => s.setEnabled);
+  const startToday = useSoloStore((s) => s.startToday);
+  const starting = useSoloStore((s) => s.starting);
 
   const [filter, setFilter] = useState<Filter>("all");
 
@@ -61,6 +69,30 @@ export function JournalList({ selectedId }: { selectedId: string | null }) {
 
   return (
     <>
+      <div className="space-y-2 border-b border-ink-800 px-3 py-2">
+        <label
+          className="flex cursor-pointer items-center gap-2 text-xs text-ink-300"
+          title="Open this campaign on its journal, with an Oracle beside the entry"
+        >
+          <input
+            type="checkbox"
+            role="switch"
+            checked={solo}
+            onChange={(e) => void setSolo(e.target.checked)}
+            className="accent-ember-500"
+          />
+          Solo play
+        </label>
+        {solo && !entryOn(elements, todayIso()) && (
+          <Button
+            size="sm"
+            aria-disabled={starting}
+            onClick={() => void startToday()}
+          >
+            Start today’s entry
+          </Button>
+        )}
+      </div>
       <div className="flex items-center gap-2 border-b border-ink-800 px-3 py-2">
         <div className="flex flex-1 overflow-hidden rounded-md border border-ink-700 text-[11px]">
           {(
