@@ -672,6 +672,8 @@ The laptop switches to the GM view on the spot, with a strip across the top nami
 
 **Revoke GM** drops the laptop back to the player view immediately, connected or not. If the hosting machine stops hosting or goes to sleep, the laptop's strip says the connection was lost and edits wait until it is back; the usual version check keeps a late save from overwriting a newer one.
 
+[Captured lines](sessions-and-journals.md#capture-a-line-during-play) wait too, in the laptop's memory: the **Capture** button shows how many are **waiting for the host**, and they are sent in order when it is back. If the table closes or your GM access ends first, they stay at the bottom of the window with **Copy all**, and are sent only if you rejoin the same campaign as a GM. If the hosting computer runs an older version, the app asks you to update it.
+
 ### From a browser, with nothing installed
 
 The laptop does not need the app. The hosting panel's **Phones and tablets** section shows the table's web address. First pair the laptop's browser like any phone: open that address, give your name and the code, **Sit down**, and on the hosting machine pair its row and press **Make GM**. Then add `gm` to the address (for example `http://forge.local/gm`) and open it in the same browser. It is the same GM view as the app, served by the hosting machine, and it connects on its own: the browser's key is the proof, so there is no name or code to type.

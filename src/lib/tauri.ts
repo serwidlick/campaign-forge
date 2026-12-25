@@ -26,6 +26,12 @@ import type { Cut, Scene } from "@/features/scenes/model";
 import { inTauri, isMobile, type PickedFile } from "./platform";
 import type {
   CampaignMeta,
+  Capture,
+  CaptureList,
+  CaptureOutcome,
+  CaptureReaders,
+  CaptureRef,
+  PreparedSort,
   PluginAudience,
   PluginSetting,
   ChatAck,
@@ -68,6 +74,11 @@ let remoteGm = false;
  */
 export function setRemoteGm(on: boolean): void {
   remoteGm = on;
+}
+
+/** Whether the campaign's commands go to another machine right now. */
+export function isRemoteGm(): boolean {
+  return remoteGm;
 }
 
 /** Commands about this machine, never sent over the table. */
@@ -935,6 +946,58 @@ export const conversations = {
   },
   delete(id: string) {
     return call<void>("delete_conversation", { id });
+  },
+};
+
+/** How long a captured line waits for an answer before it counts as unsent. */
+const CAPTURE_TIMEOUT_MS = 10_000;
+
+/** Lines the GM captured mid-session, in the campaign's `captures/`. Every
+ *  call names the campaign, and the host refuses it for any other. */
+export const captures = {
+  list(campaignId: string) {
+    return call<CaptureList>("list_captures", { campaignId });
+  },
+  /** Safe to repeat: the same line sent twice is saved once. */
+  async append(
+    campaignId: string,
+    line: { id: string; time: string; text: string },
+  ): Promise<Capture> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error("There was no answer in ten seconds.")),
+        CAPTURE_TIMEOUT_MS,
+      );
+    });
+    try {
+      return await Promise.race([
+        call<Capture>("append_capture", { campaignId, line }),
+        late,
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  },
+  edit(campaignId: string, line: CaptureRef, text: string) {
+    return call<CaptureList>("edit_capture", { campaignId, line, text });
+  },
+  settle(campaignId: string, lines: CaptureRef[], outcome: CaptureOutcome) {
+    return call<CaptureList>("settle_capture", { campaignId, lines, outcome });
+  },
+  /** Works out a page's text with the lines added. Writes nothing. */
+  prepareSort(
+    campaignId: string,
+    target: string,
+    lines: CaptureRef[],
+    confirmed?: CaptureReaders,
+  ) {
+    return call<PreparedSort>("prepare_capture_sort", {
+      campaignId,
+      target,
+      lines,
+      confirmed: confirmed ?? null,
+    });
   },
 };
 

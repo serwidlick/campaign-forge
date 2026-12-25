@@ -6,6 +6,7 @@ import {
   Eye,
   FileArchive,
   FileUp,
+  Inbox,
   Library,
   PanelsTopLeft,
   Puzzle,
@@ -24,6 +25,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
   type FormEvent,
@@ -82,6 +84,11 @@ import {
   type SearchHit,
 } from "@/lib/types";
 import { flushCampaignSaves, useCampaignStore } from "@/stores/campaign-store";
+import {
+  leaveCaptures,
+  useCaptureStore,
+  useWaitingCaptures,
+} from "@/stores/capture-store";
 import { useTableStore } from "@/stores/table-store";
 
 import { ElementList, type NoteHit } from "./ElementList";
@@ -104,6 +111,9 @@ const PlayerScreen = deferredPanel(
 );
 const ImportPdfPanel = deferredPanel(() =>
   import("@/features/import/ImportPdfPanel").then((m) => m.ImportPdfPanel),
+);
+const CapturesPanel = deferredPanel(() =>
+  import("@/features/capture/CapturesPanel").then((m) => m.CapturesPanel),
 );
 const PrepPanel = deferredPanel(() =>
   import("@/features/prep/PrepPanel").then((m) => m.PrepPanel),
@@ -159,6 +169,7 @@ export function BibleScreen() {
     | "plugins"
     | "import"
     | "prep"
+    | "captures"
     | "trash"
   >(() => useCampaignStore.getState().landing ?? "elements");
   const setLanding = useCampaignStore((s) => s.setLanding);
@@ -210,7 +221,8 @@ export function BibleScreen() {
           v === "table" ||
           v === "plugins" ||
           v === "import" ||
-          v === "prep"
+          v === "prep" ||
+          v === "captures"
             ? "elements"
             : v,
         );
@@ -232,6 +244,12 @@ export function BibleScreen() {
     [cancelNavigation],
   );
   const [playerPreview, setPlayerPreview] = useState(false);
+  const capturesWaiting = useWaitingCaptures().length;
+  // The preview may be facing the players.
+  useLayoutEffect(() => {
+    useCaptureStore.getState().setHidden(playerPreview);
+    return () => useCaptureStore.getState().setHidden(false);
+  }, [playerPreview]);
   const [previewAs, setPreviewAs] = useState<string | null>(null);
   const openCharacter = useCallback(
     (id: string) => {
@@ -671,6 +689,14 @@ export function BibleScreen() {
             active={listKind === "encounter"}
             onClick={() => showList({ kind: "encounter" })}
           />
+          <RailButton
+            label="Captures"
+            icon={<Inbox size={18} />}
+            title={`Captures · ${capturesWaiting} waiting to be sorted`}
+            active={view === "captures"}
+            badge={capturesWaiting || undefined}
+            onClick={() => setView("captures")}
+          />
           <RailDivider />
           <RailButton
             label="Scenes"
@@ -741,7 +767,8 @@ export function BibleScreen() {
                   if (!(await stopMediaWorkForExit())) return;
                   if (
                     !(await leaveSceneEditor()) ||
-                    !(await flushCampaignSaves())
+                    !(await flushCampaignSaves()) ||
+                    !(await leaveCaptures())
                   )
                     return;
                   if (
@@ -1020,11 +1047,13 @@ export function BibleScreen() {
                             ? "Import a PDF"
                             : view === "prep"
                               ? "Prep next session"
-                              : view === "trash"
-                                ? "Recently deleted"
-                                : filter
-                                  ? filterNames(filter).plural
-                                  : "Everything"}
+                              : view === "captures"
+                                ? "Captures"
+                                : view === "trash"
+                                  ? "Recently deleted"
+                                  : filter
+                                    ? filterNames(filter).plural
+                                    : "Everything"}
               </span>
               <span className="flex-1" />
               {view === "elements" &&
@@ -1111,7 +1140,10 @@ export function BibleScreen() {
                     choice={prepChoice}
                     onChoose={setPrepChoice}
                     onClose={() => setView("elements")}
+                    onCaptures={() => setView("captures")}
                   />
+                ) : view === "captures" ? (
+                  <CapturesPanel onClose={() => setView("elements")} />
                 ) : calendarOpen && view === "timeline" ? (
                   <CalendarSettings onClose={() => setCalendarOpen(false)} />
                 ) : view === "elements" && filter === null && !selected ? (

@@ -1,4 +1,5 @@
 use super::*;
+mod captures;
 mod chat_plugin;
 mod screens;
 mod sheets;
@@ -444,6 +445,9 @@ async fn scene_call(
         ))),
         "patch_campaign" => screen::remote_patch(s, &headers, who, call.args).await,
         "save_element" => screen::remote_save(s, &headers, who, call.args).await,
+        command if command.contains("capture") => {
+            crate::table::gm::captures(&s.app, command, call.args).map(Json)
+        }
         _ => Err(ApiError(
             StatusCode::BAD_REQUEST,
             "Unknown test command.".into(),

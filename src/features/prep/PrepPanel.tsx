@@ -10,6 +10,7 @@ import {
 } from "react";
 
 import { Button } from "@/components/Button";
+import { WaitingCaptures } from "@/features/capture/WaitingCaptures";
 import {
   formatIsoDate,
   readJournal,
@@ -23,6 +24,7 @@ import {
 } from "@/features/sessions/session-model";
 import type { ElementSummary } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
+import { useWaitingCaptures } from "@/stores/capture-store";
 
 import { PageMarkdown } from "./PageMarkdown";
 import {
@@ -57,15 +59,19 @@ export function PrepPanel({
   choice,
   onChoose,
   onClose,
+  onCaptures,
 }: {
   choice: PrepChoice;
   onChoose: (choice: PrepChoice) => void;
   onClose: () => void;
+  /** Opens the view that sorts captured lines. */
+  onCaptures?: () => void;
 }) {
   const elements = useCampaignStore((s) => s.elements);
   const navigate = useCampaignStore((s) => s.navigate);
   const holdMain = useCampaignStore((s) => s.holdMain);
   const [showAll, setShowAll] = useState(false);
+  const waiting = useWaitingCaptures();
   const heading = useRef<HTMLHeadingElement>(null);
 
   // Pages opened beside must not take this column, even with none open yet.
@@ -192,6 +198,21 @@ export function PrepPanel({
               After you play one, open it and switch Planned to Played.
             </Empty>
           )}
+
+          <Section
+            title="Waiting captures"
+            count={waiting.length}
+            action={
+              waiting.length > 0 &&
+              onCaptures && (
+                <Button size="sm" variant="ghost" onClick={onCaptures}>
+                  Sort them
+                </Button>
+              )
+            }
+          >
+            <WaitingCaptures />
+          </Section>
 
           <Section title="Unfinished beats" count={unfinished.length}>
             {last && unfinished.length > 0 ? (

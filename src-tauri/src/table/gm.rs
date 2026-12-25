@@ -13,10 +13,12 @@ use base64::prelude::*;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::pdf;
-use crate::storage::{AppState, Conversation, DiskChanges, Extra, MAX_IMAGE_BYTES};
+use crate::storage::{
+    AppState, CaptureRef, Conversation, DiskChanges, Extra, MAX_IMAGE_BYTES, NewCapture, Settle,
+};
 use crate::watcher::FILES_CHANGED_EVENT;
 
 use super::TableState;
@@ -37,7 +39,7 @@ fn ok<T: serde::Serialize>(v: T) -> Result<Value, ApiError> {
 }
 
 /// Tells the hosting window what another GM just changed.
-fn notify(app: &AppHandle, note: DiskChanges) {
+fn notify<R: Runtime>(app: &AppHandle<R>, note: DiskChanges) {
     let _ = app.emit(FILES_CHANGED_EVENT, note);
 }
 
@@ -303,6 +305,11 @@ pub async fn call(app: &AppHandle, command: &str, args_json: Value) -> Result<Va
             state.delete_conversation(&a.id).map_err(storage_error)?;
             ok(())
         }
+        "list_captures"
+        | "append_capture"
+        | "edit_capture"
+        | "settle_capture"
+        | "prepare_capture_sort" => captures(app, command, args_json),
         "list_shared_elements" => {
             let a: SharedList = args(args_json)?;
             let registry = players::load(&state);
@@ -345,6 +352,91 @@ pub async fn call(app: &AppHandle, command: &str, args_json: Value) -> Result<Va
             ok(status)
         }
         "table_players" => ok(players::load(&state)),
+        other => Err(ApiError(
+            StatusCode::NOT_FOUND,
+            format!("no such command over the table: {other}"),
+        )),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListCaptures {
+    campaign_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AppendCapture {
+    campaign_id: String,
+    line: NewCapture,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EditCapture {
+    campaign_id: String,
+    line: CaptureRef,
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SettleCapture {
+    campaign_id: String,
+    lines: Vec<CaptureRef>,
+    outcome: Settle,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PrepareSort {
+    campaign_id: String,
+    target: String,
+    lines: Vec<CaptureRef>,
+    confirmed: Option<share::Readers>,
+}
+
+/// The captured-line commands. Every one names the campaign the GM was
+/// looking at, so a line kept back while the host was away can never land in
+/// another campaign opened since.
+pub(super) fn captures<R: Runtime>(
+    app: &AppHandle<R>,
+    command: &str,
+    args_json: Value,
+) -> Result<Value, ApiError> {
+    let state = app.state::<AppState>();
+    let changed = |result: Result<Value, crate::storage::StorageError>| {
+        // Also after a failure: some of the files may have been written.
+        notify(app, DiskChanges::captures());
+        result.map_err(storage_error)
+    };
+    match command {
+        "list_captures" => {
+            let a: ListCaptures = args(args_json)?;
+            ok(state.list_captures(&a.campaign_id).map_err(storage_error)?)
+        }
+        "prepare_capture_sort" => {
+            let a: PrepareSort = args(args_json)?;
+            ok(state
+                .prepare_capture_sort(&a.campaign_id, &a.target, &a.lines, a.confirmed.as_ref())
+                .map_err(storage_error)?)
+        }
+        "append_capture" => {
+            let a: AppendCapture = args(args_json)?;
+            let line = state.append_capture(&a.campaign_id, &a.line);
+            changed(line.and_then(|line| Ok(serde_json::to_value(line)?)))
+        }
+        "edit_capture" => {
+            let a: EditCapture = args(args_json)?;
+            let list = state.edit_capture(&a.campaign_id, &a.line, &a.text);
+            changed(list.and_then(|list| Ok(serde_json::to_value(list)?)))
+        }
+        "settle_capture" => {
+            let a: SettleCapture = args(args_json)?;
+            let list = state.settle_capture(&a.campaign_id, &a.lines, a.outcome);
+            changed(list.and_then(|list| Ok(serde_json::to_value(list)?)))
+        }
         other => Err(ApiError(
             StatusCode::NOT_FOUND,
             format!("no such command over the table: {other}"),

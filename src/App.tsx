@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { deferredPanel } from "@/components/deferred-panel";
+import { CaptureBar } from "@/features/capture/CaptureBar";
 import { WelcomeScreen } from "@/features/campaign/WelcomeScreen";
 import { InstalledScreen } from "@/features/table/InstalledScreen";
 import {
@@ -17,6 +18,7 @@ import { storage } from "@/lib/tauri";
 import { handleWindowClose } from "@/lib/window-close";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCampaignStore } from "@/stores/campaign-store";
+import { useCaptureStore } from "@/stores/capture-store";
 import { useTableStore } from "@/stores/table-store";
 
 const BibleScreen = deferredPanel(() =>
@@ -57,9 +59,10 @@ export default function App() {
   // Google Drive...), another program, a player at the table, or, for a GM
   // at someone's table, anything that changed on the hosting machine.
   useEffect(() => {
-    const unlisten = storage.onFilesChanged(
-      (changes) => void useCampaignStore.getState().applyDiskChanges(changes),
-    );
+    const unlisten = storage.onFilesChanged((changes) => {
+      useCaptureStore.getState().filesChanged(changes);
+      void useCampaignStore.getState().applyDiskChanges(changes);
+    });
     return () => void unlisten.then((stop) => stop());
   }, []);
 
@@ -104,6 +107,7 @@ export default function App() {
       >
         {!isMobile && <UpdateBanner />}
         <div className="min-h-0 flex-1">{screen}</div>
+        <CaptureBar />
       </div>
     </PresenceBar>
   );
