@@ -1,0 +1,52 @@
+import React from "react";
+import "@/index.css";
+import { createRoot } from "react-dom/client";
+import { TableScreen } from "@/features/table/TableScreen";
+import { table } from "@/lib/tauri";
+import { installTvNavigation } from "@/lib/tv-navigation";
+import { useTableStore } from "@/stores/table-store";
+
+// The joined player's window, its store and its marks. Only the network is
+// mocked: the test hands over the host's frames and page bodies.
+const waiting = [];
+const queue = [];
+let list = [];
+table.nextEvent = () =>
+  queue.length
+    ? Promise.resolve(queue.shift())
+    : new Promise((resolve, reject) => waiting.push({ resolve, reject }));
+table.join = async (address, name) => ({
+  address,
+  playerName: name,
+  playerId: "tam",
+  gm: false,
+  info: { name: "The Salt Road", version: 1, players: [] },
+});
+table.leave = async () => {};
+table.discoverStop = async () => {};
+table.fetchElement = async (id) => {
+  const element = list.find((e) => e.id === id);
+  return element && { body: "What the party knows.", ...element };
+};
+window.share = (elements) => {
+  list = elements;
+  const frame = {
+    version: 1,
+    gm: false,
+    spotlightSeq: 0,
+    delta: { reset: true, removed: [], upserts: elements },
+  };
+  if (waiting.length) waiting.shift().resolve(frame);
+  else queue.push(frame);
+};
+window.drop = () => waiting.shift().reject(Error("offline"));
+if (new URLSearchParams(location.search).has("tv")) installTvNavigation();
+
+void useTableStore.getState().join("host", "Tam");
+createRoot(document.getElementById("board")).render(
+  <div className="flex min-h-0 flex-1 flex-col bg-ink-950 text-ink-100">
+    <div className="min-h-0 flex-1">
+      <TableScreen />
+    </div>
+  </div>,
+);

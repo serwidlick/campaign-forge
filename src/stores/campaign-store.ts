@@ -81,8 +81,12 @@ interface CampaignState {
   /** The element in the main column. */
   selectedId: string | null;
   selected: Element | null;
-  /** Successful explicit opens, including an already selected page behind another view. */
+  /** Successful explicit opens, including a page just created and one already
+   *  selected behind another view. */
   mainVisit: number;
+  /** A view that pages are read against holds the main column: opening beside
+   *  always uses a side column, even when no page is selected behind it. */
+  mainHeld: boolean;
   /** Elements open in side columns, left to right. */
   paneIds: string[];
   /** Full elements loaded for side columns, by id. */
@@ -138,6 +142,8 @@ interface CampaignState {
   refreshElements: () => Promise<void>;
   /** A different panel was explicitly chosen while a page was opening. */
   cancelNavigation: () => void;
+  /** Hold the main column for the caller's view; returns the release. */
+  holdMain: () => () => void;
   /** Show an element in the main column. */
   select: (id: string | null) => Promise<NavigationResult>;
   /** Open in a side column (`pane: true`) or the main column. */
@@ -430,7 +436,9 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
   let pageReads = new Map<string, PageRead>();
   const layoutReads = new Map<string, PageRead>();
   let mainChoice = 0;
+  let layoutChanges = 0;
   const persistLayout = () => {
+    layoutChanges++;
     const { campaign, selectedId, paneIds } = get();
     writeLayout(campaign, { selectedId, paneIds });
   };
@@ -640,6 +648,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     beside: boolean,
   ): Promise<NavigationResult> => {
     const current = beginNavigation(id);
+    const held = get().mainHeld;
     if (!(await flushOpenEditors()) || !current()) return "cancelled";
     if (!id) {
       set({ selectedId: null, selected: null });
@@ -647,7 +656,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       return "main";
     }
     const { selectedId, paneIds, loaded } = get();
-    if (beside && selectedId === id) {
+    if (beside && selectedId === id && !held) {
       set((s) => ({ mainVisit: s.mainVisit + 1 }));
       return "main";
     }
@@ -663,14 +672,14 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       } catch (err) {
         if (!current()) return "cancelled";
         if (pageReads.get(id) === "changed") continue;
-        failedRead(id, beside && !!get().selectedId, err);
+        failedRead(id, beside && (held || !!get().selectedId), err);
         return "failed";
       }
       if (!current() || !(await flushOpenEditors()) || !current())
         return "cancelled";
       if (pageReads.get(id) !== "changed") break;
     }
-    const pane = beside && !!get().selectedId;
+    const pane = beside && (held || !!get().selectedId);
     const latest = shown(id);
     if (latest && latest !== before) page = latest;
     const currentPanes = get().paneIds;
@@ -681,7 +690,10 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     if (pane) pages[id] = page;
     set({
       ...(pane
-        ? {}
+        ? // The page waiting behind a held view moves; it never shows twice.
+          get().selectedId === id
+          ? { selectedId: null, selected: null }
+          : {}
         : { selectedId: id, selected: page, mainVisit: get().mainVisit + 1 }),
       paneIds: next,
       loaded: pages,
@@ -696,6 +708,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     const current = beginNavigation();
     const opening = session;
     const initialChoice = mainChoice;
+    const initialLayout = layoutChanges;
     const layout = readLayout(campaign);
     // Read now: the workspace clears `landing` as soon as it appears.
     const onJournal = readSolo(campaign).enabled && !get().landing;
@@ -728,30 +741,31 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       else loaded[id] = result.value;
     }
     layoutReads.clear();
-    if (initialChoice !== mainChoice) {
-      // A new choice supersedes the old main page, but unrelated saved
-      // columns can still finish loading. Keep the user's newer panes first
-      // in priority, including any edits made while restoration was pending.
-      const active = get();
-      const restored = sides.filter(
-        (id) =>
-          Object.hasOwn(loaded, id) &&
-          id !== active.selectedId &&
-          !active.paneIds.includes(id),
-      );
-      const paneIds = [...restored, ...active.paneIds].slice(-MAX_PANES);
-      const pages = { ...active.loaded };
-      for (const id of paneIds) pages[id] ??= loaded[id]!;
-      set({ paneIds, loaded: pages });
-      persistLayout();
-      return;
-    }
+    const active = get();
+    // A new choice supersedes the old main page. So does opening that page
+    // in a side column, beside a view that holds the main one.
+    if (initialChoice !== mainChoice) selected = active.selected;
+    else if (selected && active.paneIds.includes(selected.id)) selected = null;
+    // Unrelated saved columns can still finish loading. Keep the user's newer
+    // panes first in priority, including any edits made while restoration was
+    // pending.
+    const restored = sides.filter(
+      (id) =>
+        Object.hasOwn(loaded, id) &&
+        id !== selected?.id &&
+        !active.paneIds.includes(id),
+    );
+    const paneIds = [...restored, ...active.paneIds].slice(-MAX_PANES);
+    const pages: Record<string, Element> = {};
+    for (const id of paneIds) pages[id] = active.loaded[id] ?? loaded[id]!;
     set({
       selected,
       selectedId: selected?.id ?? null,
-      loaded,
-      paneIds: sides.filter((id) => Object.hasOwn(loaded, id)),
+      paneIds,
+      loaded: pages,
     });
+    // An untouched layout stays as saved, unreadable columns included.
+    if (initialLayout !== layoutChanges) persistLayout();
   };
 
   // A local workspace and a remote GM session both resolve assets through
@@ -789,6 +803,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     selectedId: null,
     selected: null,
     mainVisit: 0,
+    mainHeld: false,
     paneIds: [],
     loaded: {},
     revisions: {},
@@ -928,6 +943,10 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     cancelNavigation() {
       beginNavigation();
     },
+    holdMain() {
+      set({ mainHeld: true });
+      return () => set({ mainHeld: false });
+    },
     select: (id) => openPage(id, false),
     navigate: (id, opts) => openPage(id, opts?.pane ?? false),
     openInPane: (id) => openPage(id, true),
@@ -994,7 +1013,11 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
         }
         await get().refreshElements();
         if (current() && (await flushOpenEditors()) && current()) {
-          set({ selectedId: element.id, selected: element });
+          set((s) => ({
+            selectedId: element.id,
+            selected: element,
+            mainVisit: s.mainVisit + 1,
+          }));
           persistSelection();
         }
         return element;

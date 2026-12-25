@@ -1,6 +1,8 @@
-import { Plus, Sparkles } from "lucide-react";
-import { useMemo, useState } from "react";
+import { ClipboardList, Plus, Sparkles } from "lucide-react";
+import { useContext, useMemo, useState } from "react";
 
+import { Button } from "@/components/Button";
+import { OpenPrep } from "@/features/prep/open-prep";
 import {
   bySessionNumber,
   displayName,
@@ -45,6 +47,7 @@ export function OverviewPanel({
   const campaign = useCampaignStore((s) => s.campaign);
   const elements = useCampaignStore((s) => s.elements);
   const navigate = useCampaignStore((s) => s.navigate);
+  const openPrep = useContext(OpenPrep);
 
   const [active, setActive] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
@@ -86,6 +89,14 @@ export function OverviewPanel({
   return (
     <div className="flex-1 overflow-y-auto px-8 py-6">
       <div className="mx-auto max-w-4xl">
+        {openPrep && (
+          <div className="flex justify-end">
+            <Button size="sm" variant="ghost" onClick={() => openPrep()}>
+              <ClipboardList size={14} /> Prep next session
+            </Button>
+          </div>
+        )}
+
         {/* ---- Wheel ---------------------------------------------------- */}
         <div
           className="relative mx-auto select-none"

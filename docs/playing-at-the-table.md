@@ -534,9 +534,20 @@ At the foot of the welcome screen, **Rooms on this network** lists the tables br
 
 A browser can't listen for broadcasts itself, so the table's web page lists the rooms the hosting machine hears, under **Rooms on this network** below **Sit down**. The name and code fields above always stay. The page's own table comes first with a **Join** button that sits you down with the name you typed, no code; any others have **Join ›**, which opens that table's own page.
 
-The player view then fills the window: kinds down the side with counts, a searchable list, and a reader. Maps show their shared pins, routes and territories; documents show their PDF. You can write your own notes, which go into the GM's folder (see [Notes](#notes)). **Leave table** at the bottom of the sidebar takes you back.
+The player view then fills the window. **Home** gathers what matters now, and **What do we know?** lists everything shared with you: kinds down the side with counts, a searchable list, and a reader. On a phone its tab reads **Known**. Maps show their shared pins, routes and territories; documents show their PDF. You can write your own notes, which go into the GM's folder (see [Notes](#notes)). **Leave table** at the bottom of the sidebar takes you back.
 
 If the GM's machine goes quiet, the banner says the connection was lost and the app keeps trying until you leave or the GM is back.
+
+### What's new to you
+
+A page you have not opened yet has a dot beside it. **What do we know?** shows how many there are, and its **New** filter lists only those. In the app, the **New to you** card on Home lists them too; once you have read everything it becomes **Shared with you**. Opening a page clears its dot, and **Mark all as read** clears the rest. The phone browser page has the same dots, count and filter above its list.
+
+- The first time you sit down, everything already shared counts as read. Pages that arrive after that are new, even if you leave before opening any. That holds once the GM has paired your device. As a guest, sitting down again counts as a first visit if you have read none of the pages now shared, because the same name can be used at more than one table. Reloading the phone browser page does not count as sitting down again.
+- Your own notes and your own character are never marked.
+- If the GM withdraws a page and shares it again, it comes back as you left it, read or new. A GM's edit to a page you have read does not mark it again.
+- Each device keeps its own marks, separately for each player who uses it. When the GM pairs a guest, their marks carry over, also when it happens while they are away: join under the same name as before. If this device already has marks for that player from an earlier visit, those are kept instead. The GM can't see what you have opened, and nothing about it is written to the campaign folder.
+
+Clearing the browser's data, changing device or reaching the table at a different address starts again with nothing marked. A browser that blocks site storage, as some private windows do, shows no marks at all. The GM's **Preview** never shows them either.
 
 ### Who is at the table
 

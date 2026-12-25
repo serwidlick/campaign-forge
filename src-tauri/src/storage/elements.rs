@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -10,6 +10,7 @@ use super::frontmatter;
 use super::links::extract_links;
 use super::model::{Element, ElementMeta, Extra, SaveElementInput, new_id, now_rfc3339};
 use super::slug::slugify;
+use crate::table::share::last_public_change;
 
 /// Visit the same set of live Markdown files for indexing and duplicate checks.
 pub(super) fn visit(
@@ -142,13 +143,14 @@ pub fn version_of(text: &str) -> String {
 
 /// Frontmatter keys owned by `ElementMeta` or derived at runtime. They are
 /// stripped from `extra` so a caller can never produce duplicate YAML keys.
-const RESERVED_KEYS: [&str; 10] = [
+const RESERVED_KEYS: [&str; 11] = [
     "id",
     "type",
     "name",
     "tags",
     "createdAt",
     "updatedAt",
+    "playerUpdatedAt",
     "path",
     "links",
     "body",
@@ -185,6 +187,7 @@ pub fn create(
         tags: Vec::new(),
         created_at: now.clone(),
         updated_at: now,
+        player_updated_at: None,
         path: relative(root, &path),
         extra: sanitize_extra(extra.unwrap_or_default()),
     };
@@ -198,11 +201,13 @@ pub fn create(
     })
 }
 
+/// `public` holds the ids every player can see; see [`last_public_change`].
 pub fn save(
     root: &Path,
     path: &Path,
     mut input: SaveElementInput,
     editing: bool,
+    public: &HashSet<String>,
 ) -> Result<Element, StorageError> {
     let existing = read(root, path)?;
     // The caller edited the version it loaded. If the file has changed since
@@ -221,7 +226,7 @@ pub fn save(
     if name.is_empty() {
         return Err(StorageError::InvalidInput("element name is empty".into()));
     }
-    let meta = ElementMeta {
+    let mut meta = ElementMeta {
         name: name.to_owned(),
         tags: input
             .tags
@@ -232,10 +237,11 @@ pub fn save(
         updated_at: now_rfc3339(),
         extra: match input.extra {
             Some(extra) => sanitize_extra(extra),
-            None => existing.meta.extra,
+            None => existing.meta.extra.clone(),
         },
-        ..existing.meta
+        ..existing.meta.clone()
     };
+    meta.player_updated_at = last_public_change(&existing, &meta, &input.body, public);
     let version = write(path, &meta, &input.body)?;
     Ok(Element {
         meta,
@@ -252,12 +258,14 @@ pub(super) fn write_fields(
     path: &Path,
     page: &Element,
     extra: Extra,
+    public: &HashSet<String>,
 ) -> Result<String, StorageError> {
     use std::io::Write;
     let mut meta = page.meta.clone();
     meta.path.clear();
     meta.updated_at = now_rfc3339();
     meta.extra = extra;
+    meta.player_updated_at = last_public_change(page, &meta, &page.body, public);
     let yaml = serde_yaml_ng::to_string(&meta)?;
     let doc = format!("---\n{}\n---\n{}", yaml.trim_end_matches('\n'), page.body);
     let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(root))
@@ -281,6 +289,7 @@ pub fn change_kind(
     path: &Path,
     kind: &str,
     base_version: &str,
+    public: &HashSet<String>,
 ) -> Result<Element, StorageError> {
     let kind_slug = slugify(kind);
     if kind_slug.is_empty() {
@@ -315,7 +324,7 @@ pub fn change_kind(
         kind: kind_slug,
         updated_at: now_rfc3339(),
         path: relative(root, &target),
-        ..existing.meta
+        ..existing.meta.clone()
     };
     if meta.extra.contains_key("fog") {
         meta.extra
@@ -329,6 +338,7 @@ pub fn change_kind(
             mask.insert("published".into(), serde_json::Value::Bool(false));
         }
     }
+    meta.player_updated_at = last_public_change(&existing, &meta, &existing.body, public);
     let version = write(&target, &meta, &existing.body)?;
     // The new file is complete before the old one goes, so a crash in
     // between leaves a duplicate id (which the scan tolerates), never a loss.

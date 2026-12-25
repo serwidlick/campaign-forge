@@ -6,7 +6,11 @@ import { Portrait } from "@/features/images/Portrait";
 import { portraitOf, usePortraitUrl } from "@/features/images/portrait-model";
 import { formatIsoDate } from "@/features/journal/journal-model";
 import { readMap } from "@/features/map/map-model";
-import { displayName, readSession } from "@/features/sessions/session-model";
+import {
+  displayName,
+  latestPlayedSession,
+  readSession,
+} from "@/features/sessions/session-model";
 import {
   proficiencyBonus,
   readSheet5e,
@@ -18,12 +22,11 @@ import { useTableRoster } from "@/stores/table-store";
 
 import { ownerLabel, ownsCharacter, type PlayerSource } from "./player-model";
 import {
+  byName,
   greeting,
   hitPoints,
-  latestPlayedSession,
   ownCharacter,
   partyCharacters,
-  recentlyShared,
   sharedMaps,
   sharedQuests,
   snippet,
@@ -38,16 +41,19 @@ const CARD_TITLE =
 /**
  * The first thing a player sees: what the GM is showing right now, their
  * own character's vitals, the map, the party, last session's recap and
- * whatever was shared most recently. Every card opens the thing it shows.
+ * whatever this device has not opened yet. Every card opens the thing it
+ * shows.
  */
 export function PlayerHome({
   source,
   title,
   subtitle,
   showing,
+  unread,
   narrow,
   onOpen,
   onView,
+  onNew,
   onSearch,
 }: {
   source: PlayerSource;
@@ -55,10 +61,14 @@ export function PlayerHome({
   subtitle?: string;
   /** What the GM is showing now, when it is shared. */
   showing: ElementSummary | null;
+  /** Pages this device has not opened, by name. */
+  unread: ElementSummary[];
   narrow: boolean;
   onOpen: (id: string) => void;
   onView: (view: PlayerView) => void;
-  /** Typing here carries the words into Lore's search. */
+  /** The list of everything, narrowed to what is new. */
+  onNew: () => void;
+  /** Typing here carries the words into the search of "What do we know?". */
   onSearch: (query: string) => void;
 }) {
   const elements = source.elements;
@@ -68,7 +78,7 @@ export function PlayerHome({
   const map = sharedMaps(elements)[0] ?? null;
   const session = latestPlayedSession(elements);
   const quests = sharedQuests(elements).slice(0, 4);
-  const recent = recentlyShared(elements, 5);
+  const shared = (unread.length > 0 ? unread : byName(elements)).slice(0, 5);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -213,22 +223,26 @@ export function PlayerHome({
             </section>
           )}
 
-          {recent.length > 0 && (
+          {shared.length > 0 && (
             <section className={CARD}>
               <CardHeader
-                title="Recently shared"
+                title={unread.length > 0 ? "New to you" : "Shared with you"}
                 action={
                   <button
                     type="button"
-                    onClick={() => onView("lore")}
+                    onClick={() =>
+                      unread.length > 0 ? onNew() : onView("lore")
+                    }
                     className="text-xs text-ember-300 hover:underline"
                   >
-                    All {elements.length}
+                    {unread.length > 0
+                      ? `All ${unread.length} new`
+                      : `All ${elements.length}`}
                   </button>
                 }
               />
               <ul className="flex flex-col gap-1.5 text-sm">
-                {recent.map((e) => (
+                {shared.map((e) => (
                   <li
                     key={e.id}
                     className="flex items-center justify-between gap-2"
