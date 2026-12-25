@@ -38,9 +38,12 @@
 //!   the only player who may change or delete them; sharing one sends it
 //!   to everyone like any other element. The GM sees every note.
 //! - Pages for secrets and player theories are the GM's, by kind or by
-//!   frontmatter key, whatever their sharing says. Those keys, `relations`
-//!   and a `status` that isn't part of play never reach a player. No
-//!   feature writes these yet: hosts must know the rule a release earlier.
+//!   frontmatter key, whatever their sharing says. Those keys and a
+//!   `status` that isn't part of play never reach a player. No feature
+//!   writes these yet: hosts must know the rule a release earlier.
+//! - A relation ([`relations`]) needs its own `shared: true`, no audience,
+//!   valid wording, and a viewer who can see the pages at both ends. Only
+//!   its target and its two wordings are sent, never that one was withheld.
 //! - Who is at the table ([`roster`]) is public to everyone there: display
 //!   names (cleaned and cut short), roles and here/away. Never tokens,
 //!   connection ids, devices or timestamps.
@@ -62,6 +65,7 @@ mod handout;
 mod map;
 mod markdown;
 pub mod plugins;
+mod relations;
 pub mod roster;
 pub(crate) mod scene;
 
@@ -319,7 +323,9 @@ pub(super) fn shared_versions(
             summary.links = entry.player_links;
         }
         let played_on = battle::map_of(&summary.meta.kind, &summary.meta.extra);
+        let related = relations::project(&summary.meta, &visible);
         let mut summary = sanitize_summary(summary, &visible);
+        relations::insert(&mut summary.meta.extra, related);
         battle::project(&mut summary.meta.extra, played_on.as_deref(), &boards);
         summaries.push(Shared {
             summary,
@@ -375,13 +381,21 @@ fn read_shared(
 /// The viewer's copy of `element`, given everything they may see.
 fn project_element(all: &[Shared], mut element: Element, viewer: Option<&Viewer<'_>>) -> Element {
     let own = viewer.is_some_and(|v| is_own_note(&element.meta.kind, &element.meta.extra, v));
+    // Already cut down to what this viewer may have in `shared_versions`.
+    let mut related = None;
     if let Some(shared) = all
         .iter()
         .find(|s| s.summary.meta.id == element.meta.id && s.version == element.version)
     {
         element.meta = shared.summary.meta.clone();
+        related = element.meta.extra.remove("relations");
     }
-    sanitize_element(element, &shared_ids(all), own)
+    let mut element = sanitize_element(element, &shared_ids(all), own);
+    if related.is_some() {
+        relations::insert(&mut element.meta.extra, related);
+        element.version = player_version(&element.meta, &element.body);
+    }
+    element
 }
 
 /// The answer to a player's save: the same copy, with the same version, as
@@ -835,6 +849,7 @@ fn public_view<'a>(
         fields
     };
     sanitize_extra(&meta.kind, &mut extra, public);
+    relations::insert(&mut extra, relations::project(meta, public));
     let body = markdown::project(body, Some(public)).0.trim().to_owned();
     Some((&meta.kind, &meta.name, &meta.tags, extra, body))
 }

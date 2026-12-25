@@ -710,6 +710,22 @@
       .mentions a {
         margin-right: 10px;
       }
+      .relations h2 {
+        margin: 22px 0 6px;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--ink-500);
+      }
+      .relations ul {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        font-size: 14px;
+        overflow-wrap: anywhere;
+      }
+      .relations li {
+        padding: 4px 0;
+      }
       .status {
         padding: 40px 20px;
         text-align: center;
@@ -2497,6 +2513,7 @@
                   if (v.delta.reset && state.marks) listMarks(token);
                   renderFilters();
                   renderList();
+                  paintRelations();
                   if (state.openId && !byId(state.openId)) clearReader();
                   else if (
                     state.openId &&
@@ -3053,6 +3070,11 @@
             });
             r.appendChild(body);
           }
+          var related = document.createElement("section");
+          related.className = "relations";
+          related.setAttribute("aria-label", "Relations");
+          r.appendChild(related);
+          paintRelations();
           var mentions = state.elements.filter(function (e) {
             return (e.links || []).indexOf(el.id) >= 0;
           });
@@ -3072,6 +3094,81 @@
             });
             r.appendChild(m);
           }
+        }
+
+        // How a page is related to the others, from both ends. The host sends
+        // only rows whose two pages this player can open.
+        function relationsOf(elements, id) {
+          function rows(e) {
+            return (Array.isArray(e.relations) ? e.relations : []).filter(
+              function (row) {
+                return row && typeof row.label === "string";
+              },
+            );
+          }
+          var own = elements.find(function (e) {
+            return e.id === id;
+          });
+          if (!own) return [];
+          var out = [];
+          rows(own).forEach(function (row) {
+            var page = elements.find(function (e) {
+              return e.id === row.element && e.id !== id;
+            });
+            if (page) out.push({ text: row.label, page: page });
+          });
+          elements.forEach(function (page) {
+            if (page.id === id) return;
+            rows(page).forEach(function (row) {
+              if (row.element !== id) return;
+              if (typeof row.inverse === "string")
+                out.push({ text: row.inverse, page: page });
+              // Without the other wording, keep the original direction.
+              else
+                out.push({
+                  text: row.label + " this page",
+                  page: page,
+                  otherFirst: true,
+                });
+            });
+          });
+          return out;
+        }
+
+        // Painted from the page list alone, so a relation that another page
+        // gains or loses shows here without reloading the reader.
+        function paintRelations() {
+          var box = $("reader").querySelector(".relations");
+          if (!box) return;
+          var found = state.openId
+            ? relationsOf(state.elements, state.openId)
+            : [];
+          var key = JSON.stringify(
+            found.map(function (r) {
+              return [r.text, r.page.id, r.page.name, !!r.otherFirst];
+            }),
+          );
+          if (box.dataset.shown === key) return;
+          box.dataset.shown = key;
+          box.replaceChildren();
+          if (!found.length) return;
+          var title = document.createElement("h2");
+          title.textContent = "Relations";
+          var list = document.createElement("ul");
+          found.forEach(function (relation) {
+            var item = document.createElement("li");
+            var link = document.createElement("a");
+            link.href = "#";
+            link.textContent = relation.page.name;
+            link.onclick = function (ev) {
+              ev.preventDefault();
+              openElement(relation.page.id);
+            };
+            if (relation.otherFirst) item.append(link, " " + relation.text);
+            else item.append(relation.text + " ", link);
+            list.appendChild(item);
+          });
+          box.append(title, list);
         }
 
         // ---- Your character -------------------------------------------------

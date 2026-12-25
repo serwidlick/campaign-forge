@@ -873,6 +873,8 @@ export interface FoundTable {
 
 export interface TableInfo {
   mapFogV1?: boolean;
+  /** The host keeps private relations from players. Missing on older ones. */
+  relationsV1?: boolean;
   liveProtocol?: string | null;
   playbackRevision?: number | null;
   name: string;

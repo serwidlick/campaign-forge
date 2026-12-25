@@ -50,6 +50,7 @@ import {
   shareDraft,
 } from "./player-section";
 import { MentionPopup } from "./MentionPopup";
+import { RelationsSection } from "./RelationsSection";
 
 const AUTOSAVE_MS = 600;
 
@@ -580,6 +581,8 @@ export function ElementEditor({ element, panel }: Props) {
             </label>
           )}
         </div>
+
+        <RelationsSection element={element} />
 
         {(linksTo.length > 0 || linkedFrom.length > 0) && (
           <aside className="mx-auto mt-12 max-w-3xl border-t border-ink-800 pt-4">

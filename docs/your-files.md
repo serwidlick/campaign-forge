@@ -82,6 +82,7 @@ The part between the `---` lines is YAML frontmatter. Keys the app knows:
 | `tags`                                                                             | all       | List of strings.                                                                                     |
 | `shared`                                                                           | all       | `true` shares an ordinary element. Maps with fog keep this false and use `fog.published`.            |
 | `audience`                                                                         | all       | Paired player IDs. An empty or missing list means everyone when shared. Invalid lists block sharing. |
+| `relations`                                                                        | all       | How this page relates to others. See [Relations](#relations).                                        |
 | `playerUpdatedAt`                                                                  | all       | Kept by the app after a private edit. See below.                                                     |
 | `portrait`                                                                         | all       | Path of the picture under `assets/images/`.                                                          |
 | `role`, `sheet`                                                                    | character | PC or NPC role and the D&D 5e character sheet.                                                       |
@@ -94,11 +95,36 @@ The part between the `---` lines is YAML frontmatter. Keys the app knows:
 | `image`, `width`, `height`, `fit`, `scale`, `pins`, `routes`, `territories`, `fog` | map       | See [maps](maps.md). Pins, routes and territories each carry `shared`.                               |
 | `file`, `fileName`, `fileBytes`                                                    | document  | The PDF under `assets/docs/`.                                                                        |
 
-Unknown keys are preserved, so other tools can add their own. If you share the page, players' devices receive most keys the app does not recognise, so keep private details out of them. Players never receive `relations`, `secret` or `theory`, or a `status` on anything but an arc, session or encounter. The app reserves these names for future features. A page with a `secret` or `theory` key, or with either as its `type`, cannot be shared. The author of a note can still read it.
+Unknown keys are preserved, so other tools can add their own. If you share the page, players' devices receive most keys the app does not recognise, so keep private details out of them. Players receive [`relations`](#relations) only as described below, and never `secret` or `theory`, or a `status` on anything but an arc, session or encounter. The app reserves `secret`, `theory` and those `status` keys for future features. A page with a `secret` or `theory` key, or with either as its `type`, cannot be shared. The author of a note can still read it.
 
 `playerUpdatedAt` appears when your latest edits changed nothing players can see. It holds two times separated by `/`: when players last saw the page change, and the `updatedAt` it was saved with. Players get the first as the page's date, so a private edit does not show. If the second no longer matches `updatedAt`, the app ignores the key. You never need to edit it, and it is safe to delete.
 
 Links in bodies look like `[Name](cf://element/<id>)`. The id is the target's `id`. The text is just the label that was current when the link was made.
+
+### Relations
+
+Each row of `relations` is one relation, kept on the page it was written on. The other page's file is not changed.
+
+```yaml
+relations:
+  - id: 5d0c...
+    element: 7e2f...
+    label: sister of
+    inverse: brother of
+    shared: true
+```
+
+| Key       | Meaning                                                                                                   |
+| --------- | --------------------------------------------------------------------------------------------------------- |
+| `id`      | Tells the row apart from others. The app adds one when you edit a row written by hand.                    |
+| `element` | The `id` of the other page, never its name.                                                               |
+| `label`   | How this page relates to the other. One line, up to 80 characters.                                        |
+| `inverse` | Optional. How the other page relates to this one, with the same limits.                                   |
+| `shared`  | Only `true` lets players see it, and only those who can open both pages. Leave it out to keep it private. |
+
+Players receive `element`, `label` and `inverse` of the relations they may see. They are not told about any others, and extra keys you add to a row stay in your file. A row the app cannot read is kept as written and never sent. A row with an `audience` that is not an empty list is not sent either.
+
+**Update every computer that hosts this campaign before you host again. Older versions can send private relations to players.** This also applies if you add rows by hand.
 
 ## Campaign settings
 

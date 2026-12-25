@@ -13,6 +13,7 @@ import { templateFor } from "@/features/templates/templates";
 import { releaseCampaignAssets } from "@/lib/asset-cache";
 import { createDraftSave, type DraftFlush } from "@/lib/draft-save";
 import { forgetCampaign, rememberCampaign } from "@/lib/recent";
+import { mergeRelations } from "@/features/bible/relation-model";
 import { errorMessage, storage, sceneCommand } from "@/lib/tauri";
 import {
   RESERVED_CAMPAIGN_KEYS,
@@ -227,6 +228,16 @@ export function holdMapDraft(id: string) {
   };
 }
 
+// Nor one with an unsaved form. The form's save then meets the version check.
+const formDrafts = new Map<symbol, string>();
+export function holdPageForm(id: string) {
+  const form = Symbol();
+  formDrafts.set(form, id);
+  return () => {
+    formDrafts.delete(form);
+  };
+}
+
 const editorFlushes = new Set<() => void>();
 const failedWrites = new Set<string>();
 const settingEditors = new Set<DraftFlush>();
@@ -283,7 +294,12 @@ async function drainSaves(includeSettings: boolean): Promise<boolean> {
 }
 
 function busyWith(id: string): boolean {
-  return editing.has(id) || saveChains.has(id) || fogDrafts.has(id);
+  return (
+    editing.has(id) ||
+    saveChains.has(id) ||
+    fogDrafts.has(id) ||
+    [...formDrafts.values()].includes(id)
+  );
 }
 
 /** Resolve the latest optimistic copy, including a previous edit in this event. */
@@ -410,7 +426,17 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
   >();
   // Only fields actually edited here may override a refreshed character.
   const pendingPages = new Map<string, ElementPatch>();
-  /** Only "keep mine" may skip the version check for page edits. */
+  // Relation edits not yet on disk, with the list they started from. "Keep
+  // mine" replays them on the latest list, so neither GM's rows are lost.
+  const pendingRelations = new Map<string, { base: unknown; next: unknown }>();
+  const mergedRelations = (id: string, latest: Element) => {
+    const edit = pendingRelations.get(id);
+    if (!edit) return latest.relations;
+    const next = mergeRelations(edit.base, edit.next, latest.relations);
+    pendingRelations.set(id, { base: latest.relations, next });
+    return next;
+  };
+  /** Only "keep mine" may replace a version this editor never showed. */
   const writeShown = (
     id: string,
     force = false,
@@ -454,6 +480,24 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           if (!pendingPages.has(id)) failedWrites.delete(id);
         }
         if (sheetOnly) return;
+        if (force) {
+          // This copy replaces the file, except for relations: each belongs
+          // to two pages, and the other version may have added one. A change
+          // after this read is a new conflict.
+          const latest = await storage.readElement(id);
+          const relations = mergedRelations(id, latest);
+          const rebase = (page: Element): Element => ({
+            ...page,
+            relations,
+            version: latest.version,
+          });
+          set((s) => ({
+            selected: s.selected?.id === id ? rebase(s.selected) : s.selected,
+            loaded: s.loaded[id]
+              ? { ...s.loaded, [id]: rebase(s.loaded[id]) }
+              : s.loaded,
+          }));
+        }
         const page = shown(id);
         if (!page) return;
         // Never let a newer, unvalidated sheet hitch a ride with a notes save.
@@ -472,7 +516,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           tags: page.tags,
           body: page.body,
           extra,
-          baseVersion: force ? undefined : page.version,
+          baseVersion: page.version,
         });
         const queued = pendingPages.get(id);
         if (queued && sent) {
@@ -480,6 +524,9 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
             if (queued[key] === sent[key]) delete queued[key];
           if (!Object.keys(queued).length) pendingPages.delete(id);
         }
+        const related = pendingRelations.get(id);
+        if (related?.next === page.relations) pendingRelations.delete(id);
+        else if (related) related.base = page.relations;
         // Only the metadata can differ (updatedAt, links, version); keep the
         // body the user is typing.
         failedWrites.delete(id);
@@ -699,6 +746,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     failedWrites.clear();
     pendingSheets.clear();
     pendingPages.clear();
+    pendingRelations.clear();
     backgroundReads.clear();
     layoutReads.clear();
     const { error, failedNavigation } = get();
@@ -986,6 +1034,13 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
         });
       } else if (current.type === "character" && !retrySheet)
         pendingPages.set(id, { ...pendingPages.get(id), ...patch });
+      if ("relations" in patch)
+        pendingRelations.set(id, {
+          base: pendingRelations.has(id)
+            ? pendingRelations.get(id)!.base
+            : current.relations,
+          next: patch.relations,
+        });
       const next: Element = {
         ...current,
         ...patch,
@@ -1426,6 +1481,13 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           let page = latest;
           if (keep === "mine") {
             page = { ...latest, ...pendingPages.get(id) };
+            if (pendingRelations.has(id)) {
+              page.relations = mergedRelations(id, latest);
+              pendingPages.set(id, {
+                ...pendingPages.get(id),
+                relations: page.relations,
+              });
+            }
             if (pending) {
               page.sheet = rebaseSheet(
                 pending.base,
@@ -1443,6 +1505,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           } else {
             pendingSheets.delete(id);
             pendingPages.delete(id);
+            pendingRelations.delete(id);
             failedWrites.delete(id);
           }
           // Remount both the Markdown editor and the sheet from the same
@@ -1476,6 +1539,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       if (keep === "theirs") {
         pendingSheets.delete(id);
         pendingPages.delete(id);
+        pendingRelations.delete(id);
         await get().reloadElement(id);
         failedWrites.delete(id);
       } else {

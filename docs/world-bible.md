@@ -39,6 +39,25 @@ The following shortcuts apply to the rich editor.
 - Ctrl+click a link to open it beside the current element, Alt+click to open it here.
 - Under the body, **Links to** lists what this element mentions and **Linked from** lists what mentions it. Both update as you type.
 
+### Relations
+
+Under the text, **Relations** says how two pages are connected: _sister of_, _owes money to_, _secretly serves_. Every kind of page has it, and it works in any game system.
+
+1. Choose **Add relation**.
+2. Pick a suggested relation or type your own, then choose the page.
+3. Say how it reads from the other page, or leave that empty. Ivel is the _sister of_ Dara; Dara is the _brother of_ Ivel. The form shows both sentences.
+4. Choose **Save**.
+
+You write a relation once and both pages show it. On the other page it says which page it comes from, with **Edit there** to change it. Labels are one line of up to 80 characters.
+
+A new relation is private. **Players can see this** shares both wordings with players who can already open both pages; it never shares a page. If something holds a shared relation back, such as a private page at the other end, the row says so. Changing the page or the wording makes the relation private again until you tick the box for the new words. [What players see](playing-at-the-table.md#shared-relations) has the details.
+
+Relations follow a page's id, so renaming a page or changing its kind keeps them. When a page is in **Recently deleted**, its relations stay and work again if you restore it. Once it is gone for good they read **Missing page** until you remove them.
+
+**Before you add the first one, update every computer that hosts this campaign, and do so before you host again. Older versions can send private relations to players.** If you run the table from a second machine, the hosting machine needs the update before you can add relations.
+
+If you and another GM change the same page at once, **Keep mine** keeps the relations you both added.
+
 ### Players know
 
 A recognised `## Players know` heading limits how much of the **body** goes to players. Without one, the whole body can be shared. Check the [sharing rules](playing-at-the-table.md#players-know) and preview the page, including any picture, map or PDF.
@@ -107,7 +126,8 @@ To build elements out of a PDF rather than just keep it, see [Importing a PDF](i
 - The search box above the list filters by name and tag within the current kind, or across everything on the Everything view.
 - Pause after typing to see **In notes** below the list. It shows excerpts from matching bodies within the same filter, skipping pages already listed by name or tag. This works offline without the assistant.
 - The **Everything** view with nothing selected shows the **wheel**: the party at the centre, six spokes for the families, every element a click away. Clicking a spoke filters.
-- **Graph** shows every element as a node and every link, arc membership and map pin as an edge. Drag nodes, zoom, search, filter by family, show or hide elements with no connections, and click a node to open it.
+- **Graph** shows every element as a node and every [relation](#relations), link, arc membership, map pin and territory as a line. Drag nodes, zoom, search, filter by family, show or hide elements with no connections, and click a node to open it. Relations have the strongest lines, with an arrow when they read differently from each end. The words appear on the lines of the page you point at, and resting on a line lists everything it stands for. **Relations only** hides the rest. The graph is for the GM; players never see it.
+- With the keyboard, move into the graph with Tab. Arrow keys go from page to page, Enter opens one (Ctrl+Enter beside), Escape lets go, and + - 0 zoom and fit. A card lists the connections of the page you are on. In a large campaign, type a name in **Highlight** and press Enter to jump to it. On a touch screen, tap a page for its card and pinch to zoom.
 
 The [command palette plan](plans/command-palette.md) proposes a keyboard shortcut for finding pages and running GM commands.
 
