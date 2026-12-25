@@ -358,14 +358,53 @@
       }
       /* Table */
       :root {
-        /* The floating roster bubbles stay below the sticky bar. */
+        /* The floating roster bubbles stay below the sticky bar. The script
+           keeps this to the bar's height, which Safety and Pause add to. */
         --table-presence-inset-top: 52px;
+        /* A field reached with the keyboard stops clear of them. */
+        scroll-padding: max(
+            var(--table-presence-inset-top),
+            var(--table-presence-top, 0px)
+          )
+          0 var(--table-presence-bottom, 0px);
+      }
+      /* The bubbles say how much of their edge they take: leave it free, so
+         they never sit on a button. The bar above them keeps its width. */
+      #table {
+        padding: 0 var(--table-presence-right, 0)
+          var(--table-presence-bottom, 0) var(--table-presence-left, 0);
+      }
+      /* Along the top or bottom, the page scrolls behind a strip of its own
+         colour rather than between the bubbles. */
+      #table::before,
+      #table::after {
+        content: "";
+        position: fixed;
+        left: 0;
+        right: 0;
+        z-index: 1;
+        background: var(--ink-900);
+      }
+      #table::before {
+        top: 0;
+        height: var(--table-presence-top, 0);
+      }
+      #table::after {
+        bottom: 0;
+        height: var(--table-presence-bottom, 0);
       }
       header.bar {
+        margin: 0 calc(0px - var(--table-presence-right, 0px))
+          max(
+            0px,
+            var(--table-presence-top, 0px) - var(--table-presence-inset-top)
+          )
+          calc(0px - var(--table-presence-left, 0px));
         position: sticky;
         top: 0;
         z-index: 2;
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: 10px;
         padding: 10px 14px;
@@ -782,7 +821,7 @@
       }
       .theme-menu {
         position: fixed;
-        top: 54px;
+        top: calc(var(--table-presence-inset-top) + 2px);
         right: 10px;
         z-index: 5;
         width: min(280px, calc(100vw - 20px));
@@ -1495,6 +1534,8 @@
           Games<span id="games-badge" class="badge" hidden></span>
         </button>
         <button id="leave" type="button">Leave</button>
+        <!-- Safety and Pause (src/lib/table-safety.js) go here, on their own
+             row, once the host has sent a safety frame. -->
       </header>
       <div id="notice" class="notice" hidden></div>
       <div id="list-view">
@@ -1968,6 +2009,7 @@
               var body = {
                 name: name,
                 mapFogV1: true,
+                safetyV1: true,
                 liveProtocol: LIVE_PROTOCOL,
                 playbackRevision: 3,
               };
@@ -2070,6 +2112,7 @@
           stopWatchingIdle();
           stopChat();
           stopGames();
+          stopSafety();
           renderRoster();
           try {
             sessionStorage.removeItem("cf.token");
@@ -2291,6 +2334,70 @@
         $("games-btn").addEventListener("click", openGames);
         $("games-back").addEventListener("click", closeGames);
 
+        // The bar grows a row for Safety and Pause, and wraps on a narrow phone.
+        // It has no height while the join screen is up.
+        var bar = document.querySelector("header.bar");
+        function fitBar() {
+          var root = document.documentElement.style;
+          var name = "--table-presence-inset-top";
+          if (bar.offsetHeight) root.setProperty(name, bar.offsetHeight + "px");
+          else root.removeProperty(name);
+        }
+        if (window.ResizeObserver) new ResizeObserver(fitBar).observe(bar);
+
+        // ---- Safety ---------------------------------------------------------
+        // Pause, the agreed list and Ask the table: the app's own component
+        // (src/lib/table-safety.js), loaded with the first safety frame. A
+        // host that sends none knows no such command, so nothing is shown.
+        // Only the newest frame of each kind matters while it loads.
+        var safety = null;
+        var safetyNode = null;
+        var safetyLoading = false;
+        var safetyWaiting = null;
+        function feedSafety(v) {
+          if (safety) {
+            safety.receive(v);
+            return;
+          }
+          if (!v.safety && !v.safetyRound && v.epoch === undefined) return;
+          var waiting = (safetyWaiting = safetyWaiting || {});
+          if (v.epoch !== undefined) waiting.epoch = v.epoch;
+          if (v.safety) waiting.safety = v.safety;
+          if (v.safetyRound) waiting.safetyRound = v.safetyRound;
+          if (waiting.safety) loadSafety(state.token);
+        }
+        function loadSafety(token) {
+          if (safetyLoading) return;
+          safetyLoading = true;
+          import("/table-safety.js")
+            .then(function (module) {
+              if (safety || !safetyWaiting || state.token !== token) return;
+              safety = new module.TableSafety({
+                send: function (command) {
+                  return state.live ? state.live.send(command) : false;
+                },
+              });
+              safetyNode = module.mountTableSafety({
+                parent: document.querySelector("header.bar"),
+              });
+              safety.attach(safetyNode);
+              safety.connected(!state.offline);
+              safety.receive(safetyWaiting);
+              safetyWaiting = null;
+            })
+            .catch(function () {})
+            .finally(function () {
+              safetyLoading = false;
+            });
+        }
+        function stopSafety() {
+          if (safety) safety.dispose();
+          if (safetyNode) safetyNode.remove();
+          safety = null;
+          safetyNode = null;
+          safetyWaiting = null;
+        }
+
         function availableCharacters() {
           if (
             !state.token ||
@@ -2451,6 +2558,8 @@
                 feedChat(v);
                 if (games) games.connected(true);
                 feedGames(v);
+                if (safety) safety.connected(true);
+                feedSafety(v);
                 var playerId =
                   v.playerId === undefined ? state.playerId : v.playerId;
                 var playerName = module.livePlayerName(
@@ -2561,6 +2670,7 @@
               }
               if (chat) chat.connected(false);
               if (games) games.connected(false);
+              if (safety) safety.connected(false);
             } finally {
               if (socket) socket.close();
               if (state.live === socket) state.live = null;

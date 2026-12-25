@@ -70,7 +70,7 @@ export function ImproviseNpc({
       className={`flex flex-col gap-3 overflow-y-auto bg-ink-900 p-4 text-sm text-ink-200 ${
         docked
           ? "h-full"
-          : "fixed right-4 top-12 z-30 max-h-[calc(100dvh-4rem)] w-[min(26rem,calc(100vw-2rem))] rounded-xl border border-ink-700 shadow-xl"
+          : "fixed right-[calc(1rem+var(--table-presence-right,0px))] top-[calc(3rem+var(--table-presence-top,0px))] z-30 max-h-[calc(100dvh-4rem-var(--table-presence-top,0px)-var(--table-presence-bottom,0px))] w-[min(26rem,calc(100vw-2rem))] rounded-xl border border-ink-700 shadow-xl"
       }`}
     >
       <header className="flex items-center gap-2">
