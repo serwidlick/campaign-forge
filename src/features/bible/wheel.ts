@@ -27,7 +27,7 @@ export const WHEEL: WheelNode[] = [
   {
     id: "play",
     label: "Play",
-    kinds: ["arc", "session", "journal", "encounter", "note"],
+    kinds: ["arc", "session", "journal", "encounter", "note", "random-table"],
     icon: Dices,
     color: "#e69a57",
   },

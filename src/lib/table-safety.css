@@ -1,0 +1,222 @@
+/*
+ * <table-safety>: the bar with Safety and Pause, and its dialogs. Light
+ * DOM, so every class starts with `cfs-` and every rule names one. Colours
+ * come from the theme's variables: the app's --color-ink-* or the phone
+ * page's --ink-*.
+ */
+
+table-safety {
+  display: block;
+  /* Its own full-width row in a wrapping header. */
+  flex: 0 0 100%;
+}
+
+table-safety[hidden] {
+  display: none;
+}
+
+table-safety.cfs-docked {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--color-ink-800, #22262f);
+}
+
+.cfs-bar,
+.cfs-dialog {
+  --cfs-surface: var(--color-ink-900, var(--ink-900, #15171d));
+  --cfs-raised: var(--color-ink-800, var(--ink-800, #22262f));
+  --cfs-line: var(--color-ink-600, var(--ink-600, #434a58));
+  --cfs-text: var(--color-ink-100, var(--ink-100, #eceef2));
+  --cfs-muted: var(--color-ink-300, var(--ink-300, #a3abba));
+  --cfs-accent: var(--color-ember-400, var(--ember-400, #e69a57));
+  --cfs-accent-ink: #1a1206;
+
+  box-sizing: border-box;
+  color: var(--cfs-text);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.cfs-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cfs-bar[hidden] {
+  display: none;
+}
+
+.cfs-bar .cfs-status {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.cfs-bar.cfs-is-paused .cfs-status {
+  font-weight: 600;
+}
+
+.cfs-bar .cfs-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.cfs-bar .cfs-buttons .cfs-btn,
+.cfs-dialog .cfs-actions .cfs-btn {
+  border: 1px solid var(--cfs-line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cfs-text);
+  padding: 6px 12px;
+  min-height: 36px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.cfs-bar .cfs-buttons .cfs-btn:hover,
+.cfs-dialog .cfs-actions .cfs-btn:hover {
+  background: var(--cfs-raised);
+}
+
+.cfs-bar .cfs-buttons .cfs-pause {
+  border-color: var(--cfs-accent);
+  font-weight: 600;
+}
+
+.cfs-dialog {
+  width: min(520px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: 20px;
+  overflow-y: auto;
+  border: 1px solid var(--cfs-line);
+  border-radius: 14px;
+  background: var(--cfs-surface);
+  font-size: 15px;
+}
+
+.cfs-dialog::backdrop {
+  background: rgb(0 0 0 / 65%);
+}
+
+.cfs-dialog h2 {
+  margin: 0 0 10px;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.cfs-dialog h2:focus {
+  outline: none;
+}
+
+.cfs-dialog h3 {
+  margin: 14px 0 2px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.cfs-dialog p {
+  margin: 0 0 10px;
+}
+
+.cfs-dialog .cfs-muted {
+  color: var(--cfs-muted);
+  font-size: 13px;
+}
+
+.cfs-dialog ul {
+  margin: 0 0 10px;
+  padding-left: 20px;
+  list-style: disc;
+}
+
+.cfs-dialog li {
+  overflow-wrap: anywhere;
+}
+
+.cfs-dialog summary {
+  padding: 6px 0;
+  color: var(--cfs-muted);
+  cursor: pointer;
+}
+
+.cfs-dialog .cfs-fields {
+  display: grid;
+  gap: 8px;
+}
+
+.cfs-dialog .cfs-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid var(--cfs-line);
+  border-radius: 8px;
+  background: var(--cfs-raised);
+  color: var(--cfs-text);
+  font: inherit;
+  /* Under 16px a phone zooms in on focus. */
+  font-size: 16px;
+}
+
+.cfs-dialog .cfs-error {
+  margin-top: 10px;
+  color: var(--cfs-accent);
+}
+
+.cfs-dialog .cfs-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.cfs-dialog .cfs-actions .cfs-btn {
+  min-height: 44px;
+  padding: 8px 16px;
+  font-size: 15px;
+}
+
+.cfs-dialog .cfs-actions .cfs-primary {
+  border-color: var(--cfs-accent);
+  background: var(--cfs-accent);
+  color: var(--cfs-accent-ink);
+  font-weight: 600;
+}
+
+.cfs-dialog .cfs-actions .cfs-primary:hover {
+  background: var(--cfs-accent);
+  filter: brightness(1.08);
+}
+
+.cfs-dialog .cfs-btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* Read from across a room. */
+html[data-tv] .cfs-bar,
+html[data-tv] .cfs-bar .cfs-status,
+html[data-tv] .cfs-bar .cfs-buttons .cfs-btn {
+  font-size: 1rem;
+}
+
+html[data-tv] .cfs-dialog {
+  width: min(48rem, 80vw);
+  font-size: 1.15rem;
+}
+
+html[data-tv] .cfs-dialog h2 {
+  font-size: 1.6rem;
+}
+
+html[data-tv] .cfs-dialog .cfs-muted,
+html[data-tv] .cfs-dialog .cfs-actions .cfs-btn {
+  font-size: 1.1rem;
+}

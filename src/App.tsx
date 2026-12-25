@@ -9,6 +9,7 @@ import {
 } from "@/features/table/PlayerWelcomeScreen";
 import { PresenceBar } from "@/features/table/PresenceBar";
 import type { ScreenTable } from "@/features/table/ScreenLobby";
+import { PauseNotice } from "@/features/safety/PauseNotice";
 import { TvWelcomeScreen } from "@/features/table/TvWelcomeScreen";
 import { WebJoinScreen } from "@/features/table/WebJoinScreen";
 import { UpdateBanner } from "@/features/updates/UpdateBanner";
@@ -100,11 +101,12 @@ export default function App() {
   return (
     <PresenceBar>
       <div
-        className={`flex h-full flex-col ${isMobile ? "mobile-safe-area" : ""}`}
+        className={`flex h-full flex-col ${isMobile ? "mobile-safe-area" : "presence-room"}`}
       >
         {!isMobile && <UpdateBanner />}
         <div className="min-h-0 flex-1">{screen}</div>
       </div>
+      <PauseNotice />
     </PresenceBar>
   );
 }

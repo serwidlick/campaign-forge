@@ -149,6 +149,22 @@ pub enum Command {
         #[serde(default)]
         room: Option<String>,
     },
+    /// Pause the game for everyone. Accepted from any seat, whatever its
+    /// epoch, since who sent it doesn't matter and isn't kept.
+    #[serde(rename_all = "camelCase")]
+    SafetyPause { epoch: u64 },
+    /// A GM ends the pause `id`.
+    #[serde(rename_all = "camelCase")]
+    SafetyResume { epoch: u64, id: String },
+    /// An answer to a round of Ask the table. `submission` is a random id
+    /// the device keeps, so sending it again counts once.
+    #[serde(rename_all = "camelCase")]
+    SafetyAnswer {
+        epoch: u64,
+        round: String,
+        submission: String,
+        entries: Vec<String>,
+    },
 }
 
 impl Command {
@@ -165,7 +181,10 @@ impl Command {
             | Command::GameLeave { epoch, .. }
             | Command::GameClose { epoch, .. }
             | Command::GameMove { epoch, .. }
-            | Command::GameWatch { epoch, .. } => *epoch,
+            | Command::GameWatch { epoch, .. }
+            | Command::SafetyPause { epoch }
+            | Command::SafetyResume { epoch, .. }
+            | Command::SafetyAnswer { epoch, .. } => *epoch,
         }
     }
 }
