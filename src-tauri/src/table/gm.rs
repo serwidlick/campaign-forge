@@ -13,10 +13,13 @@ use base64::prelude::*;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::pdf;
-use crate::storage::{AppState, Conversation, DiskChanges, Extra, MAX_IMAGE_BYTES};
+use crate::storage::{
+    AppState, CaptureRef, Conversation, DiskChanges, Extra, MAX_IMAGE_BYTES, NewCapture, Settle,
+    StashError, StorageError,
+};
 use crate::watcher::FILES_CHANGED_EVENT;
 
 use super::TableState;
@@ -37,7 +40,7 @@ fn ok<T: serde::Serialize>(v: T) -> Result<Value, ApiError> {
 }
 
 /// Tells the hosting window what another GM just changed.
-fn notify(app: &AppHandle, note: DiskChanges) {
+fn notify<R: Runtime>(app: &AppHandle<R>, note: DiskChanges) {
     let _ = app.emit(FILES_CHANGED_EVENT, note);
 }
 
@@ -126,6 +129,13 @@ struct SharedOne {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct SharedSearch {
+    query: String,
+    player_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Spotlight {
     id: Option<String>,
     /// One person (a roster key); absent for everyone.
@@ -150,12 +160,46 @@ struct SetAudience {
     audience: crate::storage::plugins::Audience,
 }
 
+fn stash_error(e: StashError) -> ApiError {
+    match e {
+        StashError::Storage(e) => storage_error(e),
+        StashError::Taken(_) => ApiError(StatusCode::CONFLICT, e.to_string()),
+        _ => bad_request(e.to_string()),
+    }
+}
+
+/// The stash as one player, or anyone, would see it: for the GM's preview.
+pub fn shared_stash(
+    state: &AppState,
+    player_id: Option<&str>,
+) -> Result<Option<share::stash::SharedStash>, StorageError> {
+    let registry = players::load(state);
+    let viewer = player_id
+        .and_then(|id| players::find_by_id(&registry, id))
+        .map(|p| share::Viewer {
+            name: &p.name,
+            player_id: Some(&p.id),
+        });
+    share::stash::preview(state, viewer.as_ref())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EditSafety {
+    campaign_id: String,
+    edit: crate::storage::safety::SafetyEdit,
+}
+
 /// Runs `command` with the frontend's `invoke` arguments. The names are the
 /// Tauri commands in `commands.rs` and `table/mod.rs`; anything that reads a
 /// file by path on the caller's disk is not here (see [`upload`]), nor is
 /// opening or hosting a campaign, which only makes sense on the machine that
 /// holds the files.
-pub async fn call(app: &AppHandle, command: &str, args_json: Value) -> Result<Value, ApiError> {
+pub async fn call<R: Runtime>(
+    app: &AppHandle<R>,
+    command: &str,
+    args_json: Value,
+) -> Result<Value, ApiError> {
     let state = app.state::<AppState>();
     match command {
         "get_campaign" => ok(state.current_campaign()),
@@ -168,6 +212,54 @@ pub async fn call(app: &AppHandle, command: &str, args_json: Value) -> Result<Va
                 .map_err(storage_error)?;
             notify(app, DiskChanges::campaign());
             ok(plugins)
+        }
+        "read_stash" => ok(state.read_stash().map_err(stash_error)?),
+        "edit_stash" | "give_stash" | "settle_stash" => {
+            #[derive(Deserialize)]
+            struct Input {
+                input: Value,
+            }
+            let a: Input = args(args_json)?;
+            let before = state.version();
+            let result = match command {
+                "edit_stash" => state.edit_stash(args(a.input)?),
+                "give_stash" => state.give_stash(args(a.input)?),
+                _ => state.settle_stash(args(a.input)?),
+            };
+            // Also after a failure: it may have got half way.
+            let note = state.changes_since(before);
+            if !note.is_empty() {
+                notify(app, note);
+            }
+            ok(result.map_err(stash_error)?)
+        }
+        "shared_stash" => {
+            let a: SharedList = args(args_json)?;
+            ok(shared_stash(&state, a.player_id.as_deref()).map_err(storage_error)?)
+        }
+        "table_safety" => ok(state.table_safety().map_err(storage_error)?),
+        "edit_table_safety" => {
+            let a: EditSafety = args(args_json)?;
+            let settings = state
+                .edit_table_safety(&a.campaign_id, &a.edit)
+                .map_err(storage_error)?;
+            notify(app, DiskChanges::campaign());
+            ok(settings)
+        }
+        "table_safety_round" => {
+            #[derive(Deserialize)]
+            struct Round {
+                action: super::RoundAction,
+            }
+            let a: Round = args(args_json)?;
+            let saves = matches!(a.action, super::RoundAction::Accept { .. });
+            app.state::<TableState>()
+                .safety_round(&state, a.action)
+                .map_err(bad_request)?;
+            if saves {
+                notify(app, DiskChanges::campaign());
+            }
+            ok(())
         }
         "read_element" => {
             let a: Id = args(args_json)?;
@@ -184,6 +276,39 @@ pub async fn call(app: &AppHandle, command: &str, args_json: Value) -> Result<Va
             note.list_changed = true;
             notify(app, note);
             ok(element)
+        }
+        "edit_secret" => {
+            #[derive(Deserialize)]
+            struct Edit {
+                input: crate::storage::secrets::SecretEdit,
+            }
+            let a: Edit = args(args_json)?;
+            let element = state.edit_secret(a.input).map_err(storage_error)?;
+            notify(
+                app,
+                DiskChanges::element(&element.meta.id, &element.version),
+            );
+            ok(element)
+        }
+        "preview_secret" => {
+            #[derive(Deserialize)]
+            struct Preview {
+                id: String,
+                by: Value,
+            }
+            let a: Preview = args(args_json)?;
+            ok(share::secrets::preview(&state, &a.id, &a.by).map_err(storage_error)?)
+        }
+        "add_player" => {
+            #[derive(Deserialize)]
+            struct AddPlayer {
+                id: String,
+                name: String,
+            }
+            let a: AddPlayer = args(args_json)?;
+            let added = players::add(&state, &a.id, &a.name).map_err(storage_error)?;
+            notify(app, DiskChanges::campaign());
+            ok(added)
         }
         "create_element" => {
             let a: CreateElement = args(args_json)?;
@@ -303,6 +428,11 @@ pub async fn call(app: &AppHandle, command: &str, args_json: Value) -> Result<Va
             state.delete_conversation(&a.id).map_err(storage_error)?;
             ok(())
         }
+        "list_captures"
+        | "append_capture"
+        | "edit_capture"
+        | "settle_capture"
+        | "prepare_capture_sort" => captures(app, command, args_json),
         "list_shared_elements" => {
             let a: SharedList = args(args_json)?;
             let registry = players::load(&state);
@@ -329,6 +459,11 @@ pub async fn call(app: &AppHandle, command: &str, args_json: Value) -> Result<Va
             });
             ok(share::shared_element(&state, &a.id, viewer.as_ref()).map_err(storage_error)?)
         }
+        "search_shared_elements" => {
+            let a: SharedSearch = args(args_json)?;
+            let player = a.player_id.as_deref();
+            ok(share::search::preview_search(&state, &a.query, player).map_err(storage_error)?)
+        }
         "table_host_status" => ok(table(app).host_status().map_err(table_error)?),
         "table_spotlight" => {
             let a: Spotlight = args(args_json)?;
@@ -345,6 +480,9 @@ pub async fn call(app: &AppHandle, command: &str, args_json: Value) -> Result<Va
             ok(status)
         }
         "table_players" => ok(players::load(&state)),
+        super::clocks::VERSION | super::clocks::RESOLVE | super::clocks::FINISH => {
+            super::clocks::call(app, command, args_json)
+        }
         other => Err(ApiError(
             StatusCode::NOT_FOUND,
             format!("no such command over the table: {other}"),
@@ -352,7 +490,92 @@ pub async fn call(app: &AppHandle, command: &str, args_json: Value) -> Result<Va
     }
 }
 
-fn table(app: &AppHandle) -> tauri::State<'_, TableState> {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListCaptures {
+    campaign_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AppendCapture {
+    campaign_id: String,
+    line: NewCapture,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EditCapture {
+    campaign_id: String,
+    line: CaptureRef,
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SettleCapture {
+    campaign_id: String,
+    lines: Vec<CaptureRef>,
+    outcome: Settle,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PrepareSort {
+    campaign_id: String,
+    target: String,
+    lines: Vec<CaptureRef>,
+    confirmed: Option<share::Readers>,
+}
+
+/// The captured-line commands. Every one names the campaign the GM was
+/// looking at, so a line kept back while the host was away can never land in
+/// another campaign opened since.
+pub(super) fn captures<R: Runtime>(
+    app: &AppHandle<R>,
+    command: &str,
+    args_json: Value,
+) -> Result<Value, ApiError> {
+    let state = app.state::<AppState>();
+    let changed = |result: Result<Value, crate::storage::StorageError>| {
+        // Also after a failure: some of the files may have been written.
+        notify(app, DiskChanges::captures());
+        result.map_err(storage_error)
+    };
+    match command {
+        "list_captures" => {
+            let a: ListCaptures = args(args_json)?;
+            ok(state.list_captures(&a.campaign_id).map_err(storage_error)?)
+        }
+        "prepare_capture_sort" => {
+            let a: PrepareSort = args(args_json)?;
+            ok(state
+                .prepare_capture_sort(&a.campaign_id, &a.target, &a.lines, a.confirmed.as_ref())
+                .map_err(storage_error)?)
+        }
+        "append_capture" => {
+            let a: AppendCapture = args(args_json)?;
+            let line = state.append_capture(&a.campaign_id, &a.line);
+            changed(line.and_then(|line| Ok(serde_json::to_value(line)?)))
+        }
+        "edit_capture" => {
+            let a: EditCapture = args(args_json)?;
+            let list = state.edit_capture(&a.campaign_id, &a.line, &a.text);
+            changed(list.and_then(|list| Ok(serde_json::to_value(list)?)))
+        }
+        "settle_capture" => {
+            let a: SettleCapture = args(args_json)?;
+            let list = state.settle_capture(&a.campaign_id, &a.lines, a.outcome);
+            changed(list.and_then(|list| Ok(serde_json::to_value(list)?)))
+        }
+        other => Err(ApiError(
+            StatusCode::NOT_FOUND,
+            format!("no such command over the table: {other}"),
+        )),
+    }
+}
+
+fn table<R: Runtime>(app: &AppHandle<R>) -> tauri::State<'_, TableState> {
     app.state::<TableState>()
 }
 

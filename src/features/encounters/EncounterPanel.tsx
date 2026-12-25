@@ -25,6 +25,7 @@ import { CONDITIONS, signed } from "@/features/templates/dnd5e-model";
 import { audienceOf } from "@/features/table/players-model";
 import { storage } from "@/lib/tauri";
 import { elementLabel, type Element, type ElementSummary } from "@/lib/types";
+import { CanReveal } from "@/features/secrets/CanReveal";
 import { useCampaignStore } from "@/stores/campaign-store";
 
 import {
@@ -74,6 +75,12 @@ export function EncounterPanel({ element }: { element: Element }) {
     // An encounter that never had a battle map keeps a file without one.
     ({ battle, ...encounter }) =>
       battle || "battle" in element ? { ...encounter, battle } : encounter,
+  );
+
+  /** The pages of everyone taking part, for the secrets they know. */
+  const present = useMemo(
+    () => data.combatants.flatMap((c) => c.element ?? []),
+    [data.combatants],
   );
 
   // ---- Adding combatants ---------------------------------------------------
@@ -234,6 +241,11 @@ export function EncounterPanel({ element }: { element: Element }) {
         }
         onOpen={(id, pane) => void navigate(id, { pane })}
       />
+
+      {/* ---- What they could give away ------------------------------------ */}
+      <div className="mt-4 empty:hidden">
+        <CanReveal pages={present} named />
+      </div>
 
       {/* ---- Add combatants ---------------------------------------------- */}
       <div className="relative mt-4">

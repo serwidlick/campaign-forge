@@ -9,6 +9,8 @@ pub(crate) use effects::file_dialog as effect_pack_dialog;
 mod media;
 mod mix;
 pub(crate) use mix::{AudioGroup, CueEvent, GroupMode, Track};
+#[cfg(desktop)]
+pub(super) mod pack;
 mod pixels;
 #[cfg(desktop)]
 mod probe;
@@ -209,6 +211,8 @@ enum Action {
         #[serde(default, rename = "layoutsOnly")]
         layouts_only: bool,
     },
+    /// Which campaign pages saved scenes use, for the GM's own reports.
+    PageReferences,
     Save {
         scene: Scene,
     },
@@ -999,6 +1003,9 @@ pub fn command_with_guard<G>(
                 DiskChanges::default(),
             ));
         }
+        Action::PageReferences => {
+            return Ok((references::pages(root)?, DiskChanges::default()));
+        }
         Action::Inspect { id } => return Ok((media::inspect(root, id)?, DiskChanges::default())),
         Action::Import { name, data } => Some(media::prepare(name, data)?),
         Action::Approve {
@@ -1068,7 +1075,10 @@ pub fn command_with_guard<G>(
             references::check_picture_references(root, &id, references, trash_references)?;
             media::remove(root, &id, &revision)?
         }
-        Action::List { .. } | Action::Inspect { .. } | Action::Effects { .. } => unreachable!(),
+        Action::List { .. }
+        | Action::PageReferences
+        | Action::Inspect { .. }
+        | Action::Effects { .. } => unreachable!(),
     };
     drop(guard);
     state.bump_with(changes.clone());

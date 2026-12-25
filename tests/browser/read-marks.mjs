@@ -57,6 +57,7 @@ async function app(viewport, query = "") {
   await mount(tab, "tests/browser/read-marks-fixture.jsx", {
     // The harness serves one stylesheet, the app's own.
     "@/lib/table-games.css?url": 'export default ""',
+    "@/lib/table-safety.css?url": 'export default ""',
   });
   await tab.addInitScript((read) => {
     if (!localStorage.getItem("cf.read.player:tam"))
@@ -200,7 +201,8 @@ async function phonePage({
       });
     if (/^\/(marked\.umd|nacl-fast\.min|purify\.min)\.js$/.test(pathname))
       return js(file("src-tauri/web" + pathname));
-    if (pathname === "/read-marks.js") return js(file("src/lib" + pathname));
+    if (/^\/(read-marks|theories\/(board|page))\.js$/.test(pathname))
+      return js(file("src/lib" + pathname));
     if (pathname === "/real-live.js") return js(file("src/lib/table-live.js"));
     if (pathname === "/table-live.js")
       return js(`export * from "/real-live.js";
@@ -282,6 +284,54 @@ async function browserPage() {
   assert.equal(await without.locator('[data-filter="new"]').count(), 0);
   assert.ok(await without.locator("#mark-read").isHidden());
   await without.close();
+}
+
+/** A page that changes under the theory board is not read until the board
+ *  is closed. */
+async function updateUnderTheBoard() {
+  const tab = await phonePage();
+  const guild = AWAY[1];
+  const send = (version, reset) =>
+    tab.evaluate(
+      ([list, delta, extra]) =>
+        window.share([], false, {
+          delta: { ...delta, removed: [], upserts: list },
+          ...extra,
+        }),
+      [
+        reset ? AWAY : [{ ...guild, version }],
+        { reset, scheme: 1, versions: { guild: version } },
+        reset && {
+          plugins: [{ id: "theories", name: "Theories" }],
+          theories: {
+            ...{ view: "seat", rev: 1, id: "board", readOnly: false },
+            ...{ cards: [], threads: [] },
+          },
+        },
+      ],
+    );
+  const seen = () =>
+    tab.evaluate(() => localStorage.getItem("cf.read.player:tam"));
+  await send("1", true);
+  await tab.locator("#list button", { hasText: "Salt Guild" }).click();
+  await tab.getByText("What the party knows.").waitFor();
+  const before = await seen();
+  await tab.locator("#theories-btn").click();
+  try {
+    guild.version = "2";
+    const fetched = tab.waitForResponse(/elements\/guild/);
+    await send("2", false);
+    await fetched;
+    await tab.waitForTimeout(300);
+    assert.ok(await tab.locator("#theories-view").isVisible());
+    assert.equal(await seen(), before);
+    await tab.locator("#theories-back").click();
+    await tab.getByText("What the party knows.").waitFor();
+    assert.notEqual(await seen(), before);
+  } finally {
+    guild.version = "1";
+  }
+  await tab.close();
 }
 
 /** First visits, and a guest who becomes a player here or while away. */
@@ -371,6 +421,7 @@ async function browserVisits() {
 try {
   await browserPage();
   await browserVisits();
+  await updateUnderTheBoard();
   await appOnPhone();
   await appOnTv();
   assert.deepEqual(failures, []);

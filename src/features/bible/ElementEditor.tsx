@@ -5,23 +5,34 @@ import {
   ArrowRight,
   ArrowLeft,
   ChevronDown,
+  Dices,
   Eye,
   EyeOff,
   Presentation,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+} from "react";
 
 import { Button } from "@/components/Button";
 import {
   ELEMENT_FAMILIES,
+  CREATABLE_KINDS,
   ELEMENT_KINDS,
   elementIdFromHref,
   kindById,
   type Element,
   type ElementSummary,
+  RANDOM_TABLE_KIND,
 } from "@/lib/types";
 import {
+  registerBlockInsert,
   registerEditorFlush,
   useCampaignStore,
   type ElementPatch,
@@ -33,6 +44,9 @@ import {
 } from "@/features/player/player-model";
 import { applySourceEdit, needsMarkdownSource } from "./markdown-source";
 import { PortraitPicker } from "@/features/images/PortraitPicker";
+import { CanReveal } from "@/features/secrets/CanReveal";
+import { holdsSecret, isSecret } from "@/features/secrets/secret-model";
+import { useSecretsSupported } from "@/features/secrets/use-secrets";
 import { AudiencePicker } from "@/features/table/AudiencePicker";
 import { audienceOf, playersOf } from "@/features/table/players-model";
 import { useTableStore } from "@/stores/table-store";
@@ -49,14 +63,31 @@ import {
   matchesSharedDraft,
   shareDraft,
 } from "./player-section";
+import { ImportedProperties } from "@/features/import/ImportedProperties";
+import {
+  insertIntoEditor,
+  insertIntoSource,
+  type Placing,
+} from "./insert-block";
 import { MentionPopup } from "./MentionPopup";
+import { PageLinkPicker } from "./PageLinkPicker";
+import { RollOnTable } from "@/features/tables/RollOnTable";
+import { RelationsSection } from "./RelationsSection";
 
 const AUTOSAVE_MS = 600;
 
 interface Props {
   element: Element;
-  /** Kind-specific controls rendered between the header and the body. */
-  panel?: React.ReactNode;
+  /** Kind-specific controls rendered between the header and the body. One
+   *  that depends on the body is given the text as typed, saved or not. */
+  panel?: React.ReactNode | ((body: string) => React.ReactNode);
+  /** Wraps the Markdown text area, given as children, in an editor of its
+   *  own. It changes the same draft, so autosave and conflicts still apply. */
+  BodyEditor?: ComponentType<{
+    body: string;
+    onChange: (body: string) => void;
+    children: React.ReactNode;
+  }>;
 }
 
 function getMentionItems(query: string): ElementSummary[] {
@@ -68,7 +99,7 @@ function getMentionItems(query: string): ElementSummary[] {
  * when the selection changes; the component owns a debounced autosave and
  * flushes it on unmount.
  */
-export function ElementEditor({ element, panel }: Props) {
+export function ElementEditor({ element, panel, BodyEditor }: Props) {
   const saveElement = useCampaignStore((s) => s.saveElement);
   const setEditing = useCampaignStore((s) => s.setEditing);
   const saveState = useCampaignStore((s) => s.saveStates[element.id]);
@@ -98,6 +129,9 @@ export function ElementEditor({ element, panel }: Props) {
   const [linkMode, setLinkMode] = useState(false);
   const protectedMap = "fog" in element;
   const shared = isShared(element);
+  // Only what is learned reaches players, and only from the secret's panel.
+  const secret = holdsSecret(element);
+  const secretsSupported = useSecretsSupported();
   const fogSupported = useTableStore(
     (s) => !s.session || s.session.info.mapFogV1 === true,
   );
@@ -121,6 +155,8 @@ export function ElementEditor({ element, panel }: Props) {
   const [mentionKeysRef] = useState<{ current: MentionKeyHandler | null }>(
     () => ({ current: null }),
   );
+  /** The body as it stands in the editor, ahead of the saved one. */
+  const [draftBody, setDraftBody] = useState(element.body);
   const pending = useRef<ElementPatch>({});
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -146,8 +182,10 @@ export function ElementEditor({ element, panel }: Props) {
 
   const queue = useCallback(
     (patch: ElementPatch) => {
-      if (patch.body !== undefined)
+      if (patch.body !== undefined) {
         setPlayersSection(playerSectionStatus(patch.body));
+        setDraftBody(patch.body);
+      }
       pending.current = { ...pending.current, ...patch };
       setEditing(element.id, true);
       setStatus("dirty");
@@ -161,7 +199,7 @@ export function ElementEditor({ element, panel }: Props) {
     mode: "private" | "publish" | "audience",
     ids: string[],
   ) {
-    if (lockedFog) return false;
+    if (lockedFog || secret) return false;
     if (!protectedMap) {
       await shareDraft(
         queue,
@@ -252,9 +290,21 @@ export function ElementEditor({ element, panel }: Props) {
     };
   }, []);
 
-  const [source, setSource] = useState(() =>
+  const [sourceBody, setSource] = useState(() =>
     needsMarkdownSource(element.body) ? element.body : null,
   );
+  // The rich editor cannot start a table, so a random table always opens as
+  // source, even while it has none.
+  const source =
+    sourceBody ?? (element.type === RANDOM_TABLE_KIND ? draftBody : null);
+  const sourceField = useRef<HTMLTextAreaElement>(null);
+  // Until the GM puts a caret in the body, results go below their own text.
+  const caretPlaced = useRef(false);
+  const [rollingOn, setRollingOn] = useState(false);
+  // A random table's own page has a Roll panel already.
+  const canRollOn =
+    element.type !== RANDOM_TABLE_KIND &&
+    elements.some((e) => e.type === RANDOM_TABLE_KIND);
   function updateSource(body: string) {
     setSource(body);
     queue({ body });
@@ -276,7 +326,7 @@ export function ElementEditor({ element, panel }: Props) {
         keyHandler: mentionKeysRef,
       }),
     ],
-    content: source === null ? element.body : "",
+    content: sourceBody === null ? element.body : "",
     contentType: "markdown",
     editorProps: {
       attributes: { class: "tiptap", spellcheck: "true" },
@@ -292,8 +342,39 @@ export function ElementEditor({ element, panel }: Props) {
         return true;
       },
     },
+    onFocus: () => {
+      caretPlaced.current = true;
+    },
     onUpdate: ({ editor }) => queue({ body: editor.getMarkdown() }),
   });
+
+  const inSource = source !== null;
+  const insertMarkdown = useCallback(
+    (block: string, placing: Placing) => {
+      // The page is on its way out, so nothing more would be saved.
+      if (deleting) return "failed";
+      const placed = caretPlaced.current;
+      if (!inSource)
+        return editor
+          ? insertIntoEditor(editor, block, placed, placing)
+          : "failed";
+      return sourceField.current
+        ? insertIntoSource(sourceField.current, block, placed, placing)
+        : "failed";
+    },
+    [editor, inSource, deleting],
+  );
+  // Blocks from outside the editor stay out of the players' part.
+  useEffect(
+    () =>
+      registerBlockInsert(element.id, (block) => {
+        const outcome = insertMarkdown(block, "private");
+        return outcome === "private" || outcome === "public"
+          ? "inserted"
+          : outcome;
+      }),
+    [element.id, insertMarkdown],
+  );
 
   const { linksTo, linkedFrom } = useMemo(() => {
     const byId = new Map(elements.map((e) => [e.id, e]));
@@ -321,13 +402,39 @@ export function ElementEditor({ element, panel }: Props) {
         source +
           "\n\n## " +
           PLAYERS_HEADING +
-          "\n\nWhat the party has learned so far.\n",
+          (secret ? "\n" : "\n\nWhat the party has learned so far.\n"),
       );
       return;
     }
     if (!editor) return;
-    appendPlayerSection(editor);
+    appendPlayerSection(editor, secret);
     editor.commands.focus("end");
+  }
+
+  /** At the top, so it stays above any Players know section. */
+  function insertImportedProperties(yaml: string) {
+    const text = yaml.replace(/\r\n?/g, "\n").trimEnd();
+    const fenced = /^[ \t]*`{3,}/m.test(text);
+    if (source !== null || (editor && fenced)) {
+      const fence = "`".repeat(
+        Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)),
+      );
+      updateSource(
+        fence +
+          "yaml\n" +
+          text +
+          "\n" +
+          fence +
+          "\n\n" +
+          (source ?? editor?.getMarkdown() ?? ""),
+      );
+      return;
+    }
+    editor?.commands.insertContentAt(0, {
+      type: "codeBlock",
+      attrs: { language: "yaml" },
+      content: [{ type: "text", text }],
+    });
   }
 
   async function handleDelete() {
@@ -340,6 +447,30 @@ export function ElementEditor({ element, panel }: Props) {
       setDeleting(false);
     }
   }
+
+  const sourceEditor = source !== null && (
+    <div className="space-y-2">
+      <PageLinkPicker field={sourceField} />
+      <label className="block space-y-2">
+        <span className="block text-xs text-ink-400">
+          Markdown source preserves formatting the rich editor cannot display.
+        </span>
+        <textarea
+          ref={sourceField}
+          value={source.replace(/\r\n?/g, "\n")}
+          aria-label="Markdown source"
+          onFocus={() => {
+            caretPlaced.current = true;
+          }}
+          onChange={(event) =>
+            updateSource(applySourceEdit(source, event.target.value))
+          }
+          rows={Math.max(15, Math.min(60, source.split("\n").length + 2))}
+          className="w-full resize-y rounded border border-ink-700 bg-ink-900 p-3 font-mono text-sm leading-relaxed text-ink-100 focus:border-ember-500 focus:outline-none"
+        />
+      </label>
+    </div>
+  );
 
   // Clicking anywhere else drops the question.
   useEffect(() => {
@@ -356,6 +487,7 @@ export function ElementEditor({ element, panel }: Props) {
         <div className="min-w-0 flex-1">
           <KindPicker
             kind={element.type}
+            secrets={secretsSupported}
             onChange={(kind) => void changeElementKind(element.id, kind)}
           />
           <input
@@ -377,35 +509,41 @@ export function ElementEditor({ element, panel }: Props) {
           />
         </div>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={audience === null || lockedFog}
-            onClick={() => {
-              if (audience !== null)
-                void changeSharing(shared ? "private" : "publish", audience);
-            }}
-            aria-pressed={shared}
-            title={
-              audience === null
-                ? "Choose recipients below before sharing."
-                : protectedMap
-                  ? shared
-                    ? "Stop sharing the revealed map with players and screens."
-                    : "Share the revealed map with the selected players."
-                  : shared
-                    ? "Stop sharing this page on player devices. Manage TV displays in Scenes."
-                    : "Share this page on player devices. You can also show it in Scenes while it stays private."
-            }
-            className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors ${
-              shared
-                ? "bg-ember-500/25 text-ember-200"
-                : "text-ink-400 hover:bg-ink-800 hover:text-ink-200"
-            }`}
-          >
-            {shared ? <Eye size={13} /> : <EyeOff size={13} />}
-            {shared ? "Shared" : "Private"}
-          </button>
-          {hosting && (audience !== null || showing) && (
+          {secret ? (
+            <span className="flex items-center gap-1 px-2 py-1 text-[11px] text-ink-400">
+              <EyeOff size={13} /> Secret
+            </span>
+          ) : (
+            <button
+              type="button"
+              disabled={audience === null || lockedFog}
+              onClick={() => {
+                if (audience !== null)
+                  void changeSharing(shared ? "private" : "publish", audience);
+              }}
+              aria-pressed={shared}
+              title={
+                audience === null
+                  ? "Choose recipients below before sharing."
+                  : protectedMap
+                    ? shared
+                      ? "Stop sharing the revealed map with players and screens."
+                      : "Share the revealed map with the selected players."
+                    : shared
+                      ? "Stop sharing this page on player devices. Manage TV displays in Scenes."
+                      : "Share this page on player devices. You can also show it in Scenes while it stays private."
+              }
+              className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors ${
+                shared
+                  ? "bg-ember-500/25 text-ember-200"
+                  : "text-ink-400 hover:bg-ink-800 hover:text-ink-200"
+              }`}
+            >
+              {shared ? <Eye size={13} /> : <EyeOff size={13} />}
+              {shared ? "Shared" : "Private"}
+            </button>
+          )}
+          {hosting && (showing || (!secret && audience !== null)) && (
             <button
               type="button"
               disabled={!showing && lockedFog}
@@ -516,7 +654,13 @@ export function ElementEditor({ element, panel }: Props) {
       <div
         className={`flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-6 py-1.5 text-[11px] ${shared ? "border-ember-500/20 bg-ember-500/5 text-ember-200/90" : "border-ink-800 text-ink-400"}`}
       >
-        {lockedFog ? (
+        {secret ? (
+          <span>
+            {isSecret(element)
+              ? "Private. Only players recorded as having learned it get a page."
+              : "This page stays private because it was a secret. Change its kind back to Secret to manage that."}
+          </span>
+        ) : lockedFog ? (
           <span>
             Use a compatible GM app and the original map type to manage
             protected sharing.
@@ -529,57 +673,71 @@ export function ElementEditor({ element, panel }: Props) {
             onChange={(ids) => void changeSharing("audience", ids)}
           />
         )}
-        <span className="text-ember-500/50">·</span>
-        {playersSection === "check" ? (
-          <span>
-            Check the headings in Preview. Use one clear{" "}
-            <strong>{PLAYERS_HEADING}</strong> heading outside lists, quotes and
-            code.
-          </span>
-        ) : playersSection === "section" ? (
-          <span>
-            Found a <strong>{PLAYERS_HEADING}</strong> section. Check Preview to
-            see what players receive.
-          </span>
-        ) : (
+        {(!secret || isSecret(element)) && (
           <>
-            {shared
-              ? "Players may see the whole body."
-              : "Sharing may reveal the whole body."}
-            <button
-              type="button"
-              onClick={insertPlayersSection}
-              className="rounded px-1.5 py-0.5 text-ember-100 underline decoration-ember-500/60 hover:bg-ember-500/15"
-            >
-              Add a {PLAYERS_HEADING} section
-            </button>
+            <span className="text-ember-500/50">·</span>
+            {playersSection === "check" ? (
+              <span>
+                Check the headings in Preview. Use one clear{" "}
+                <strong>{PLAYERS_HEADING}</strong> heading outside lists, quotes
+                and code.
+              </span>
+            ) : playersSection === "section" ? (
+              <span>
+                Found a <strong>{PLAYERS_HEADING}</strong> section. Check
+                Preview to see what players receive.
+              </span>
+            ) : (
+              <>
+                {secret
+                  ? "There is no text for players yet."
+                  : shared
+                    ? "Players may see the whole body."
+                    : "Sharing may reveal the whole body."}
+                <button
+                  type="button"
+                  onClick={insertPlayersSection}
+                  className="rounded px-1.5 py-0.5 text-ember-100 underline decoration-ember-500/60 hover:bg-ember-500/15"
+                >
+                  Add a {PLAYERS_HEADING} section
+                </button>
+              </>
+            )}
           </>
         )}
       </div>
 
       <div className="flex-1 overflow-y-auto px-8 py-6">
-        {panel && <div className="mx-auto mb-8 max-w-3xl">{panel}</div>}
+        {!isSecret(element) && (
+          <div className="mx-auto mb-8 max-w-3xl empty:hidden">
+            <CanReveal pages={[element.id]} />
+          </div>
+        )}
+        {panel && (
+          <div className="mx-auto mb-8 max-w-3xl">
+            {typeof panel === "function" ? panel(draftBody) : panel}
+          </div>
+        )}
         <div className={`mx-auto max-w-3xl ${linkMode ? "link-mode" : ""}`}>
           {source === null ? (
             <EditorContent editor={editor} />
+          ) : BodyEditor ? (
+            <BodyEditor body={source} onChange={updateSource}>
+              {sourceEditor}
+            </BodyEditor>
           ) : (
-            <label className="block space-y-2">
-              <span className="block text-xs text-ink-400">
-                Markdown source preserves formatting the rich editor cannot
-                display.
-              </span>
-              <textarea
-                value={source.replace(/\r\n?/g, "\n")}
-                aria-label="Markdown source"
-                onChange={(event) =>
-                  updateSource(applySourceEdit(source, event.target.value))
-                }
-                rows={Math.max(15, Math.min(60, source.split("\n").length + 2))}
-                className="w-full resize-y rounded border border-ink-700 bg-ink-900 p-3 font-mono text-sm leading-relaxed text-ink-100 focus:border-ember-500 focus:outline-none"
-              />
-            </label>
+            sourceEditor
           )}
         </div>
+
+        <ImportedProperties
+          id={element.id}
+          // Everything outside a Players know section goes out with a shared
+          // page, so there is no private place to copy to without one.
+          canCopy={!shared || playersSection === "section"}
+          onCopy={insertImportedProperties}
+        />
+        <RelationsSection element={element} />
 
         {(linksTo.length > 0 || linkedFrom.length > 0) && (
           <aside className="mx-auto mt-12 max-w-3xl border-t border-ink-800 pt-4">
@@ -599,8 +757,26 @@ export function ElementEditor({ element, panel }: Props) {
         )}
       </div>
 
-      <footer className="flex items-center justify-between border-t border-ink-800 px-6 py-1.5 text-[11px] text-ink-600">
+      {rollingOn && canRollOn && (
+        <RollOnTable
+          insert={(block) => insertMarkdown(block, "caret")}
+          close={() => setRollingOn(false)}
+        />
+      )}
+
+      <footer className="flex items-center justify-between gap-3 border-t border-ink-800 px-6 py-1.5 text-[11px] text-ink-600">
         <span className="font-mono">{element.path}</span>
+        {canRollOn && (
+          <button
+            type="button"
+            aria-expanded={rollingOn}
+            onClick={() => setRollingOn((open) => !open)}
+            title="Roll on a random table without leaving this page"
+            className="ml-auto flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-ink-300 hover:bg-ink-800 hover:text-ink-100"
+          >
+            <Dices size={12} /> Roll on…
+          </button>
+        )}
         <span>
           Type @ to link · Ctrl+click opens beside · Alt+click opens here
         </span>
@@ -621,9 +797,12 @@ export function ElementEditor({ element, panel }: Props) {
  */
 function KindPicker({
   kind,
+  secrets,
   onChange,
 }: {
   kind: string;
+  /** Whether the host keeps secrets; an older one could reveal them. */
+  secrets: boolean;
   onChange: (kind: string) => void;
 }) {
   const known = ELEMENT_KINDS.some((k) => k.id === kind);
@@ -643,7 +822,11 @@ function KindPicker({
         {!known && <option value={kind}>{kind}</option>}
         {ELEMENT_FAMILIES.map((family) => (
           <optgroup key={family.id} label={family.label}>
-            {ELEMENT_KINDS.filter((k) => k.family === family.id).map((k) => (
+            {CREATABLE_KINDS.filter(
+              (k) =>
+                k.family === family.id &&
+                (k.id !== "secret" || secrets || kind === "secret"),
+            ).map((k) => (
               <option key={k.id} value={k.id}>
                 {k.label}
               </option>

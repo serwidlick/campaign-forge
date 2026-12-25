@@ -8,7 +8,11 @@
 //!   elements/<kind>/<slug>.md  one Markdown file per world-bible element,
 //!                              YAML frontmatter + body
 //!   conversations/<id>.json    saved assistant conversations (GM-only)
+//!   captures/<date>.md         lines jotted down mid-session (GM-only)
+//!   imports/<id>.json          what each vault or pack brought in (GM-only)
+//!   adventure-packs/<id>.json  what each exported pack was made of (GM-only)
 //!   scenes/<slug>.md           prepared layouts and notes (GM-only)
+//!   stash/party.md             the party stash: loot, coins and claims
 //!   screen-media/<id>.md       picture approvals and private clip metadata
 //!   assets/screen/<id>.*       private picture, audio and video originals
 //!   .trash/<kind>/<slug>.md    recently deleted elements, kept for 30 days
@@ -22,18 +26,28 @@ mod assets;
 #[cfg(desktop)]
 mod backup;
 mod campaign;
+mod captures;
+mod clocks;
 mod conversations;
 mod elements;
 mod error;
 pub(crate) mod fog;
 mod frontmatter;
+#[cfg(desktop)]
+pub(crate) mod import;
 mod links;
 mod model;
+#[cfg(desktop)]
+pub(crate) mod pack_export;
 pub mod plugins;
+pub mod safety;
 pub(crate) mod scenes;
 mod search;
+pub(crate) mod secrets;
 mod sheets;
 mod slug;
+pub(crate) mod stash;
+pub(crate) mod theories;
 mod trash;
 #[cfg(desktop)]
 pub(crate) mod upgrade;
@@ -46,6 +60,8 @@ use tokio::sync::watch;
 
 pub(crate) use assets::ImportKind;
 pub use assets::{ImportedDocument, ImportedImage, MAX_DOCUMENT_BYTES, MAX_IMAGE_BYTES};
+pub use captures::{Capture, CaptureList, CaptureRef, NewCapture, PreparedSort, Settle};
+pub use clocks::{ClockDecision, ClockOutcome};
 pub use conversations::{Conversation, ConversationSummary};
 pub(crate) use elements::version_of;
 pub use error::StorageError;
@@ -56,7 +72,9 @@ pub use model::{
     CampaignMeta, CampaignPatch, Element, ElementMeta, ElementSummary, Extra, SaveElementInput,
 };
 pub use search::SearchHit;
+pub(crate) use search::excerpt_around;
 pub(crate) use sheets::CharacterCommit;
+pub use stash::{StashError, StashView};
 pub use trash::TrashedElement;
 
 /// Whether `path` still holds a campaign (its `campaign.json` is present).
@@ -120,13 +138,28 @@ pub struct TableEntry {
     pub player_links: Vec<String>,
     /// The page's text, when a player may be able to see some of it. The
     /// table compares each player's part to tell a public edit from a
-    /// private one.
+    /// private one. Of a secret, only the part for players is kept, once
+    /// somebody has been sent it.
     pub body: Arc<str>,
     pub version: String,
 }
 
 impl TableEntry {
     fn at(root: &Path, element: &Element) -> Self {
+        if secrets::holds_secret(&element.meta.kind, &element.meta.extra)
+            && element.meta.kind != crate::table::share::NOTE_KIND
+        {
+            let (body, player_links) =
+                crate::table::share::secrets::table_text(element).unwrap_or_default();
+            return Self {
+                summary: element.summary(),
+                image_digest: fog::source_digest(root, &element.meta.extra),
+                duplicate: false,
+                player_links,
+                body: body.into(),
+                version: element.version.clone(),
+            };
+        }
         let shareable = crate::table::share::is_shared(&element.meta.extra)
             || element.meta.extra.contains_key("fog");
         let player_links = if !element.links.is_empty() && shareable {
@@ -167,6 +200,12 @@ pub struct DiskChanges {
     /// On-demand GM library. A recipe is copied into a cue at authoring time.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub effects_changed: bool,
+    /// Captured lines changed. Only GM windows receive this hint.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub captures_changed: bool,
+    /// The party stash changed. Only GM windows receive this hint.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stash_changed: bool,
     /// Every scene change in this batch is covered by saved scene revisions
     /// or library records. Missing hints from older hosts stay conservative.
     pub scene_files_only: bool,
@@ -185,12 +224,21 @@ impl DiskChanges {
             && !self.campaign_changed
             && !self.scenes_changed
             && !self.effects_changed
+            && !self.captures_changed
+            && !self.stash_changed
     }
 
     pub fn element(id: &str, version: &str) -> Self {
         DiskChanges {
             element_ids: vec![id.to_owned()],
             versions: HashMap::from([(id.to_owned(), version.to_owned())]),
+            ..Default::default()
+        }
+    }
+
+    pub fn captures() -> Self {
+        Self {
+            captures_changed: true,
             ..Default::default()
         }
     }
@@ -245,6 +293,8 @@ impl DiskChanges {
             campaign_changed: true,
             scenes_changed: true,
             effects_changed: true,
+            captures_changed: true,
+            stash_changed: true,
             ..Default::default()
         }
     }
@@ -261,6 +311,8 @@ impl DiskChanges {
         self.list_changed |= other.list_changed;
         self.campaign_changed |= other.campaign_changed;
         self.effects_changed |= other.effects_changed;
+        self.captures_changed |= other.captures_changed;
+        self.stash_changed |= other.stash_changed;
         if other.scenes_changed {
             self.scene_files_only =
                 other.scene_files_only && (!self.scenes_changed || self.scene_files_only);
@@ -286,9 +338,14 @@ pub struct AppState {
     /// Bumped after every write so long-lived readers (the table server) can
     /// wait for "something changed" instead of polling the disk.
     changes: watch::Sender<u64>,
+    /// Counts changes to the captured lines, apart from `changes`: players
+    /// are sent that one, and must not learn that these exist.
+    captures: watch::Sender<u64>,
     /// What each recent bump was about, oldest first, so a GM working from
     /// another machine can ask "what changed since version N".
     log: Mutex<VecDeque<(u64, DiskChanges)>>,
+    /// What players took off the theory board, for Undo.
+    theory_removals: Mutex<VecDeque<theories::Removal>>,
 }
 
 impl Default for AppState {
@@ -301,7 +358,9 @@ impl Default for AppState {
             clip_checks: Default::default(),
             fog_sizes: Default::default(),
             changes: watch::channel(0).0,
+            captures: watch::channel(0).0,
             log: Mutex::new(VecDeque::new()),
+            theory_removals: Default::default(),
         }
     }
 }
@@ -328,7 +387,7 @@ impl AppState {
             *v += 1;
             // scene_files_only describes just the scene part of a watcher batch.
             // Match the whole note so mixed and unclassified writes still evict.
-            let keep_pixels = (note.effects_changed || note.scenes_changed)
+            let keep_pixels = (note.effects_changed || note.scenes_changed || note.stash_changed)
                 && (!note.scenes_changed || note.scene_files_only)
                 && !note.list_changed
                 && !note.campaign_changed
@@ -396,7 +455,10 @@ impl AppState {
         upgrade::check_open(&root)?;
         let meta = campaign::open(&root)?;
         scenes::recover_effects(&root);
+        #[cfg(desktop)]
+        import::recover(&root);
         self.set_open(root, meta.clone())?;
+        self.recover_stash();
         Ok(meta)
     }
 
@@ -463,6 +525,33 @@ impl AppState {
             Ok((plugins::patch(&current.extra, id, audience)?, ()))
         })
         .map(|(meta, ())| plugins::list(&meta.extra))
+    }
+
+    /// The safety settings of the open campaign, as the GM edits them.
+    pub fn table_safety(&self) -> Result<safety::SafetySettings, StorageError> {
+        let meta = self
+            .current_campaign()
+            .ok_or(StorageError::NoCampaignOpen)?;
+        Ok(safety::read(&meta.extra))
+    }
+
+    /// Makes one change to the safety settings in `campaign.json`, for the
+    /// campaign the GM was looking at. Each change reads the file again under
+    /// the lock, so two GMs adding entries both succeed.
+    pub fn edit_table_safety(
+        &self,
+        campaign_id: &str,
+        edit: &safety::SafetyEdit,
+    ) -> Result<safety::SafetySettings, StorageError> {
+        self.edit_campaign(None, None, |current| {
+            if campaign_id != current.id {
+                return Err(StorageError::InvalidInput(
+                    "the open campaign changed".into(),
+                ));
+            }
+            Ok((safety::patch(&current.extra, edit)?, ()))
+        })
+        .map(|(meta, ())| safety::read(&meta.extra))
     }
 
     /// Keep a read-modify-write (e.g. binding a device) under one lock. Read
@@ -613,6 +702,7 @@ impl AppState {
         name: &str,
         extra: Option<Extra>,
     ) -> Result<Element, StorageError> {
+        let extra = secrets::prepare(kind, extra)?;
         let mut guard = self.lock()?;
         let open = guard.as_mut().ok_or(StorageError::NoCampaignOpen)?;
         if extra
@@ -983,10 +1073,19 @@ impl AppState {
             return Ok(DiskChanges::default());
         };
         let mut changes = DiskChanges::default();
+        let mut captured = false;
         let elements_dir = open.root.join(campaign::ELEMENTS_DIR);
 
         for path in paths {
             if let Some(note) = scenes::file_changes(open, path) {
+                changes.merge(&note);
+                continue;
+            }
+            if let Some(changed) = captures::file_changed(open, path) {
+                captured |= changed;
+                continue;
+            }
+            if let Some(note) = stash::file_changes(&open.root, path) {
                 changes.merge(&note);
                 continue;
             }
@@ -1096,6 +1195,10 @@ impl AppState {
         drop(guard);
         if !changes.is_empty() {
             self.bump_with(changes.clone());
+        }
+        if captured {
+            self.captures_changed();
+            changes.captures_changed = true;
         }
         Ok(changes)
     }
@@ -1772,8 +1875,9 @@ mod tests {
             )
         };
         patch(
-            json!({"calendar":null, "custom":null, "gmName":null}),
-            json!({"calendar":{"days":30}, "custom":42, "gmName":"Mira"}),
+            json!({"calendar":null, "custom":null, "gmName":null, "looseEnds":null}),
+            json!({"calendar":{"days":30}, "custom":42, "gmName":"Mira",
+                "looseEnds":{"future":true, "dismissed":{"new-rule":{"x":1}}}}),
         )
         .unwrap();
         let device = |fingerprint: &str| PlayerDevice {
@@ -1798,6 +1902,11 @@ mod tests {
         assert_eq!(reopened.extra["calendar"]["days"], 30);
         assert_eq!(reopened.extra["travel"]["pace"], 4);
         assert_eq!(reopened.extra["custom"], 42);
+        // The app that does not know a setting still keeps every key in it.
+        assert_eq!(
+            reopened.extra["looseEnds"],
+            json!({"future":true, "dismissed":{"new-rule":{"x":1}}})
+        );
         assert!(!reopened.extra.contains_key("gmName"));
         for fingerprint in ["A", "B"] {
             assert_eq!(
@@ -2083,5 +2192,70 @@ mod tests {
                 .campaign_changed
         );
         assert_eq!(state.current_campaign().unwrap().name, "Synced");
+    }
+
+    #[test]
+    fn two_gms_edits_and_a_hand_edit_to_the_agreed_list_all_survive() {
+        use super::safety::{List, SafetyEdit};
+        use serde_json::json;
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        assert!(state.table_safety().is_err());
+        state
+            .create_campaign(
+                root.path().to_string_lossy().into_owned(),
+                "Safety".into(),
+                None,
+            )
+            .unwrap();
+        let campaign = state.current_campaign().unwrap();
+        let id = campaign.id.as_str();
+        assert!(state.table_safety().unwrap().pause, "on by default");
+        let add = |text: String| {
+            state
+                .edit_table_safety(
+                    id,
+                    &SafetyEdit::Add {
+                        list: List::Lines,
+                        text,
+                    },
+                )
+                .unwrap()
+        };
+        add("One".into());
+
+        // Written in a text editor, before the watcher has noticed.
+        let path = std::path::Path::new(&campaign.path).join("campaign.json");
+        let mut file: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        file["tableSafety"]["later"] = json!({"from": "the future"});
+        file["tableSafety"]["veils"] =
+            json!([{"id": "6d0f2c1e-8a44-4b0e-9a53-0b7f3f3a1c22", "text": "Two", "by": 1}, 7]);
+        std::fs::write(&path, file.to_string()).unwrap();
+
+        std::thread::scope(|scope| {
+            for n in 0..8 {
+                let add = &add;
+                scope.spawn(move || add(format!("Line {n}")));
+            }
+        });
+        let now = state.table_safety().unwrap();
+        assert_eq!(now.lines.len(), 9);
+        assert_eq!(now.veils.len(), 1);
+        assert_eq!(now.unreadable, 1);
+        let file: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(file["tableSafety"]["later"]["from"], "the future");
+        assert_eq!(file["tableSafety"]["veils"][0]["by"], 1);
+        assert_eq!(file["tableSafety"]["veils"][1], 7);
+
+        // Meant for a campaign that is no longer the open one.
+        let before = std::fs::read(&path).unwrap();
+        assert!(
+            state
+                .edit_table_safety("another", &SafetyEdit::Pause { on: false })
+                .is_err()
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 }

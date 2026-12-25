@@ -38,9 +38,18 @@
 //!   the only player who may change or delete them; sharing one sends it
 //!   to everyone like any other element. The GM sees every note.
 //! - Pages for secrets and player theories are the GM's, by kind or by
-//!   frontmatter key, whatever their sharing says. Those keys, `relations`
-//!   and a `status` that isn't part of play never reach a player. No
-//!   feature writes these yet: hosts must know the rule a release earlier.
+//!   frontmatter key, whatever their sharing says. Those keys and a
+//!   `status` that isn't part of play, such as a quest's, never reach a
+//!   player. Hosts must know the rule a release before a feature writes the
+//!   key: a remote GM only sets a quest's status on one that reports
+//!   `questStatusV1`.
+//! - A relation ([`relations`]) needs its own `shared: true`, no audience,
+//!   valid wording, and a viewer who can see the pages at both ends. Only
+//!   its target and its two wordings are sent, never that one was withheld.
+//! - A secret reaches the players the GM has sent it to as a page of its
+//!   own making ([`secrets`]). For links on any other page it stays hidden:
+//!   what a viewer may open and what they may be told about elsewhere are
+//!   two sets, and [`shared_ids`] is the second.
 //! - Who is at the table ([`roster`]) is public to everyone there: display
 //!   names (cleaned and cut short), roles and here/away. Never tokens,
 //!   connection ids, devices or timestamps.
@@ -51,6 +60,18 @@
 //!   is on for: everyone, the GMs among themselves, the players among
 //!   themselves, or nobody. The host checks it on every send and every
 //!   frame, and again when the GM changes the setting.
+//! - The party stash ([`stash`]) reaches a player only while its plugin is
+//!   on for them, and then only what the GM offers: a public name, amounts,
+//!   weight and public notes. Its Item page is named only to someone who can
+//!   open that page. Prepared entries, the GM's notes, whose character took
+//!   something and every other claim's ID stay with the GM.
+//! - A pause ([`safety`]) reaches every device in the same words, and never
+//!   says who asked for it: nothing here knows. The agreed list goes to
+//!   paired players and people who entered the join code, as text without
+//!   ids; other guests are told they don't get it.
+//! - The theory board ([`theories`]) reaches players through its own view and
+//!   never as a page: each player gets the cards they could know of, and no
+//!   sign of the rest. Nobody can put it on a shared screen.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -62,8 +83,14 @@ mod handout;
 mod map;
 mod markdown;
 pub mod plugins;
+mod relations;
 pub mod roster;
+pub mod safety;
 pub(crate) mod scene;
+pub mod search;
+pub mod secrets;
+pub mod stash;
+pub(crate) mod theories;
 
 /// A display receives one verified prepared fragment, never an original,
 /// path or a disk offset selected by the receiver.
@@ -81,6 +108,7 @@ pub(crate) fn playback_segment(
     }
     Ok(bytes)
 }
+pub(crate) use markdown::place_captured;
 pub use roster::{RosterEntry, RosterHost, RosterSeat, build_roster};
 
 use serde::{Deserialize, Serialize};
@@ -138,6 +166,18 @@ fn has_public_status(kind: &str) -> bool {
     matches!(kind, "arc" | "session" | "encounter")
 }
 
+/// A quest turned into an arc, session or encounter keeps its `status`. Send
+/// only the words that kind uses; the apps read any other as not started.
+fn is_public_status(kind: &str, status: &Value) -> bool {
+    let known: &[&str] = match kind {
+        "arc" => &["active", "complete"],
+        "session" => &["planned", "played"],
+        "encounter" => &["planned", "running", "done"],
+        _ => &[],
+    };
+    status.as_str().is_some_and(|word| known.contains(&word))
+}
+
 fn audience_matches(extra: &Extra, viewer: Option<&Viewer<'_>>) -> bool {
     // Only a missing field or an explicitly empty list means everyone.
     // Filtering malformed entries could turn a restriction into a broadcast.
@@ -166,6 +206,62 @@ fn audience_matches(extra: &Extra, viewer: Option<&Viewer<'_>>) -> bool {
     included
 }
 
+/// Who, besides the GM, reads the place on a page a captured line goes to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Readers {
+    /// Everyone at the table; `players` is empty then.
+    pub everyone: bool,
+    /// Their names, for the GM to confirm.
+    pub players: Vec<String>,
+}
+
+/// The players who would read a captured line put on this page outside its
+/// player section, or `None` when only the GM would. A page without that
+/// section is public in full once shared, and a note is always whole to the
+/// player who wrote it.
+pub(crate) fn readers_of_capture(
+    meta: &ElementMeta,
+    whole_body: bool,
+    players: &[super::players::PlayerRecord],
+) -> Option<Readers> {
+    let extra = &meta.extra;
+    let name = |id: &str| {
+        players
+            .iter()
+            .find(|p| p.id == id)
+            .map_or_else(|| id.to_owned(), |p| p.name.clone())
+    };
+    let mut names = Vec::new();
+    if meta.kind == NOTE_KIND
+        && let Some(author) = extra.get("author").and_then(Value::as_str)
+        && !author.trim().is_empty()
+    {
+        names.push(name(author.trim()));
+    }
+    let published = extra.get("fog").and_then(|fog| fog.get("published")) == Some(&json!(true));
+    if whole_body && !gm_only(&meta.kind, extra) && (is_shared(extra) || published) {
+        let ids = extra.get("audience").and_then(Value::as_array);
+        match ids {
+            // A broken list blocks sharing for now. Mending it would not ask
+            // about this line again, so ask as if it were open to all.
+            Some(ids) if !ids.is_empty() && ids.iter().all(Value::is_string) => {
+                names.extend(ids.iter().filter_map(Value::as_str).map(name));
+            }
+            _ => {
+                return Some(Readers {
+                    everyone: true,
+                    players: Vec::new(),
+                });
+            }
+        }
+    }
+    names.dedup();
+    (!names.is_empty()).then_some(Readers {
+        everyone: false,
+        players: names,
+    })
+}
+
 /// Whether `extra` names the viewer as its `author`: their player id since
 /// pairing, or the table name they joined with before that.
 fn is_author(extra: &Extra, viewer: &Viewer<'_>) -> bool {
@@ -188,12 +284,15 @@ pub fn is_own_note(kind: &str, extra: &Extra, viewer: &Viewer<'_>) -> bool {
 /// Shared with this viewer, or a note of their own.
 fn can_see(kind: &str, extra: &Extra, viewer: Option<&Viewer<'_>>) -> bool {
     page_visible_to(kind, extra, viewer)
-        || (!scene::protected(extra) && viewer.is_some_and(|v| is_own_note(kind, extra, v)))
+        || (!extra.contains_key("fog") && viewer.is_some_and(|v| is_own_note(kind, extra, v)))
 }
 
-/// Ids of every element the viewer may see.
+/// Ids of every element a page sent to the viewer may point at.
 pub(super) fn shared_ids(all: &[Shared]) -> HashSet<String> {
-    all.iter().map(|s| s.summary.meta.id.clone()).collect()
+    all.iter()
+        .filter(|s| s.linkable)
+        .map(|s| s.summary.meta.id.clone())
+        .collect()
 }
 
 /// A page as one viewer may see it.
@@ -201,9 +300,12 @@ pub(super) struct Shared {
     pub summary: ElementSummary,
     /// The file's own version. Never sent to a player.
     pub version: String,
-    /// The whole text, before anything is withheld.
+    /// The whole text, before anything is withheld. Of a secret, only its
+    /// part for players.
     body: std::sync::Arc<str>,
     own_note: bool,
+    /// Whether other pages may point at this one.
+    linkable: bool,
 }
 
 impl Shared {
@@ -214,13 +316,25 @@ impl Shared {
     }
 }
 
+/// How [`player_version`] values are made, sent along with them. Devices
+/// remember the value of each page they opened, and compare only values of
+/// one scheme: after an upgrade that raises it they take every page as it is
+/// then, instead of marking all of them as updated.
+pub(super) const VERSION_SCHEME: u32 = 1;
+
 /// A fingerprint of what a player receives of a page, sent to them in place
 /// of the file's version. That one changes with every private edit.
+///
+/// Players use it to mark a page as updated, so it leaves out `audience`:
+/// sharing a page with one more player changes nothing for the rest. When a
+/// release gives unchanged pages another value, raise [`VERSION_SCHEME`].
 ///
 /// On a character or a note, a second part after a `-` covers only what the
 /// player's own save replaces. Clients send the whole back unread.
 fn player_version(meta: &ElementMeta, body: &str) -> String {
-    let extra: BTreeMap<_, _> = meta.extra.iter().collect();
+    let extra: BTreeMap<_, _> = (meta.extra.iter())
+        .filter(|(key, _)| *key != "audience")
+        .collect();
     // Writing a page can add a line end to its text.
     let body = body.trim();
     let seen = json!([meta.id, meta.kind, meta.name, meta.tags, extra, body]);
@@ -258,18 +372,17 @@ pub(super) fn shared_summaries_for(
         .collect())
 }
 
-pub(super) fn shared_versions(
+/// The pages shared with a viewer, with the masks of covered maps. Secrets
+/// are never among them.
+fn visible_pages(
     state: &AppState,
+    entries: &[TableEntry],
     viewer: Option<&Viewer<'_>>,
     capable: bool,
-) -> Result<Vec<Shared>, StorageError> {
-    let entries = state.table_entries()?;
-    let boards = battle::boards(&entries);
-    let mut originals = fog::Originals::default();
+) -> (HashSet<String>, HashMap<String, crate::storage::fog::Mask>) {
     let mut masks = HashMap::new();
     let mut visible = HashSet::new();
-    for entry in &entries {
-        originals.add(&entry.summary.meta.extra, entry.image_digest.as_deref());
+    for entry in entries {
         if entry.duplicate {
             continue;
         }
@@ -284,6 +397,21 @@ pub(super) fn shared_versions(
             masks.insert(meta.id.clone(), mask);
         }
     }
+    (visible, masks)
+}
+
+pub(super) fn shared_versions(
+    state: &AppState,
+    viewer: Option<&Viewer<'_>>,
+    capable: bool,
+) -> Result<Vec<Shared>, StorageError> {
+    let entries = state.table_entries()?;
+    let boards = battle::boards(&entries);
+    let mut originals = fog::Originals::default();
+    for entry in &entries {
+        originals.add(&entry.summary.meta.extra, entry.image_digest.as_deref());
+    }
+    let (visible, masks) = visible_pages(state, &entries, viewer, capable);
     if entries.iter().any(|entry| entry.duplicate) {
         // The editor index has one entry per ID. Inspect conflict copies too.
         state.visit_live_elements(|page| {
@@ -305,6 +433,7 @@ pub(super) fn shared_versions(
     let mut summaries = Vec::new();
     for mut entry in entries {
         if !visible.contains(&entry.summary.meta.id) {
+            summaries.extend(secrets::learned(&entry, viewer, &visible));
             continue;
         }
         if let Some(mask) = masks.get(&entry.summary.meta.id) {
@@ -319,13 +448,16 @@ pub(super) fn shared_versions(
             summary.links = entry.player_links;
         }
         let played_on = battle::map_of(&summary.meta.kind, &summary.meta.extra);
+        let related = relations::project(&summary.meta, &visible);
         let mut summary = sanitize_summary(summary, &visible);
+        relations::insert(&mut summary.meta.extra, related);
         battle::project(&mut summary.meta.extra, played_on.as_deref(), &boards);
         summaries.push(Shared {
             summary,
             version: entry.version,
             body: entry.body,
             own_note,
+            linkable: true,
         });
     }
     summaries.sort_by(|Shared { summary: a, .. }, Shared { summary: b, .. }| {
@@ -364,6 +496,17 @@ fn read_shared(
     let Some(shared) = all.iter().find(|s| s.summary.meta.id == id) else {
         return Ok(None);
     };
+    if !shared.linkable {
+        // Made from what the table already holds, never from the file.
+        let body = player_text(&shared.body, &shared_ids(&all), false);
+        let element = Element {
+            meta: shared.summary.meta.clone(),
+            links: shared.summary.links.clone(),
+            version: player_version(&shared.summary.meta, &body),
+            body,
+        };
+        return Ok(Some((element, shared.version.clone())));
+    }
     let element = state.read_element(id)?;
     if element.meta.id != id || element.version != shared.version {
         return Ok(None);
@@ -375,13 +518,21 @@ fn read_shared(
 /// The viewer's copy of `element`, given everything they may see.
 fn project_element(all: &[Shared], mut element: Element, viewer: Option<&Viewer<'_>>) -> Element {
     let own = viewer.is_some_and(|v| is_own_note(&element.meta.kind, &element.meta.extra, v));
+    // Already cut down to what this viewer may have in `shared_versions`.
+    let mut related = None;
     if let Some(shared) = all
         .iter()
         .find(|s| s.summary.meta.id == element.meta.id && s.version == element.version)
     {
         element.meta = shared.summary.meta.clone();
+        related = element.meta.extra.remove("relations");
     }
-    sanitize_element(element, &shared_ids(all), own)
+    let mut element = sanitize_element(element, &shared_ids(all), own);
+    if related.is_some() {
+        relations::insert(&mut element.meta.extra, related);
+        element.version = player_version(&element.meta, &element.body);
+    }
+    element
 }
 
 /// The answer to a player's save: the same copy, with the same version, as
@@ -450,11 +601,17 @@ pub(crate) fn screen_handout(state: &AppState, id: &str) -> Result<ScreenHandout
     let campaign = state
         .visit_live_elements(|element| {
             let public = page_visible_to(&element.meta.kind, &element.meta.extra, None);
+            // A private record on a linked page, such as a quest's status,
+            // must not take the handout off the screen.
+            let version = public
+                .then(|| scene::scene_revision(&element).ok())
+                .flatten()
+                .unwrap_or_else(|| element.version.clone());
             pages
                 .entry(element.meta.id.to_ascii_lowercase())
                 .and_modify(|entry| *entry = None)
-                .or_insert_with(|| Some((element.version.clone(), public)));
-            if element.meta.id == id && !scene::protected(&element.meta.extra) {
+                .or_insert_with(|| Some((version, public)));
+            if element.meta.id == id && !scene::withheld(&element.meta) {
                 source = Some(element);
             }
         })
@@ -462,7 +619,8 @@ pub(crate) fn screen_handout(state: &AppState, id: &str) -> Result<ScreenHandout
     if matches!(pages.get(&id.to_ascii_lowercase()), Some(None)) {
         return Err(DUPLICATE.into());
     }
-    let source = source.ok_or("Choose an existing handout without fog of war.")?;
+    let source =
+        source.ok_or("Choose an existing handout that is not a secret and has no fog of war.")?;
     project_handout(&(campaign.id, campaign.path), &source, &pages)
 }
 
@@ -644,7 +802,7 @@ pub fn can_edit_sheet(e: &Element, viewer: &Viewer<'_>) -> bool {
     })
 }
 
-fn sheet_owner(extra: &Extra) -> Option<&str> {
+pub(crate) fn sheet_owner(extra: &Extra) -> Option<&str> {
     extra
         .get("sheet")
         .and_then(Value::as_object)
@@ -812,7 +970,7 @@ fn public_view<'a>(
     body: &str,
     public: &HashSet<String>,
 ) -> Option<PublicView<'a>> {
-    let mut extra = if scene::protected(&meta.extra) {
+    let mut extra = if meta.extra.contains_key("fog") {
         let mask = crate::storage::fog::Mask::read(&meta.extra)
             .ok()
             .filter(|mask| mask.published)?;
@@ -835,6 +993,7 @@ fn public_view<'a>(
         fields
     };
     sanitize_extra(&meta.kind, &mut extra, public);
+    relations::insert(&mut extra, relations::project(meta, public));
     let body = markdown::project(body, Some(public)).0.trim().to_owned();
     Some((&meta.kind, &meta.name, &meta.tags, extra, body))
 }
@@ -943,7 +1102,10 @@ fn sanitize_extra(kind: &str, extra: &mut Extra, visible: &HashSet<String>) {
     for key in GM_ONLY {
         extra.remove(key);
     }
-    if !has_public_status(kind) {
+    if extra
+        .get("status")
+        .is_some_and(|status| !is_public_status(kind, status))
+    {
         extra.remove("status");
     }
     if kind != "encounter" {
@@ -1167,7 +1329,12 @@ mod tests {
             let page = state.create_element(kind, name, Some(extra)).unwrap();
             let path = folder.path().join(&page.meta.path);
             let text = std::fs::read_to_string(&path).unwrap();
-            std::fs::write(&path, text.replace(&page.meta.updated_at, OLD)).unwrap();
+            let mut text = text.replace(&page.meta.updated_at, OLD);
+            if *kind == "secret" {
+                // The app itself never shares one.
+                text = text.replacen("---\n", "---\nshared: true\n", 1);
+            }
+            std::fs::write(&path, text).unwrap();
             ids.push(page.meta.id);
         }
         state.refresh_table().unwrap();
@@ -1239,6 +1406,137 @@ mod tests {
         let saved = edit(&state, &ids[0], |page| page.body += " danced.");
         assert!(saved.meta.player_updated_at.is_none());
         assert_eq!(list()[1]["updatedAt"], json!(saved.meta.updated_at));
+    }
+
+    /// Players' devices keep these values. If this fails and the pages below
+    /// are meant to read the same as before, raise `VERSION_SCHEME` with it,
+    /// or every page anyone has opened is marked as updated.
+    #[test]
+    fn versions_stay_the_same_from_one_release_to_the_next() {
+        let version = |kind: &str, fields: Value, body: &str| {
+            let mut page = json!({
+                "id": A, "type": kind, "name": "Page", "tags": ["old"], "createdAt": OLD,
+                "updatedAt": OLD, "path": "", "links": [], "version": "file", "body": body,
+                "shared": true, "audience": [B], "status": "done", "beats": [],
+            });
+            let fields = fields.as_object().unwrap().clone();
+            page.as_object_mut().unwrap().extend(fields);
+            sanitize_element(serde_json::from_value(page).unwrap(), &visible(&[B]), false).version
+        };
+        let linked = format!(
+            "GM\n\n## Players know\n\n[Inn](cf://element/{B}) and [Vex](cf://element/{A})."
+        );
+        let pin = |shared: bool| json!({"x": 1, "y": 2, "label": "Quay", "shared": shared});
+        let made = [
+            version("location", json!({}), &linked),
+            version(
+                "session",
+                json!({"number": 3, "arc": A, "status": "played"}),
+                "Text",
+            ),
+            version(
+                "map",
+                json!({"image": "assets/a.png", "pins": [pin(true), pin(false)]}),
+                "",
+            ),
+            version(
+                "character",
+                json!({"sheet": {"owner": B, "level": 2}}),
+                "Text",
+            ),
+            version("note", json!({"author": B}), "Text"),
+        ];
+        assert_eq!(VERSION_SCHEME, 1);
+        assert_eq!(
+            made,
+            [
+                "c4eb0621c2da0fb98c165105",
+                "39d57003b6a6f4d203707949",
+                "1d5364e8b4a0731848cad230",
+                "7cb7da0e4ff41e5654d480a5-3b2993a8fcbebc0de221dd71",
+                "35f5fbaa79c1d10e4745dfe3-1771af9e1345512d5927564e"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_quest_status_changes_nothing_players_can_see() {
+        let portrait = "assets/images/ledger.png";
+        let (folder, state, ids) = aged(&[(
+            "quest",
+            "The ledger",
+            json!({"shared": true, "portrait": portrait, "someday": {"x": [1]}}),
+        )]);
+        let id = &ids[0];
+        let mira = Viewer {
+            name: "Mira",
+            player_id: Some(A),
+        };
+        // `None` is the GM's player preview as anyone.
+        let seen = || {
+            [None, Some(&mira)].map(|viewer| {
+                let list = json!(shared_summaries(&state, viewer).unwrap());
+                let page = json!(shared_element(&state, id, viewer).unwrap().unwrap());
+                (list, page)
+            })
+        };
+        let set = |status: Value| {
+            edit(&state, id, |page| {
+                page.meta.extra.insert("status".into(), status);
+            })
+        };
+        let before = seen();
+        assert_eq!(before[0].1["updatedAt"], OLD);
+        for status in ["active", "complete", "dropped", "on hold", "played"] {
+            let saved = set(json!(status));
+            assert_eq!(saved.meta.extra["status"], status);
+            // The rest of the file is as it was.
+            assert_eq!(saved.meta.extra["someday"], json!({"x": [1]}));
+            // Equal responses, so versions and times are the same too.
+            assert_eq!(seen(), before);
+        }
+        // Handed out from a screen, its approval still holds.
+        let approved = || screen_handout(&state, id).unwrap().fingerprint;
+        let handout = approved();
+        let saved = set(json!("dropped"));
+        assert_eq!(approved(), handout);
+
+        // Neither another kind nor one with a status of its own sends it.
+        let mut version = saved.version;
+        for kind in ["lore", "session", "arc", "encounter", "custom"] {
+            let page = state.change_element_kind(id, kind, &version).unwrap();
+            version = page.version;
+            assert_eq!(page.meta.extra["status"], "dropped");
+            for (list, page) in seen() {
+                for raw in [list.to_string(), page.to_string()] {
+                    assert!(!raw.contains("dropped"), "{kind}: {raw}");
+                    assert!(!raw.contains("\"status\""), "{kind}: {raw}");
+                }
+            }
+        }
+        // Its own file still has it.
+        let path = state.read_element(id).unwrap().meta.path;
+        let text = std::fs::read_to_string(folder.path().join(path)).unwrap();
+        assert!(text.contains("status: dropped"), "{text}");
+    }
+
+    #[test]
+    fn a_linked_quests_status_leaves_a_handout_approved() {
+        let (_folder, state, ids) = aged(&[
+            ("lore", "Notice", json!({"shared": true})),
+            ("quest", "The ledger", json!({"shared": true})),
+        ]);
+        edit(&state, &ids[0], |page| {
+            page.body = format!("See [The ledger](cf://element/{}).", ids[1]);
+        });
+        let approved = || screen_handout(&state, &ids[0]).unwrap().fingerprint;
+        let before = approved();
+        edit(&state, &ids[1], |page| {
+            page.meta.extra.insert("status".into(), json!("complete"));
+        });
+        assert_eq!(approved(), before);
+        edit(&state, &ids[1], |page| page.body = "Changed".into());
+        assert_ne!(approved(), before);
     }
 
     #[test]
@@ -1709,6 +2007,7 @@ mod tests {
             "encounter",
             "journal",
             "note",
+            "random-table",
             "character",
             "creature",
             "faction",
@@ -1721,8 +2020,22 @@ mod tests {
             "lore",
             "custom",
         ] {
+            // A quest changed to another kind must not start sending its own.
+            for (status, sent_by) in [
+                ("active", &["arc"][..]),
+                ("complete", &["arc"]),
+                ("dropped", &[]),
+                ("played", &["session"]),
+                ("planned", &["session", "encounter"]),
+                ("running", &["encounter"]),
+            ] {
+                let mut extra: Extra = serde_json::from_value(json!({ "status": status })).unwrap();
+                sanitize_extra(kind, &mut extra, &visible(&[]));
+                let sent = extra.contains_key("status");
+                assert_eq!(sent, sent_by.contains(&kind), "{kind} {status}");
+            }
             let mut extra: Extra = serde_json::from_value(json!({
-                "status": "active", "custom": "kept",
+                "custom": "kept",
                 "relations": [{ "id": "r1", "element": B, "label": "secretly serves" }],
                 "secret": { "learned": [] }, "theory": { "pins": [] }
             }))
@@ -1731,9 +2044,6 @@ mod tests {
             for key in ["relations", "secret", "theory"] {
                 assert!(!extra.contains_key(key), "{kind} sent {key}");
             }
-            // A quest changed to lore must not start sending its status.
-            let play = matches!(kind, "arc" | "session" | "encounter");
-            assert_eq!(extra.contains_key("status"), play, "{kind}");
             assert_eq!(extra["custom"], "kept");
         }
     }
@@ -1843,8 +2153,19 @@ mod tests {
                 json!({ "shared": true, "secret": {}, "sheet": { "owner": A } }),
             ),
         ] {
-            let fields = serde_json::from_value(extra).unwrap();
-            let page = state.create_element(kind, "Hidden", Some(fields)).unwrap();
+            // Written by hand: the app refuses to make some of these.
+            let page = state.create_element("lore", "Hidden", None).unwrap();
+            let path = folder.path().join(&page.meta.path);
+            let mut text = std::fs::read_to_string(&path)
+                .unwrap()
+                .replace("type: lore", &format!("type: {kind}"));
+            for (key, value) in extra.as_object().unwrap() {
+                text = text.replacen("---\n", &format!("---\n{key}: {value}\n"), 1);
+            }
+            std::fs::write(&path, text).unwrap();
+            state.refresh_table().unwrap();
+            let page = state.read_element(&page.meta.id).unwrap();
+            assert_eq!(json!(page.meta.extra), extra);
             assert!(!can_edit_sheet(&page, &mira));
             ids.push(page.meta.id);
         }
@@ -1881,6 +2202,129 @@ mod tests {
         // A TV shows the same text as players, without the hidden names.
         let handout = screen_handout(&state, &open.meta.id).unwrap();
         assert!(!handout.text.contains("Name"), "{}", handout.text);
+        for id in &ids {
+            assert!(screen_handout(&state, id).is_err());
+        }
+    }
+
+    #[test]
+    fn a_shared_random_table_reveals_nothing_until_the_gm_writes_for_players() {
+        let folder = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        state
+            .create_campaign(folder.path().to_str().unwrap().into(), "Table".into(), None)
+            .unwrap();
+        let mira = Viewer {
+            name: "Mira",
+            player_id: Some(A),
+        };
+        let shared = || Some(serde_json::from_value::<Extra>(json!({ "shared": true })).unwrap());
+        // The linked page is shared too, so only the section keeps its label out.
+        let inn = state.create_element("location", "Inn", shared()).unwrap();
+        let page = state
+            .create_element("random-table", "Dockside rumours", shared())
+            .unwrap();
+        let body = format!(
+            "| d6  | Rumour |\n| --- | --- |\n| 1-3 | Smugglers land `2d6` crates |\n\
+             | 4-6 | Ask at [the back door](cf://element/{}) |\n\n\
+             ## Notes\n\nThe captain lies.\n\n## Players know\n\n",
+            inn.meta.id
+        );
+        let saved = state
+            .save_element_unseen(SaveElementInput {
+                id: page.meta.id.clone(),
+                name: page.meta.name.clone(),
+                tags: vec!["harbour".into()],
+                body: body.clone(),
+                extra: None,
+                base_version: None,
+            })
+            .unwrap();
+        assert_eq!(saved.body.trim_end(), body.trim_end());
+        for viewer in [None, Some(&mira)] {
+            let list = shared_summaries(&state, viewer).unwrap();
+            let summary = list.iter().find(|e| e.meta.id == page.meta.id).unwrap();
+            assert_eq!(summary.meta.name, "Dockside rumours");
+            assert!(summary.links.is_empty());
+            let open = shared_element(&state, &page.meta.id, viewer)
+                .unwrap()
+                .unwrap();
+            assert!(open.body.trim().is_empty(), "{}", open.body);
+            assert!(open.links.is_empty());
+            // Random hex can spell "d6" as well.
+            let raw = json!([list, open])
+                .to_string()
+                .replace(&page.meta.id, "")
+                .replace(&inn.meta.id, "")
+                .replace(&open.version, "");
+            for private in ["Rumour", "d6", "Smugglers", "back door", "captain"] {
+                assert!(!raw.contains(private), "{private} in {raw}");
+            }
+        }
+        let handout = screen_handout(&state, &page.meta.id);
+        assert!(!handout.is_ok_and(|h| h.text.contains("Rumour") || h.text.contains("back door")));
+    }
+
+    #[test]
+    fn a_shared_improvised_npc_reveals_only_its_name() {
+        let folder = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        state
+            .create_campaign(folder.path().to_str().unwrap().into(), "Table".into(), None)
+            .unwrap();
+        let mira = Viewer {
+            name: "Mira",
+            player_id: Some(A),
+        };
+        let extra = |fields| Some(serde_json::from_value::<Extra>(fields).unwrap());
+        let friend = state
+            .create_element("character", "Ivel", extra(json!({ "shared": true })))
+            .unwrap();
+        let npc = state
+            .create_element("character", "Tamsel Ketch", extra(json!({ "role": "npc" })))
+            .unwrap();
+        let save = |fields| {
+            state
+                .save_element_unseen(SaveElementInput {
+                    id: npc.meta.id.clone(),
+                    name: npc.meta.name.clone(),
+                    tags: vec![],
+                    body: format!(
+                        "## At a glance\n\n- **Want:** Get even with [the harbourmaster](cf://element/{}).\n\
+                         - **Quirk:** Counts coins aloud.\n\n## Notes\n\n\n## Players know\n\n",
+                        friend.meta.id
+                    ),
+                    extra: extra(fields),
+                    base_version: None,
+                })
+                .unwrap()
+        };
+        save(json!({ "role": "npc" }));
+        assert!(
+            shared_element(&state, &npc.meta.id, Some(&mira))
+                .unwrap()
+                .is_none()
+        );
+
+        save(json!({ "role": "npc", "shared": true }));
+        let list = shared_summaries(&state, Some(&mira)).unwrap();
+        let summary = list.iter().find(|e| e.meta.id == npc.meta.id).unwrap();
+        let open = shared_element(&state, &npc.meta.id, Some(&mira))
+            .unwrap()
+            .unwrap();
+        let raw = json!([summary, open]).to_string();
+        assert!(raw.contains("Tamsel Ketch"));
+        for private in [
+            "glance",
+            "Want",
+            "harbourmaster",
+            "Quirk",
+            "coins",
+            "mprovise",
+        ] {
+            assert!(!raw.contains(private), "{private} in {raw}");
+        }
+        assert!(!raw.contains(&friend.meta.id), "{raw}");
     }
 
     #[test]

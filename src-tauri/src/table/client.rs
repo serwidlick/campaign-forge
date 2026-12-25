@@ -20,6 +20,7 @@ use crate::identity::{DeviceKey, device_label};
 
 use super::server::{Challenge, JoinResponse, TableChange, TableInfo};
 use super::share::NoteInput;
+use super::share::search::TextMatch;
 
 /// Error text the frontend recognises as "the table closed".
 pub const CLOSED_ERROR: &str = "TABLE_CLOSED";
@@ -168,6 +169,8 @@ impl Session {
                 "liveProtocol": super::server::LIVE_PROTOCOL,
                 "playbackRevision": super::PLAYBACK_REVISION,
                 "mapFogV1":true,
+                "safetyV1": true,
+                "theoriesV1":true,
                 "name": player_name,
                 "code": code,
                 "device": device,
@@ -258,6 +261,23 @@ impl Session {
             return Err(describe(resp).await);
         }
         resp.json().await.map(Some).map_err(|e| e.to_string())
+    }
+
+    /// Shared pages with these words in their text. Only for a host whose
+    /// `TableInfo` says it can.
+    pub async fn search(&self, query: &str) -> Result<Vec<TextMatch>, String> {
+        let resp = self
+            .http
+            .post(format!("{}/api/search", self.base))
+            .bearer_auth(&self.token)
+            .json(&serde_json::json!({ "query": query }))
+            .send()
+            .await
+            .map_err(connection_error)?;
+        if !resp.status().is_success() {
+            return Err(describe(resp).await);
+        }
+        resp.json().await.map_err(|e| e.to_string())
     }
 
     pub async fn asset(&self, path: &str) -> Result<Vec<u8>, String> {
@@ -367,6 +387,43 @@ impl Session {
         .await
     }
 
+    /// Takes something from the party stash.
+    pub async fn claim_stash(
+        &self,
+        claim: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        self.post_stash("api/stash/claims", Some(claim)).await
+    }
+
+    /// Puts back what this player took, or withdraws their request.
+    pub async fn return_stash(&self, claim: &str) -> Result<serde_json::Value, String> {
+        // Only an ID goes into the address.
+        if !crate::storage::looks_like_uuid(claim) {
+            return Err("That isn't in the party stash any more.".into());
+        }
+        self.post_stash(&format!("api/stash/claims/{claim}/return"), None)
+            .await
+    }
+
+    async fn post_stash(
+        &self,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<serde_json::Value, String> {
+        let mut req = self
+            .http
+            .post(format!("{}/{path}", self.base))
+            .bearer_auth(&self.token);
+        if let Some(body) = body {
+            req = req.json(body);
+        }
+        let resp = req.send().await.map_err(connection_error)?;
+        if !resp.status().is_success() {
+            return Err(describe(resp).await);
+        }
+        resp.json().await.map_err(|e| e.to_string())
+    }
+
     /// Deletes a note this player wrote.
     pub async fn delete_note(&self, id: &str) -> Result<(), String> {
         let resp = self
@@ -380,6 +437,27 @@ impl Session {
             return Err(describe(resp).await);
         }
         Ok(())
+    }
+
+    /// Starts the theory board, or makes one edit to it. What the host
+    /// answers is passed on with its status, so the window can tell a
+    /// refusal from an answer that got lost and is worth asking for again.
+    pub async fn theories(&self, edit: Option<(&str, &Value)>) -> Result<Value, String> {
+        let mut url = reqwest::Url::parse(&format!("{}/api/theories", self.base))
+            .map_err(|e| e.to_string())?;
+        if let Some((board, _)) = edit
+            && let Ok(mut path) = url.path_segments_mut()
+        {
+            path.push(board).push("edits");
+        }
+        let mut request = self.http.post(url).bearer_auth(&self.token);
+        if let Some((_, edit)) = edit {
+            request = request.json(edit);
+        }
+        let response = request.send().await.map_err(connection_error)?;
+        let status = response.status().as_u16();
+        let body: Value = response.json().await.unwrap_or_default();
+        Ok(serde_json::json!({ "status": status, "body": body }))
     }
 
     /// Tells the host this device's user went idle, or came back.
@@ -664,6 +742,11 @@ mod tests {
             info: TableInfo {
                 playback_revision: Some(super::super::PLAYBACK_REVISION),
                 map_fog_v1: false,
+                party_stash_v1: false,
+                search_v1: false,
+                quest_status_v1: false,
+                relations_v1: false,
+                secrets_v1: false,
                 live_protocol: None,
                 name: "Echo".into(),
                 system: None,

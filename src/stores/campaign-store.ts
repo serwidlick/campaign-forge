@@ -7,13 +7,34 @@ import {
   type TurnAction,
 } from "@/features/encounters/scene-turn";
 import type { FogWrite } from "@/features/map/fog-model";
+import { newestEntry } from "@/features/journal/journal-model";
+import { readSolo } from "@/features/solo/solo-setting";
+import {
+  beatKey,
+  findBeat,
+  hasBeatId,
+  isCarried,
+  storedBeats,
+  withCopy,
+} from "@/features/sessions/carry-beat";
+import {
+  questStatusLabel,
+  sameStatus,
+  type QuestStatus,
+} from "@/features/quests/quest-model";
+import {
+  newBeatId,
+  readSession,
+  type Beat,
+} from "@/features/sessions/session-model";
 
 import { rulesOf, type RulesId } from "@/features/templates/rulesets";
 import { templateFor } from "@/features/templates/templates";
 import { releaseCampaignAssets } from "@/lib/asset-cache";
 import { createDraftSave, type DraftFlush } from "@/lib/draft-save";
 import { forgetCampaign, rememberCampaign } from "@/lib/recent";
-import { errorMessage, storage, sceneCommand } from "@/lib/tauri";
+import { mergeRelations } from "@/features/bible/relation-model";
+import { captures, errorMessage, storage, sceneCommand } from "@/lib/tauri";
 import {
   RESERVED_CAMPAIGN_KEYS,
   RESERVED_ELEMENT_KEYS,
@@ -22,10 +43,13 @@ import {
   extraOf,
   isConflictError,
   type CampaignMeta,
+  type CaptureReaders,
+  type CaptureRef,
   type DiskChanges,
   type Element,
   type ElementSummary,
   type TrashedElement,
+  type SecretOp,
 } from "@/lib/types";
 
 /** Any subset of an element's fields, including kind-specific ones. */
@@ -38,6 +62,31 @@ interface Layout {
   selectedId: string | null;
   paneIds: string[];
 }
+
+/** A page to write in one go, without opening it. */
+export interface KeepPage {
+  kind: string;
+  name: string;
+  body: string;
+  extra?: Record<string, unknown>;
+}
+
+/** What a failed `keepElement` already did, so a retry finishes that page
+ *  instead of writing a second one. */
+export interface KeepAttempt {
+  /** Every page there was before the first try. */
+  known: string[];
+  /** The name the page was created with. */
+  name: string;
+  created?: Element;
+  /** The last text sent, which may have arrived although the reply did not. */
+  sent?: { name: string; body: string };
+  /** Somebody else changed the page, so it is no longer ours to fill in. */
+  changed?: boolean;
+}
+
+export type KeepResult =
+  { element: Element } | { error: string; attempt?: KeepAttempt };
 
 type NavigationResult = "main" | "pane" | "cancelled" | "failed";
 
@@ -133,7 +182,23 @@ interface CampaignState {
     kind: string,
     name: string,
     extra?: Record<string, unknown>,
+    /** False to stay on the current page instead of opening the new one. */
+    open?: boolean,
   ) => Promise<Element | null>;
+  /** Write a complete page and leave the selection, panes and drafts alone.
+   *  After a failure, pass the returned attempt back to finish the page. */
+  keepElement: (page: KeepPage, attempt?: KeepAttempt) => Promise<KeepResult>;
+  /** Change the text of any page, open or not, on top of whatever has been
+   *  typed there. Rejects with the reason when it could not be saved. */
+  changeBody: (id: string, change: (body: string) => string) => Promise<void>;
+  /** Add captured lines to a page's private "Captured" section. Resolves to
+   *  the players who would read them when the GM must agree first, and to
+   *  null once they are on the page. */
+  addCaptured: (
+    id: string,
+    lines: CaptureRef[],
+    confirmed?: CaptureReaders,
+  ) => Promise<CaptureReaders | null>;
   /** Save a patch to any open element (main or side column). */
   saveElement: (id: string, patch: ElementPatch) => Promise<void>;
   /** Protected-map writes share the exact autosave queue, without an optimistic publication. */
@@ -141,8 +206,29 @@ interface CampaignState {
     id: string,
     request: FogWrite,
   ) => Promise<{ element: Element; updated: number }>;
+  /** One change to a secret's private record, open or not. Throws when it
+   *  was refused, or when it is not known whether it was saved. */
+  editSecret: (id: string, op: SecretOp) => Promise<void>;
+  /** Add a player who has no device yet. The caller's id makes it repeatable. */
+  addPlayer: (id: string, name: string) => Promise<void>;
   /** Assign absent IDs only after an explicit request in the playlist editor. */
   saveBeatIds: (session: ElementSummary) => Promise<void>;
+  /** Copy an unfinished beat of `from`, as the GM saw it, to the end of a
+   *  planned session. Neither page has to be open. Resolves "already" when the
+   *  copy is there, so repeating a call never adds a second one; rejects with
+   *  the reason when nothing could be confirmed. */
+  carryBeat: (
+    from: ElementSummary,
+    beat: Beat,
+    to: string,
+  ) => Promise<"added" | "already">;
+  /** Set or clear (null) a quest's status, open or not. `quest` is the page
+   *  as the GM saw it: a status someone else has set since is not replaced.
+   *  Rejects with the reason when the new one could not be confirmed. */
+  setQuestStatus: (
+    quest: ElementSummary,
+    status: QuestStatus | null,
+  ) => Promise<void>;
   /** Change the source encounter even when it is not open in a pane. */
   advanceEncounter: (
     encounter: ElementSummary,
@@ -227,6 +313,16 @@ export function holdMapDraft(id: string) {
   };
 }
 
+// Nor one with an unsaved form. The form's save then meets the version check.
+const formDrafts = new Map<symbol, string>();
+export function holdPageForm(id: string) {
+  const form = Symbol();
+  formDrafts.set(form, id);
+  return () => {
+    formDrafts.delete(form);
+  };
+}
+
 const editorFlushes = new Set<() => void>();
 const failedWrites = new Set<string>();
 const settingEditors = new Set<DraftFlush>();
@@ -241,6 +337,46 @@ export function registerEditorFlush(flush: () => void) {
   return () => {
     editorFlushes.delete(flush);
   };
+}
+
+/** What an editor did with a block: `unclear` means it could not tell which
+ *  part of the page players can read. */
+export type InsertOutcome = "inserted" | "unclear" | "failed";
+type BlockInsert = (markdown: string) => InsertOutcome;
+
+const blockInserts = new Map<string, BlockInsert>();
+
+/** An open editor offers to put a block into its own draft. */
+export function registerBlockInsert(id: string, insert: BlockInsert) {
+  blockInserts.set(id, insert);
+  return () => {
+    if (blockInserts.get(id) === insert) blockInserts.delete(id);
+  };
+}
+
+/** Add a block to the page in the main column, through its editor. */
+export function insertBlock(
+  id: string,
+  markdown: string,
+): InsertOutcome | "closed" | "conflict" | "loading" {
+  const { selectedId, conflicts } = useCampaignStore.getState();
+  if (selectedId !== id) return "closed";
+  if (conflicts[id]) return "conflict";
+  return blockInserts.get(id)?.(markdown) ?? "loading";
+}
+
+/** Hand typed text to the store in one step. Some fields only do so on blur,
+ *  which a button press does not cause on every platform. */
+function handOverTyping() {
+  if (typeof document !== "undefined") {
+    const field = document.activeElement;
+    if (
+      field instanceof HTMLInputElement ||
+      field instanceof HTMLTextAreaElement
+    )
+      field.blur();
+  }
+  for (const flush of editorFlushes) flush();
 }
 
 export function flushOpenEditors() {
@@ -282,8 +418,26 @@ async function drainSaves(includeSettings: boolean): Promise<boolean> {
   );
 }
 
+/** The writer adds a blank line after frontmatter and a final newline. */
+function sameText(
+  saved: Pick<Element, "name" | "body">,
+  sent: { name: string; body: string } | undefined,
+): boolean {
+  const content = (body: string) => body.replace(/^[\r\n]+|[\r\n]+$/g, "");
+  return (
+    !!sent &&
+    saved.name === sent.name.trim() &&
+    content(saved.body) === content(sent.body)
+  );
+}
+
 function busyWith(id: string): boolean {
-  return editing.has(id) || saveChains.has(id) || fogDrafts.has(id);
+  return (
+    editing.has(id) ||
+    saveChains.has(id) ||
+    fogDrafts.has(id) ||
+    [...formDrafts.values()].includes(id)
+  );
 }
 
 /** Resolve the latest optimistic copy, including a previous edit in this event. */
@@ -304,12 +458,44 @@ function editorFields(page: Element) {
   );
 }
 
+function bothChanged(path: string[]) {
+  return new Error(
+    "Both copies changed " +
+      path.join(".") +
+      ". Check your draft and reload the saved sheet before editing " +
+      (path[0] === "currency" ? "it." : "these rows."),
+  );
+}
+
+/** Whether nothing but the status differs between two reads of a page. */
+function sameApartFromStatus(a: Element, b: Element): boolean {
+  const text = (page: Element) => {
+    const fields: Record<string, unknown> = editorFields(page);
+    delete fields.status;
+    const sorted = Object.keys(fields)
+      .sort()
+      .map((key) => [key, fields[key]]);
+    // Writing a page can change the line end of its text.
+    return JSON.stringify([page.name, page.tags, page.body.trimEnd(), sorted]);
+  };
+  return text(a) === text(b);
+}
+
 // A sheet list patch replaces membership but includes only the changed cells
 // of each existing row. Replay cell edits on the host's latest order by ID.
 // Never interpret an absent row as an insertion, or replay stale indexes.
 function rebaseSheet(base: unknown, next: Sheet5e, latest: unknown) {
   const patch = editSheet(base, next);
   for (const change of patch.changes) {
+    // Coins the party stash paid out since would be lost, not overwritten.
+    if (change.path[0] === "currency" && change.path[1] && "value" in change) {
+      const coin = (sheet: unknown) =>
+        (sheet as { currency?: Record<string, unknown> } | null)?.currency?.[
+          change.path[1]!
+        ] ?? 0;
+      if (coin(latest) !== coin(base) && coin(latest) !== change.value)
+        throw bothChanged(change.path);
+    }
     if (!("value" in change) || !Array.isArray(change.value)) continue;
     const rows = change.value;
     if (rows.some((row) => row?._fromIndex !== undefined))
@@ -329,11 +515,7 @@ function rebaseSheet(base: unknown, next: Sheet5e, latest: unknown) {
       Array.isArray(value) &&
       value.every((r) => typeof r?.id === "string" && r.id.trim()) &&
       new Set(value.map((r) => r.id)).size === value.length;
-    const conflict = new Error(
-      "Both copies changed " +
-        change.path.join(".") +
-        ". Check your draft and reload the saved sheet before editing these rows.",
-    );
+    const conflict = bothChanged(change.path);
     if (
       !identified(before) ||
       !identified(after) ||
@@ -344,6 +526,20 @@ function rebaseSheet(base: unknown, next: Sheet5e, latest: unknown) {
     const edits = new Map(
       rows.filter((r) => Object.keys(r).length > 1).map((r) => [r.id, r]),
     );
+    // An amount is a count like the coins: never replay one over another.
+    const amount = (row: object | undefined) =>
+      (row as { qty?: unknown } | undefined)?.qty ?? 1;
+    for (const row of change.path[0] === "inventory" ? after : []) {
+      const edited = edits.get(row.id);
+      const was = before.find(({ id }) => id === row.id);
+      if (
+        edited &&
+        Object.hasOwn(edited, "qty") &&
+        amount(row) !== amount(was) &&
+        amount(row) !== amount(edited)
+      )
+        throw conflict;
+    }
     change.value = after.map(({ id }) => {
       const row = edits.get(id);
       edits.delete(id);
@@ -408,9 +604,25 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     string,
     { base: unknown; next: Sheet5e; role?: "pc" | "npc" }
   >();
+  // Ids of beats sent to another session without an answer. The copy may have
+  // arrived, and may have been renamed since.
+  const sentBeats = new Map<string, string>();
+  // The status this window last sent for a quest. Its answer may be lost, or
+  // not on the page yet when the GM picks the next one.
+  const sentStatus = new Map<string, QuestStatus | null>();
   // Only fields actually edited here may override a refreshed character.
   const pendingPages = new Map<string, ElementPatch>();
-  /** Only "keep mine" may skip the version check for page edits. */
+  // Relation edits not yet on disk, with the list they started from. "Keep
+  // mine" replays them on the latest list, so neither GM's rows are lost.
+  const pendingRelations = new Map<string, { base: unknown; next: unknown }>();
+  const mergedRelations = (id: string, latest: Element) => {
+    const edit = pendingRelations.get(id);
+    if (!edit) return latest.relations;
+    const next = mergeRelations(edit.base, edit.next, latest.relations);
+    pendingRelations.set(id, { base: latest.relations, next });
+    return next;
+  };
+  /** Only "keep mine" may replace a version this editor never showed. */
   const writeShown = (
     id: string,
     force = false,
@@ -454,6 +666,24 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           if (!pendingPages.has(id)) failedWrites.delete(id);
         }
         if (sheetOnly) return;
+        if (force) {
+          // This copy replaces the file, except for relations: each belongs
+          // to two pages, and the other version may have added one. A change
+          // after this read is a new conflict.
+          const latest = await storage.readElement(id);
+          const relations = mergedRelations(id, latest);
+          const rebase = (page: Element): Element => ({
+            ...page,
+            relations,
+            version: latest.version,
+          });
+          set((s) => ({
+            selected: s.selected?.id === id ? rebase(s.selected) : s.selected,
+            loaded: s.loaded[id]
+              ? { ...s.loaded, [id]: rebase(s.loaded[id]) }
+              : s.loaded,
+          }));
+        }
         const page = shown(id);
         if (!page) return;
         // Never let a newer, unvalidated sheet hitch a ride with a notes save.
@@ -472,7 +702,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           tags: page.tags,
           body: page.body,
           extra,
-          baseVersion: force ? undefined : page.version,
+          baseVersion: page.version,
         });
         const queued = pendingPages.get(id);
         if (queued && sent) {
@@ -480,6 +710,9 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
             if (queued[key] === sent[key]) delete queued[key];
           if (!Object.keys(queued).length) pendingPages.delete(id);
         }
+        const related = pendingRelations.get(id);
+        if (related?.next === page.relations) pendingRelations.delete(id);
+        else if (related) related.base = page.relations;
         // Only the metadata can differ (updatedAt, links, version); keep the
         // body the user is typing.
         failedWrites.delete(id);
@@ -638,10 +871,14 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     const initialChoice = mainChoice;
     const initialLayout = layoutChanges;
     const layout = readLayout(campaign);
+    // Read now: the workspace clears `landing` as soon as it appears.
+    const onJournal = readSolo(campaign).enabled && !get().landing;
     await Promise.all([get().refreshElements(), get().refreshTrash()]);
     if (opening !== session) return;
     const ids = new Set(get().elements.map((e) => e.id));
-    const main = layout.selectedId;
+    const main = onJournal
+      ? (newestEntry(get().elements)?.id ?? null)
+      : layout.selectedId;
     const sides = [...new Set(layout.paneIds)]
       .filter((id) => id !== main && ids.has(id))
       .slice(0, MAX_PANES);
@@ -699,6 +936,9 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     failedWrites.clear();
     pendingSheets.clear();
     pendingPages.clear();
+    sentBeats.clear();
+    sentStatus.clear();
+    pendingRelations.clear();
     backgroundReads.clear();
     layoutReads.clear();
     const { error, failedNavigation } = get();
@@ -913,7 +1153,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       persistSelection();
     },
 
-    async createElement(kind, name, extra) {
+    async createElement(kind, name, extra, open = true) {
       const current = beginNavigation();
       if (!(await flushOpenEditors()) || !current()) return null;
       set({ error: null });
@@ -936,7 +1176,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           });
         }
         await get().refreshElements();
-        if (current() && (await flushOpenEditors()) && current()) {
+        if (open && current() && (await flushOpenEditors()) && current()) {
           set((s) => ({
             selectedId: element.id,
             selected: element,
@@ -948,6 +1188,170 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       } catch (err) {
         set({ error: errorMessage(err) });
         return null;
+      }
+    },
+
+    async keepElement(page, earlier) {
+      const activeSession = session;
+      const closed = { error: "The campaign was closed." };
+      if (!get().campaign) return closed;
+      const { kind, name, body, extra } = page;
+      const attempt: KeepAttempt = earlier
+        ? { ...earlier }
+        : { known: get().elements.map((e) => e.id), name };
+      const fail = (err: unknown) =>
+        activeSession === session
+          ? { error: errorMessage(err), attempt }
+          : closed;
+
+      if (!attempt.created) {
+        try {
+          // The page may exist although the reply to creating it was lost.
+          if (earlier) {
+            const news = (await storage.listElements()).filter(
+              (e) =>
+                e.type === kind &&
+                e.name === attempt.name &&
+                !attempt.known.includes(e.id),
+            );
+            for (const { id } of news) {
+              const found = await storage.readElement(id);
+              if (/^(?:# .*)?$/.test(found.body.trim())) {
+                attempt.created = found;
+                break;
+              }
+            }
+          }
+          if (activeSession !== session) return closed;
+          if (!attempt.created) {
+            attempt.name = name;
+            attempt.created = await storage.createElement(kind, name, extra);
+          }
+        } catch (err) {
+          return fail(err);
+        }
+      }
+
+      const { id } = attempt.created;
+      let saved: Element | undefined;
+      let problem: unknown;
+      await queueWrite(id, async () => {
+        // A second pass is only for our own earlier text, saved unnoticed.
+        for (let pass = 0; pass < 2 && !saved; pass++) {
+          if (activeSession !== session) return;
+          const base = attempt.created!;
+          const before = attempt.sent;
+          attempt.sent = { name, body };
+          try {
+            saved = await storage.saveElement({
+              id,
+              name,
+              tags: base.tags,
+              body,
+              extra: extraOf(base),
+              baseVersion: base.version,
+            });
+            return;
+          } catch (err) {
+            problem = err;
+          }
+          try {
+            if (!isConflictError(errorMessage(problem))) {
+              const list = await storage.listElements();
+              if (list.some((e) => e.id === id)) return;
+              problem =
+                "The page was deleted. Keep it again to make a new one.";
+              delete attempt.created;
+              delete attempt.sent;
+              attempt.known = list.map((e) => e.id);
+              return;
+            }
+            const latest = await storage.readElement(id);
+            if (sameText(latest, attempt.sent)) saved = latest;
+            else if (sameText(latest, before)) attempt.created = latest;
+            else {
+              attempt.changed = true;
+              problem = "This page was changed somewhere else.";
+              return;
+            }
+          } catch {
+            // Still out of reach. Keep what an earlier try sent as well.
+            attempt.sent = before ?? attempt.sent;
+            return;
+          }
+        }
+      });
+      if (activeSession !== session) return closed;
+      if (!saved) return fail(problem);
+      // Also refreshes the page if it was opened while half written.
+      await get().applyDiskChanges({
+        elementIds: [id],
+        listChanged: false,
+        campaignChanged: false,
+      });
+      return { element: saved };
+    },
+
+    async changeBody(id, change) {
+      const activeSession = session;
+      // Hand over typed text, change it and remount the editor in one step,
+      // so no keystroke can fall between them.
+      for (const flush of editorFlushes) flush();
+      const open = shown(id);
+      if (open) {
+        if (get().conflicts[id])
+          throw new Error("Choose a version of that page first.");
+        const body = change(open.body);
+        if (body === open.body) return;
+        const saving = get().saveElement(id, { body });
+        set((s) => ({
+          revisions: { ...s.revisions, [id]: (s.revisions[id] ?? 0) + 1 },
+        }));
+        await saving;
+        if (
+          activeSession === session &&
+          (get().conflicts[id] || failedWrites.has(id))
+        )
+          throw new Error(
+            "The change is on the open page but is not saved yet. Finish saving it there.",
+          );
+        return;
+      }
+      let problem: unknown;
+      await queueWrite(id, async () => {
+        try {
+          const current = await storage.readElement(id);
+          if (activeSession !== session) return;
+          if (current.id !== id || !current.version)
+            throw new Error("Open the page and change it there.");
+          const body = change(current.body);
+          if (body === current.body) return;
+          await storage.saveElement({
+            id,
+            name: current.name,
+            tags: current.tags,
+            body,
+            extra: editorFields(current),
+            baseVersion: current.version,
+          });
+        } catch (err) {
+          problem = err;
+        }
+      });
+      if (activeSession !== session) return;
+      // If it was opened meanwhile, it must not keep showing the old text.
+      await get().applyDiskChanges({
+        elementIds: [id],
+        listChanged: false,
+        campaignChanged: false,
+      });
+      if (problem) {
+        const message = errorMessage(problem);
+        throw new Error(
+          isConflictError(message)
+            ? "That page was just changed somewhere else. Try again."
+            : message,
+        );
       }
     },
 
@@ -986,6 +1390,13 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
         });
       } else if (current.type === "character" && !retrySheet)
         pendingPages.set(id, { ...pendingPages.get(id), ...patch });
+      if ("relations" in patch)
+        pendingRelations.set(id, {
+          base: pendingRelations.has(id)
+            ? pendingRelations.get(id)!.base
+            : current.relations,
+          next: patch.relations,
+        });
       const next: Element = {
         ...current,
         ...patch,
@@ -1093,6 +1504,82 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       if (problem) throw problem;
     },
 
+    async addCaptured(id, lines, confirmed) {
+      const { campaign } = get();
+      const stillOpen = () =>
+        get().campaign?.id === campaign?.id &&
+        get().campaign?.path === campaign?.path;
+      const changed = new Error(
+        "The page changed while the line was being added. Try again.",
+      );
+      let readers: CaptureReaders | null = null;
+      let problem: Error | undefined;
+      // Typed text goes first, through the same queue.
+      for (const flush of editorFlushes) flush();
+      await queueWrite(id, async () => {
+        try {
+          if (!campaign || !stillOpen()) throw changed;
+          if (get().conflicts[id] || failedWrites.has(id) || editing.has(id))
+            throw new Error(
+              "This page has edits that are not saved yet. Save or resolve them, then try again.",
+            );
+          const pane = shown(id);
+          const ready = await captures.prepareSort(
+            campaign.id,
+            id,
+            lines,
+            confirmed,
+          );
+          if (typeof ready.body !== "string") {
+            readers = ready.readers;
+            if (!readers) throw changed;
+            return;
+          }
+          if (!ready.added) return;
+          const current = await storage.readElement(id);
+          if (
+            !stillOpen() ||
+            current.version !== ready.baseVersion ||
+            (pane && pane.version !== current.version) ||
+            shown(id) !== pane ||
+            editing.has(id)
+          )
+            throw changed;
+          // Without `extra`, the host leaves every other field as it is.
+          const saved = await storage.saveElement({
+            id,
+            name: current.name,
+            tags: current.tags,
+            body: ready.body,
+            baseVersion: ready.baseVersion,
+          });
+          if (!stillOpen()) return;
+          if (saved.id !== id || !saved.version) throw changed;
+          for (const flush of editorFlushes) flush();
+          if (shown(id) !== pane || editing.has(id)) {
+            // Keep both: what was typed here, and what is now on disk.
+            set((s) => ({ conflicts: { ...s.conflicts, [id]: true } }));
+            throw new Error(
+              "The page was being edited at the same time. Resolve that on the page, then add the line again.",
+            );
+          }
+          applySaved(saved, ["body"]);
+          if (pane)
+            set((s) => ({
+              revisions: { ...s.revisions, [id]: (s.revisions[id] ?? 0) + 1 },
+            }));
+        } catch (error) {
+          // Keep the page's save queue usable.
+          const message = errorMessage(error);
+          problem = isConflictError(message)
+            ? changed
+            : new Error(message.replace(/^invalid input: /, ""));
+        }
+      });
+      if (problem) throw problem;
+      return readers;
+    },
+
     async saveBeatIds(session) {
       const { id } = session;
       const campaignId = get().campaign?.id;
@@ -1130,6 +1617,277 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           throw new Error("Could not verify the saved session.");
         applySaved(saved, ["beats"]);
       });
+    },
+
+    async carryBeat(from, beat, to) {
+      const activeSession = session;
+      const closed = "The campaign was closed.";
+      handOverTyping();
+      await flushOpenEditors();
+      if (activeSession !== session) throw new Error(closed);
+
+      const key = JSON.stringify([to, beatKey(from, beat)]);
+      let result: "added" | "already" | undefined;
+      let version: string | undefined;
+      let problem = "";
+      // What the page shows is out of date, rather than out of reach.
+      let stale = true;
+      await queueWrite(to, async () => {
+        const read = async (id: string, which: string) => {
+          if (get().conflicts[id] || failedWrites.has(id))
+            throw new Error(
+              `The ${which} session has changes that are not saved. Open it and finish saving them first.`,
+            );
+          let page: Element;
+          try {
+            page = await readPage(id);
+          } catch (err) {
+            if (errorMessage(err).includes("element not found"))
+              throw new Error(`The ${which} session was deleted.`, {
+                cause: err,
+              });
+            stale = false;
+            throw err;
+          }
+          if (page.type !== "session" || !page.version)
+            throw new Error(`The ${which} session is no longer a session.`);
+          return page;
+        };
+        try {
+          for (let attempt = 0; !result; attempt++) {
+            const next = await read(to, "next");
+            const last = await read(from.id, "last");
+            if (activeSession !== session) return;
+            const beats = storedBeats(next);
+            const sent = sentBeats.get(key);
+            const latest = findBeat(from, beat, last);
+            if (
+              (sent && hasBeatId(beats, sent)) ||
+              isCarried(latest ?? beat, storedBeats(last), beats)
+            ) {
+              sentBeats.delete(key);
+              result = "already";
+              return;
+            }
+            if (!latest)
+              throw new Error("It is no longer in the last session.");
+            if (latest.done === true)
+              throw new Error("It has been ticked off since.");
+            if (readSession(next).status !== "planned")
+              throw new Error("The next session is already played.");
+
+            const id = sent ?? newBeatId();
+            sentBeats.set(key, id);
+            set((s) => ({ saveStates: { ...s.saveStates, [to]: "saving" } }));
+            let saved: Element;
+            try {
+              saved = await storage.saveElement({
+                id: to,
+                name: next.name,
+                tags: next.tags,
+                body: next.body,
+                extra: {
+                  ...editorFields(next),
+                  beats: withCopy(beats, latest, id),
+                },
+                baseVersion: next.version,
+              });
+            } catch (err) {
+              // Look again. Another edit got in first, or the copy was
+              // written although the answer was lost.
+              if (attempt < 3 && isConflictError(errorMessage(err))) continue;
+              if (activeSession !== session) return;
+              const now = await read(to, "next").catch((reason: Error) => {
+                // Out of reach as well: say why the save failed.
+                throw stale ? reason : err;
+              });
+              if (!hasBeatId(storedBeats(now), id)) {
+                stale = false;
+                throw err;
+              }
+              sentBeats.delete(key);
+              result = "added";
+              return;
+            }
+            sentBeats.delete(key);
+            result = "added";
+            if (activeSession !== session) return;
+            version = saved.version;
+
+            // Text typed into the open page meanwhile is queued behind this
+            // write, so the copy has to join it there. A page read before
+            // some other change keeps its version: it is refreshed below, or
+            // its own save raises the conflict.
+            if (shown(to)) handOverTyping();
+            const page = shown(to);
+            const current = page?.version === next.version;
+            const merge = (page: Element): Element => ({
+              ...page,
+              updatedAt: saved.updatedAt,
+              version: saved.version,
+              beats: withCopy(storedBeats(page), latest, id),
+            });
+            const summary: ElementSummary = { ...saved };
+            delete summary.body;
+            delete summary.version;
+            set((s) => ({
+              elements: s.elements.map((e) => (e.id === to ? summary : e)),
+              ...(current
+                ? {
+                    selected:
+                      s.selected?.id === to ? merge(s.selected) : s.selected,
+                    loaded: s.loaded[to]
+                      ? { ...s.loaded, [to]: merge(s.loaded[to]) }
+                      : s.loaded,
+                    revisions: {
+                      ...s.revisions,
+                      [to]: (s.revisions[to] ?? 0) + 1,
+                    },
+                  }
+                : {}),
+            }));
+          }
+        } catch (err) {
+          // Keep the autosave queue usable.
+          const message = errorMessage(err);
+          problem = isConflictError(message)
+            ? "The next session keeps being changed somewhere else."
+            : message;
+        }
+      });
+      if (activeSession !== session) throw new Error(closed);
+      if (result || stale)
+        await get().applyDiskChanges({
+          elementIds: [to, from.id],
+          listChanged: false,
+          campaignChanged: false,
+          versions: version ? { [to]: version } : undefined,
+        });
+      if (!result) throw new Error(problem);
+      return result;
+    },
+
+    async setQuestStatus(quest, status) {
+      const { id } = quest;
+      const activeSession = session;
+      const closed = "The campaign was closed.";
+      await flushOpenEditors();
+      if (activeSession !== session) throw new Error(closed);
+
+      let done = false;
+      let saved: Element | undefined;
+      let problem = "";
+      // What the page shows is out of date, rather than out of reach.
+      let stale = true;
+      await queueWrite(id, async () => {
+        const read = async () => {
+          try {
+            return await readPage(id);
+          } catch (err) {
+            if (errorMessage(err).includes("element not found"))
+              throw new Error("The quest was deleted.", { cause: err });
+            stale = false;
+            throw err;
+          }
+        };
+        try {
+          for (let attempt = 0; !done; attempt++) {
+            if (get().conflicts[id] || failedWrites.has(id))
+              throw new Error(
+                "It has changes that are not saved. Open it and finish saving them first.",
+              );
+            const page = await read();
+            if (activeSession !== session) return;
+            if (page.type !== "quest" || !page.version)
+              throw new Error("It is no longer a quest.");
+            if (sameStatus(page.status, status)) {
+              done = true;
+              return;
+            }
+            const ours =
+              sentStatus.has(id) && sameStatus(page.status, sentStatus.get(id));
+            if (!ours && !sameStatus(page.status, quest.status))
+              throw new Error(
+                `It was changed to ${questStatusLabel(page)} somewhere else. Choose again if you still want to change it.`,
+              );
+
+            sentStatus.set(id, status);
+            set((s) => ({ saveStates: { ...s.saveStates, [id]: "saving" } }));
+            const extra: Record<string, unknown> = editorFields(page);
+            if (status) extra.status = status;
+            else delete extra.status;
+            try {
+              saved = await storage.saveElement({
+                id,
+                name: page.name,
+                tags: page.tags,
+                body: page.body,
+                extra,
+                baseVersion: page.version,
+              });
+            } catch (err) {
+              // Look again. Another edit got in first, or the status was
+              // written although the answer was lost.
+              if (attempt < 3 && isConflictError(errorMessage(err))) continue;
+              if (activeSession !== session) return;
+              const now = await read().catch((reason: Error) => {
+                // Out of reach as well: say why the save failed.
+                throw stale ? reason : err;
+              });
+              if (!sameStatus(now.status, status)) {
+                stale = false;
+                throw err;
+              }
+              // Nobody else has changed it, so this is the lost answer.
+              if (sameApartFromStatus(page, now)) saved = now;
+            }
+            done = true;
+            if (!saved || activeSession !== session) return;
+
+            // Editors hold no status, so an open page takes it in place and
+            // keeps its typing. One read before some other change keeps its
+            // version too: it is refreshed below, or its own save raises the
+            // conflict, where "Keep mine" must still have the new status.
+            const { updatedAt, version, links } = saved;
+            const merge = (open: Element): Element => {
+              const next: Element = {
+                ...open,
+                ...(open.version === page.version
+                  ? { updatedAt, version, links }
+                  : {}),
+              };
+              if (status) next.status = status;
+              else delete next.status;
+              return next;
+            };
+            const summary: ElementSummary = { ...saved };
+            delete summary.body;
+            delete summary.version;
+            set((s) => ({
+              elements: s.elements.map((e) => (e.id === id ? summary : e)),
+              selected: s.selected?.id === id ? merge(s.selected) : s.selected,
+              loaded: s.loaded[id]
+                ? { ...s.loaded, [id]: merge(s.loaded[id]) }
+                : s.loaded,
+            }));
+          }
+        } catch (err) {
+          // Keep the autosave queue usable.
+          const message = errorMessage(err);
+          problem = isConflictError(message)
+            ? "The quest keeps being changed somewhere else."
+            : message;
+        }
+      });
+      if (activeSession !== session) throw new Error(closed);
+      if (done || stale)
+        await get().applyDiskChanges({
+          elementIds: [id],
+          listChanged: false,
+          campaignChanged: false,
+          versions: saved?.version ? { [id]: saved.version } : undefined,
+        });
+      if (!done) throw new Error(problem);
     },
 
     async saveFog(id, request) {
@@ -1184,6 +1942,58 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       });
       if (!result) throw new Error(message);
       return result;
+    },
+
+    async editSecret(id, op) {
+      const campaignId = get().campaign?.id;
+      if (!campaignId || !(await flushCampaignSaves()))
+        throw new Error("Resolve unsaved changes before updating the secret.");
+      const stillOpen = () => get().campaign?.id === campaignId;
+      let problem: Error | undefined;
+      let stale = false;
+      await queueWrite(id, async () => {
+        const failed = "The secret changed. Reopen the latest version.";
+        if (!stillOpen() || get().conflicts[id] || failedWrites.has(id)) {
+          problem = new Error(failed);
+          return;
+        }
+        try {
+          const saved = await storage.editSecret({ campaignId, id, op });
+          if (!stillOpen()) return;
+          if (saved.id !== id || !saved.version) throw new Error(failed);
+          // The host edits the file as it is now. If that holds text this
+          // window has not seen, keep our version so a later save cannot
+          // quietly replace it, and load the page again.
+          const page = shown(id);
+          // The writer puts a blank line before the text and one after it.
+          const content = (body: string) =>
+            body.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "");
+          stale =
+            !!page &&
+            (content(page.body) !== content(saved.body) ||
+              page.name !== saved.name ||
+              page.tags.join("\n") !== saved.tags.join("\n"));
+          if (!stale) applySaved(saved, ["secret", "shared"]);
+        } catch (error) {
+          problem = new Error(errorMessage(error));
+        }
+      });
+      if (!stillOpen()) return;
+      // After an error too: the change may be saved and only the answer lost.
+      if (problem || stale)
+        await get().applyDiskChanges({
+          elementIds: [id],
+          listChanged: false,
+          campaignChanged: false,
+        });
+      if (problem) throw problem;
+    },
+
+    async addPlayer(id, name) {
+      if (!(await flushCampaignSaves()))
+        throw new Error("Resolve unsaved changes before adding a player.");
+      await storage.addPlayer(id, name);
+      await get().reloadCampaignMeta();
     },
 
     async saveSelected(patch) {
@@ -1296,6 +2106,10 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
             type: changed.type,
             ...("fog" in changed
               ? { fog: changed.fog, shared: changed.shared }
+              : {}),
+            // Turning a page into a secret, or back, takes it off the table.
+            ...("secret" in changed || "secret" in current
+              ? { secret: changed.secret, shared: changed.shared }
               : {}),
             path: changed.path,
             updatedAt: changed.updatedAt,
@@ -1426,6 +2240,13 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           let page = latest;
           if (keep === "mine") {
             page = { ...latest, ...pendingPages.get(id) };
+            if (pendingRelations.has(id)) {
+              page.relations = mergedRelations(id, latest);
+              pendingPages.set(id, {
+                ...pendingPages.get(id),
+                relations: page.relations,
+              });
+            }
             if (pending) {
               page.sheet = rebaseSheet(
                 pending.base,
@@ -1443,6 +2264,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           } else {
             pendingSheets.delete(id);
             pendingPages.delete(id);
+            pendingRelations.delete(id);
             failedWrites.delete(id);
           }
           // Remount both the Markdown editor and the sheet from the same
@@ -1476,6 +2298,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       if (keep === "theirs") {
         pendingSheets.delete(id);
         pendingPages.delete(id);
+        pendingRelations.delete(id);
         await get().reloadElement(id);
         failedWrites.delete(id);
       } else {

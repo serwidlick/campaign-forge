@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::games::{self, GameAck};
 use super::messages::{ChatAck, ChatView, Command, GameInvite, Outgoing, Refusal};
+use super::safety;
+use super::safety_rounds::AnswerAck;
 
 /// Largest frame a device may send: a maximum message after JSON escaping,
 /// with room for its fields.
@@ -32,6 +34,7 @@ impl PlayerView {
     fn update(&mut self, entries: Vec<share::Shared>, reset: bool) -> PlayerDelta {
         let mut next = HashMap::with_capacity(entries.len());
         let mut upserts = Vec::new();
+        let mut versions = HashMap::new();
         let visible = share::shared_ids(&entries);
         for shared in entries {
             // A link or map pin can change visibility without its own file changing.
@@ -47,12 +50,14 @@ impl PlayerView {
                     let page = shared.player_version(&visible);
                     if !reset && !(same && before.is_some_and(|b| b.page == page)) {
                         upserts.push(shared.summary.clone());
+                        versions.insert(id.clone(), page.clone());
                     }
                     page
                 }
             };
             if reset {
                 upserts.push(shared.summary);
+                versions.insert(id.clone(), page.clone());
             }
             next.insert(
                 id,
@@ -70,6 +75,8 @@ impl PlayerView {
             reset,
             upserts,
             removed,
+            versions,
+            scheme: Some(share::VERSION_SCHEME),
         }
     }
 }
@@ -240,11 +247,16 @@ async fn live<R: tauri::Runtime>(
         return;
     }
     let mut versions = state.changes();
+    // Only a GM's socket waits on this or says anything about it.
+    let mut captures = state.capture_changes();
+    let mut previous_captures = *captures.borrow_and_update();
     let mut spots = s.spotlight.clone();
     let mut closed = s.closing.clone();
     let mut roster = s.roster.subscribe();
     let mut chat_revision = s.messages.subscribe();
     let mut games_revision = s.games.subscribe();
+    let mut safety_changes = s.safety.subscribe();
+    let mut rounds_revision = s.safety_rounds.subscribe();
     let socket_id = NEXT_SOCKET.fetch_add(1, Ordering::Relaxed);
     // What this socket has been told about its person's conversations, and
     // answers to its sends still to go out.
@@ -254,14 +266,24 @@ async fn live<R: tauri::Runtime>(
     // commands still to go out.
     let mut games_seen = 0;
     let mut game_acks: Vec<GameAck> = Vec::new();
+    // The safety and round frames as last sent, and answers to this socket's
+    // `safetyAnswer` commands. A pause gets no answer: the frame everyone
+    // receives is the only confirmation.
+    let mut previous_safety = None;
+    let mut previous_round = None;
+    let mut answer_acks: Vec<AnswerAck> = Vec::new();
     // The first frame always carries the roster.
     let mut roster_due = true;
     let mut view = PlayerView::default();
     let mut identity = None;
     let mut previous_version = 0;
+    let mut frames = 0;
     let mut previous_spot = None;
     // The plugins this socket was last told are on for its player.
     let mut previous_plugins = None;
+    let mut stash_view = super::stash::StashFrames::default();
+    // The revision of the theory board this socket last had.
+    let mut board_sent = None;
     let mut heartbeat = tokio::time::interval(Duration::from_secs(15));
     heartbeat.tick().await;
     let mut last_pong = Instant::now();
@@ -288,6 +310,9 @@ async fn live<R: tauri::Runtime>(
         let key = (who.gm, who.player_id.clone(), who.name.clone(), who.epoch);
         let reset = identity.as_ref() != Some(&key);
         let changed = current != previous_version;
+        let gm = who.gm;
+        let current_captures = *captures.borrow_and_update();
+        let captured = gm && current_captures != previous_captures;
         let mut delta = None;
         if !who.gm && (reset || changed) {
             let Ok(entries) = share::shared_versions(&state, Some(&who.viewer()), who.map_fog_v1)
@@ -333,13 +358,64 @@ async fn live<R: tauri::Runtime>(
                 .current_campaign()
                 .map(|meta| share::plugins::for_players(&meta.extra))
                 .unwrap_or_default();
+            let now = theories::known_to(now, who.theories_v1);
             let told = (reset || previous_plugins.as_ref() != Some(&now)).then(|| now.clone());
             previous_plugins = Some(now);
             told
         };
+        let stash = if !who.gm && (reset || changed) {
+            stash_view.next(&state, &who.viewer(), reset, |id| view.0.contains_key(id))
+        } else {
+            None
+        };
+        // The whole safety frame, first on every socket and whenever it
+        // changes, so whoever arrives during a pause sees it.
+        let (pause, can_pause) = safety_changes.current();
+        let safety_now = share::safety::frame(
+            &state
+                .current_campaign()
+                .map(|meta| meta.extra)
+                .unwrap_or_default(),
+            pause,
+            can_pause,
+            who.gm || who.agreed_list,
+        );
+        let safety_frame =
+            (reset || previous_safety.as_ref() != Some(&safety_now)).then(|| safety_now.clone());
+        previous_safety = Some(safety_now);
+        rounds_revision.borrow_and_update();
+        let round_now = if who.gm {
+            s.safety_rounds.for_gm()
+        } else {
+            s.safety_rounds.for_players()
+        };
+        let round_frame =
+            (reset || previous_round.as_ref() != Some(&round_now)).then(|| round_now.clone());
+        previous_round = Some(round_now);
+        if reset {
+            board_sent = None;
+        }
+        // Only when what this player sees of the board changed. A change to
+        // a card they cannot see is no reason for a frame.
+        let mut board = None;
+        if !who.gm && who.theories_v1 && (reset || changed) {
+            let pages = view.0.keys().cloned().collect();
+            // If the campaign has moved on, the loop comes round again.
+            if let Ok(now) = theories::frame(&s, &token, &pages, current) {
+                let rev = now.as_ref().map(|b| b.rev);
+                board = now.filter(|_| rev != board_sent);
+                board_sent = rev;
+            }
+        }
         if reset
+            || board.is_some()
+            || safety_frame.is_some()
+            || round_frame.is_some()
+            || !answer_acks.is_empty()
             || delta.is_some()
+            || stash.is_some()
             || (who.gm && changed)
+            || captured
             || spotlight_changed
             || send_roster
             || !chat.is_empty()
@@ -348,8 +424,11 @@ async fn live<R: tauri::Runtime>(
             || plugins.is_some()
             || !game_acks.is_empty()
         {
+            frames += 1;
             let response = TableChange {
-                version: current,
+                // The host's counter moves with every private edit. A player
+                // gets the number of this frame instead.
+                version: if who.gm { current } else { frames },
                 gm: who.gm,
                 player_id: who.player_id,
                 player_name: reset.then_some(who.name),
@@ -358,11 +437,13 @@ async fn live<R: tauri::Runtime>(
                 spotlight_seq: spot.seq,
                 // Only when files moved: an empty note would still make a GM
                 // window run its change handlers.
-                changes: (who.gm && (reset || changed)).then(|| {
+                changes: (who.gm && (reset || changed || captured)).then(|| {
                     if reset {
                         DiskChanges::everything()
                     } else {
-                        state.changes_since(previous_version)
+                        let mut note = state.changes_since(previous_version);
+                        note.captures_changed |= captured;
+                        note
                     }
                 }),
                 closed: false,
@@ -377,7 +458,12 @@ async fn live<R: tauri::Runtime>(
                 message_rules: chat.rules,
                 games: games_frame,
                 plugins,
+                stash,
+                theories: board,
                 game_acks: (!game_acks.is_empty()).then(|| std::mem::take(&mut game_acks)),
+                safety: safety_frame,
+                safety_round: round_frame,
+                safety_acks: (!answer_acks.is_empty()).then(|| std::mem::take(&mut answer_acks)),
             };
             let Ok(json) = serde_json::to_string(&response) else {
                 break;
@@ -405,6 +491,9 @@ async fn live<R: tauri::Runtime>(
                 if let Some(pending) = response.game_acks {
                     game_acks = pending;
                 }
+                if let Some(pending) = response.safety_acks {
+                    answer_acks = pending;
+                }
                 // The games picture goes out again with the rebuilt frame.
                 games_seen = 0;
                 continue;
@@ -419,8 +508,10 @@ async fn live<R: tauri::Runtime>(
         previous_spot = visible_spot;
         identity = Some(key);
         previous_version = current;
+        previous_captures = current_captures;
         tokio::select! {
             result = versions.changed() => { if result.is_err() { break; } }
+            result = captures.changed(), if gm => { if result.is_err() { break; } }
             result = spots.changed() => { if result.is_err() { break; } }
             result = roster.changed() => {
                 if result.is_err() { break; }
@@ -428,6 +519,8 @@ async fn live<R: tauri::Runtime>(
             }
             result = chat_revision.changed() => { if result.is_err() { break; } }
             result = games_revision.changed() => { if result.is_err() { break; } }
+            ok = safety_changes.changed() => { if !ok { break; } }
+            result = rounds_revision.changed() => { if result.is_err() { break; } }
             _ = closed.changed() => {}
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Pong(_))) => {
@@ -441,6 +534,7 @@ async fn live<R: tauri::Runtime>(
                     match handle_command(&s, &token, socket_id, &mut chat_view, command) {
                         Some(Ack::Chat(ack)) => acks.push(ack),
                         Some(Ack::Game(ack)) => game_acks.push(ack),
+                        Some(Ack::Answer(ack)) => answer_acks.push(ack),
                         None => {}
                     }
                 }
@@ -465,6 +559,7 @@ async fn live<R: tauri::Runtime>(
 enum Ack {
     Chat(ChatAck),
     Game(GameAck),
+    Answer(AnswerAck),
 }
 
 /// Runs one command from a socket, under its seat's identity right now.
@@ -481,6 +576,12 @@ fn handle_command<R: tauri::Runtime>(
     // lock, and in force for this command.
     s.messages
         .set_audience(share::chat::audience_now(&s.app.state::<AppState>()));
+    s.safety
+        .set_enabled(safety::enabled_now(&s.app.state::<AppState>()));
+    // Resuming needs the GM role as the registry has it now, not as it was
+    // when the socket opened.
+    let resumes = matches!(command, Command::SafetyResume { .. })
+        && authorize(s, token, false).is_ok_and(|who| who.gm);
     let seats = s.players.lock().unwrap_or_else(PoisonError::into_inner);
     // A seat removed meanwhile: the socket closes on its next check.
     let seat = seats.get(token)?;
@@ -653,6 +754,26 @@ fn handle_command<R: tauri::Runtime>(
             s.games.watch(socket, room.as_deref());
             None
         }
+        Command::SafetyPause { .. } => {
+            // Having a seat is all that was needed. Nothing about it goes
+            // any further: not to the hub, a log or an answer.
+            s.safety.pause();
+            None
+        }
+        Command::SafetyResume { id, .. } => {
+            if resumes && !stale {
+                s.safety.resume(&id);
+            }
+            None
+        }
+        Command::SafetyAnswer {
+            round,
+            submission,
+            entries,
+            ..
+        } => Some(Ack::Answer(
+            s.safety_rounds.answer(&round, submission, &entries),
+        )),
     }
 }
 

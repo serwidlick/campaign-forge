@@ -2,10 +2,17 @@
  * The rules behind "Prep next session". Everything is worked out from the
  * element list: frontmatter fields, and the ids each body links to. A name
  * typed into a beat is plain text, so it matches nothing here. No rule reads
- * further than the pages it names, and the page never writes.
+ * further than the pages it names, and none of them write.
  */
 import { readEncounter } from "@/features/encounters/encounter-model";
 import { entriesFor } from "@/features/journal/journal-model";
+import { readQuest } from "@/features/quests/quest-model";
+import {
+  byName,
+  sessionDate,
+  sessionTag,
+  withStatus,
+} from "@/features/sessions/play-record";
 import {
   latestPlayedSession,
   readSession,
@@ -14,26 +21,13 @@ import {
 } from "@/features/sessions/session-model";
 import { characterRoleOf, type ElementSummary } from "@/lib/types";
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
-
-/** Ties always fall the same way, whatever order the list arrives in. */
-function byName(a: ElementSummary, b: ElementSummary): number {
-  return a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1);
-}
-
-/** A session's play date, or null when it is not a plain YYYY-MM-DD. */
-function dateOf(session: ElementSummary): string | null {
-  const { date } = readSession(session);
-  return date && ISO_DATE.test(date) ? date : null;
-}
-
 /** In play order: numbered first, then dated, then by name. */
 function byPlayOrder(a: ElementSummary, b: ElementSummary): number {
   const an = readSession(a).number ?? Infinity;
   const bn = readSession(b).number ?? Infinity;
   if (an !== bn) return an < bn ? -1 : 1;
-  const ad = dateOf(a) ?? "9999";
-  const bd = dateOf(b) ?? "9999";
+  const ad = sessionDate(a) ?? "9999";
+  const bd = sessionDate(b) ?? "9999";
   if (ad !== bd) return ad < bd ? -1 : 1;
   return byName(a, b);
 }
@@ -43,9 +37,7 @@ export function sessionsWithStatus(
   elements: ElementSummary[],
   status: SessionStatus,
 ): ElementSummary[] {
-  return elements
-    .filter((e) => e.type === "session" && readSession(e).status === status)
-    .sort(byPlayOrder);
+  return withStatus(elements, status).sort(byPlayOrder);
 }
 
 /**
@@ -69,9 +61,10 @@ export function nextPlannedSession(
   }
   return (
     planned
-      .filter((e) => (dateOf(e) ?? "") >= today)
+      .filter((e) => (sessionDate(e) ?? "") >= today)
       .sort(
-        (a, b) => dateOf(a)!.localeCompare(dateOf(b)!) || byPlayOrder(a, b),
+        (a, b) =>
+          sessionDate(a)!.localeCompare(sessionDate(b)!) || byPlayOrder(a, b),
       )[0] ?? null
   );
 }
@@ -96,12 +89,6 @@ export function prepSessions(
   const next =
     pick(choice.next, "planned") ?? nextPlannedSession(elements, last, today);
   return { last, next };
-}
-
-/** "#13", or the name of a session without a number. */
-export function sessionTag(session: ElementSummary): string {
-  const { number } = readSession(session);
-  return number === null ? `“${session.name}”` : `#${number}`;
 }
 
 export function unfinishedBeats(session: ElementSummary | null): Beat[] {
@@ -176,8 +163,8 @@ export interface QuestInPlay {
 }
 
 /**
- * Quests linked from either session, their journal entries or their arcs, by
- * name. A quest carries no word on whether it is over, so none is given.
+ * Open quests linked from either session, their journal entries or their arcs,
+ * by name.
  */
 export function questsInPlay(
   elements: ElementSummary[],
@@ -192,12 +179,34 @@ export function questsInPlay(
     ...new Set([arcOf(elements, last), arcOf(elements, next)]),
   ];
   return elements
-    .filter((e) => e.type === "quest")
+    .filter((e) => e.type === "quest" && readQuest(e).open)
     .sort(byName)
     .flatMap((quest) => {
       const from = linking(pages, quest);
       return from.length ? [{ quest, reason: linkedFrom(from) }] : [];
     });
+}
+
+export interface OpenQuest {
+  quest: ElementSummary;
+  /** Null when nothing in recent play links to it. */
+  reason: string | null;
+}
+
+/** Every quest that is not complete or dropped: those in play, then the
+ *  rest by name. */
+export function openQuests(
+  elements: ElementSummary[],
+  last: ElementSummary | null,
+  next: ElementSummary | null,
+): OpenQuest[] {
+  const linked = questsInPlay(elements, last, next);
+  const ids = new Set(linked.map((q) => q.quest.id));
+  const others = elements
+    .filter((e) => e.type === "quest" && readQuest(e).open && !ids.has(e.id))
+    .sort(byName)
+    .map((quest) => ({ quest, reason: null }));
+  return [...linked, ...others];
 }
 
 export interface CharacterReason {

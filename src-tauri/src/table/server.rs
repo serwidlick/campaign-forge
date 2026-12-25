@@ -7,11 +7,14 @@
 //! GET  /api/elements                    shared summaries
 //! GET  /api/elements/{id}               one shared element
 //! GET  /api/assets/{*path}              a shared map image
+//! POST /api/search {query}              shared pages with these words in them
 //! PATCH /api/elements/{id}/sheet        the owner of a character edits its sheet
 //! PUT   /api/elements/{id}/sheet        legacy clients, merge unambiguous edits only
 //! POST /api/notes  {name, body}         a player writes a note into the campaign
 //! PUT  /api/notes/{id}                  the author changes or shares a note
 //! DELETE /api/notes/{id}                the author deletes a note
+//! POST /api/theories                    start the players' theory board
+//! POST /api/theories/{id}/edits {op}    a player edits it (see `theories`)
 //! POST /api/live/ticket                 mint a single-use WebSocket ticket
 //! POST /api/screen/v3/preflight         read the required playback revision
 //! POST /api/screen/v3/pair              request GM approval for one display
@@ -46,8 +49,15 @@ pub mod messages;
 pub use messages::MessageHub;
 mod roster;
 pub(super) mod screen;
+mod search;
+mod stash;
+pub(super) mod theories;
 use roster::ROSTER_GRACE;
 pub use roster::RosterHub;
+pub mod safety;
+pub use safety::SafetyHub;
+pub mod safety_rounds;
+pub use safety_rounds::RoundHub;
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -88,6 +98,22 @@ pub struct TableInfo {
     pub playback_revision: Option<u32>,
     #[serde(default)]
     pub map_fog_v1: bool,
+    /// This host answers the stash commands of a second GM.
+    #[serde(default)]
+    pub party_stash_v1: bool,
+    /// The host answers `POST /api/search`.
+    #[serde(default)]
+    pub search_v1: bool,
+    /// Players never receive a quest's `status`, so a GM may set one.
+    #[serde(default)]
+    pub quest_status_v1: bool,
+    /// This host keeps private relations from players. A joined GM may only
+    /// write them when it does.
+    #[serde(default)]
+    pub relations_v1: bool,
+    /// The host keeps secrets and shows them only to those who learned them.
+    #[serde(default)]
+    pub secrets_v1: bool,
     #[serde(default)]
     pub live_protocol: Option<String>,
     pub name: String,
@@ -121,6 +147,14 @@ pub struct Player {
     pub(super) playback_revision: Option<u32>,
     #[serde(skip)]
     pub map_fog_v1: bool,
+    /// Its app has the pause button and shows pauses.
+    pub safety_v1: bool,
+    /// Whoever joined on this device entered the join code.
+    #[serde(skip)]
+    pub(super) entered_code: bool,
+    /// The device's app can show the theory board.
+    #[serde(skip)]
+    pub(super) theories_v1: bool,
     pub name: String,
     pub joined_at: String,
     pub last_seen: String,
@@ -329,7 +363,10 @@ fn name_taken(
     now: Instant,
     grace: Duration,
 ) -> Option<&'static str> {
-    if registry.iter().any(|p| same_name(&p.name, name)) {
+    if registry
+        .iter()
+        .any(|p| p.has_joined() && same_name(&p.name, name))
+    {
         return Some(
             "that is a paired player's name: use another, or have the GM pair this device as them",
         );
@@ -375,6 +412,8 @@ fn needs_new_seat(seats: &HashMap<String, Player>, joining: &Player) -> bool {
 fn keep_roster_place(player: &mut Player, old: &Player, now: Instant) {
     player.roster_key.clone_from(&old.roster_key);
     player.presence.first_connected = old.presence.first_connected;
+    // The same device: having entered the code once this session is enough.
+    player.entered_code |= old.entered_code;
     // Keep this person in the roster until the new socket connects or the
     // disconnected grace period expires, so conversations survive rejoining.
     player.presence.last_closed = if old.presence.sockets > 0 {
@@ -467,6 +506,10 @@ pub struct JoinRequest {
     pub playback_revision: Option<u32>,
     #[serde(default)]
     pub map_fog_v1: bool,
+    #[serde(default)]
+    pub safety_v1: bool,
+    #[serde(default)]
+    pub theories_v1: bool,
     #[serde(default)]
     pub live_protocol: Option<String>,
     #[serde(default)]
@@ -607,6 +650,25 @@ pub struct TableChange {
     /// reads the settings themselves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugins: Option<Vec<share::plugins::SharedPlugin>>,
+    /// The party stash as this player may see it, on a socket's first frame
+    /// and whenever it changes. Once more, closed and empty, when it is
+    /// switched off for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stash: Option<share::stash::SharedStash>,
+    /// The pause, whether the button is on and the agreed list: on a
+    /// socket's first frame and whenever it changes. Never who paused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safety: Option<share::safety::SafetyFrame>,
+    /// The round of Ask the table, on the first frame and when it changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safety_round: Option<safety_rounds::RoundFrame>,
+    /// Answers to this socket's `safetyAnswer` commands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safety_acks: Option<Vec<safety_rounds::AnswerAck>>,
+    /// The theory board as this player may see it, on a socket's first
+    /// frame and whenever that view changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theories: Option<theories::BoardFrame>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -614,6 +676,13 @@ pub struct PlayerDelta {
     pub reset: bool,
     pub upserts: Vec<ElementSummary>,
     pub removed: Vec<String>,
+    /// The `version` of each upserted page, as opening it would give, so a
+    /// device can tell which pages changed since it opened them.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub versions: HashMap<String, String>,
+    /// How the versions were made; only those of one scheme compare.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<u32>,
 }
 
 type Served<R = tauri::Wry> = Arc<ServerState<R>>;
@@ -639,6 +708,11 @@ struct ServerState<R: tauri::Runtime> {
     messages: Arc<MessageHub>,
     /// Minigames, in memory for the session.
     games: Arc<GamesHub>,
+    /// The pause, in memory only, and Ask the table's rounds.
+    safety: Arc<SafetyHub>,
+    safety_rounds: Arc<RoundHub>,
+    /// Each seat's view of the theory board, and its edits lately.
+    theories: theories::Desk,
     /// The tables broadcasting on the network, for the phone page's rooms
     /// list (a browser cannot listen for them itself). None when
     /// mDNS is unavailable here.
@@ -647,6 +721,7 @@ struct ServerState<R: tauri::Runtime> {
     easy: Arc<EasyJoin>,
     /// One-tap joins by address, to bound them.
     easy_joins: Arc<Mutex<HashMap<IpAddr, AddressCount>>>,
+    searches: Arc<search::SearchGate>,
 }
 
 /// Whether a broadcast table lets new devices sit down without the code.
@@ -747,6 +822,8 @@ pub struct Running {
     pub roster: Arc<RosterHub>,
     pub messages: Arc<MessageHub>,
     pub games: Arc<GamesHub>,
+    pub safety: Arc<SafetyHub>,
+    pub safety_rounds: Arc<RoundHub>,
     pub easy: Arc<EasyJoin>,
 }
 
@@ -799,6 +876,8 @@ pub async fn start(
     // Before anyone can connect: who the campaign has chat on for.
     messages.set_audience(share::chat::audience_now(&app.state::<AppState>()));
     let games = Arc::new(GamesHub::new(game_rules));
+    let safety = Arc::new(SafetyHub::default());
+    let safety_rounds = Arc::new(RoundHub::default());
     let easy = Arc::new(EasyJoin::default());
     let screen = Arc::new(screen::ScreenHub::new(&app.state::<AppState>())?);
 
@@ -824,9 +903,13 @@ pub async fn start(
         roster: roster.clone(),
         messages: messages.clone(),
         games: games.clone(),
+        safety: safety.clone(),
+        safety_rounds: safety_rounds.clone(),
+        theories: Default::default(),
         rooms: discovery::Browser::start().ok().map(Arc::new),
         easy: easy.clone(),
         easy_joins: Arc::default(),
+        searches: Arc::default(),
     });
     tauri::async_runtime::spawn(roster::run(served.clone()));
     tauri::async_runtime::spawn(messages::run(
@@ -835,6 +918,12 @@ pub async fn start(
         stop_rx.clone(),
     ));
     tauri::async_runtime::spawn(games::run(games.clone(), stop_rx.clone()));
+    tauri::async_runtime::spawn(safety::run(
+        served.app.clone(),
+        safety.clone(),
+        safety_rounds.clone(),
+        stop_rx.clone(),
+    ));
     let mut reconcile_stop = stop.subscribe();
     let reconcile_app = served.app.clone();
     tauri::async_runtime::spawn(async move {
@@ -851,6 +940,7 @@ pub async fn start(
     let router = Router::new()
         .merge(screen::routes())
         .merge(player_routes())
+        .merge(search::routes())
         .route("/api/join", post(join))
         .route("/api/elements", get(elements))
         .route("/api/elements/{id}", get(element))
@@ -897,6 +987,8 @@ pub async fn start(
         roster,
         messages,
         games,
+        safety,
+        safety_rounds,
         easy,
     })
 }
@@ -1024,18 +1116,24 @@ fn player_routes<R: tauri::Runtime>() -> Router<Served<R>> {
         .route("/api/challenge", get(challenge))
         .route("/table-live.js", get(live_script))
         .route("/read-marks.js", get(read_marks))
+        .route("/text-search.js", get(search::script))
         .route("/table-presence.js", get(presence_script))
         .route("/table-presence.css", get(presence_style))
         .route("/presence/{file}", get(presence_module))
         .route("/table-games.js", get(games_script))
         .route("/table-games.css", get(games_style))
         .route("/games/{file}", get(games_module))
+        .route("/table-safety.js", get(safety_script))
+        .route("/table-safety.css", get(safety_style))
+        .route("/safety/{file}", get(safety_module))
         .route("/sheet-5e.js", get(sheet_model))
         .route("/sheet-edits.js", get(sheet_edits))
         .route(
             "/api/elements/{id}/sheet",
             put(update_sheet).patch(update_sheet),
         )
+        .merge(stash::routes())
+        .merge(theories::routes())
 }
 
 async fn sheet_model() -> Response {
@@ -1159,6 +1257,40 @@ async fn games_script() -> Response {
 
 async fn games_style() -> Response {
     served(CSS, include_str!("../../../src/lib/table-games.css"), None)
+}
+
+/// The pause button, the agreed list and Ask the table, shared with the app
+/// the same way.
+async fn safety_script() -> Response {
+    served(JS, include_str!("../../../src/lib/table-safety.js"), None)
+}
+
+async fn safety_style() -> Response {
+    served(CSS, include_str!("../../../src/lib/table-safety.css"), None)
+}
+
+const SAFETY_MODULES: &[(&str, &str)] = &[
+    (
+        "element.js",
+        include_str!("../../../src/lib/safety/element.js"),
+    ),
+    ("pause.js", include_str!("../../../src/lib/safety/pause.js")),
+    (
+        "round-form.js",
+        include_str!("../../../src/lib/safety/round-form.js"),
+    ),
+    ("round.js", include_str!("../../../src/lib/safety/round.js")),
+    (
+        "wording.js",
+        include_str!("../../../src/lib/safety/wording.js"),
+    ),
+];
+
+async fn safety_module(Path(file): Path<String>) -> Response {
+    match SAFETY_MODULES.iter().find(|(name, _)| *name == file) {
+        Some((_, body)) => served(JS, *body, None),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 const GAMES_MODULES: &[(&str, &str)] = &[
@@ -1307,11 +1439,18 @@ fn info_of<R: tauri::Runtime>(s: &Served<R>) -> Result<TableInfo, ApiError> {
     Ok(TableInfo {
         playback_revision: Some(super::PLAYBACK_REVISION),
         map_fog_v1: true,
+        party_stash_v1: true,
+        search_v1: true,
+        quest_status_v1: true,
+        relations_v1: true,
+        secrets_v1: true,
         live_protocol: Some(LIVE_PROTOCOL.to_owned()),
         name: meta.name,
         system: meta.system,
         calendar: meta.extra.get("calendar").cloned(),
-        version: state.version(),
+        // Anyone on the network can ask for this. The host's own counter
+        // moves with every private edit.
+        version: 0,
         open: s.easy.is_on(),
         players: players::load(&state)
             .into_iter()
@@ -1378,6 +1517,8 @@ fn authorize<R: tauri::Runtime>(s: &Served<R>, token: &str, seen: bool) -> Resul
     }
     Ok(Who {
         map_fog_v1: p.map_fog_v1,
+        agreed_list: p.player_id.is_some() || p.entered_code,
+        theories_v1: p.theories_v1,
         name: p.name.clone(),
         player_id: p.player_id.clone(),
         gm: p.gm,
@@ -1389,6 +1530,9 @@ fn authorize<R: tauri::Runtime>(s: &Served<R>, token: &str, seen: bool) -> Resul
 /// A joined connection's identity, as the sharing rules see it.
 struct Who {
     map_fog_v1: bool,
+    /// Gets the agreed safety list: paired, or joined with the code.
+    agreed_list: bool,
+    theories_v1: bool,
     name: String,
     player_id: Option<String>,
     gm: bool,
@@ -1537,6 +1681,15 @@ async fn join<R: tauri::Runtime>(
                 .to_owned(),
         ));
     }
+    // The join code also decides who gets the agreed safety list. On a
+    // broadcast table it isn't needed to sit down, so a wrong one there is
+    // counted like any other guess and costs only the list.
+    let mut entered_code = false;
+    if easy && !code.is_empty() {
+        let mut failures = s.failures.lock().map_err(|_| poisoned())?;
+        entered_code =
+            code_attempt(&mut failures, peer.ip(), code == s.code, at) == Attempt::Allowed;
+    }
     if !easy && known.is_none() {
         if code.is_empty() {
             return Err(ApiError(
@@ -1549,7 +1702,7 @@ async fn join<R: tauri::Runtime>(
             code_attempt(&mut failures, peer.ip(), code == s.code, at)
         };
         match attempt {
-            Attempt::Allowed => {}
+            Attempt::Allowed => entered_code = true,
             Attempt::Wrong => {
                 return Err(ApiError(
                     StatusCode::FORBIDDEN,
@@ -1590,6 +1743,9 @@ async fn join<R: tauri::Runtime>(
     let seat = Player {
         playback_revision: req.playback_revision,
         map_fog_v1: req.map_fog_v1,
+        safety_v1: req.safety_v1,
+        entered_code,
+        theories_v1: req.theories_v1,
         name: name.clone(),
         joined_at: stamp.clone(),
         last_seen: stamp,
@@ -1866,8 +2022,8 @@ pub struct UploadQuery {
 }
 
 /// Runs a storage or table command for a GM working from another machine.
-async fn gm_call(
-    State(s): State<Served>,
+async fn gm_call<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
     headers: HeaderMap,
     Json(req): Json<GmCall>,
 ) -> Result<Json<Value>, ApiError> {
@@ -2189,6 +2345,9 @@ mod tests {
         Player {
             playback_revision: None,
             map_fog_v1: false,
+            safety_v1: false,
+            entered_code: false,
+            theories_v1: false,
             name: name.to_owned(),
             joined_at: when.clone(),
             last_seen: when,
@@ -2210,14 +2369,17 @@ mod tests {
     #[test]
     fn guests_cannot_take_a_paired_or_seated_name() {
         let now = Instant::now();
-        let registry = vec![players::PlayerRecord {
+        let mut registry = vec![players::PlayerRecord {
             id: "p1".to_owned(),
             name: "Mira".to_owned(),
             devices: Vec::new(),
-            last_seen: None,
+            last_seen: Some("2026-12-01T19:00:00Z".to_owned()),
             gm: false,
         }];
         assert!(name_taken(&registry, &HashMap::new(), " mira ", None, now, GRACE).is_some());
+        // The GM only wrote this name down: its owner still has to join.
+        registry[0].last_seen = None;
+        assert!(name_taken(&registry, &HashMap::new(), "Mira", None, now, GRACE).is_none());
         assert!(name_taken(&registry, &HashMap::new(), "Tam", None, now, GRACE).is_none());
         assert!(name_taken(&[], &seated("Tam", 5), "TAM", None, now, GRACE).is_some());
         // A name whose holder has gone quiet is free again.
@@ -2470,6 +2632,22 @@ mod tests {
             .collect();
         on_disk.sort();
         let mut served: Vec<String> = GAMES_MODULES
+            .iter()
+            .map(|(name, _)| (*name).to_owned())
+            .collect();
+        served.sort();
+        assert_eq!(served, on_disk);
+    }
+
+    #[test]
+    fn every_safety_module_is_served() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/lib/safety");
+        let mut on_disk: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        on_disk.sort();
+        let mut served: Vec<String> = SAFETY_MODULES
             .iter()
             .map(|(name, _)| (*name).to_owned())
             .collect();

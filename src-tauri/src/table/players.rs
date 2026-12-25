@@ -83,6 +83,14 @@ pub fn load(state: &AppState) -> Vec<PlayerRecord> {
         .unwrap_or_default()
 }
 
+/// The players of a campaign already read from disk.
+pub(crate) fn of(meta: &crate::storage::CampaignMeta) -> Vec<PlayerRecord> {
+    meta.extra
+        .get("players")
+        .and_then(|value| Vec::<PlayerRecord>::deserialize(value).ok())
+        .unwrap_or_default()
+}
+
 /// Read and write the same registry under the storage lock. A join or
 /// pairing must never reinstate a GM role that was just revoked.
 fn edit<T>(
@@ -122,6 +130,49 @@ pub fn find_by_device<'a>(
 
 pub fn find_by_id<'a>(players: &'a [PlayerRecord], id: &str) -> Option<&'a PlayerRecord> {
     players.iter().find(|p| p.id == id)
+}
+
+/// The GM adds a player who has no device yet, to record what they know.
+/// The id comes from the caller, so a repeated request adds nobody twice.
+pub fn add(state: &AppState, id: &str, name: &str) -> Result<PlayerRecord, StorageError> {
+    let name = name.trim();
+    if !crate::storage::looks_like_uuid(id)
+        || name.is_empty()
+        || name.chars().count() > 80
+        || name.contains(char::is_control)
+    {
+        return Err(StorageError::InvalidInput("a player needs a name".into()));
+    }
+    edit(state, |players| {
+        if let Some(known) = find_by_id(players, id) {
+            return Ok(known.clone());
+        }
+        if players
+            .iter()
+            .any(|p| p.name.trim().eq_ignore_ascii_case(name))
+        {
+            return Err(StorageError::InvalidInput(format!(
+                "there is already a player called {name}"
+            )));
+        }
+        let record = PlayerRecord {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            devices: Vec::new(),
+            last_seen: None,
+            gm: false,
+        };
+        players.push(record.clone());
+        Ok(record)
+    })
+}
+
+impl PlayerRecord {
+    /// Whether a device was ever paired with this player. A name the GM only
+    /// wrote down does not keep its owner from joining under it.
+    pub fn has_joined(&self) -> bool {
+        !self.devices.is_empty() || self.last_seen.is_some()
+    }
 }
 
 fn now() -> String {

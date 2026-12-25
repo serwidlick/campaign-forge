@@ -11,6 +11,7 @@ Choose who can open a page on their own device before making it shared. The GM c
 - An unprotected [map](maps.md#sharing-a-map) shares its whole image. Set up **Fog of war** before sharing to keep undiscovered areas covered. Pins, routes and territories have their own **Shared** checkboxes.
 - A Markdown mention of a private, restricted or missing page appears as **(hidden)** for anyone who cannot open it. Public links keep their labels. Check names you have typed as ordinary text separately.
 - Session **beats** stay private even when the session is shared.
+- A [secret](world-bible.md#secrets) is never shared. Players get a **Clue** with the title and text you wrote for them when you record that they learned it.
 - A shared picture or PDF can expose the complete file. The body rules below do not hide content inside it.
 
 ### Secure table connections
@@ -39,9 +40,22 @@ The host ignores heading examples inside fenced code. If the only marker is insi
 
 Player backlinks come from the visible part of the body only.
 
+### Shared relations
+
+A [relation](world-bible.md#relations) reaches a player only when its **Players can see this** box is ticked and that player can open both pages. It then shows under **Relations** on both, above **Mentioned in**. Both wordings are sent, so check the two of them for spoilers.
+
+- Sharing a relation does not share either page, and sharing a page does not share its relations. New relations are private.
+- If one page is private, or its audience leaves a player out, that player is not told that a relation exists. The row tells you what is holding it back.
+- Making a page or a relation private removes it from players' devices straight away.
+- Maps with fog of war never send relations, from either end.
+- Relations are not drawn on TVs, projectors or in exports.
+- A player who writes a note cannot see relations you add to it unless you share them.
+
+Update every computer that hosts this campaign before you host again. Older versions can send private relations to players.
+
 ### Preview as a player
 
-The **Preview** tile (the eye) at the bottom of the sidebar switches the whole window to the player view, fed from your own files. Use it to check what a handout looks like before the session. **Back to GM view** returns.
+The **Preview** tile (the eye) at the bottom of the sidebar switches the whole window to the player view, fed from your own files. Use it to check what a handout looks like before the session. Its search finds what that player's own would. **Back to GM view** returns.
 
 ## Hosting a table
 
@@ -538,16 +552,32 @@ The player view then fills the window. **Home** gathers what matters now, and **
 
 If the GM's machine goes quiet, the banner says the connection was lost and the app keeps trying until you leave or the GM is back.
 
+### Searching
+
+The search box on Home and in **What do we know?** lists pages whose name or tags match as you type. After a short pause, **In the text** adds pages with those words in what you can read, each with the sentence around them. The phone browser page searches in the same way. Type 2 to 100 characters. At most 50 pages are listed.
+
+- The GM's machine does the searching, and only in the text you would get by opening each page. Private text, hidden names, other players' notes and pages you can't open are never found, and a search never says that something was left out.
+- Names and tags are searched, but details such as map pins, sheets and dates are not. Your own notes are searched whole.
+- If the GM withdraws or changes a page, its match disappears at once.
+- With an older version of the app on the GM's machine, the box searches names and tags only, and says so.
+
 ### What's new to you
 
 A page you have not opened yet has a dot beside it. **What do we know?** shows how many there are, and its **New** filter lists only those. In the app, the **New to you** card on Home lists them too; once you have read everything it becomes **Shared with you**. Opening a page clears its dot, and **Mark all as read** clears the rest. The phone browser page has the same dots, count and filter above its list.
 
+A page you have read is marked **Updated** when what you can see of it changes, and an **Updated** filter lists those pages until you have opened them. That includes a name that was **(hidden)** and can now be read, and a newly revealed part of a map. A GM's edit to private text, or sharing the page with someone else, marks nothing. Encounters and player characters change with every turn, so they are never marked as updated.
+
 - The first time you sit down, everything already shared counts as read. Pages that arrive after that are new, even if you leave before opening any. That holds once the GM has paired your device. As a guest, sitting down again counts as a first visit if you have read none of the pages now shared, because the same name can be used at more than one table. Reloading the phone browser page does not count as sitting down again.
 - Your own notes and your own character are never marked.
-- If the GM withdraws a page and shares it again, it comes back as you left it, read or new. A GM's edit to a page you have read does not mark it again.
+- If the GM withdraws a page and shares it again, it comes back as you left it, read or new, or updated if it changed meanwhile.
+- **Updated** needs a recent version of the app on the GM's machine. After either side updates the app, pages you have read may count as seen as they are then, so a change from just before can go unmarked.
 - Each device keeps its own marks, separately for each player who uses it. When the GM pairs a guest, their marks carry over, also when it happens while they are away: join under the same name as before. If this device already has marks for that player from an earlier visit, those are kept instead. The GM can't see what you have opened, and nothing about it is written to the campaign folder.
 
 Clearing the browser's data, changing device or reaching the table at a different address starts again with nothing marked. A browser that blocks site storage, as some private windows do, shows no marks at all. The GM's **Preview** never shows them either.
+
+### Clues
+
+What you have learned of the GM's [secrets](world-bible.md#secrets) is under **Clues** in **What do we know?**. Clues are grouped by the session you learned them in, if the GM shares that session. Only you see the clues you learned alone.
 
 ### Who is at the table
 
@@ -558,7 +588,7 @@ Drag any bubble and they all move together; let go and they snap to the nearest 
 Each bubble shows how its person is:
 
 - **Active**: a green dot. They are connected and have used their device in the last five minutes.
-- **Away**: a moon, and the bubble turns grey. Their device has had no input for five minutes. Hover over the moon to see how long they have been away ("Away for 7 min"); it updates as time passes. Using the device again makes them active.
+- **Away**: a moon, and the bubble turns grey. Their device has had no input for five minutes. Hover over the moon to see how long they have been away ("Away for 7 min"); it updates as time passes. Using the device again makes them active 10 to 20 seconds later. Everyone waits that long, always, so that picking up a phone to [pause](#safety) doesn’t show. After a pause everyone counts as active for a few minutes.
 - **Disconnected**: a crossed-out Wi-Fi sign and a dashed ring. Their connection dropped; a phone that locks or a laptop that changes Wi-Fi comes back without anyone noticing. If they are not back within a minute, they leave the list. Leaving the table works the same way. A device that walks out of Wi-Fi range without closing can take up to a minute to be noticed, and that minute counts towards the one it has to come back. A phone whose screen locks usually shows as disconnected rather than away: phones pause a locked page's connection and timers, so the table stops hearing from it before five idle minutes are up. Unlocking it brings the person back.
 
 Your own bubble has a light ring around it and a **You** tag. It comes right after the GM, so the order is the GM, you, then everyone else in the order they arrived, and it always shows, even when the rest fold into **+N**.
@@ -568,6 +598,54 @@ If your device loses the GM (the bar at the top says it is trying to reconnect),
 On an Android phone the bubbles give a light buzz when you pick them up, when they snap to an edge, when you press the eye or **+N**, and when the connection to the GM is lost. iPhones do not let web pages vibrate, so the phone page there is silent.
 
 The GM's own bubble goes away and comes back the same way. The roster shows names, roles and these statuses only; it never shows devices or addresses.
+
+### Safety
+
+Anyone at the table can ask everyone to stop, without saying why and without the app showing who asked. The GM can also write down what the group agreed to keep out of the game. Talk about both before the first session: the app helps with that talk and doesn’t replace it.
+
+#### Pause the table
+
+1. Press **Pause**. It stays above maps, PDFs, notes, games and plugins in the app, and in the header of the phone page. The phone page opens a PDF in a browser tab of its own: go back to the table’s tab to press **Pause**.
+2. Read who might guess it was you, then press **Pause for everyone**. **Cancel** tells nobody.
+
+Every player sees “The table is paused. Someone asked for a pause.” So does the GM, over whatever they were doing. The person who pressed sees the same message as everyone else. Choose **Keep reading** to fold it into a strip. Nothing is locked: notes, sheets, chat and games keep what you were writing.
+
+As the GM, stop the scene and check in with everyone. Don’t ask who it was. The notice has **Blank all screens** and **Stop all audio** for [paired TVs and projectors](#controlling-tvs-and-projectors), which never show the pause or change by themselves. A blanked screen stays blank until you show something. **Resume** ends the pause. Only a GM can press it. A GM can start a pause too, with **Table → Safety → Pause the table**, and it looks the same.
+
+If your device isn’t connected, **Pause** tells you to say it out loud. If you press it and no pause shows within three seconds, you see “We can’t tell whether the pause went through. Say it out loud.” The app never sends it again by itself. A locked phone shows a pause only once you open it.
+
+The button is on in every campaign, older ones included. To turn it off, open **Table → Safety** and untick **Pause button**. Players are told that it’s off and that they can still speak up. A pause already in force stays until you resume.
+
+#### What Pause can’t hide
+
+The app doesn’t show, save or log who pressed. **It can’t make a pause anonymous.** Somebody may still work it out:
+
+- **From the room.** People see who is holding a phone or a remote. For a moment only your screen shows the question before a pause, or the advice to say it out loud.
+- **From the numbers.** With one player the GM knows it was you. With two, the other player does. The dialog tells you when this is the case.
+- **From the bubbles.** A phone that was locked or offline shows as connected again when you open it. If a pause follows at once, people may link the two.
+- **From what stops.** If you were typing a message or watching a game, that notice can end as you open the question.
+- **From who can press.** Someone whose app is too old to have the button can’t have pressed it, and neither can someone who is disconnected. The Safety panel names the people with an old app to the GM, which leaves fewer to guess from.
+- **From the timing.** The pause reaches each device at a slightly different moment. The app doesn’t choose the order, but it can’t rule out that the order hints at who pressed.
+- **From the network.** Without [TLS](#secure-table-connections), someone recording the Wi-Fi can read which device sent the pause. With TLS, they may still guess from the size and time of what was sent.
+- **From a changed app.** The host has to receive the pause from your device. A modified copy of Campaign Forge could note which one.
+
+If any of that matters, say it out loud, or agree on a signal that needs no app.
+
+Older versions of the app can’t show a pause. The Safety panel names anyone at the table who needs an update. If the GM’s app is older, players have no **Safety** or **Pause** button.
+
+#### Write the agreed list
+
+Open **Table → Safety**. You can do this without hosting. **Lines** stay out of the game. **Veils** can happen, but off-screen. Each list holds 50 entries of up to 200 characters. Changes reach players at once.
+
+Players read the list under **Safety**. It goes to paired players and to everyone who joined with the code. Someone who tapped **Join** on a broadcast table without the code is told to ask the GM. **Don’t write who asked for something.** The list stays off paired screens and handouts, and the assistant isn’t given it. It is saved in [`campaign.json`](your-files.md#campaign-settings) and included in backups.
+
+#### Ask the table
+
+To collect suggestions without names, choose **Ask the table** in the Safety panel while hosting. Every player gets the same form for up to five entries and can send it empty. **Later** folds it away with what they wrote. You see nothing until you press **Close round**, not even how many have answered, so leave enough time.
+
+Closing shows all entries in random order, with repeats removed. Reword each one and add it to **Lines** or **Veils**, or discard it. Answers are kept only in memory: anything you haven’t added is gone when you stop hosting.
+
+The limits of Pause apply here too, and wording can give someone away. With one player, the GM knows who wrote everything. Someone who reloads the page or uses a second device can answer twice. A player who joins with an older app isn’t asked.
 
 ### Characters
 
@@ -606,6 +684,61 @@ To ask someone to your game while your room waits for players, press **Invite** 
 
 Games are made to be dropped: **Back to the table** keeps everything where it was, and the GM showing you something brings you back and opens it. Leaving a game under way ends it for everyone in it, and leaving the table does the same. If the person who opened a room leaves before it starts, the room passes to whoever has been seated longest, and it closes once the last person leaves. You can be in one game at a time, and watch any. Rooms that go quiet close on their own after a while, finished ones within a couple of minutes, and the GM can close any room from the host panel or switch the games off, which closes them all. Nothing about a game is written to the campaign folder.
 
+### Party stash
+
+The party stash holds what the group has found but nobody carries yet. Players take things from it, and what they take lands on their character sheet. Switch it on in **Plugins** at the edge of the window, then press **Open Party stash** there.
+
+- **Everyone** and **Players only** show players what you offer. Guests see it too. You keep the editor in both.
+- **GM only** lets you prepare in private. Players see nothing, not even that there is a stash.
+- **Off** hides it. The file stays where it is.
+
+Press **Add something** and choose an item or coins. An item can point at one of your Item pages, or just have a name. Under **Name for the players**, the editor shows what players will read: the name you type, or the page's title if that page is shared with everyone, or else **Unidentified item**. A private page's title never reaches players. **Your notes** are never shown to them either.
+
+What you add is **Prepared**, which means only you see it. **Offer** opens it to the players and **Withdraw** takes it back. You can't lower an amount below what has been claimed already.
+
+**Give to…** puts all or part of an entry on a player character's sheet yourself. For coins, **Split evenly** gives each character you tick the same amount. Whatever doesn't divide stays in the stash.
+
+**Claimed** lists who took what. **Undo** takes it off the sheet and puts it back. If the row or the coins on the sheet have changed since, Undo stops and says why. Fix the sheet by hand, then press **Return to stash only**, which leaves the sheet alone.
+
+Turn on **Ask me first** to decide each claim yourself. Requests appear under **Waiting for you**, with **Approve** and **Refuse**. A request sets nothing aside, so whoever you approve first gets it.
+
+If the app or the computer stops halfway through a claim, the stash sorts it out the next time you open the campaign. When it can't tell whether the sheet has the item, the claim appears under **Interrupted** and stays set aside. Look at the sheet, then press **Finish** if the character has it or **Put back** if not.
+
+#### Taking something
+
+Players open the stash with **Party stash**, in the banner of the app or at the top of the phone page. Choose how much, and which character if you have more than one, then press **Take it**. The button reads **Claiming…** until the GM's machine has saved both the stash and your sheet. An item becomes a new row in your inventory, and coins are added to what you have. **Put back** returns something you took. If the connection drops, press the button again: the same claim never counts twice.
+
+You need a character the GM has assigned to you. Without one you can look but not take. Unsaved changes on your sheet are saved first. If they can't be, nothing is claimed and your changes stay open. Everyone sees which player took something, but not for which character.
+
+If an item has a page that you can open, **Open page** shows it, and so does **Open item page** on its row of your sheet.
+
+#### Campaigns without D&D sheets
+
+In a campaign with generic rules nothing is written to a character. The stash itself keeps who holds what, and players need a paired device to take things. Name your own coins under **Coins, separated by commas**, such as crowns or credits. If you switch the campaign to D&D 5e later, those coins stay in the stash, but a sheet has no place for them until you enter them again as pp, gp, ep, sp or cp.
+
+### Theories
+
+Players can keep a shared board of what they think is going on. The GM switches it on in **Plugins** under **Theories**, for **Everyone** or **Players only**. It starts off. **GM only** counts as off for players.
+
+> Update every computer that hosts this campaign. On an older version, sharing the board's page shows every pin to everyone.
+
+There is one board for the party. Players open it from **Theories** in the sidebar. On a phone it is on **Home** and in **Known**, and in the phone browser page it is a button in the header. Any player at the table can press **Start a board**. If two people press it together, they get the same board. Everyone at the table can edit it, and the GM can read it.
+
+- **Write a card** adds a thought of up to 280 characters. It is shown exactly as typed, without formatting or links.
+- **Pin a page** adds a page that is shared with you. In the app and the phone browser page, an open page also has **Pin to theories**. A page can be pinned once.
+- **Connect to…** joins two cards with a thread, which can carry a label of up to 80 characters. In the board view you can also drag from the dot on a card's edge to another card. Two cards can have one thread between them.
+- **Remove** takes away a card with its threads, or a single thread. It never touches the pinned page. Anyone can remove any card they can see. **Undo** puts back the last thing you removed on this device, until you leave or the GM stops hosting.
+
+Each card says who added it. Changes reach everyone at once, and two people can work on the board at the same time. If your connection drops, you can read the board and it takes edits again once you are back.
+
+**List** and **Board** show the same cards. The list is what a phone or TV starts with. In the board view, drag cards to move them, drag the background to pan, and scroll or pinch to zoom. With a keyboard or a TV remote, press Enter or OK on a card to select it, use the arrows to move it, press again for its actions, and press Escape or Back to let go. The phone browser page has the list only, so cards cannot be moved there.
+
+**What others see.** A pin only appears for people who can open its page. For everyone else the card and its threads are not there at all, and nothing says that something is missing. Pinning a page never shares it. If the GM stops sharing a page, its card disappears for the players who lost it and comes back if the page does. Written cards and their labels are visible to everybody at the table, so be careful what you type about a page that only you can open.
+
+A board holds up to 200 cards and 400 threads, counting only the ones you can see.
+
+**For the GM.** **Theories** in your sidebar opens the board, with or without a table running. You can read it and open the pinned pages, but not change it. A dashed card is one that some players cannot see; select it to see who can. **Delete…** moves the board to Recently deleted, where you can restore it. The sidebar button is hidden while the plugin is set to **Players only**, though the board's page stays in your campaign like any other. Switching the plugin off keeps the board for when you switch it on again. The board cannot be shared, sent to a screen or used in a scene.
+
 ## Players and devices
 
 Players need no account. Every copy of the app makes itself a key the first time it runs and keeps it in the operating system's credential store. When someone joins your table, from the app or from the phone page, their row in **At the table** shows their device and a **Pair as new player** button (or a dropdown to attach the device to a player you already have). Pairing writes the player, with their device, into `campaign.json`, so it travels with the folder.
@@ -635,7 +768,7 @@ On a phone or tablet, open your assigned character in the browser. Other charact
 - **Attacks and actions** shows each weapon’s listed bonus and damage. Saving throws tell you who rolls and which DC to use. **Roll healing** shows a local result for supported dice formulas. Adjust HP and mark any spent slot yourself.
 - **Spell slots used** lets you mark spent slots. You can also edit temporary HP, hit dice, death saves, inspiration, conditions, exhaustion, inventory and coins. Use the app for other sheet changes.
 
-Each edit saves to the GM’s character file after a short pause. Wait for **Saved** before closing the page. If your connection drops, keep this tab open and press **Retry** when you’re back online. If the host already received the edit, the phone confirms it on retry. If the values differ, open **Compare unsaved fields**. Copy any changes you need before choosing **Discard draft and reload**, then reapply them to the latest copy.
+Each edit saves to the GM’s character file after a short pause. Wait for **Saved** before closing the page. If your connection drops, keep this tab open and press **Retry** when you’re back online. If the host already received the edit, the phone confirms it on retry. If something else on the sheet changed meanwhile, such as an item from the [party stash](#party-stash), your edits are saved on top of it. Only when you and the GM changed the same value do you have to choose. Open **Compare unsaved fields** to see both. **Use the GM’s values there, keep my other edits** settles just those, and **Discard draft and reload** drops all your unsaved changes.
 
 ## Notes
 
@@ -671,6 +804,8 @@ The files can live on one machine while you run the session from another: a desk
 The laptop switches to the GM view on the spot, with a strip across the top naming the hosting machine. From then on it joins straight into the GM view with no code. Everything works as it does on the host: editing, creating and deleting elements, sharing and audiences, Show to players, pairing devices, the assistant with its saved conversations, importing pictures and PDFs from the laptop's own disk, the player preview. Opening or creating a campaign, starting and stopping the table and making a [ZIP backup](your-files.md#backups-and-cloud-drives) stay on the hosting machine. **Leave table** at the top of the sidebar takes the laptop back to its own campaigns.
 
 **Revoke GM** drops the laptop back to the player view immediately, connected or not. If the hosting machine stops hosting or goes to sleep, the laptop's strip says the connection was lost and edits wait until it is back; the usual version check keeps a late save from overwriting a newer one.
+
+[Captured lines](sessions-and-journals.md#capture-a-line-during-play) wait too, in the laptop's memory: the **Capture** button shows how many are **waiting for the host**, and they are sent in order when it is back. If the table closes or your GM access ends first, they stay at the bottom of the window with **Copy all**, and are sent only if you rejoin the same campaign as a GM. If the hosting computer runs an older version, the app asks you to update it.
 
 ### From a browser, with nothing installed
 

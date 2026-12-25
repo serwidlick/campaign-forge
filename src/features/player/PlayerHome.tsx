@@ -1,4 +1,4 @@
-import { Eye, Search } from "lucide-react";
+import { Eye, Lightbulb, Search } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/Button";
@@ -17,7 +17,7 @@ import {
   sheetSummary,
   signed,
 } from "@/features/templates/dnd5e-model";
-import { kindById, type ElementSummary, type RosterEntry } from "@/lib/types";
+import { type ElementSummary, type RosterEntry } from "@/lib/types";
 import { useTableRoster } from "@/stores/table-store";
 
 import { ownerLabel, ownsCharacter, type PlayerSource } from "./player-model";
@@ -25,6 +25,7 @@ import {
   byName,
   greeting,
   hitPoints,
+  kindForPlayers,
   ownCharacter,
   partyCharacters,
   sharedMaps,
@@ -41,7 +42,7 @@ const CARD_TITLE =
 /**
  * The first thing a player sees: what the GM is showing right now, their
  * own character's vitals, the map, the party, last session's recap and
- * whatever this device has not opened yet. Every card opens the thing it
+ * whatever this device has not opened yet, or not since it changed. Every card opens the thing it
  * shows.
  */
 export function PlayerHome({
@@ -50,10 +51,13 @@ export function PlayerHome({
   subtitle,
   showing,
   unread,
+  updated,
+  theories,
   narrow,
   onOpen,
   onView,
   onNew,
+  onUpdated,
   onSearch,
 }: {
   source: PlayerSource;
@@ -63,11 +67,17 @@ export function PlayerHome({
   showing: ElementSummary | null;
   /** Pages this device has not opened, by name. */
   unread: ElementSummary[];
+  /** Pages that changed since this device opened them, by name. */
+  updated: ElementSummary[];
+  /** The GM has the theory board on for players. */
+  theories: boolean;
   narrow: boolean;
   onOpen: (id: string) => void;
   onView: (view: PlayerView) => void;
   /** The list of everything, narrowed to what is new. */
   onNew: () => void;
+  /** The same list, narrowed to what changed. */
+  onUpdated: () => void;
   /** Typing here carries the words into the search of "What do we know?". */
   onSearch: (query: string) => void;
 }) {
@@ -78,7 +88,11 @@ export function PlayerHome({
   const map = sharedMaps(elements)[0] ?? null;
   const session = latestPlayedSession(elements);
   const quests = sharedQuests(elements).slice(0, 4);
-  const shared = (unread.length > 0 ? unread : byName(elements)).slice(0, 5);
+  const marked = [...unread, ...updated];
+  const shared = (marked.length > 0 ? marked : byName(elements)).slice(0, 5);
+  const searchLabel = source.search
+    ? "Search everything shared"
+    : "Search names and tags";
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -114,8 +128,8 @@ export function PlayerHome({
             <Search size={14} />
             <input
               type="search"
-              placeholder="Search everything shared"
-              aria-label="Search everything shared"
+              placeholder={searchLabel}
+              aria-label={searchLabel}
               onChange={(e) => {
                 if (e.target.value.trim()) onSearch(e.target.value);
               }}
@@ -152,7 +166,7 @@ export function PlayerHome({
                 {showing.name}
               </h2>
               <p className="text-xs text-ink-400">
-                {kindById(showing.type).label}
+                {kindForPlayers(showing.type).label}
                 {showing.tags.length > 0 ? ` · ${showing.tags.join(", ")}` : ""}
               </p>
               <div className="mt-1">
@@ -223,21 +237,50 @@ export function PlayerHome({
             </section>
           )}
 
+          {theories && (
+            <section className={CARD}>
+              <CardHeader title="Theories" />
+              <p className="text-sm text-ink-400">
+                What the party thinks is going on.
+              </p>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="mt-auto self-start"
+                onClick={() => onView("theories")}
+              >
+                <Lightbulb size={13} /> Open theories
+              </Button>
+            </section>
+          )}
+
           {shared.length > 0 && (
             <section className={CARD}>
               <CardHeader
-                title={unread.length > 0 ? "New to you" : "Shared with you"}
+                title={
+                  unread.length > 0
+                    ? "New to you"
+                    : updated.length > 0
+                      ? "Updated since you read it"
+                      : "Shared with you"
+                }
                 action={
                   <button
                     type="button"
                     onClick={() =>
-                      unread.length > 0 ? onNew() : onView("lore")
+                      unread.length > 0
+                        ? onNew()
+                        : updated.length > 0
+                          ? onUpdated()
+                          : onView("lore")
                     }
                     className="text-xs text-ember-300 hover:underline"
                   >
                     {unread.length > 0
                       ? `All ${unread.length} new`
-                      : `All ${elements.length}`}
+                      : updated.length > 0
+                        ? `All ${updated.length} updated`
+                        : `All ${elements.length}`}
                   </button>
                 }
               />
@@ -255,7 +298,8 @@ export function PlayerHome({
                       {displayName(e)}
                     </button>
                     <span className="shrink-0 text-xs text-ink-500">
-                      {kindById(e.type).label}
+                      {updated.includes(e) && "Updated · "}
+                      {kindForPlayers(e.type).label}
                     </span>
                   </li>
                 ))}

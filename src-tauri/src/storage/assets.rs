@@ -142,17 +142,9 @@ pub fn import_image(
     import_image_bytes(root, group, stem, &bytes)
 }
 
-/// Stores image bytes under `assets/<group>/` and reports their pixel size.
-/// The format is sniffed from the bytes, so the caller does not need to know
-/// or trust a file extension. An existing file is never overwritten.
-pub fn import_image_bytes(
-    root: &Path,
-    group: &str,
-    stem: &str,
-    bytes: &[u8],
-) -> Result<ImportedImage, StorageError> {
-    ImportKind::Image.check_size(bytes.len() as u64)?;
-    let ext = match imagesize::image_type(bytes) {
+/// The extension for a supported picture, from its bytes.
+pub(super) fn image_extension(bytes: &[u8]) -> Result<&'static str, StorageError> {
+    Ok(match imagesize::image_type(bytes) {
         Ok(imagesize::ImageType::Png) => "png",
         Ok(imagesize::ImageType::Jpeg) => "jpg",
         Ok(imagesize::ImageType::Webp) => "webp",
@@ -167,7 +159,20 @@ pub fn import_image_bytes(
                 "that does not look like an image file".into(),
             ));
         }
-    };
+    })
+}
+
+/// Stores image bytes under `assets/<group>/` and reports their pixel size.
+/// The format is sniffed from the bytes, so the caller does not need to know
+/// or trust a file extension. An existing file is never overwritten.
+pub fn import_image_bytes(
+    root: &Path,
+    group: &str,
+    stem: &str,
+    bytes: &[u8],
+) -> Result<ImportedImage, StorageError> {
+    ImportKind::Image.check_size(bytes.len() as u64)?;
+    let ext = image_extension(bytes)?;
     let size = imagesize::blob_size(bytes)
         .map_err(|e| StorageError::InvalidInput(format!("cannot read image dimensions: {e}")))?;
 

@@ -4,11 +4,15 @@ import { create } from "zustand";
 import { flushPlayerEditors } from "@/features/player/player-saves";
 import { inTauri, isMobile } from "@/lib/platform";
 import { ReadMarks } from "@/lib/read-marks.js";
+import type { SharedStash } from "@/lib/stash-types";
+import { TheoryBoard } from "@/lib/theories/board.js";
 import { TableGames } from "@/lib/table-games.js";
-import { TableChat } from "@/lib/table-presence.js";
+import { TableChat, tableStirred } from "@/lib/table-presence.js";
+import { TableSafety } from "@/lib/table-safety.js";
 import {
   errorMessage,
   notifyFilesChanged,
+  safety as safetyApi,
   setRemoteGm,
   table,
 } from "@/lib/tauri";
@@ -16,6 +20,7 @@ import type {
   ChatAck,
   ElementSummary,
   FoundTable,
+  HostSafety,
   HostStatus,
   RosterEntry,
   SharedPlugin,
@@ -24,6 +29,7 @@ import type {
   TableSession,
 } from "@/lib/types";
 import { flushCampaignSaves, useCampaignStore } from "@/stores/campaign-store";
+import { leaveCaptures, useCaptureStore } from "@/stores/capture-store";
 
 type Connection = "connected" | "reconnecting";
 
@@ -73,12 +79,22 @@ interface TableState {
   /** Grows when the games should come into view (an invitation taken up
    *  from someone's card). */
   gamesShow: number;
+  /** The joined table's safety tools as a player has them: the pause, the
+   *  agreed list and Ask the table. */
+  safety: TableSafety | null;
+  /** The same for a GM's window, hosting or joined: whether the table is
+   *  paused, and rounds. Never who paused it. */
+  hostSafety: HostSafety | null;
   /** The plugins the joined table's GM has switched on for players. */
   plugins: SharedPlugin[];
+  /** The joined table's party stash, while the GM has it open to players. */
+  stash: SharedStash | null;
   /** Which shared pages this device has opened, while seated at a table.
    *  Fed with the frames in order, so a list is never taken for complete
    *  when it is not, and never for someone else's. */
   readMarks: ReadMarks | null;
+  /** The party's theory board, while the joined table's GM has it on. */
+  theories: TheoryBoard | null;
 
   error: string | null;
 
@@ -123,6 +139,10 @@ interface TableState {
     name: string | null,
   ) => Promise<void>;
   leave: () => Promise<void>;
+  /** GM: pause the table, or end the pause `id`. Both throw when the table
+   *  can't be told. */
+  pauseTable: () => Promise<void>;
+  resumeTable: (id: string) => Promise<void>;
 
   clearError: () => void;
   clearNotice: () => void;
@@ -144,6 +164,9 @@ const CLOSED_ERROR = "TABLE_CLOSED";
 const CLOSED_NOTICE = "The GM ended the table.";
 const REVOKED_NOTICE =
   "The GM took back this browser's GM standing. Ask them to press Make GM again, then try again.";
+
+/** This seat's identity epoch, for a joined GM's pause and resume. */
+let seatEpoch = 0;
 
 /** Bumped to cancel the running sync loop. */
 let loopGeneration = 0;
@@ -171,11 +194,32 @@ export const useTableStore = create<TableState>((set, get) => {
     await get().refreshHost();
   }
 
+  /** A GM's window hears of the pause. A new one counts as input here too,
+   *  as on every device, so no bubble tells who pressed. */
+  function setHostSafety(next: HostSafety | null) {
+    const id = next?.pause?.id;
+    if (id && id !== get().hostSafety?.pause?.id) tableStirred();
+    set({ hostSafety: next });
+  }
+
+  /** A joined GM reads the same from the live socket. */
+  function receiveAsGm(next: TableChange) {
+    const { safety, safetyRound } = next;
+    if (!safety && !safetyRound) return;
+    const now = get().hostSafety ?? NO_SAFETY;
+    setHostSafety({
+      pause: safety ? safety.pause : now.pause,
+      canPause: safety ? safety.canPause : now.canPause,
+      round: safetyRound ? safetyRound.open : now.round,
+      review: safetyRound ? (safetyRound.review ?? []) : now.review,
+    });
+  }
+
   /** Back to this machine's own files (and no campaign open). */
   function exitGm() {
     setRemoteGm(false);
     useCampaignStore.getState().closeCampaign();
-    set({ hosting: null });
+    set({ hosting: null, hostSafety: null });
   }
 
   /** Consume the host's initial snapshot, then process live changes in order. */
@@ -200,6 +244,11 @@ export const useTableStore = create<TableState>((set, get) => {
         get().games?.connected(true);
         get().games?.receive(next);
         if (next.plugins) set({ plugins: next.plugins });
+        // Every socket and change of person starts over, so a reset without
+        // a stash means there is none.
+        if (next.stash) set({ stash: next.stash.open ? next.stash : null });
+        else if (next.delta?.reset) set({ stash: null });
+        get().theories?.receive(next);
         const session = get().session;
         if (session) {
           const playerId =
@@ -232,6 +281,15 @@ export const useTableStore = create<TableState>((set, get) => {
             if (generation !== loopGeneration) return;
           }
         }
+        if (next.epoch !== undefined) seatEpoch = next.epoch;
+        if (next.gm) {
+          // A seat that has just become a GM's puts the player's tools away.
+          get().safety?.dispose();
+          receiveAsGm(next);
+        } else {
+          get().safety?.connected(true);
+          get().safety?.receive(next);
+        }
         if (next.delta) {
           set({ elements: applyDelta(get().elements, next.delta) });
         }
@@ -241,6 +299,7 @@ export const useTableStore = create<TableState>((set, get) => {
         if (seated?.gm) get().readMarks?.seat(null, "");
         else if (seated)
           get().readMarks?.seat(seated.playerId, seated.playerName);
+        if (next.delta) get().readMarks?.sent(next.delta);
         if (next.delta?.reset) get().readMarks?.list(get().elements);
         // Frames on one socket arrive in order and each new socket starts
         // with the roster, so the latest one always replaces ours.
@@ -286,6 +345,8 @@ export const useTableStore = create<TableState>((set, get) => {
         }));
         get().chat?.connected(false);
         get().games?.connected(false);
+        get().safety?.connected(false);
+        get().theories?.connected(false);
         await sleep(RETRY_MS + Math.random() * 1000);
       }
     }
@@ -296,13 +357,18 @@ export const useTableStore = create<TableState>((set, get) => {
     loopGeneration += 1;
     get().chat?.dispose();
     get().games?.dispose();
+    get().safety?.dispose();
+    get().theories?.dispose();
     set({
       chat: null,
       games: null,
+      safety: null,
       gamesEnabled: false,
       gamesTurns: 0,
       plugins: [],
+      stash: null,
       readMarks: null,
+      theories: null,
     });
     if (get().session?.gm) exitGm();
     set({
@@ -329,6 +395,8 @@ export const useTableStore = create<TableState>((set, get) => {
     const generation = ++loopGeneration;
     get().chat?.dispose();
     get().games?.dispose();
+    get().safety?.dispose();
+    get().theories?.dispose();
     // Seated as joined, so a pairing in the first frame is seen as one.
     const readMarks = new ReadMarks();
     if (!session.gm)
@@ -356,8 +424,16 @@ export const useTableStore = create<TableState>((set, get) => {
       gamesEnabled: false,
       gamesTurns: 0,
       gamesShow: 0,
+      safety: new TableSafety({
+        send: (command: TableCommand) => table.liveSend(command),
+      }),
+      hostSafety: null,
       plugins: [],
+      stash: null,
       readMarks,
+      theories: new TheoryBoard({
+        send: (board, edit) => table.theories(board, edit),
+      }),
     });
     set({
       session,
@@ -377,6 +453,9 @@ export const useTableStore = create<TableState>((set, get) => {
     const hosting = get().hosting;
     if (hosting) set({ hosting: { ...hosting, roster } });
   });
+  void safetyApi.onChange((safety) => {
+    if (!get().session) setHostSafety(safety);
+  });
 
   return {
     chat: null,
@@ -384,8 +463,12 @@ export const useTableStore = create<TableState>((set, get) => {
     gamesEnabled: false,
     gamesTurns: 0,
     gamesShow: 0,
+    safety: null,
+    hostSafety: null,
     plugins: [],
+    stash: null,
     readMarks: null,
+    theories: null,
     hosting: null,
     hostBusy: false,
     remindBeforeHosting: loadBackupReminder(),
@@ -418,6 +501,7 @@ export const useTableStore = create<TableState>((set, get) => {
           table.session(),
         ]);
         set({ hosting });
+        if (hosting?.safety && !session) setHostSafety(hosting.safety);
         if (session && !get().session) await attach(session);
       } catch {
         /* not running inside Tauri */
@@ -437,6 +521,7 @@ export const useTableStore = create<TableState>((set, get) => {
         if (backup === "save" && !(await backUp())) return;
         const hosting = await table.startHosting(broadcast);
         set({ hosting });
+        setHostSafety(hosting.safety ?? null);
       } catch (err) {
         set({ error: errorMessage(err) });
       } finally {
@@ -449,7 +534,7 @@ export const useTableStore = create<TableState>((set, get) => {
       set({ hostBusy: true });
       try {
         await table.stopHosting();
-        set({ hosting: null });
+        set({ hosting: null, hostSafety: null });
       } catch (err) {
         set({ error: errorMessage(err) });
       } finally {
@@ -568,9 +653,21 @@ export const useTableStore = create<TableState>((set, get) => {
       // or revoke access while a save is still in flight.
       const generation = loopGeneration;
       const gm = get().session?.gm;
-      const saved = await (gm ? flushCampaignSaves() : flushPlayerEditors());
+      const saved = await (gm
+        ? flushCampaignSaves().then((done) => done && leaveCaptures())
+        : flushPlayerEditors());
       if (saved && generation === loopGeneration && gm === get().session?.gm)
         await detach(null);
+    },
+
+    async pauseTable() {
+      if (!get().session) return safetyApi.pause();
+      await sendAsGm({ t: "safetyPause", epoch: seatEpoch });
+    },
+
+    async resumeTable(id) {
+      if (!get().session) return safetyApi.resume(id);
+      await sendAsGm({ t: "safetyResume", epoch: seatEpoch, id });
     },
 
     clearError() {
@@ -583,6 +680,13 @@ export const useTableStore = create<TableState>((set, get) => {
   };
 });
 
+// Captured lines wait while a GM's device cannot reach the host.
+useTableStore.subscribe((s) =>
+  useCaptureStore
+    .getState()
+    .setOnline(!(s.session?.gm && s.connection === "reconnecting")),
+);
+
 /** Who is at the table this window is part of: the joined table's roster,
  *  or, on the hosting machine, the one it publishes. */
 export function useTableRoster(): RosterEntry[] {
@@ -592,6 +696,22 @@ export function useTableRoster(): RosterEntry[] {
 }
 
 const NO_ONE: RosterEntry[] = [];
+const NO_SAFETY: HostSafety = {
+  pause: null,
+  canPause: 0,
+  round: null,
+  review: [],
+};
+
+/** A joined GM's safety command. An older host would drop the connection
+ *  over it, so it is only sent once the host has shown it knows them. */
+async function sendAsGm(command: TableCommand) {
+  if (
+    useTableStore.getState().hostSafety === null ||
+    !(await table.liveSend(command))
+  )
+    throw "The table can’t be reached. Say it out loud.";
+}
 
 /** How far this clock is ahead of the clock the roster's times use: the
  *  joined host's, or none on the hosting machine itself. */

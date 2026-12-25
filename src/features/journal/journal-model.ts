@@ -76,6 +76,21 @@ export function byDateDesc(a: ElementSummary, b: ElementSummary): number {
   return (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "");
 }
 
+/** The entry to open first: the one with the latest date. */
+export function newestEntry(
+  elements: ElementSummary[],
+): ElementSummary | undefined {
+  return elements.filter(isJournal).sort(byDateDesc)[0];
+}
+
+/** An entry written on that day, the last changed one if there are several. */
+export function entryOn(
+  elements: ElementSummary[],
+  date: string,
+): ElementSummary | undefined {
+  return newestEntry(elements.filter((e) => readJournal(e).date === date));
+}
+
 export function entriesFor(
   elements: ElementSummary[],
   scope: JournalScope,

@@ -11,15 +11,26 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 
+import {
+  heldBack,
+  incomingRelations,
+  inverseSentence,
+  readRelations,
+  relationTarget,
+  sentence,
+} from "@/features/bible/relation-model";
 import { rulesOf } from "@/features/templates/rulesets";
+import { holdsSecret, readSecret } from "@/features/secrets/secret-model";
 import { sheetPatch } from "@/lib/sheet-edits.js";
 import { storage } from "@/lib/tauri";
 import {
+  CREATABLE_KINDS,
   ELEMENT_KINDS,
   RESERVED_ELEMENT_KEYS,
   characterRoleOf,
   elementHref,
   extraOf,
+  type Element,
   type ElementSummary,
 } from "@/lib/types";
 import { flushOpenEditors, useCampaignStore } from "@/stores/campaign-store";
@@ -34,6 +45,8 @@ export interface AgentTool {
 
 const KIND_IDS = ELEMENT_KINDS.map((k) => k.id);
 const KIND_ENUM = z.enum(KIND_IDS as [string, ...string[]]);
+const NEW_KIND_IDS = CREATABLE_KINDS.map((k) => k.id);
+const NEW_KIND_ENUM = z.enum(NEW_KIND_IDS as [string, ...string[]]);
 
 function invalid(error: z.ZodError): string {
   return `INVALID_INPUT: ${error.issues
@@ -64,6 +77,39 @@ function summaryLine(e: ElementSummary): string {
   if (e.tags.length) extras.push(`tags: ${e.tags.join(", ")}`);
   const tail = extras.length ? ` (${extras.join(" · ")})` : "";
   return `- ${e.type} · ${e.name} · id ${e.id}${tail}`;
+}
+
+/** The key only the GM's Relations section writes. */
+const RELATIONS = "relations";
+const GM_RELATIONS =
+  "INVALID_INPUT: Only the GM can add, change or share relations. Suggest them in your reply and point to the Relations section under the page's text.";
+
+/** One page's relations in both directions, each marked private or shared. */
+function relationLines(page: Element, all: ElementSummary[]): string[] {
+  const { trash } = useCampaignStore.getState();
+  const byId = new Map(all.map((e) => [e.id, e]));
+  const access = (shared: boolean, held: string | null) =>
+    shared ? (held ?? "shared with players") : "private, GM only";
+  const { rows, unreadable } = readRelations(page);
+  const lines = rows.map((relation) => {
+    const target = relationTarget(relation, page.id, byId, trash);
+    const name =
+      target.state === "open"
+        ? `${target.page.name} (${elementHref(target.page.id)})`
+        : target.state === "deleted"
+          ? `${target.name} (recently deleted)`
+          : "a missing page";
+    return `- ${sentence(page.name, relation.label, name)} [${access(relation.shared, heldBack(relation, page, target))}]`;
+  });
+  for (const { source, relation } of incomingRelations(all, page.id)) {
+    const name = `${source.name} (${elementHref(source.id)})`;
+    const held = heldBack(relation, source, { state: "open", page }, "target");
+    lines.push(
+      `- ${inverseSentence(relation, name, page.name)} [${access(relation.shared, held)}]`,
+    );
+  }
+  if (unreadable) lines.push(`- ${unreadable} could not be read`);
+  return lines;
 }
 
 function nameOf(id: string): string {
@@ -166,7 +212,7 @@ const readElement: AgentTool = {
   definition: {
     name: "read_element",
     description:
-      "Read one element in full: its kind, name, tags, kind-specific fields (a session's beats, a map's pins, a session's arc...) and its Markdown body. Links inside the body look like [Name](cf://element/<id>).",
+      "Read one element in full: its kind, name, tags, kind-specific fields (a session's beats, a map's pins, a session's arc...), its relations to other pages, each marked private or shared, and its Markdown body. Links inside the body look like [Name](cf://element/<id>).",
     input_schema: {
       type: "object",
       properties: {
@@ -181,7 +227,9 @@ const readElement: AgentTool = {
     if (!parsed.success) return invalid(parsed.error);
     const e = await storage.readElement(parsed.data.id);
     const fields = kindFields(e);
+    delete fields[RELATIONS];
     const all = useCampaignStore.getState().elements;
+    const relations = relationLines(e, all);
     const linksTo = e.links
       .map((id) => all.find((x) => x.id === id))
       .filter((x): x is ElementSummary => Boolean(x))
@@ -201,6 +249,7 @@ const readElement: AgentTool = {
         : null,
       linksTo.length ? `links to: ${linksTo.join("; ")}` : null,
       linkedFrom.length ? `linked from: ${linkedFrom.join("; ")}` : null,
+      relations.length ? `relations:\n${relations.join("\n")}` : null,
       `updated: ${e.updatedAt}`,
     ]
       .filter(Boolean)
@@ -294,8 +343,23 @@ function changesCharacterControls(fields: z.infer<typeof FieldsSchema>) {
 const GM_ONLY =
   "INVALID_INPUT: Use the character editor for assignment, role and sharing.";
 
+/** A field the model writes here could show a secret to players. */
+const SECRET_FIELDS = new Set(["secret", "shared", "audience", "type"]);
+function changesSecret(
+  secret: boolean,
+  fields: z.infer<typeof FieldsSchema>,
+): boolean {
+  return Object.keys(fields ?? {}).some(
+    (key) => key === "secret" || (secret && SECRET_FIELDS.has(key)),
+  );
+}
+const SECRET_GM_ONLY =
+  "INVALID_INPUT: Only the GM changes who knows a secret, how it can be found and its title for players. Use the secret's own page. You can write its text.";
+const THEORY_BOARD =
+  "INVALID_INPUT: The theory board belongs to the players. Read it, but do not write to it.";
+
 const CreateInput = z.object({
-  kind: KIND_ENUM,
+  kind: NEW_KIND_ENUM,
   name: z.string().min(1).max(200),
   body: z.string().optional(),
   tags: z.array(z.string()).optional(),
@@ -311,7 +375,7 @@ const createElement: AgentTool = {
     input_schema: {
       type: "object",
       properties: {
-        kind: { type: "string", enum: KIND_IDS },
+        kind: { type: "string", enum: NEW_KIND_IDS },
         name: { type: "string" },
         body: { type: "string", description: "Markdown body." },
         tags: { type: "array", items: { type: "string" } },
@@ -329,9 +393,12 @@ const createElement: AgentTool = {
     const parsed = CreateInput.safeParse(raw);
     if (!parsed.success) return invalid(parsed.error);
     const { kind, name, body, tags, fields } = parsed.data;
+    if (fields && Object.hasOwn(fields, RELATIONS)) return GM_RELATIONS;
+    if (fields && Object.hasOwn(fields, "theory")) return THEORY_BOARD;
     if (fields && Object.hasOwn(fields, "sheet")) return REVIEW_SHEET;
     if (kind === "character" && changesCharacterControls(fields))
       return GM_ONLY;
+    if (changesSecret(kind === "secret", fields)) return SECRET_GM_ONLY;
     const created = await storage.createElement(kind, name, fields);
     let final = created;
     if (body !== undefined || tags !== undefined) {
@@ -509,9 +576,21 @@ const updateElement: AgentTool = {
     const parsed = UpdateInput.safeParse(raw);
     if (!parsed.success) return invalid(parsed.error);
     const { id, name, tags, body, append, fields } = parsed.data;
+    if (fields && Object.hasOwn(fields, RELATIONS)) return GM_RELATIONS;
+    if (fields && Object.hasOwn(fields, "theory")) return THEORY_BOARD;
     if (fields && Object.hasOwn(fields, "sheet"))
       return updateSheet(parsed.data);
     const existing = await storage.readElement(id);
+    if (existing.type === "theory" || Object.hasOwn(existing, "theory"))
+      return THEORY_BOARD;
+    if (changesSecret(holdsSecret(existing), fields)) return SECRET_GM_ONLY;
+    // Text players already have goes to them as soon as it is saved, and an
+    // appended note would land in their section.
+    if (
+      (body !== undefined || append !== undefined) &&
+      readSecret(existing).learned.some((entry) => entry.sent)
+    )
+      return "INVALID_INPUT: Players already have this secret's page, so a change to its text could reach them at once. Suggest the wording and let the GM make the change.";
     if (existing.type === "character") {
       if (changesCharacterControls(fields)) return GM_ONLY;
       if (!parsed.data.baseVersion)

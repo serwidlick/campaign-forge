@@ -8,10 +8,13 @@ use tauri::{AppHandle, State};
 
 use crate::pdf::{self, PdfText};
 use crate::storage::plugins::{Audience, PluginSetting};
+use crate::storage::safety::{SafetyEdit, SafetySettings};
+use crate::storage::stash::{Give, Settle as SettleClaim, StashEdit};
 use crate::storage::{
-    AppState, CampaignMeta, CampaignPatch, Conversation, ConversationSummary, Element,
-    ElementSummary, Extra, ImportKind, ImportedDocument, ImportedImage, MAX_IMAGE_BYTES,
-    SaveElementInput, SearchHit, StorageError, TrashedElement,
+    AppState, CampaignMeta, CampaignPatch, Capture, CaptureList, CaptureRef, ClockDecision,
+    ClockOutcome, Conversation, ConversationSummary, Element, ElementSummary, Extra, ImportKind,
+    ImportedDocument, ImportedImage, MAX_IMAGE_BYTES, NewCapture, PreparedSort, SaveElementInput,
+    SearchHit, Settle, StashError, StashView, StorageError, TrashedElement,
 };
 use crate::table::share;
 use crate::watcher::FolderWatch;
@@ -135,6 +138,23 @@ pub fn set_plugin_audience(
         .map_err(to_command_error)
 }
 
+/// The agreed list and the pause switch, for the GM's Safety panel.
+#[tauri::command]
+pub fn table_safety(state: State<'_, AppState>) -> CommandResult<SafetySettings> {
+    state.table_safety().map_err(to_command_error)
+}
+
+#[tauri::command]
+pub fn edit_table_safety(
+    state: State<'_, AppState>,
+    campaign_id: String,
+    edit: SafetyEdit,
+) -> CommandResult<SafetySettings> {
+    state
+        .edit_table_safety(&campaign_id, &edit)
+        .map_err(to_command_error)
+}
+
 /// Runs a storage read on the blocking pool. A plain command runs on the
 /// main thread, where a scan of every element file, or one large image,
 /// freezes the window until the disk answers.
@@ -147,6 +167,25 @@ async fn off_main_thread<T: Send + 'static>(
         .await
         .map_err(|e| format!("Reading the campaign was interrupted: {e}"))?
         .map_err(to_command_error)
+}
+
+/// One approved, skipped or recorded clock in a world review.
+#[tauri::command]
+pub async fn resolve_clock(app: AppHandle, input: ClockDecision) -> CommandResult<ClockOutcome> {
+    off_main_thread(app, move |state| state.resolve_clock(input)).await
+}
+
+/// Writes the event an interrupted approval still owes.
+#[tauri::command]
+pub async fn finish_recording(
+    app: AppHandle,
+    campaign_id: String,
+    event: String,
+) -> CommandResult<ClockOutcome> {
+    off_main_thread(app, move |state| {
+        state.finish_recording(&campaign_id, &event)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -185,11 +224,144 @@ pub fn delete_conversation(state: State<'_, AppState>, id: String) -> CommandRes
 }
 
 #[tauri::command]
+pub async fn list_captures(app: AppHandle, campaign_id: String) -> CommandResult<CaptureList> {
+    off_main_thread(app, move |state| state.list_captures(&campaign_id)).await
+}
+
+#[tauri::command]
+pub async fn append_capture(
+    app: AppHandle,
+    campaign_id: String,
+    line: NewCapture,
+) -> CommandResult<Capture> {
+    off_main_thread(app, move |state| state.append_capture(&campaign_id, &line)).await
+}
+
+#[tauri::command]
+pub async fn edit_capture(
+    app: AppHandle,
+    campaign_id: String,
+    line: CaptureRef,
+    text: String,
+) -> CommandResult<CaptureList> {
+    off_main_thread(app, move |state| {
+        state.edit_capture(&campaign_id, &line, &text)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn settle_capture(
+    app: AppHandle,
+    campaign_id: String,
+    lines: Vec<CaptureRef>,
+    outcome: Settle,
+) -> CommandResult<CaptureList> {
+    off_main_thread(app, move |state| {
+        state.settle_capture(&campaign_id, &lines, outcome)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn prepare_capture_sort(
+    app: AppHandle,
+    campaign_id: String,
+    target: String,
+    lines: Vec<CaptureRef>,
+    confirmed: Option<share::Readers>,
+) -> CommandResult<PreparedSort> {
+    off_main_thread(app, move |state| {
+        state.prepare_capture_sort(&campaign_id, &target, &lines, confirmed.as_ref())
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn read_stash(state: State<'_, AppState>) -> CommandResult<StashView> {
+    state.read_stash().map_err(|e| e.to_string())
+}
+
+/// Runs a change to the party stash and tells this window which pages it
+/// touched, without waiting for the folder watcher.
+async fn change_stash(
+    app: AppHandle,
+    change: impl FnOnce(&AppState) -> Result<StashView, StashError> + Send + 'static,
+) -> CommandResult<StashView> {
+    use tauri::{Emitter, Manager};
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = handle.state::<AppState>();
+        let before = state.version();
+        let result = change(&state);
+        let note = state.changes_since(before);
+        if !note.is_empty() {
+            let _ = handle.emit(crate::watcher::FILES_CHANGED_EVENT, note);
+        }
+        result.map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Saving the party stash was interrupted: {e}"))?
+}
+
+#[tauri::command]
+pub async fn edit_stash(app: AppHandle, input: StashEdit) -> CommandResult<StashView> {
+    change_stash(app, move |state| state.edit_stash(input)).await
+}
+
+#[tauri::command]
+pub async fn give_stash(app: AppHandle, input: Give) -> CommandResult<StashView> {
+    change_stash(app, move |state| state.give_stash(input)).await
+}
+
+#[tauri::command]
+pub async fn settle_stash(app: AppHandle, input: SettleClaim) -> CommandResult<StashView> {
+    change_stash(app, move |state| state.settle_stash(input)).await
+}
+
+#[tauri::command]
+pub fn shared_stash(
+    state: State<'_, AppState>,
+    player_id: Option<String>,
+) -> CommandResult<Option<share::stash::SharedStash>> {
+    crate::table::shared_stash(&state, player_id.as_deref()).map_err(to_command_error)
+}
+
+#[tauri::command]
 pub fn commit_character(
     state: State<'_, AppState>,
     input: crate::storage::CharacterCommit,
 ) -> CommandResult<Element> {
     state.commit_character(input).map_err(to_command_error)
+}
+
+/// One change to a secret's private record; see `storage/secrets.rs`.
+#[tauri::command]
+pub fn edit_secret(
+    state: State<'_, AppState>,
+    input: crate::storage::secrets::SecretEdit,
+) -> CommandResult<Element> {
+    state.edit_secret(input).map_err(to_command_error)
+}
+
+/// What sending a secret would show each of these players.
+#[tauri::command]
+pub fn preview_secret(
+    state: State<'_, AppState>,
+    id: String,
+    by: serde_json::Value,
+) -> CommandResult<share::secrets::Preview> {
+    share::secrets::preview(&state, &id, &by).map_err(to_command_error)
+}
+
+/// Adds a player without a device, so the GM can record what they learned.
+#[tauri::command]
+pub fn add_player(
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+) -> CommandResult<crate::table::players::PlayerRecord> {
+    crate::table::players::add(&state, &id, &name).map_err(to_command_error)
 }
 
 #[tauri::command]
@@ -489,6 +661,19 @@ pub fn list_shared_elements(
         player_id: Some(&p.id),
     });
     share::shared_summaries(&state, viewer.as_ref()).map_err(to_command_error)
+}
+
+/// The search of that preview, answered as the table server would.
+#[tauri::command]
+pub async fn search_shared_elements(
+    app: AppHandle,
+    query: String,
+    player_id: Option<String>,
+) -> CommandResult<Vec<share::search::TextMatch>> {
+    off_main_thread(app, move |state| {
+        share::search::preview_search(state, &query, player_id.as_deref())
+    })
+    .await
 }
 
 #[tauri::command]

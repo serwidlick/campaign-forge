@@ -163,7 +163,10 @@ export interface Clip {
   id: string;
   name: string;
   revision: string;
-  extension: "mp3" | "wav" | "mp4";
+  /** A finished copy with only sound is an MP4 file listed as "m4a". */
+  extension: "mp3" | "wav" | "mp4" | "m4a";
+  /** Came from an adventure pack without the recording it was cut from. */
+  standalone?: boolean;
   codec: string;
   durationMs: number;
   size: number;
@@ -630,6 +633,8 @@ export function catalog(elements: ElementSummary[], media: Media[]): Sources {
   for (const element of elements) {
     // Choosing a source for a TV is independent of sharing its page with
     // seated players. Protected artwork must go through the saved fog mask.
+    const secret = element.type === "secret" || element.secret !== undefined;
+    if (secret) continue;
     const protectedPage = "fog" in element;
     const publicLink = published(element) && audienceOf(element)?.length === 0;
     const source = {

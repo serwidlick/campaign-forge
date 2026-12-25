@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { PlayerScreen } from "@/features/player/PlayerScreen";
@@ -7,8 +7,12 @@ import {
   PlayerPluginPanel,
 } from "@/features/plugins/PlayerPlugins";
 import { usePlayerPlugin } from "@/features/plugins/use-player-plugin";
+import { StashLinks } from "@/features/stash/stash-links";
 import { remoteSource } from "@/features/player/player-model";
 import { readCalendar } from "@/features/timeline/calendar-model";
+import { isMobile, isTv } from "@/lib/platform";
+import safetyStylesheet from "@/lib/table-safety.css?url";
+import { mountTableSafety } from "@/lib/table-safety.js";
 import { useTableStore } from "@/stores/table-store";
 
 import { TableGamesButton, TableGamesPanel } from "./TableGamesPanel";
@@ -26,6 +30,10 @@ export function TableScreen() {
   const gamesShow = useTableStore((s) => s.gamesShow);
   const plugins = useTableStore((s) => s.plugins);
   const readMarks = useTableStore((s) => s.readMarks);
+  const links = useTableStore((s) => s.stash?.links);
+  // An Item page opened from the stash or from a row of a sheet.
+  const [page, setPage] = useState<{ id: string; nonce: number }>();
+  const theories = useTableStore((s) => s.theories);
   // A plugin lies over the player view like the games do. The GM switching
   // it off closes it for good, and so does anything that covers it.
   const {
@@ -59,6 +67,28 @@ export function TableScreen() {
   }
   const showingGames = playing && gamesEnabled && games !== null;
 
+  // Safety and Pause sit above the pages, the games and the plugins, so
+  // they are always in reach. The bar shows itself once the host has the
+  // safety tools.
+  const safety = useTableStore((s) => s.safety);
+  const safetyBar = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const parent = safetyBar.current;
+    if (!parent || !safety) return;
+    const node = mountTableSafety({
+      parent,
+      stylesheet: safetyStylesheet,
+      tv: isTv,
+      back: isMobile,
+      docked: true,
+    });
+    safety.attach(node);
+    return () => {
+      safety.detach();
+      node.remove();
+    };
+  }, [safety]);
+
   const source = useMemo(
     () =>
       remoteSource(
@@ -67,14 +97,28 @@ export function TableScreen() {
         session?.playerId ?? null,
         session?.info.players ?? [],
         readMarks ?? undefined,
+        session?.info.searchV1,
+        theories ?? undefined,
       ),
     [
       elements,
       session?.playerName,
       session?.playerId,
       session?.info.players,
+      session?.info.searchV1,
       readMarks,
+      theories,
     ],
+  );
+  const stashLinks = useMemo(
+    () => ({
+      links: links ?? [],
+      open(id: string) {
+        closePlugin();
+        setPage((last) => ({ id, nonce: (last?.nonce ?? 0) + 1 }));
+      },
+    }),
+    [links, closePlugin],
   );
   const calendar = useMemo(
     () => readCalendar({ calendar: session?.info.calendar ?? undefined }),
@@ -89,40 +133,49 @@ export function TableScreen() {
       : `At the table as ${session.playerName}${session.recognized ? " (paired device)" : ""}. The GM can change what you see at any time.`;
 
   return (
-    <div className="relative flex h-full flex-col">
-      <ErrorBanner />
-      <PlayerScreen
-        tableCharacterShortcuts
-        source={source}
-        calendar={calendar}
-        title={session.info.name}
-        subtitle={session.info.system ?? undefined}
-        banner={banner}
-        bannerExtra={
-          <>
-            <PlayerPluginButtons plugins={plugins} onOpen={openPluginById} />
-            <TableGamesButton
-              enabled={gamesEnabled}
-              turns={gamesTurns}
-              onClick={() => {
-                setPlaying(true);
-                closePlugin();
-              }}
-            />
-          </>
-        }
-        exitLabel="Leave table"
-        onExit={() => void leave()}
-        focus={
-          spotlight ? { id: spotlight.id, nonce: spotlight.seq } : undefined
-        }
-      />
-      {showingGames && (
-        <TableGamesPanel games={games} onClose={() => setPlaying(false)} />
-      )}
-      {plugin && !showingGames && (
-        <PlayerPluginPanel plugin={plugin} onClose={closePlugin} />
-      )}
-    </div>
+    <StashLinks.Provider value={stashLinks}>
+      <div className="flex h-full flex-col">
+        <div ref={safetyBar} className="relative z-[60] shrink-0 bg-ink-900" />
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <ErrorBanner />
+          <PlayerScreen
+            page={page}
+            tableCharacterShortcuts
+            source={source}
+            calendar={calendar}
+            title={session.info.name}
+            subtitle={session.info.system ?? undefined}
+            banner={banner}
+            bannerExtra={
+              <>
+                <PlayerPluginButtons
+                  plugins={plugins}
+                  onOpen={openPluginById}
+                />
+                <TableGamesButton
+                  enabled={gamesEnabled}
+                  turns={gamesTurns}
+                  onClick={() => {
+                    setPlaying(true);
+                    closePlugin();
+                  }}
+                />
+              </>
+            }
+            exitLabel="Leave table"
+            onExit={() => void leave()}
+            focus={
+              spotlight ? { id: spotlight.id, nonce: spotlight.seq } : undefined
+            }
+          />
+          {showingGames && (
+            <TableGamesPanel games={games} onClose={() => setPlaying(false)} />
+          )}
+          {plugin && !showingGames && (
+            <PlayerPluginPanel plugin={plugin} onClose={closePlugin} />
+          )}
+        </div>
+      </div>
+    </StashLinks.Provider>
   );
 }

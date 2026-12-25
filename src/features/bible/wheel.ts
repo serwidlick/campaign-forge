@@ -27,7 +27,15 @@ export const WHEEL: WheelNode[] = [
   {
     id: "play",
     label: "Play",
-    kinds: ["arc", "session", "journal", "encounter", "note"],
+    kinds: [
+      "arc",
+      "session",
+      "journal",
+      "encounter",
+      "note",
+      "random-table",
+      "theory",
+    ],
     icon: Dices,
     color: "#e69a57",
   },
@@ -62,7 +70,7 @@ export const WHEEL: WheelNode[] = [
   {
     id: "story",
     label: "Story",
-    kinds: ["quest", "event", "lore"],
+    kinds: ["quest", "event", "lore", "secret"],
     icon: Scroll,
     color: "#7dd3fc",
   },

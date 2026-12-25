@@ -1,6 +1,6 @@
 import { MarkdownManager } from "@tiptap/markdown";
 
-const parser = new MarkdownManager().instance;
+export const markdownParser = new MarkdownManager().instance;
 
 // Only these escapes are restored by Tiptap's escapeMarkdownSyntax.
 const RICH_TEXT_ESCAPES = "\\`*_[]~";
@@ -46,15 +46,41 @@ export function applySourceEdit(previous: string, input: string): string {
   );
 }
 
+// Markdown from other apps that the editor would escape or reformat:
+// [[links]], [!callouts], [^footnotes], %%comments%%, ==highlights== and maths.
+const FOREIGN_SYNTAX =
+  /\[\[[^\]\n]+\]\]|\[![\w-]+\]|\[\^[^\]\s]+\]|%%|==[^\s=][^=\n]*==|\$\$|\$(?=\S)[^$\n]*[^\s$]\$(?!\d)/;
+
+type Inline = { type: string; raw: string; tokens?: Inline[] };
+
+// Emphasis inside a link splits it into several tokens, so check the joined
+// text. Code and escaped markers are literal and never count.
+function inlineText(tokens: Inline[]): string {
+  return tokens
+    .map((token) =>
+      token.type === "codespan" || token.type === "escape"
+        ? "\0"
+        : token.tokens
+          ? inlineText(token.tokens)
+          : token.raw,
+    )
+    .join("");
+}
+
 /** Decide once on open. Unsupported nodes can disappear during the initial
  * parse, before the GM has even made the first edit. */
 export function needsMarkdownSource(body: string): boolean {
   if (/\r(?!\n)/.test(body)) return true;
-  const tokens = parser.lexer(body);
+  const tokens = markdownParser.lexer(body);
   if (Object.keys(tokens.links).length) return true;
   let source = false;
-  parser.walkTokens(tokens, (token) => {
+  markdownParser.walkTokens(tokens, (token) => {
     if (
+      ((token.type === "paragraph" ||
+        token.type === "heading" ||
+        token.type === "text") &&
+        token.tokens &&
+        FOREIGN_SYNTAX.test(inlineText(token.tokens))) ||
       token.type === "table" ||
       token.type === "image" ||
       token.type === "html" ||

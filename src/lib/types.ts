@@ -5,6 +5,8 @@
 
 import type { FrameStyle, Scene } from "@/features/scenes/model";
 import type { VisualKind } from "@/features/scenes/visual-presets";
+import type { SharedStash } from "./stash-types";
+import type { TheoryFrame } from "./theories/board.js";
 
 export interface CampaignMeta {
   id: string;
@@ -113,11 +115,216 @@ export interface SaveElementInput {
   baseVersion?: string;
 }
 
+// ---- Batch imports. Mirrors storage/import. ----
+
+export interface ImportProgress {
+  phase: "scanning" | "comparing" | "copying" | "writing" | "saving";
+  done: number;
+  /** Zero while the size of the job is still unknown. */
+  total: number;
+}
+
+export interface VaultScan {
+  token: string;
+  name: string;
+  notes: number;
+  /** Earlier imports of a folder with this name. */
+  earlier: { id: string; importedAt: string; pages: number }[];
+}
+
+export type VaultState =
+  "new" | "renamed" | "unchanged" | "changed" | "edited" | "deleted";
+
+export type VaultAction =
+  "import" | "separate" | "skip" | "update" | "replace" | "relink";
+
+export interface VaultNote {
+  /** Path within the vault. */
+  key: string;
+  folder: string;
+  name: string;
+  kind: string;
+  /** Why that kind was suggested; null for the fallback. */
+  reason: string | null;
+  tags: string[];
+  warnings: string[];
+  missing: string[];
+  ambiguous: {
+    target: string;
+    matches: string[];
+    nearest: string | null;
+    chosen: string | null;
+  }[];
+  /** Pictures and PDFs an import of this note would copy. */
+  files: string[];
+  state: VaultState;
+  pageId: string | null;
+  renamedFrom: string | null;
+  shared: boolean;
+  pageChanges: boolean;
+}
+
+export interface VaultReview {
+  name: string;
+  notes: VaultNote[];
+  skipped: { key: string; reason: string }[];
+  missing: string[];
+}
+
+export interface VaultChoices {
+  notes: { key: string; kind: string; action: VaultAction }[];
+  links: { note: string; target: string; key: string | null }[];
+  firstPictureIsPortrait: boolean;
+}
+
+export interface VaultPreview {
+  original: string;
+  converted: string;
+  cut: boolean;
+}
+
+export interface ImportReport {
+  id: string;
+  name: string;
+  importedAt: string;
+  created: string[];
+  updated: string[];
+  skipped: { key: string; reason: string }[];
+  unconverted: { key: string; text: string; reason: string }[];
+  /** Entries beyond what the record keeps. */
+  unlisted: number;
+  missing: string[];
+}
+
+export interface ImportHistory {
+  imports: {
+    id: string;
+    name: string;
+    importedAt: string;
+    updatedAt: string | null;
+    pages: number;
+  }[];
+  /** Imports that stopped partway and could not be finished safely. */
+  interrupted: { folder: string; files: string[] }[];
+}
+
+// ---- Adventure packs. Mirrors storage/pack_export.rs and import/pack.rs. ----
+
+export interface PackSelection {
+  /** The pages the pack starts from. */
+  roots: string[];
+  /** Offered pages the GM ticked. */
+  include: string[];
+  /** Suggested pages the GM unticked. */
+  exclude: string[];
+  keepProgress: boolean;
+}
+
+export interface PackDetails {
+  title: string;
+  author: string;
+  terms: string;
+  description: string;
+  contentNotes: string[];
+}
+
+export interface PackRow {
+  id: string;
+  kind: string;
+  name: string;
+  group: "needed" | "linked" | "left";
+  why: string;
+  included: boolean;
+  playerCharacter: boolean;
+}
+
+export interface PastPack {
+  packId: string;
+  release: number;
+  savedAt: string;
+  details: PackDetails;
+  selection: PackSelection;
+}
+
+export interface PackPage {
+  id: string;
+  kind: string;
+  name: string;
+  playerCharacter: boolean;
+  /** Only a newer version of the app can import it. */
+  unsupported: boolean;
+  path: string;
+  notes: string[];
+}
+
+export interface PackView extends PackDetails {
+  token: string;
+  packId: string;
+  release: number;
+  rules: string;
+  createdAt: string;
+  root: string | null;
+  bytes: number;
+  pages: PackPage[];
+  files: {
+    path: string;
+    /** What the GM calls a picture for screens. */
+    name: string | null;
+    bytes: number;
+    size: [number, number] | null;
+  }[];
+}
+
+export interface PackExportReview extends PackView {
+  /** By path in the pack: what was changed or left out. */
+  changes: Record<string, string[]>;
+  /** Files that mention somebody who plays in this campaign. */
+  names: string[];
+  fileName: string;
+}
+
+export type PackPageState =
+  "new" | "unchanged" | "changed" | "edited" | "deleted";
+
+export interface PackImportReview extends PackView {
+  earlier: {
+    release: number;
+    importedAt: string;
+    state: "same" | "update" | "older";
+  } | null;
+  /** By the page's ID in the pack. Empty unless this is an update. */
+  states: Record<string, PackPageState>;
+  gone: string[];
+}
+
+export interface PackChoices {
+  skip: string[];
+  replace: string[];
+  copy: boolean;
+}
+
+export interface PackReport extends ImportReport {
+  /** The page to offer to open. */
+  root: string | null;
+  /** How many scenes were written. */
+  scenes: number;
+}
+
+export interface ImportedProperties {
+  source: string;
+  key: string;
+  properties: string;
+}
+
 /** Payload of the `campaign-files-changed` event: edits made outside this
  *  window (a sync client, another program, a player at the table). */
 export interface DiskChanges {
   scenesChanged?: boolean;
   effectsChanged?: boolean;
+  /** Captured lines changed. Only GM windows are told. */
+  capturesChanged?: boolean;
+  /** The party stash, or a copy beside it. */
+  stashChanged?: boolean;
   /** Only scene layouts or library records changed within the scene folders. */
   sceneFilesOnly?: boolean;
   /** Layout or library record changes with no picture or clip changes. */
@@ -128,6 +335,71 @@ export interface DiskChanges {
   /** The file version each changed element now has. A window already
    *  showing that version made the change itself and need not reload. */
   versions?: Record<string, string>;
+}
+
+/** A line jotted down mid-session, from `captures/<date>.md`. */
+export interface Capture {
+  id: string;
+  /** The day of its file; with `id`, what names the line. */
+  date: string;
+  /** Clock time with the capturing device's offset. */
+  time: string;
+  text: string;
+  settled: boolean;
+  outcome:
+    { type: "sorted"; id: string; name: string } | { type: "discarded" } | null;
+  /** More than one when a sync client left a conflict copy. */
+  copies: number;
+  otherTexts: string[];
+}
+
+export interface CaptureList {
+  lines: Capture[];
+  /** Lines in the files that are not captures; they are kept. */
+  unrecognised: number;
+  unreadable: string[];
+}
+
+/** A line, with the text the GM was looking at when they chose. */
+export type CaptureRef = Pick<Capture, "date" | "id" | "text">;
+
+export type CaptureOutcome =
+  { type: "sorted"; id: string } | { type: "discarded" } | { type: "waiting" };
+
+/** Who, besides the GM, reads a page in full. */
+export interface CaptureReaders {
+  everyone: boolean;
+  players: string[];
+}
+
+export interface PreparedSort {
+  /** Null until the GM agrees to `readers`. */
+  body: string | null;
+  baseVersion: string;
+  added: number;
+  readers: CaptureReaders | null;
+}
+
+/** One decision in a world review; see `src-tauri/src/storage/clocks.rs`. */
+export interface ClockDecision {
+  campaignId: string;
+  clock: string;
+  /** The stored clock and calendar the GM was looking at. */
+  expected: unknown;
+  calendar: unknown;
+  value: number;
+  through?: unknown;
+  completed?: unknown;
+  event?: { event: string; name: string; when?: unknown; body: string };
+}
+
+export interface ClockOutcome {
+  campaign: CampaignMeta;
+  event: Element | null;
+  /** Already saved by an earlier try; nothing was applied again. */
+  repeated: boolean;
+  /** The tick is saved, but its event is not, and why. */
+  pending: string | null;
 }
 
 /** Whether an error from a save is a version conflict. */
@@ -180,6 +452,14 @@ export interface SearchHit {
   matchedIn: "name" | "tag" | "body";
 }
 
+/** A shared page with the searched words in its text, as the player reads it. */
+export interface TextMatch {
+  id: string;
+  type: string;
+  name: string;
+  excerpt: string;
+}
+
 /** Keys owned by the element record itself; never part of `extra`. */
 export const RESERVED_ELEMENT_KEYS = new Set([
   "id",
@@ -220,6 +500,8 @@ export interface ElementKind {
   label: string;
   plural: string;
   family: ElementFamily;
+  /** Made by the app itself, never from a New list or by the assistant. */
+  builtIn?: boolean;
 }
 
 export type ElementFamily = "play" | "people" | "places" | "things" | "story";
@@ -232,6 +514,9 @@ export const ELEMENT_FAMILIES: { id: ElementFamily; label: string }[] = [
   { id: "story", label: "Story" },
 ];
 
+/** A page whose first table can be rolled. The id is in campaign files. */
+export const RANDOM_TABLE_KIND = "random-table";
+
 export const ELEMENT_KINDS: ElementKind[] = [
   { id: "arc", label: "Arc", plural: "Arcs", family: "play" },
   { id: "session", label: "Session", plural: "Sessions", family: "play" },
@@ -243,6 +528,19 @@ export const ELEMENT_KINDS: ElementKind[] = [
     family: "play",
   },
   { id: "note", label: "Note", plural: "Notes", family: "play" },
+  {
+    id: RANDOM_TABLE_KIND,
+    label: "Random table",
+    plural: "Random tables",
+    family: "play",
+  },
+  {
+    id: "theory",
+    label: "Theory board",
+    plural: "Theories",
+    family: "play",
+    builtIn: true,
+  },
   {
     id: "character",
     label: "Character",
@@ -258,7 +556,13 @@ export const ELEMENT_KINDS: ElementKind[] = [
   { id: "quest", label: "Quest", plural: "Quests", family: "story" },
   { id: "event", label: "Event", plural: "Events", family: "story" },
   { id: "lore", label: "Lore", plural: "Lore", family: "story" },
+  { id: "secret", label: "Secret", plural: "Secrets", family: "story" },
 ];
+
+/** The kinds a GM, or the assistant, can make a page of. */
+export const CREATABLE_KINDS: ElementKind[] = ELEMENT_KINDS.filter(
+  (k) => !k.builtIn,
+);
 
 export function kindById(id: string): ElementKind {
   return (
@@ -376,6 +680,9 @@ export interface TablePlayer {
   gm: boolean;
   /** At least one live socket is open for this seat right now. */
   online: boolean;
+  /** Its app has the pause button and shows pauses. Absent from hosts older
+   *  than the safety tools. */
+  safetyV1?: boolean;
 }
 
 /** Someone at the table, as everyone there sees them. Mirrors `RosterEntry`
@@ -861,6 +1168,8 @@ export interface HostStatus {
   gameRules?: GameRules;
   gameCatalogue?: GameInfo[];
   gameRooms?: GameRoom[];
+  /** The pause and Ask the table. Absent from hosts older than them. */
+  safety?: HostSafety;
 }
 
 export interface FoundTable {
@@ -873,6 +1182,16 @@ export interface FoundTable {
 
 export interface TableInfo {
   mapFogV1?: boolean;
+  /** The host keeps a party stash that a GM's device can edit. */
+  partyStashV1?: boolean;
+  /** The host can search the text of the shared pages. */
+  searchV1?: boolean;
+  /** The host keeps a quest's status from its players. */
+  questStatusV1?: boolean;
+  /** The host keeps private relations from players. Missing on older ones. */
+  relationsV1?: boolean;
+  /** Missing on a host that does not know secrets: it could reveal one. */
+  secretsV1?: boolean;
   liveProtocol?: string | null;
   playbackRevision?: number | null;
   name: string;
@@ -895,7 +1214,17 @@ export interface TableChange {
   playerId?: string | null;
   /** The recipient's exact name, sent on the first frame and on identity changes. */
   playerName?: string;
-  delta?: { reset: boolean; upserts: ElementSummary[]; removed: string[] };
+  delta?: {
+    reset: boolean;
+    upserts: ElementSummary[];
+    removed: string[];
+    /** The version of each upserted page, as opening it gives. */
+    versions?: Record<string, string>;
+    /** How the versions were made; only those of one scheme compare. */
+    scheme?: number;
+  };
+  /** The party stash as this player may see it, whenever that changed. */
+  stash?: SharedStash;
 
   version: number;
   /** The GM stopped hosting; leave the table. */
@@ -938,7 +1267,78 @@ export interface TableChange {
   /** The plugins switched on for this player: on the first frame and
    *  whenever the GM changes the set. Players only. */
   plugins?: SharedPlugin[];
+  /** The pause, its button and the agreed list: on the first frame and on
+   *  every change. Hosts older than the safety tools never send it. */
+  safety?: SafetyFrame;
+  /** Ask the table's round; `review` only on a GM's device. */
+  safetyRound?: { open: string | null; review?: SafetyEntry[] };
+  /** Answers to this socket's `safetyAnswer` commands. */
+  safetyAcks?: { submission: string; error?: string }[];
+  /** The theory board as this player may see it: on the first frame and
+   *  whenever that view changes. */
+  theories?: TheoryFrame;
 }
+
+// ---- Safety ------------------------------------------------------------------
+// Mirrors src-tauri/src/storage/safety.rs, table/share/safety.rs and
+// table/server/safety.rs. None of it ever names who asked for a pause.
+
+export interface SafetyFrame {
+  pauseEnabled: boolean;
+  pause: { id: string } | null;
+  /** People who could press the button right now. */
+  canPause: number;
+  /** Whether this device is given the agreed list. */
+  listed: boolean;
+  lines: string[];
+  veils: string[];
+}
+
+export interface SafetyEntry {
+  id: string;
+  text: string;
+}
+
+export type SafetyList = "lines" | "veils";
+
+/** The GM's settings, as the Safety panel edits them. */
+export interface SafetySettings {
+  pause: boolean;
+  lines: SafetyEntry[];
+  veils: SafetyEntry[];
+  /** Entries in `campaign.json` that cannot be read. */
+  unreadable: number;
+  /** The setting is not an object: edits are refused until it is repaired. */
+  broken: boolean;
+}
+
+export type SafetyEdit =
+  | { do: "pause"; on: boolean }
+  | { do: "add"; list: SafetyList; text: string }
+  | { do: "edit"; id: string; text: string }
+  | { do: "move"; id: string; to: SafetyList }
+  | { do: "remove"; id: string };
+
+/** What a GM's window knows of the pause and of Ask the table. */
+export interface HostSafety {
+  pause: { id: string } | null;
+  canPause: number;
+  /** The open round's id. */
+  round: string | null;
+  review: SafetyEntry[];
+}
+
+export type SafetyRoundAction =
+  | { do: "open" }
+  | { do: "close"; id: string }
+  | {
+      do: "accept";
+      campaignId: string;
+      id: string;
+      list: SafetyList;
+      text: string;
+    }
+  | { do: "discard"; id: string };
 
 // ---- Plugins ---------------------------------------------------------------
 // Mirrors src-tauri/src/storage/plugins.rs and src-tauri/src/table/share/plugins.rs.
@@ -1098,7 +1498,16 @@ export type TableCommand =
       room: string;
       move: unknown;
     }
-  | { t: "gameWatch"; epoch: number; room: string | null };
+  | { t: "gameWatch"; epoch: number; room: string | null }
+  | { t: "safetyPause"; epoch: number }
+  | { t: "safetyResume"; epoch: number; id: string }
+  | {
+      t: "safetyAnswer";
+      epoch: number;
+      round: string;
+      submission: string;
+      entries: string[];
+    };
 
 /**
  * What a player sends to write or change a note of their own at the table.
@@ -1123,4 +1532,38 @@ export interface TableSession {
   /** This device belongs to a GM: the GM screen, fed from the table. */
   gm: boolean;
   info: TableInfo;
+}
+
+// ---- Secrets (src-tauri/src/storage/secrets.rs) ------------------------------
+
+/** Who learned a secret: everyone at the table, or players by id. */
+export type Learners = "party" | string[];
+
+export type SecretOp =
+  | { type: "setTitle"; title: string }
+  | {
+      type: "putSource";
+      row: string;
+      element?: string;
+      note?: string;
+      closed?: boolean;
+    }
+  | { type: "removeSource"; row: string }
+  | {
+      type: "learn";
+      row: string;
+      by: Learners;
+      session?: string;
+      via?: string;
+      /** From the preview the GM was shown. Without it nothing is sent. */
+      approve?: string;
+    }
+  | { type: "send"; rows: string[]; approve: string }
+  | { type: "unlearn"; row: string };
+
+export interface SecretPreview {
+  title: string | null;
+  /** Missing when there is nothing to send, or not to everyone named. */
+  approve: string | null;
+  copies: { to: string[]; body: string }[];
 }
