@@ -6,7 +6,7 @@ A campaign is a folder. You can open it in any editor, put it in a cloud drive, 
 
 ```text
 my-campaign/
-  campaign.json              name, system, calendar, travel paces
+  campaign.json              name, system, calendar, travel paces, dismissed loose ends
   elements/
     character/
       harbourmaster-ivel.md
@@ -102,7 +102,30 @@ Links in bodies look like `[Name](cf://element/<id>)`. The id is the target's `i
 
 ## Campaign settings
 
-`campaign.json` holds the campaign's name, system, creation dates and settings: `rules` (`dnd5e` or `generic`), the `calendar` (months, weekdays, eras, today) and `travel` (hours per day and the list of paces).
+`campaign.json` holds the campaign's name, system, creation dates and settings: `rules` (`dnd5e` or `generic`), the `calendar` (months, weekdays, eras, today), `travel` (hours per day and the list of paces) and `looseEnds`.
+
+`looseEnds` holds what you chose on the [Loose ends](sessions-and-journals.md#loose-ends) page. The results themselves are worked out each time and never saved.
+
+```json
+"looseEnds": {
+  "sessions": 3,
+  "dismissed": {
+    "seen-once": {
+      "7f0c6a2e-1b1a-4f5c-9d2e-0e4f3a2b1c0d": {
+        "name": "Sister Oda",
+        "on": "2026-12-24",
+        "lastSession": "2d7a4c1e-88b0-4f8e-9a55-6f0c1b7e3d20"
+      }
+    }
+  }
+}
+```
+
+- `sessions` is how many played sessions count as recent, from 1 to 10. Anything else means 3.
+- `dismissed` has a group for each list: `quiet-quest`, `seen-once` and `unlinked`. Inside, the key is the page's `id`. `name` and `on` are there for you to read and are never matched.
+- `lastSession` is the last session that mentioned the page, or `null` if none had. The dismissal ends when a different session becomes the last one. `unlinked` does not use it.
+
+An entry the app cannot read is ignored, so the page is listed again. Delete `looseEnds` to start over. Players never receive any of it.
 
 ## Assistant conversations
 

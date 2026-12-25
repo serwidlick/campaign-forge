@@ -105,6 +105,9 @@ const PlayerScreen = deferredPanel(
 const ImportPdfPanel = deferredPanel(() =>
   import("@/features/import/ImportPdfPanel").then((m) => m.ImportPdfPanel),
 );
+const LooseEndsPanel = deferredPanel(() =>
+  import("@/features/loose-ends/LooseEndsPanel").then((m) => m.LooseEndsPanel),
+);
 const PrepPanel = deferredPanel(() =>
   import("@/features/prep/PrepPanel").then((m) => m.PrepPanel),
 );
@@ -159,6 +162,7 @@ export function BibleScreen() {
     | "plugins"
     | "import"
     | "prep"
+    | "loose-ends"
     | "trash"
   >(() => useCampaignStore.getState().landing ?? "elements");
   const setLanding = useCampaignStore((s) => s.setLanding);
@@ -210,7 +214,8 @@ export function BibleScreen() {
           v === "table" ||
           v === "plugins" ||
           v === "import" ||
-          v === "prep"
+          v === "prep" ||
+          v === "loose-ends"
             ? "elements"
             : v,
         );
@@ -624,6 +629,7 @@ export function BibleScreen() {
   const bibleActive =
     view === "import" ||
     view === "prep" ||
+    view === "loose-ends" ||
     (view === "elements" && listKind !== "map" && listKind !== "encounter");
   const seated = hosting?.players.length ?? 0;
 
@@ -1020,11 +1026,13 @@ export function BibleScreen() {
                             ? "Import a PDF"
                             : view === "prep"
                               ? "Prep next session"
-                              : view === "trash"
-                                ? "Recently deleted"
-                                : filter
-                                  ? filterNames(filter).plural
-                                  : "Everything"}
+                              : view === "loose-ends"
+                                ? "Loose ends"
+                                : view === "trash"
+                                  ? "Recently deleted"
+                                  : filter
+                                    ? filterNames(filter).plural
+                                    : "Everything"}
               </span>
               <span className="flex-1" />
               {view === "elements" &&
@@ -1112,10 +1120,18 @@ export function BibleScreen() {
                     onChoose={setPrepChoice}
                     onClose={() => setView("elements")}
                   />
+                ) : view === "loose-ends" ? (
+                  <LooseEndsPanel
+                    key={`${campaign.id}:${campaign.path}`}
+                    onClose={() => setView("elements")}
+                  />
                 ) : calendarOpen && view === "timeline" ? (
                   <CalendarSettings onClose={() => setCalendarOpen(false)} />
                 ) : view === "elements" && filter === null && !selected ? (
-                  <OverviewPanel onNew={startNew} />
+                  <OverviewPanel
+                    onNew={startNew}
+                    onLooseEnds={() => setView("loose-ends")}
+                  />
                 ) : selected ? (
                   <ElementEditorFor
                     key={`${selected.id}:${revisions[selected.id] ?? 0}`}

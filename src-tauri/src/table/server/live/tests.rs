@@ -1,5 +1,6 @@
 use super::*;
 mod chat_plugin;
+mod loose_ends;
 mod screens;
 mod sheets;
 use futures_util::{SinkExt, StreamExt};
