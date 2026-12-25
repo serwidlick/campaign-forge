@@ -5,7 +5,6 @@ import {
   ChevronLeft,
   Eye,
   FileArchive,
-  FileUp,
   Library,
   PanelsTopLeft,
   Puzzle,
@@ -36,6 +35,7 @@ import { ErrorBanner } from "@/components/ErrorBanner";
 import { Rail, RailButton, RailDivider, RailSpacer } from "@/components/Rail";
 import { ThemePicker } from "@/components/ThemePicker";
 import { deferredPanel } from "@/components/deferred-panel";
+import { ImportMenu } from "@/features/import/ImportMenu";
 import { JournalList } from "@/features/journal/JournalList";
 import { isShared, localPreviewSource } from "@/features/player/player-model";
 import { PluginsScreen } from "@/features/plugins/PluginsScreen";
@@ -105,6 +105,9 @@ const PlayerScreen = deferredPanel(
 const ImportPdfPanel = deferredPanel(() =>
   import("@/features/import/ImportPdfPanel").then((m) => m.ImportPdfPanel),
 );
+const VaultImportPanel = deferredPanel(() =>
+  import("@/features/import/VaultImportPanel").then((m) => m.VaultImportPanel),
+);
 const PrepPanel = deferredPanel(() =>
   import("@/features/prep/PrepPanel").then((m) => m.PrepPanel),
 );
@@ -158,6 +161,7 @@ export function BibleScreen() {
     | "table"
     | "plugins"
     | "import"
+    | "vault"
     | "prep"
     | "trash"
   >(() => useCampaignStore.getState().landing ?? "elements");
@@ -210,6 +214,7 @@ export function BibleScreen() {
           v === "table" ||
           v === "plugins" ||
           v === "import" ||
+          v === "vault" ||
           v === "prep"
             ? "elements"
             : v,
@@ -623,6 +628,7 @@ export function BibleScreen() {
   const listKind = view === "elements" ? filter?.kind : undefined;
   const bibleActive =
     view === "import" ||
+    view === "vault" ||
     view === "prep" ||
     (view === "elements" && listKind !== "map" && listKind !== "encounter");
   const seated = hosting?.players.length ?? 0;
@@ -875,22 +881,11 @@ export function BibleScreen() {
                   >
                     <Plus size={14} /> New
                   </Button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setView((v) => (v === "import" ? "elements" : "import"))
-                    }
-                    title="Import a PDF and build elements from it"
-                    aria-label="Import a PDF"
-                    aria-pressed={view === "import"}
-                    className={`rounded-md p-1.5 transition-colors ${
-                      view === "import"
-                        ? "bg-ember-500/25 text-ember-200"
-                        : "text-ink-400 hover:bg-ink-800 hover:text-ink-200"
-                    }`}
-                  >
-                    <FileUp size={14} />
-                  </button>
+                  <ImportMenu
+                    active={view === "import" || view === "vault" ? view : null}
+                    onOpen={(next) => setView(next)}
+                    onClose={() => setView("elements")}
+                  />
                 </div>
 
                 {newName !== null && (
@@ -1018,13 +1013,15 @@ export function BibleScreen() {
                           ? "Journal"
                           : view === "import"
                             ? "Import a PDF"
-                            : view === "prep"
-                              ? "Prep next session"
-                              : view === "trash"
-                                ? "Recently deleted"
-                                : filter
-                                  ? filterNames(filter).plural
-                                  : "Everything"}
+                            : view === "vault"
+                              ? "Import a vault"
+                              : view === "prep"
+                                ? "Prep next session"
+                                : view === "trash"
+                                  ? "Recently deleted"
+                                  : filter
+                                    ? filterNames(filter).plural
+                                    : "Everything"}
               </span>
               <span className="flex-1" />
               {view === "elements" &&
@@ -1105,6 +1102,8 @@ export function BibleScreen() {
                   <GraphPanel />
                 ) : view === "import" ? (
                   <ImportPdfPanel onClose={() => setView("elements")} />
+                ) : view === "vault" ? (
+                  <VaultImportPanel onClose={() => setView("elements")} />
                 ) : view === "prep" ? (
                   <PrepPanel
                     key={`${campaign.id}:${campaign.path}:${prepVisit}`}

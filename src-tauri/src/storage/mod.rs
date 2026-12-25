@@ -8,6 +8,7 @@
 //!   elements/<kind>/<slug>.md  one Markdown file per world-bible element,
 //!                              YAML frontmatter + body
 //!   conversations/<id>.json    saved assistant conversations (GM-only)
+//!   imports/<id>.json          what each vault import brought in (GM-only)
 //!   scenes/<slug>.md           prepared layouts and notes (GM-only)
 //!   screen-media/<id>.md       picture approvals and private clip metadata
 //!   assets/screen/<id>.*       private picture, audio and video originals
@@ -27,6 +28,8 @@ mod elements;
 mod error;
 pub(crate) mod fog;
 mod frontmatter;
+#[cfg(desktop)]
+pub(crate) mod import;
 mod links;
 mod model;
 pub mod plugins;
@@ -396,6 +399,8 @@ impl AppState {
         upgrade::check_open(&root)?;
         let meta = campaign::open(&root)?;
         scenes::recover_effects(&root);
+        #[cfg(desktop)]
+        import::recover(&root);
         self.set_open(root, meta.clone())?;
         Ok(meta)
     }

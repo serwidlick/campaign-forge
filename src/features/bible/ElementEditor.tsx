@@ -49,6 +49,7 @@ import {
   matchesSharedDraft,
   shareDraft,
 } from "./player-section";
+import { ImportedProperties } from "@/features/import/ImportedProperties";
 import { MentionPopup } from "./MentionPopup";
 
 const AUTOSAVE_MS = 600;
@@ -330,6 +331,32 @@ export function ElementEditor({ element, panel }: Props) {
     editor.commands.focus("end");
   }
 
+  /** At the top, so it stays above any Players know section. */
+  function insertImportedProperties(yaml: string) {
+    const text = yaml.replace(/\r\n?/g, "\n").trimEnd();
+    const fenced = /^[ \t]*`{3,}/m.test(text);
+    if (source !== null || (editor && fenced)) {
+      const fence = "`".repeat(
+        Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)),
+      );
+      updateSource(
+        fence +
+          "yaml\n" +
+          text +
+          "\n" +
+          fence +
+          "\n\n" +
+          (source ?? editor?.getMarkdown() ?? ""),
+      );
+      return;
+    }
+    editor?.commands.insertContentAt(0, {
+      type: "codeBlock",
+      attrs: { language: "yaml" },
+      content: [{ type: "text", text }],
+    });
+  }
+
   async function handleDelete() {
     setConfirmingDelete(false);
     // Don't accept fresh typing after the final flush on a slow host.
@@ -580,6 +607,14 @@ export function ElementEditor({ element, panel }: Props) {
             </label>
           )}
         </div>
+
+        <ImportedProperties
+          id={element.id}
+          // Everything outside a Players know section goes out with a shared
+          // page, so there is no private place to copy to without one.
+          canCopy={!shared || playersSection === "section"}
+          onCopy={insertImportedProperties}
+        />
 
         {(linksTo.length > 0 || linkedFrom.length > 0) && (
           <aside className="mx-auto mt-12 max-w-3xl border-t border-ink-800 pt-4">

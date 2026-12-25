@@ -84,7 +84,7 @@ Expand **What to roll** for ability checks, saving throws, initiative, death sav
 
 Use **Actions and spells** for a target save, direct effect or information. For a saving throw, choose the target’s ability and enter the DC or leave it blank to use the spell save DC. For direct healing, enter a formula such as `1d4+3`. **Roll healing** shows a private result without changing HP or slots. You can always read the formula and roll physical dice. To repair an old attack, choose **Convert to action**, review the proposed fields, then select **Replace attack** or **Cancel**.
 
-The `sheet` field lives in the character file’s frontmatter. For a PDF, use **Import a PDF** and choose **5e character sheet** to review the character before saving.
+The `sheet` field lives in the character file’s frontmatter. For a PDF, choose **PDF or text** from the **Import** menu, then **5e character sheet** to review the character before saving.
 
 ## Creature stat blocks
 
@@ -100,7 +100,7 @@ A **Document** is an element that carries a PDF: a rulebook, a handout, a letter
 
 Because it is an element you can @-mention it, open it beside a session with Ctrl+click, and share it with players as a handout.
 
-To build elements out of a PDF rather than just keep it, see [Importing a PDF](importing-a-pdf.md).
+To build elements out of a PDF rather than just keep it, see [Importing a PDF](importing-a-pdf.md). Notes you already keep as Markdown can come in with their links: see [Importing an Obsidian vault](importing-a-vault.md).
 
 ## Finding things
 
