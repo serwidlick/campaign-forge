@@ -43,7 +43,7 @@ An **Oracle** panel sits beside the entry while the Journal is open. Hide or sho
 - **Ask** answers yes or no. Type a question if you like, choose **Unlikely**, **Even** or **Likely**, and press Enter. With the built-in tables some kind of yes comes up 40%, 50% or 60% of the time.
 - **Prompt me** rolls two words, such as “Conceal · Debt”, for when a yes or no is not enough.
 - **Roll a table** rolls any [random table](world-bible.md#random-tables) in the campaign, with the ones you used last at the top.
-- **Improvise NPC** opens the [same panel](world-bible.md#improvising-an-npc) as elsewhere. Once you keep someone, the Oracle offers a link to their page.
+- **Improvise NPC** opens the [same panel](world-bible.md#improvising-an-npc) as elsewhere, under the Oracle so you can see both. Once you keep someone, the Oracle offers a link to their page.
 
 Nothing is written until you press **Add to entry**, so you decide which answers count. The panel remembers the last ten until you close the campaign; press one under **Earlier** to bring it back.
 

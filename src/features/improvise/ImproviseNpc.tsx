@@ -37,9 +37,16 @@ const FIELD =
 
 /**
  * A stranger the players just met, over whatever page is open. Nothing is
- * written until Keep, and keeping leaves the workspace as it is.
+ * written until Keep, and keeping leaves the workspace as it is. Docked, it
+ * fills the space it is given instead of floating.
  */
-export function ImproviseNpc({ onClose }: { onClose: () => void }) {
+export function ImproviseNpc({
+  docked = false,
+  onClose,
+}: {
+  docked?: boolean;
+  onClose: () => void;
+}) {
   const { npcs, at, rolling, roll, step } = useImproviseStore();
   const npc = npcs[at];
   const [choosing, setChoosing] = useState(false);
@@ -60,7 +67,11 @@ export function ImproviseNpc({ onClose }: { onClose: () => void }) {
         e.stopPropagation();
         onClose();
       }}
-      className="fixed right-4 top-12 z-30 flex max-h-[calc(100dvh-4rem)] w-[min(26rem,calc(100vw-2rem))] flex-col gap-3 overflow-y-auto rounded-xl border border-ink-700 bg-ink-900 p-4 text-sm text-ink-200 shadow-xl"
+      className={`flex flex-col gap-3 overflow-y-auto bg-ink-900 p-4 text-sm text-ink-200 ${
+        docked
+          ? "h-full"
+          : "fixed right-4 top-12 z-30 max-h-[calc(100dvh-4rem)] w-[min(26rem,calc(100vw-2rem))] rounded-xl border border-ink-700 shadow-xl"
+      }`}
     >
       <header className="flex items-center gap-2">
         <h2 className="font-semibold text-ink-100">Improvise an NPC</h2>

@@ -205,7 +205,17 @@ try {
   assert.match(await body(1), /^Long ago\. Mine\.\n\n> \*\*Doors/);
 
   // A kept NPC is added as a link to its page.
+  // The NPC panel covers neither the Oracle nor the entry, even in a small
+  // window.
+  await tab.setViewportSize({ width: 1280, height: 720 });
   await oracle.getByRole("button", { name: "Improvise NPC" }).click();
+  const npc = tab.getByRole("dialog", { name: "Improvise an NPC" });
+  const [above, below] = [await oracle.boundingBox(), await npc.boundingBox()];
+  assert.ok(above.height > 200 && above.y + above.height <= below.y + 1);
+  assert.ok(below.x >= above.x - 1);
+  await question.click();
+  if (process.env.SCREENSHOT_NPC)
+    await tab.screenshot({ path: process.env.SCREENSHOT_NPC });
   await button("Keep").click();
   await button("Kept").waitFor();
   await tab.keyboard.press("Escape");

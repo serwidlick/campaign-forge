@@ -227,6 +227,17 @@ export function BibleScreen() {
   const oracleOpen = useSoloStore((s) => s.open);
   const setOracleOpen = useSoloStore((s) => s.setOpen);
   const withOracle = view === "journal" && readSolo(campaign).enabled;
+  const oracleShown = withOracle && oracleOpen;
+  const improvisePanel = improvising && (
+    <ImproviseNpc
+      docked={oracleShown}
+      onClose={() => {
+        setImprovising(false);
+        const opener = improviseOpener.current;
+        (opener?.isConnected ? opener : improviseButton.current)?.focus();
+      }}
+    />
+  );
   const [playerPreview, setPlayerPreview] = useState(false);
   const [previewAs, setPreviewAs] = useState<string | null>(null);
   const openCharacter = useCallback(
@@ -999,7 +1010,7 @@ export function BibleScreen() {
           <Panel minSize={420} className="flex flex-col bg-ink-950">
             {/* The table bar: where the table stands, and the player preview,
               always in reach while running a session. */}
-            <div className="flex items-center gap-2 border-b border-ink-800 bg-ink-900/60 px-3 py-1 text-xs">
+            <div className="flex flex-wrap items-center gap-2 border-b border-ink-800 bg-ink-900/60 px-3 py-1 text-xs">
               <span className="truncate text-ink-400">
                 {view === "table"
                   ? "Table"
@@ -1201,20 +1212,31 @@ export function BibleScreen() {
           </Panel>
 
           {/* ---- Oracle, for solo play --------------------------------- */}
-          {withOracle && oracleOpen && (
+          {oracleShown && (
             <>
               <Separator className={SEPARATOR_CLASS} />
               <Panel defaultSize={300} minSize={250} maxSize={480}>
-                <OraclePanel
-                  onClose={() => {
-                    setOracleOpen(false);
-                    oracleButton.current?.focus();
-                  }}
-                  onImprovise={(opener) => {
-                    improviseOpener.current = opener;
-                    setImprovising(true);
-                  }}
-                />
+                {/* An improvised NPC shares this column, so it covers
+                    neither the Oracle nor the entry. */}
+                <div className="flex h-full flex-col">
+                  <div className="min-h-0 flex-1">
+                    <OraclePanel
+                      onClose={() => {
+                        setOracleOpen(false);
+                        oracleButton.current?.focus();
+                      }}
+                      onImprovise={(opener) => {
+                        improviseOpener.current = opener;
+                        setImprovising(true);
+                      }}
+                    />
+                  </div>
+                  {improvisePanel && (
+                    <div className="h-1/2 border-t border-ink-700">
+                      {improvisePanel}
+                    </div>
+                  )}
+                </div>
               </Panel>
             </>
           )}
@@ -1230,15 +1252,7 @@ export function BibleScreen() {
           )}
         </Group>
       </div>
-      {improvising && (
-        <ImproviseNpc
-          onClose={() => {
-            setImprovising(false);
-            const opener = improviseOpener.current;
-            (opener?.isConnected ? opener : improviseButton.current)?.focus();
-          }}
-        />
-      )}
+      {!oracleShown && improvisePanel}
       {mancerName !== null && (
         <Charactermancer5e
           initialName={mancerName}
