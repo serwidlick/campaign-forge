@@ -180,6 +180,14 @@ export interface SearchHit {
   matchedIn: "name" | "tag" | "body";
 }
 
+/** A shared page with the searched words in its text, as the player reads it. */
+export interface TextMatch {
+  id: string;
+  type: string;
+  name: string;
+  excerpt: string;
+}
+
 /** Keys owned by the element record itself; never part of `extra`. */
 export const RESERVED_ELEMENT_KEYS = new Set([
   "id",
@@ -873,6 +881,8 @@ export interface FoundTable {
 
 export interface TableInfo {
   mapFogV1?: boolean;
+  /** The host can search the text of the shared pages. */
+  searchV1?: boolean;
   liveProtocol?: string | null;
   playbackRevision?: number | null;
   name: string;
@@ -895,7 +905,15 @@ export interface TableChange {
   playerId?: string | null;
   /** The recipient's exact name, sent on the first frame and on identity changes. */
   playerName?: string;
-  delta?: { reset: boolean; upserts: ElementSummary[]; removed: string[] };
+  delta?: {
+    reset: boolean;
+    upserts: ElementSummary[];
+    removed: string[];
+    /** The version of each upserted page, as opening it gives. */
+    versions?: Record<string, string>;
+    /** How the versions were made; only those of one scheme compare. */
+    scheme?: number;
+  };
 
   version: number;
   /** The GM stopped hosting; leave the table. */

@@ -126,6 +126,13 @@ struct SharedOne {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct SharedSearch {
+    query: String,
+    player_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Spotlight {
     id: Option<String>,
     /// One person (a roster key); absent for everyone.
@@ -328,6 +335,11 @@ pub async fn call(app: &AppHandle, command: &str, args_json: Value) -> Result<Va
                 player_id: Some(&p.id),
             });
             ok(share::shared_element(&state, &a.id, viewer.as_ref()).map_err(storage_error)?)
+        }
+        "search_shared_elements" => {
+            let a: SharedSearch = args(args_json)?;
+            let player = a.player_id.as_deref();
+            ok(share::search::preview_search(&state, &a.query, player).map_err(storage_error)?)
         }
         "table_host_status" => ok(table(app).host_status().map_err(table_error)?),
         "table_spotlight" => {

@@ -241,6 +241,7 @@ export const useTableStore = create<TableState>((set, get) => {
         if (seated?.gm) get().readMarks?.seat(null, "");
         else if (seated)
           get().readMarks?.seat(seated.playerId, seated.playerName);
+        if (next.delta) get().readMarks?.sent(next.delta);
         if (next.delta?.reset) get().readMarks?.list(get().elements);
         // Frames on one socket arrive in order and each new socket starts
         // with the roster, so the latest one always replaces ours.

@@ -54,6 +54,7 @@ import type {
   TableChange,
   TableCommand,
   TableSession,
+  TextMatch,
   TrashedElement,
 } from "./types";
 import { deviceLabel, web } from "./web-table";
@@ -125,6 +126,8 @@ async function webCommand(
       return web.session();
     case "table_fetch_element":
       return web.fetchElement(args.id as string);
+    case "table_search":
+      return web.search(args.query as string);
     case "table_fetch_asset":
       return web.fetchAsset(args.path as string);
     case "table_patch_sheet":
@@ -690,6 +693,14 @@ export const storage = {
     });
   },
 
+  /** What that preview's search would find in the text of its pages. */
+  searchSharedElements(query: string, playerId?: string) {
+    return call<TextMatch[]>("search_shared_elements", {
+      query,
+      playerId: playerId ?? null,
+    });
+  },
+
   readSharedElement(id: string, playerId?: string) {
     return call<Element | null>("read_shared_element", {
       id,
@@ -809,6 +820,11 @@ export const table = {
   },
   fetchElement(id: string) {
     return ipc<Element | null>("table_fetch_element", { id });
+  },
+  /** Player: the shared pages with these words in their text. Only when the
+   *  host's info has `searchV1`. */
+  search(query: string) {
+    return ipc<TextMatch[]>("table_search", { query });
   },
   fetchAsset(path: string) {
     return ipc<ArrayBuffer>("table_fetch_asset", { path });

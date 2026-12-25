@@ -20,8 +20,14 @@ table.join = async (address, name) => ({
   playerName: name,
   playerId: "tam",
   gm: false,
-  info: { name: "The Salt Road", version: 1, players: [] },
+  info: {
+    name: "The Salt Road",
+    version: 1,
+    players: [],
+    searchV1: new URLSearchParams(location.search).has("search"),
+  },
 });
+table.search = async (query) => window.searchHost(query);
 table.leave = async () => {};
 table.discoverStop = async () => {};
 table.fetchElement = async (id) => {
@@ -34,7 +40,13 @@ window.share = (elements) => {
     version: 1,
     gm: false,
     spotlightSeq: 0,
-    delta: { reset: true, removed: [], upserts: elements },
+    delta: {
+      reset: true,
+      removed: [],
+      upserts: elements,
+      versions: Object.fromEntries(elements.map((e) => [e.id, e.version])),
+      scheme: 1,
+    },
   };
   if (waiting.length) waiting.shift().resolve(frame);
   else queue.push(frame);
