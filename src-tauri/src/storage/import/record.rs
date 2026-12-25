@@ -28,6 +28,9 @@ pub struct Record {
     pub updated_at: Option<String>,
     /// A key can appear twice after **Separate page**. The last one counts.
     pub items: Vec<Item>,
+    /// Which release of an adventure pack this was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack: Option<PackSource>,
     #[serde(default)]
     pub assets: Vec<Asset>,
     /// The rest describes the latest import only.
@@ -53,6 +56,12 @@ pub struct Source {
     pub kind: String,
     /// The chosen folder's own name. Never its path.
     pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackSource {
+    pub id: String,
+    pub release: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -113,6 +122,7 @@ impl Record {
             imported_at: crate::storage::model::now_rfc3339(),
             updated_at: None,
             items: Vec::new(),
+            pack: None,
             assets: Vec::new(),
             created: Vec::new(),
             updated: Vec::new(),

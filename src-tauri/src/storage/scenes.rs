@@ -9,6 +9,8 @@ pub(crate) use effects::file_dialog as effect_pack_dialog;
 mod media;
 mod mix;
 pub(crate) use mix::{AudioGroup, CueEvent, GroupMode, Track};
+#[cfg(desktop)]
+pub(super) mod pack;
 mod pixels;
 #[cfg(desktop)]
 mod probe;

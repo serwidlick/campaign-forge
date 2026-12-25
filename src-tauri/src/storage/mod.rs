@@ -8,7 +8,8 @@
 //!   elements/<kind>/<slug>.md  one Markdown file per world-bible element,
 //!                              YAML frontmatter + body
 //!   conversations/<id>.json    saved assistant conversations (GM-only)
-//!   imports/<id>.json          what each vault import brought in (GM-only)
+//!   imports/<id>.json          what each vault or pack brought in (GM-only)
+//!   adventure-packs/<id>.json  what each exported pack was made of (GM-only)
 //!   scenes/<slug>.md           prepared layouts and notes (GM-only)
 //!   screen-media/<id>.md       picture approvals and private clip metadata
 //!   assets/screen/<id>.*       private picture, audio and video originals
@@ -32,6 +33,8 @@ mod frontmatter;
 pub(crate) mod import;
 mod links;
 mod model;
+#[cfg(desktop)]
+pub(crate) mod pack_export;
 pub mod plugins;
 pub(crate) mod scenes;
 mod search;
