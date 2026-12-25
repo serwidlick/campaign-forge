@@ -51,17 +51,19 @@ function asNumber(v: unknown): number | null {
 
 function asBeat(v: unknown): Beat | null {
   if (!v || typeof v !== "object") return null;
-  const o = v as Record<string, unknown>;
+  // Fields from a newer version stay on the beat, so an edit keeps them.
+  const { encounterId, ...o } = v as Record<string, unknown>;
   const role = BEAT_ROLES.includes(o.role as BeatRole)
     ? (o.role as BeatRole)
     : "beat";
   return {
+    ...o,
     id: asString(o.id) ?? newBeatId(),
     title: typeof o.title === "string" ? o.title : "",
     notes: typeof o.notes === "string" ? o.notes : "",
     role,
     done: o.done === true,
-    ...(asString(o.encounterId) ? { encounterId: String(o.encounterId) } : {}),
+    ...(asString(encounterId) ? { encounterId: String(encounterId) } : {}),
   };
 }
 
@@ -123,6 +125,18 @@ export function nextSessionNumber(elements: ElementSummary[]): number {
     .filter((e) => e.type === "session")
     .reduce((m, e) => Math.max(m, asNumber(e.number) ?? 0), 0);
   return max + 1;
+}
+
+/** Name and fields of a new planned session, for `createElement`. */
+export function newSession(
+  elements: ElementSummary[],
+  arc: string | null,
+): [name: string, fields: Record<string, unknown>] {
+  const number = nextSessionNumber(elements);
+  return [
+    `Session ${number}`,
+    { ...(arc ? { arc } : {}), number, status: "planned", beats: [] },
+  ];
 }
 
 export function bySessionNumber(a: ElementSummary, b: ElementSummary): number {
