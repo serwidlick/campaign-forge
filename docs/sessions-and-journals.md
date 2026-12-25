@@ -17,7 +17,7 @@ A session is one evening at the table. Its panel holds:
 - **In-world date**: when it happens in your calendar, so it appears on the timeline.
 - **Beats**: the ordered plan for the evening. Add beats, reorder them, mark one as the **main encounter** and one as the **cliffhanger**, tick them off as they happen. Create an [encounter](encounters.md) first, then pick it in the beat’s **No linked encounter** menu. Choose **Open encounter** to run it, or Ctrl+click to open it beside the session. The link follows renames and is independent of the main encounter marker.
 
-The body is for anything else: the recap you read out, notes, loot, what changed.
+The body is for anything else: the recap you read out, notes, loot, what changed. After you keep an [improvised NPC](world-bible.md#improvising-an-npc), **Add to session** links them under **Notes** here.
 
 In [Scenes → Queue](playing-at-the-table.md#run-a-session), link a playlist cue to a session and an optional beat. If an older session needs permanent links, choose **Save missing beat IDs** before selecting a beat. A failed save leaves the cue unlinked. Deleting a linked beat leaves the cue available to repair.
 

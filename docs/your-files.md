@@ -101,7 +101,7 @@ A [random table](world-bible.md#random-tables) has `type: random-table` and no k
 
 ## Campaign settings
 
-`campaign.json` holds the campaign's name, system, creation dates and settings: `rules` (`dnd5e` or `generic`), the `calendar` (months, weekdays, eras, today) and `travel` (hours per day and the list of paces).
+`campaign.json` holds the campaign's name, system, creation dates and settings: `rules` (`dnd5e` or `generic`), the `calendar` (months, weekdays, eras, today), `travel` (hours per day and the list of paces) and `improvise` (the ids of the random tables chosen for [improvised NPCs](world-bible.md#improvising-an-npc)).
 
 ## Assistant conversations
 

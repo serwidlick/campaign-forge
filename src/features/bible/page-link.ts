@@ -268,6 +268,19 @@ function defaultCaret(text: string): number {
 }
 
 /**
+ * The text with a link in a paragraph of its own at the given place, or at
+ * the end of the GM's own text. The same checks apply as for a typed link.
+ */
+export function withPageLink(
+  text: string,
+  link: string,
+  at = defaultCaret(text),
+): string {
+  const { offset, before, after } = placeLink(text, at, true);
+  return text.slice(0, offset) + before + link + after + text.slice(offset);
+}
+
+/**
  * Types a link at the caret of a Markdown text area, replacing any selection,
  * or at the nearest place where it leaves the rest of the page as it is.
  * `placed` is false when the GM has not put the caret anywhere yet.

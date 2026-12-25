@@ -18,6 +18,7 @@ import {
   Sparkles,
   Swords,
   Trash2,
+  UserPlus,
   X,
 } from "lucide-react";
 import {
@@ -25,6 +26,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
@@ -36,6 +38,7 @@ import { ErrorBanner } from "@/components/ErrorBanner";
 import { Rail, RailButton, RailDivider, RailSpacer } from "@/components/Rail";
 import { ThemePicker } from "@/components/ThemePicker";
 import { deferredPanel } from "@/components/deferred-panel";
+import { ImproviseNpc } from "@/features/improvise/ImproviseNpc";
 import { JournalList } from "@/features/journal/JournalList";
 import { isShared, localPreviewSource } from "@/features/player/player-model";
 import { PluginsScreen } from "@/features/plugins/PluginsScreen";
@@ -208,6 +211,8 @@ export function BibleScreen() {
       }),
     [],
   );
+  const [improvising, setImprovising] = useState(false);
+  const improviseButton = useRef<HTMLButtonElement>(null);
   const [playerPreview, setPlayerPreview] = useState(false);
   const [previewAs, setPreviewAs] = useState<string | null>(null);
   const openCharacter = useCallback(
@@ -1048,6 +1053,16 @@ export function BibleScreen() {
                 </button>
               )}
               <button
+                ref={improviseButton}
+                type="button"
+                aria-expanded={improvising}
+                onClick={() => setImprovising((open) => !open)}
+                title="Roll a name, a want and a quirk"
+                className="flex items-center gap-1 whitespace-nowrap rounded-md border border-ink-700 px-2 py-0.5 text-[11px] text-ink-200 transition-colors hover:bg-ink-800"
+              >
+                <UserPlus size={12} /> Improvise NPC
+              </button>
+              <button
                 type="button"
                 onClick={() => setPlayerPreview(true)}
                 title={`Preview as a player (${sharedCount} shared)`}
@@ -1167,6 +1182,14 @@ export function BibleScreen() {
           )}
         </Group>
       </div>
+      {improvising && (
+        <ImproviseNpc
+          onClose={() => {
+            setImprovising(false);
+            improviseButton.current?.focus();
+          }}
+        />
+      )}
       {mancerName !== null && (
         <Charactermancer5e
           initialName={mancerName}

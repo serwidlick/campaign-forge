@@ -77,6 +77,19 @@ The heading of the first column says how to roll.
 
 A new random table has an empty **Players know** section, so sharing the page shows players its name and tags but none of its rows. Players have no **Roll** button.
 
+## Improvising an NPC
+
+When the players talk to someone you never planned, press **Improvise NPC** beside **Preview**. A small panel rolls a name, a want and a quirk over whatever page is open. It needs no network and no assistant, and players never see it.
+
+- Reroll or edit any line on its own. **New NPC** rolls all three again, and **Previous** steps back through the last ten.
+- Nothing is saved until you press **Keep**, which writes an ordinary private NPC page with the want and quirk under **At a glance**. The page you were on stays open. Use **Open** or **Open beside** to go to the new one.
+- **Add to session** puts a link to the kept NPC at the end of the session’s **Notes**. It suggests the session on screen, or else the one with the highest number, and you can pick another.
+- Closing the panel keeps its NPCs until you close the campaign. Ones you did not keep are then gone.
+
+If saving is interrupted, the panel keeps the text and offers **Retry saving**, which finishes the same page. Do this before closing the campaign.
+
+The words come from short lists built into the app. To use your own, open **Choose tables…** and pick a [random table](#random-tables) for each line, or press **Copy the starter lists into this campaign** to get three tables you can edit. For a first and family name, make a table whose row links to two others. If a chosen table is missing or has nothing to roll, the panel says so and uses the built-in list until the table is back.
+
 ## Creating a character
 
 In a D&D 5e campaign, naming a new character offers three ways to start:

@@ -425,6 +425,26 @@ async fn plain_table() -> Table {
     plain_table_with_code("123456").await
 }
 
+#[tokio::test]
+async fn players_never_receive_the_improvise_setting() {
+    let table = plain_table().await;
+    let campaign = table.app.state::<AppState>();
+    let extra = serde_json::from_value(json!({
+        "improvise": { "npc": { "name": "11111111-2222-3333-4444-555555555555" } },
+        "calendar": { "months": [{ "name": "Thaw", "days": 30 }] },
+    }))
+    .unwrap();
+    campaign.update_campaign(None, None, Some(extra)).unwrap();
+    let meta = campaign.current_campaign().unwrap();
+    assert!(meta.extra.contains_key("improvise"));
+    let raw = json!(info_of(&table.served).ok().unwrap()).to_string();
+    assert!(raw.contains("Thaw"), "{raw}");
+    assert!(
+        !raw.contains("improvise") && !raw.contains("11111111"),
+        "{raw}"
+    );
+}
+
 // The mock runtime uses the same remote GM authorisation and screen
 // handler as the desktop host, without registering unrelated GM commands.
 async fn scene_call(

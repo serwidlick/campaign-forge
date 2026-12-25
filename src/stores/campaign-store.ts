@@ -39,6 +39,31 @@ interface Layout {
   paneIds: string[];
 }
 
+/** A page to write in one go, without opening it. */
+export interface KeepPage {
+  kind: string;
+  name: string;
+  body: string;
+  extra?: Record<string, unknown>;
+}
+
+/** What a failed `keepElement` already did, so a retry finishes that page
+ *  instead of writing a second one. */
+export interface KeepAttempt {
+  /** Every page there was before the first try. */
+  known: string[];
+  /** The name the page was created with. */
+  name: string;
+  created?: Element;
+  /** The last text sent, which may have arrived although the reply did not. */
+  sent?: { name: string; body: string };
+  /** Somebody else changed the page, so it is no longer ours to fill in. */
+  changed?: boolean;
+}
+
+export type KeepResult =
+  { element: Element } | { error: string; attempt?: KeepAttempt };
+
 type NavigationResult = "main" | "pane" | "cancelled" | "failed";
 
 interface UnsavedSetting {
@@ -128,6 +153,12 @@ interface CampaignState {
     name: string,
     extra?: Record<string, unknown>,
   ) => Promise<Element | null>;
+  /** Write a complete page and leave the selection, panes and drafts alone.
+   *  After a failure, pass the returned attempt back to finish the page. */
+  keepElement: (page: KeepPage, attempt?: KeepAttempt) => Promise<KeepResult>;
+  /** Change the text of any page, open or not, on top of whatever has been
+   *  typed there. Rejects with the reason when it could not be saved. */
+  changeBody: (id: string, change: (body: string) => string) => Promise<void>;
   /** Save a patch to any open element (main or side column). */
   saveElement: (id: string, patch: ElementPatch) => Promise<void>;
   /** Protected-map writes share the exact autosave queue, without an optimistic publication. */
@@ -273,6 +304,19 @@ async function drainSaves(includeSettings: boolean): Promise<boolean> {
     [state.selected?.id, ...state.paneIds].every(
       (id) => !id || (!failedWrites.has(id) && !state.conflicts[id]),
     )
+  );
+}
+
+/** The writer adds a blank line after frontmatter and a final newline. */
+function sameText(
+  saved: Pick<Element, "name" | "body">,
+  sent: { name: string; body: string } | undefined,
+): boolean {
+  const content = (body: string) => body.replace(/^[\r\n]+|[\r\n]+$/g, "");
+  return (
+    !!sent &&
+    saved.name === sent.name.trim() &&
+    content(saved.body) === content(sent.body)
   );
 }
 
@@ -925,6 +969,170 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       } catch (err) {
         set({ error: errorMessage(err) });
         return null;
+      }
+    },
+
+    async keepElement(page, earlier) {
+      const activeSession = session;
+      const closed = { error: "The campaign was closed." };
+      if (!get().campaign) return closed;
+      const { kind, name, body, extra } = page;
+      const attempt: KeepAttempt = earlier
+        ? { ...earlier }
+        : { known: get().elements.map((e) => e.id), name };
+      const fail = (err: unknown) =>
+        activeSession === session
+          ? { error: errorMessage(err), attempt }
+          : closed;
+
+      if (!attempt.created) {
+        try {
+          // The page may exist although the reply to creating it was lost.
+          if (earlier) {
+            const news = (await storage.listElements()).filter(
+              (e) =>
+                e.type === kind &&
+                e.name === attempt.name &&
+                !attempt.known.includes(e.id),
+            );
+            for (const { id } of news) {
+              const found = await storage.readElement(id);
+              if (/^(?:# .*)?$/.test(found.body.trim())) {
+                attempt.created = found;
+                break;
+              }
+            }
+          }
+          if (activeSession !== session) return closed;
+          if (!attempt.created) {
+            attempt.name = name;
+            attempt.created = await storage.createElement(kind, name, extra);
+          }
+        } catch (err) {
+          return fail(err);
+        }
+      }
+
+      const { id } = attempt.created;
+      let saved: Element | undefined;
+      let problem: unknown;
+      await queueWrite(id, async () => {
+        // A second pass is only for our own earlier text, saved unnoticed.
+        for (let pass = 0; pass < 2 && !saved; pass++) {
+          if (activeSession !== session) return;
+          const base = attempt.created!;
+          const before = attempt.sent;
+          attempt.sent = { name, body };
+          try {
+            saved = await storage.saveElement({
+              id,
+              name,
+              tags: base.tags,
+              body,
+              extra: extraOf(base),
+              baseVersion: base.version,
+            });
+            return;
+          } catch (err) {
+            problem = err;
+          }
+          try {
+            if (!isConflictError(errorMessage(problem))) {
+              const list = await storage.listElements();
+              if (list.some((e) => e.id === id)) return;
+              problem =
+                "The page was deleted. Keep it again to make a new one.";
+              delete attempt.created;
+              delete attempt.sent;
+              attempt.known = list.map((e) => e.id);
+              return;
+            }
+            const latest = await storage.readElement(id);
+            if (sameText(latest, attempt.sent)) saved = latest;
+            else if (sameText(latest, before)) attempt.created = latest;
+            else {
+              attempt.changed = true;
+              problem = "This page was changed somewhere else.";
+              return;
+            }
+          } catch {
+            // Still out of reach. Keep what an earlier try sent as well.
+            attempt.sent = before ?? attempt.sent;
+            return;
+          }
+        }
+      });
+      if (activeSession !== session) return closed;
+      if (!saved) return fail(problem);
+      // Also refreshes the page if it was opened while half written.
+      await get().applyDiskChanges({
+        elementIds: [id],
+        listChanged: false,
+        campaignChanged: false,
+      });
+      return { element: saved };
+    },
+
+    async changeBody(id, change) {
+      const activeSession = session;
+      // Hand over typed text, change it and remount the editor in one step,
+      // so no keystroke can fall between them.
+      for (const flush of editorFlushes) flush();
+      const open = shown(id);
+      if (open) {
+        if (get().conflicts[id])
+          throw new Error("Choose a version of that page first.");
+        const body = change(open.body);
+        if (body === open.body) return;
+        const saving = get().saveElement(id, { body });
+        set((s) => ({
+          revisions: { ...s.revisions, [id]: (s.revisions[id] ?? 0) + 1 },
+        }));
+        await saving;
+        if (
+          activeSession === session &&
+          (get().conflicts[id] || failedWrites.has(id))
+        )
+          throw new Error(
+            "The change is on the open page but is not saved yet. Finish saving it there.",
+          );
+        return;
+      }
+      let problem: unknown;
+      await queueWrite(id, async () => {
+        try {
+          const current = await storage.readElement(id);
+          if (activeSession !== session) return;
+          if (current.id !== id || !current.version)
+            throw new Error("Open the page and change it there.");
+          const body = change(current.body);
+          if (body === current.body) return;
+          await storage.saveElement({
+            id,
+            name: current.name,
+            tags: current.tags,
+            body,
+            extra: editorFields(current),
+            baseVersion: current.version,
+          });
+        } catch (err) {
+          problem = err;
+        }
+      });
+      if (activeSession !== session) return;
+      // If it was opened meanwhile, it must not keep showing the old text.
+      await get().applyDiskChanges({
+        elementIds: [id],
+        listChanged: false,
+        campaignChanged: false,
+      });
+      if (problem) {
+        const message = errorMessage(problem);
+        throw new Error(
+          isConflictError(message)
+            ? "That page was just changed somewhere else. Try again."
+            : message,
+        );
       }
     },
 
