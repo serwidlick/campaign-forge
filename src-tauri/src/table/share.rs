@@ -39,8 +39,9 @@
 //!   to everyone like any other element. The GM sees every note.
 //! - Pages for secrets and player theories are the GM's, by kind or by
 //!   frontmatter key, whatever their sharing says. Those keys, `relations`
-//!   and a `status` that isn't part of play never reach a player. No
-//!   feature writes these yet: hosts must know the rule a release earlier.
+//!   and a `status` that isn't part of play, such as a quest's, never reach
+//!   a player. No feature writes these yet: hosts must know the rule a
+//!   release earlier.
 //! - Who is at the table ([`roster`]) is public to everyone there: display
 //!   names (cleaned and cut short), roles and here/away. Never tokens,
 //!   connection ids, devices or timestamps.
@@ -136,6 +137,18 @@ fn page_visible_to(kind: &str, extra: &Extra, viewer: Option<&Viewer<'_>>) -> bo
 /// page, `status` is the GM's own record.
 fn has_public_status(kind: &str) -> bool {
     matches!(kind, "arc" | "session" | "encounter")
+}
+
+/// A quest turned into an arc, session or encounter keeps its `status`. Send
+/// only the words that kind uses; the apps read any other as not started.
+fn is_public_status(kind: &str, status: &Value) -> bool {
+    let known: &[&str] = match kind {
+        "arc" => &["active", "complete"],
+        "session" => &["planned", "played"],
+        "encounter" => &["planned", "running", "done"],
+        _ => &[],
+    };
+    status.as_str().is_some_and(|word| known.contains(&word))
 }
 
 fn audience_matches(extra: &Extra, viewer: Option<&Viewer<'_>>) -> bool {
@@ -450,10 +463,16 @@ pub(crate) fn screen_handout(state: &AppState, id: &str) -> Result<ScreenHandout
     let campaign = state
         .visit_live_elements(|element| {
             let public = page_visible_to(&element.meta.kind, &element.meta.extra, None);
+            // A private record on a linked page, such as a quest's status,
+            // must not take the handout off the screen.
+            let version = public
+                .then(|| scene::scene_revision(&element).ok())
+                .flatten()
+                .unwrap_or_else(|| element.version.clone());
             pages
                 .entry(element.meta.id.to_ascii_lowercase())
                 .and_modify(|entry| *entry = None)
-                .or_insert_with(|| Some((element.version.clone(), public)));
+                .or_insert_with(|| Some((version, public)));
             if element.meta.id == id && !scene::protected(&element.meta.extra) {
                 source = Some(element);
             }
@@ -943,7 +962,10 @@ fn sanitize_extra(kind: &str, extra: &mut Extra, visible: &HashSet<String>) {
     for key in GM_ONLY {
         extra.remove(key);
     }
-    if !has_public_status(kind) {
+    if extra
+        .get("status")
+        .is_some_and(|status| !is_public_status(kind, status))
+    {
         extra.remove("status");
     }
     if kind != "encounter" {
@@ -1239,6 +1261,86 @@ mod tests {
         let saved = edit(&state, &ids[0], |page| page.body += " danced.");
         assert!(saved.meta.player_updated_at.is_none());
         assert_eq!(list()[1]["updatedAt"], json!(saved.meta.updated_at));
+    }
+
+    #[test]
+    fn a_quest_status_changes_nothing_players_can_see() {
+        let portrait = "assets/images/ledger.png";
+        let (folder, state, ids) = aged(&[(
+            "quest",
+            "The ledger",
+            json!({"shared": true, "portrait": portrait, "someday": {"x": [1]}}),
+        )]);
+        let id = &ids[0];
+        let mira = Viewer {
+            name: "Mira",
+            player_id: Some(A),
+        };
+        // `None` is the GM's player preview as anyone.
+        let seen = || {
+            [None, Some(&mira)].map(|viewer| {
+                let list = json!(shared_summaries(&state, viewer).unwrap());
+                let page = json!(shared_element(&state, id, viewer).unwrap().unwrap());
+                (list, page)
+            })
+        };
+        let set = |status: Value| {
+            edit(&state, id, |page| {
+                page.meta.extra.insert("status".into(), status);
+            })
+        };
+        let before = seen();
+        assert_eq!(before[0].1["updatedAt"], OLD);
+        for status in ["active", "complete", "dropped", "on hold", "played"] {
+            let saved = set(json!(status));
+            assert_eq!(saved.meta.extra["status"], status);
+            // The rest of the file is as it was.
+            assert_eq!(saved.meta.extra["someday"], json!({"x": [1]}));
+            // Equal responses, so versions and times are the same too.
+            assert_eq!(seen(), before);
+        }
+        // Handed out from a screen, its approval still holds.
+        let approved = || screen_handout(&state, id).unwrap().fingerprint;
+        let handout = approved();
+        let saved = set(json!("dropped"));
+        assert_eq!(approved(), handout);
+
+        // Neither another kind nor one with a status of its own sends it.
+        let mut version = saved.version;
+        for kind in ["lore", "session", "arc", "encounter", "custom"] {
+            let page = state.change_element_kind(id, kind, &version).unwrap();
+            version = page.version;
+            assert_eq!(page.meta.extra["status"], "dropped");
+            for (list, page) in seen() {
+                for raw in [list.to_string(), page.to_string()] {
+                    assert!(!raw.contains("dropped"), "{kind}: {raw}");
+                    assert!(!raw.contains("\"status\""), "{kind}: {raw}");
+                }
+            }
+        }
+        // Its own file still has it.
+        let path = state.read_element(id).unwrap().meta.path;
+        let text = std::fs::read_to_string(folder.path().join(path)).unwrap();
+        assert!(text.contains("status: dropped"), "{text}");
+    }
+
+    #[test]
+    fn a_linked_quests_status_leaves_a_handout_approved() {
+        let (_folder, state, ids) = aged(&[
+            ("lore", "Notice", json!({"shared": true})),
+            ("quest", "The ledger", json!({"shared": true})),
+        ]);
+        edit(&state, &ids[0], |page| {
+            page.body = format!("See [The ledger](cf://element/{}).", ids[1]);
+        });
+        let approved = || screen_handout(&state, &ids[0]).unwrap().fingerprint;
+        let before = approved();
+        edit(&state, &ids[1], |page| {
+            page.meta.extra.insert("status".into(), json!("complete"));
+        });
+        assert_eq!(approved(), before);
+        edit(&state, &ids[1], |page| page.body = "Changed".into());
+        assert_ne!(approved(), before);
     }
 
     #[test]
@@ -1722,8 +1824,22 @@ mod tests {
             "lore",
             "custom",
         ] {
+            // A quest changed to another kind must not start sending its own.
+            for (status, sent_by) in [
+                ("active", &["arc"][..]),
+                ("complete", &["arc"]),
+                ("dropped", &[]),
+                ("played", &["session"]),
+                ("planned", &["session", "encounter"]),
+                ("running", &["encounter"]),
+            ] {
+                let mut extra: Extra = serde_json::from_value(json!({ "status": status })).unwrap();
+                sanitize_extra(kind, &mut extra, &visible(&[]));
+                let sent = extra.contains_key("status");
+                assert_eq!(sent, sent_by.contains(&kind), "{kind} {status}");
+            }
             let mut extra: Extra = serde_json::from_value(json!({
-                "status": "active", "custom": "kept",
+                "custom": "kept",
                 "relations": [{ "id": "r1", "element": B, "label": "secretly serves" }],
                 "secret": { "learned": [] }, "theory": { "pins": [] }
             }))
@@ -1732,9 +1848,6 @@ mod tests {
             for key in ["relations", "secret", "theory"] {
                 assert!(!extra.contains_key(key), "{kind} sent {key}");
             }
-            // A quest changed to lore must not start sending its status.
-            let play = matches!(kind, "arc" | "session" | "encounter");
-            assert_eq!(extra.contains_key("status"), play, "{kind}");
             assert_eq!(extra["custom"], "kept");
         }
     }
