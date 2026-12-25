@@ -360,8 +360,45 @@
       :root {
         /* The floating roster bubbles stay below the sticky bar. */
         --table-presence-inset-top: 52px;
+        /* A field reached with the keyboard stops clear of them. */
+        scroll-padding: max(
+            var(--table-presence-inset-top),
+            var(--table-presence-top, 0px)
+          )
+          0 var(--table-presence-bottom, 0px);
+      }
+      /* The bubbles say how much of their edge they take: leave it free, so
+         they never sit on a button. The bar above them keeps its width. */
+      #table {
+        padding: 0 var(--table-presence-right, 0)
+          var(--table-presence-bottom, 0) var(--table-presence-left, 0);
+      }
+      /* Along the top or bottom, the page scrolls behind a strip of its own
+         colour rather than between the bubbles. */
+      #table::before,
+      #table::after {
+        content: "";
+        position: fixed;
+        left: 0;
+        right: 0;
+        z-index: 1;
+        background: var(--ink-900);
+      }
+      #table::before {
+        top: 0;
+        height: var(--table-presence-top, 0);
+      }
+      #table::after {
+        bottom: 0;
+        height: var(--table-presence-bottom, 0);
       }
       header.bar {
+        margin: 0 calc(0px - var(--table-presence-right, 0px))
+          max(
+            0px,
+            var(--table-presence-top, 0px) - var(--table-presence-inset-top)
+          )
+          calc(0px - var(--table-presence-left, 0px));
         position: sticky;
         top: 0;
         z-index: 2;

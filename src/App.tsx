@@ -100,7 +100,7 @@ export default function App() {
   return (
     <PresenceBar>
       <div
-        className={`flex h-full flex-col ${isMobile ? "mobile-safe-area" : ""}`}
+        className={`flex h-full flex-col ${isMobile ? "mobile-safe-area" : "presence-room"}`}
       >
         {!isMobile && <UpdateBanner />}
         <div className="min-h-0 flex-1">{screen}</div>

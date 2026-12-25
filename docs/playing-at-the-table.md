@@ -551,7 +551,7 @@ Clearing the browser's data, changing device or reaching the table at a differen
 
 ### Who is at the table
 
-Everyone at the table, the GM included, sees a bubble for each person along the left edge of the screen: their initials, in a colour that stays the same for them on every device. A green dot means they are here; a crown marks the GM and any player the GM has made a GM. The bubbles float over whatever you are looking at and stay put as you move between pages. Hover over a bubble to see the name, or press it to open that person's card. When there are more people than fit, a **+N** bubble shows the rest.
+Everyone at the table, the GM included, sees a bubble for each person along the left edge of the screen (the bottom edge on a phone held upright): their initials, in a colour that stays the same for them on every device. A green dot means they are here; a crown marks the GM and any player the GM has made a GM. The bubbles stay put as you move between pages, and the page makes room for them along that edge so they do not cover its buttons. Hover over a bubble to see the name, or press it to open that person's card. When there are more people than fit, a **+N** bubble shows the rest.
 
 Drag any bubble and they all move together; let go and they snap to the nearest edge of the screen, top, bottom, left or right. With a keyboard, focus a bubble and use the arrow keys. To get them out of the way, press the small eye at the start of the row: everyone hides behind it, and the eye shows how many are at the table; press it again to bring them back. Each device remembers where you put them and whether you hid them.
 
