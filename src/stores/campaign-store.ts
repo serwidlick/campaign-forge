@@ -26,6 +26,7 @@ import {
   type Element,
   type ElementSummary,
   type TrashedElement,
+  type SecretOp,
 } from "@/lib/types";
 
 /** Any subset of an element's fields, including kind-specific ones. */
@@ -141,6 +142,11 @@ interface CampaignState {
     id: string,
     request: FogWrite,
   ) => Promise<{ element: Element; updated: number }>;
+  /** One change to a secret's private record, open or not. Throws when it
+   *  was refused, or when it is not known whether it was saved. */
+  editSecret: (id: string, op: SecretOp) => Promise<void>;
+  /** Add a player who has no device yet. The caller's id makes it repeatable. */
+  addPlayer: (id: string, name: string) => Promise<void>;
   /** Assign absent IDs only after an explicit request in the playlist editor. */
   saveBeatIds: (session: ElementSummary) => Promise<void>;
   /** Change the source encounter even when it is not open in a pane. */
@@ -1186,6 +1192,58 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       return result;
     },
 
+    async editSecret(id, op) {
+      const campaignId = get().campaign?.id;
+      if (!campaignId || !(await flushCampaignSaves()))
+        throw new Error("Resolve unsaved changes before updating the secret.");
+      const stillOpen = () => get().campaign?.id === campaignId;
+      let problem: Error | undefined;
+      let stale = false;
+      await queueWrite(id, async () => {
+        const failed = "The secret changed. Reopen the latest version.";
+        if (!stillOpen() || get().conflicts[id] || failedWrites.has(id)) {
+          problem = new Error(failed);
+          return;
+        }
+        try {
+          const saved = await storage.editSecret({ campaignId, id, op });
+          if (!stillOpen()) return;
+          if (saved.id !== id || !saved.version) throw new Error(failed);
+          // The host edits the file as it is now. If that holds text this
+          // window has not seen, keep our version so a later save cannot
+          // quietly replace it, and load the page again.
+          const page = shown(id);
+          // The writer puts a blank line before the text and one after it.
+          const content = (body: string) =>
+            body.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "");
+          stale =
+            !!page &&
+            (content(page.body) !== content(saved.body) ||
+              page.name !== saved.name ||
+              page.tags.join("\n") !== saved.tags.join("\n"));
+          if (!stale) applySaved(saved, ["secret", "shared"]);
+        } catch (error) {
+          problem = new Error(errorMessage(error));
+        }
+      });
+      if (!stillOpen()) return;
+      // After an error too: the change may be saved and only the answer lost.
+      if (problem || stale)
+        await get().applyDiskChanges({
+          elementIds: [id],
+          listChanged: false,
+          campaignChanged: false,
+        });
+      if (problem) throw problem;
+    },
+
+    async addPlayer(id, name) {
+      if (!(await flushCampaignSaves()))
+        throw new Error("Resolve unsaved changes before adding a player.");
+      await storage.addPlayer(id, name);
+      await get().reloadCampaignMeta();
+    },
+
     async saveSelected(patch) {
       const id = get().selectedId;
       if (id) await get().saveElement(id, patch);
@@ -1296,6 +1354,10 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
             type: changed.type,
             ...("fog" in changed
               ? { fog: changed.fog, shared: changed.shared }
+              : {}),
+            // Turning a page into a secret, or back, takes it off the table.
+            ...("secret" in changed || "secret" in current
+              ? { secret: changed.secret, shared: changed.shared }
               : {}),
             path: changed.path,
             updatedAt: changed.updatedAt,

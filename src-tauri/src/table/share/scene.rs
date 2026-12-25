@@ -93,7 +93,13 @@ const CONFLICT: &str =
 
 /// Protected pages never qualify for the ordinary raw-source path.
 pub(crate) fn protected(extra: &Extra) -> bool {
-    extra.contains_key("fog")
+    extra.contains_key("fog") || extra.contains_key(crate::storage::secrets::SECRET)
+}
+
+/// Pages no screen may show by themselves: covered maps have their own path,
+/// and a secret's words go on a screen only as text the GM writes there.
+pub(crate) fn withheld(meta: &ElementMeta) -> bool {
+    protected(&meta.extra) || super::gm_only(&meta.kind, &meta.extra)
 }
 
 /// A link can point to a published fog map, never to its raw image.
@@ -301,6 +307,9 @@ impl Sources {
         }
         let public = self.public_version(id)?.is_some();
         let source = self.selected.get(id).ok_or(PRIVATE)?;
+        if super::gm_only(&source.meta.kind, &source.meta.extra) {
+            return Err("Choose another page. A secret cannot be shown on a screen.".into());
+        }
         if !public && protected(&source.meta.extra) {
             return Err(PRIVATE.into());
         }

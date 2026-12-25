@@ -88,6 +88,9 @@ pub struct TableInfo {
     pub playback_revision: Option<u32>,
     #[serde(default)]
     pub map_fog_v1: bool,
+    /// The host keeps secrets and shows them only to those who learned them.
+    #[serde(default)]
+    pub secrets_v1: bool,
     #[serde(default)]
     pub live_protocol: Option<String>,
     pub name: String,
@@ -329,7 +332,10 @@ fn name_taken(
     now: Instant,
     grace: Duration,
 ) -> Option<&'static str> {
-    if registry.iter().any(|p| same_name(&p.name, name)) {
+    if registry
+        .iter()
+        .any(|p| p.has_joined() && same_name(&p.name, name))
+    {
         return Some(
             "that is a paired player's name: use another, or have the GM pair this device as them",
         );
@@ -1307,11 +1313,14 @@ fn info_of<R: tauri::Runtime>(s: &Served<R>) -> Result<TableInfo, ApiError> {
     Ok(TableInfo {
         playback_revision: Some(super::PLAYBACK_REVISION),
         map_fog_v1: true,
+        secrets_v1: true,
         live_protocol: Some(LIVE_PROTOCOL.to_owned()),
         name: meta.name,
         system: meta.system,
         calendar: meta.extra.get("calendar").cloned(),
-        version: state.version(),
+        // Anyone on the network can ask for this. The host's own counter
+        // moves with every private edit.
+        version: 0,
         open: s.easy.is_on(),
         players: players::load(&state)
             .into_iter()
@@ -2210,14 +2219,17 @@ mod tests {
     #[test]
     fn guests_cannot_take_a_paired_or_seated_name() {
         let now = Instant::now();
-        let registry = vec![players::PlayerRecord {
+        let mut registry = vec![players::PlayerRecord {
             id: "p1".to_owned(),
             name: "Mira".to_owned(),
             devices: Vec::new(),
-            last_seen: None,
+            last_seen: Some("2026-12-01T19:00:00Z".to_owned()),
             gm: false,
         }];
         assert!(name_taken(&registry, &HashMap::new(), " mira ", None, now, GRACE).is_some());
+        // The GM only wrote this name down: its owner still has to join.
+        registry[0].last_seen = None;
+        assert!(name_taken(&registry, &HashMap::new(), "Mira", None, now, GRACE).is_none());
         assert!(name_taken(&registry, &HashMap::new(), "Tam", None, now, GRACE).is_none());
         assert!(name_taken(&[], &seated("Tam", 5), "TAM", None, now, GRACE).is_some());
         // A name whose holder has gone quiet is free again.

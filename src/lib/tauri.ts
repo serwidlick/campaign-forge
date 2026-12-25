@@ -41,6 +41,7 @@ import type {
   PlayerRecord,
   ImportedDocument,
   ImportedImage,
+  Learners,
   NoteInput,
   PdfSlice,
   PdfText,
@@ -50,6 +51,8 @@ import type {
   ScreenRequest,
   ScreenStatus,
   SearchHit,
+  SecretOp,
+  SecretPreview,
   StoredConversation,
   TableChange,
   TableCommand,
@@ -512,6 +515,21 @@ export const storage = {
 
   saveElement(input: SaveElementInput) {
     return call<Element>("save_element", { input });
+  },
+
+  /** One change to a secret's private record. Repeating it is harmless. */
+  editSecret(input: { campaignId: string; id: string; op: SecretOp }) {
+    return call<Element>("edit_secret", { input });
+  },
+
+  /** What sending a secret would show each of these people. */
+  previewSecret(id: string, by: Learners) {
+    return call<SecretPreview>("preview_secret", { id, by });
+  },
+
+  /** A player without a device. The caller's id makes a retry harmless. */
+  addPlayer(id: string, name: string) {
+    return call<PlayerRecord>("add_player", { id, name });
   },
 
   /** Calls `handler` whenever the open campaign's files change outside this

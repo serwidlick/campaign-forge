@@ -36,7 +36,6 @@ import {
   ELEMENT_KINDS,
   characterRoleOf,
   elementIdFromHref,
-  kindById,
   roleById,
   type Element,
   type ElementSummary,
@@ -80,9 +79,11 @@ import { afterPlayerSaves, flushPlayerEditors } from "./player-saves";
 import { useReadMarks } from "./use-read-marks";
 import {
   PLAYER_VIEWS,
+  clueGroups,
   defaultSelection,
   hitPoints,
   inView,
+  kindForPlayers,
   kindsOfView,
   ownCharacter,
   unreadPages,
@@ -467,6 +468,34 @@ export function PlayerScreen({
     </div>
   );
 
+  const row = (e: ElementSummary) => (
+    <li key={e.id}>
+      <button
+        type="button"
+        onClick={() => open(e.id)}
+        className={`flex w-full items-center gap-3 px-4 py-2 text-left transition-colors ${
+          e.id === selectedId ? "bg-ink-700/60" : "hover:bg-ink-800"
+        }`}
+      >
+        <Portrait
+          path={portraitOf(e)}
+          name={e.name}
+          kind={e.type}
+          size={30}
+          scope="player"
+          load={source.readAsset}
+        />
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm text-ink-100">{displayName(e)}</div>
+          <div className="truncate text-[11px] text-ink-500">
+            {rowSubtitle(e, source)}
+          </div>
+        </div>
+        {unreadIds.has(e.id) && <NewDot />}
+      </button>
+    </li>
+  );
+  const groups = kindFilter === "secret" ? clueGroups(visible, elements) : [];
   const list = (
     <ul className="flex-1 overflow-y-auto py-1">
       {visible.length === 0 && (
@@ -474,35 +503,17 @@ export function PlayerScreen({
           {emptyList}
         </li>
       )}
-      {visible.map((e) => (
-        <li key={e.id}>
-          <button
-            type="button"
-            onClick={() => open(e.id)}
-            className={`flex w-full items-center gap-3 px-4 py-2 text-left transition-colors ${
-              e.id === selectedId ? "bg-ink-700/60" : "hover:bg-ink-800"
-            }`}
-          >
-            <Portrait
-              path={portraitOf(e)}
-              name={e.name}
-              kind={e.type}
-              size={30}
-              scope="player"
-              load={source.readAsset}
-            />
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-sm text-ink-100">
-                {displayName(e)}
-              </div>
-              <div className="truncate text-[11px] text-ink-500">
-                {rowSubtitle(e, source)}
-              </div>
-            </div>
-            {unreadIds.has(e.id) && <NewDot />}
-          </button>
-        </li>
-      ))}
+      {/* One unnamed group would only say that nothing is known of it. */}
+      {groups.some((g) => g.session)
+        ? groups.map(({ session, clues }) => (
+            <li key={session?.id ?? ""}>
+              <h2 className="px-4 pt-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-ink-500">
+                {session ? displayName(session) : "No session"}
+              </h2>
+              <ul>{clues.map(row)}</ul>
+            </li>
+          ))
+        : visible.map(row)}
     </ul>
   );
 
@@ -542,7 +553,7 @@ export function PlayerScreen({
         k.family === family.id &&
         (kinds === null || kinds.includes(k.id)) &&
         (counts.get(k.id) ?? 0) > 0,
-    ),
+    ).map((k) => kindForPlayers(k.id)),
   })).filter(({ kinds }) => kinds.length > 0);
   // One kind needs no filter strip; "What do we know?" has its own column.
   const chips = view !== "lore" && families.flatMap((f) => f.kinds).length > 1;
@@ -583,7 +594,7 @@ export function PlayerScreen({
         The GM is showing <strong>{offered.name}</strong>
         <span className="text-amber-200/70">
           {" "}
-          · {kindById(offered.type).label}
+          · {kindForPlayers(offered.type).label}
         </span>
       </span>
       <Button
@@ -815,7 +826,7 @@ function rowSubtitle(e: ElementSummary, source: PlayerSource): string {
   const what =
     sheet && (sheet.class || sheet.species)
       ? sheetSummary(sheet)
-      : kindById(e.type).label;
+      : kindForPlayers(e.type).label;
   const parts = [what];
   if (sheet?.owner && characterRoleOf(e) === "pc") {
     parts.push(
@@ -961,7 +972,7 @@ function PlayerElementView({
         />
         <div className="min-w-0 flex-1">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-500">
-            {kindById(element.type).label}
+            {kindForPlayers(element.type).label}
           </div>
           <h2 className="mt-0.5 font-serif text-2xl font-semibold text-ink-100">
             {typedName ?? element.name}
@@ -1206,6 +1217,16 @@ function detailsFor(
     case "arc":
       out.push({ label: "Status", value: readArc(element).status });
       break;
+    case "secret": {
+      const session = byId.get(String(element.learnedIn));
+      if (session?.type === "session")
+        out.push({
+          label: "Learned in",
+          value: displayName(session),
+          link: session.id,
+        });
+      break;
+    }
     case "note": {
       const by = noteAuthorLabel(element, players);
       if (by) out.push({ label: "By", value: by });

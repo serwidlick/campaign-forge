@@ -630,6 +630,8 @@ export function catalog(elements: ElementSummary[], media: Media[]): Sources {
   for (const element of elements) {
     // Choosing a source for a TV is independent of sharing its page with
     // seated players. Protected artwork must go through the saved fog mask.
+    const secret = element.type === "secret" || element.secret !== undefined;
+    if (secret) continue;
     const protectedPage = "fog" in element;
     const publicLink = published(element) && audienceOf(element)?.length === 0;
     const source = {

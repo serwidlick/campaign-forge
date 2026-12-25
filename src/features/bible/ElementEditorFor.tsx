@@ -7,6 +7,7 @@ import { JournalPanel } from "@/features/journal/JournalPanel";
 import { EventPanel } from "@/features/timeline/EventPanel";
 import { CharacterSheet5e } from "@/features/templates/CharacterSheet5e";
 import { rulesOf } from "@/features/templates/rulesets";
+import { SecretPanel } from "@/features/secrets/SecretPanel";
 import { StatBlock5e } from "@/features/templates/StatBlock5e";
 import type { Element } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
@@ -95,6 +96,13 @@ export function ElementEditorFor({ element }: { element: Element }) {
         <ElementEditor
           element={element}
           panel={<MapPanel element={element} />}
+        />
+      );
+    case "secret":
+      return (
+        <ElementEditor
+          element={element}
+          panel={<SecretPanel element={element} />}
         />
       );
     case "note":

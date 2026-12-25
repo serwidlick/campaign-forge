@@ -531,6 +531,14 @@
       .row-text .name {
         font-size: 15px;
       }
+      .list-heading {
+        margin: 0;
+        padding: 12px 16px 4px;
+        font-size: 11px;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        opacity: 0.7;
+      }
       .row-text .kind {
         font-size: 12px;
         color: var(--ink-500);
@@ -1558,6 +1566,8 @@
           ["quest", "Quest", "Quests"],
           ["event", "Event", "Events"],
           ["lore", "Lore", "Lore"],
+          // What the GM keeps as a secret, once these players learned it.
+          ["secret", "Clue", "Clues"],
           ["arc", "Arc", "Arcs"],
           ["session", "Session", "Sessions"],
           ["journal", "Journal entry", "Journal"],
@@ -2727,7 +2737,7 @@
             ul.appendChild(li0);
             return;
           }
-          items.forEach(function (e) {
+          function row(e) {
             var li = document.createElement("li");
             var b = document.createElement("button");
             b.appendChild(tile(e));
@@ -2756,6 +2766,58 @@
             };
             li.appendChild(b);
             ul.appendChild(li);
+          }
+          var groups = state.filter === "secret" ? clueGroups(items) : [];
+          // One unnamed group would only say that nothing is known of it.
+          if (!groups.length || !groups[0].session) return items.forEach(row);
+          groups.forEach(function (group) {
+            var li = document.createElement("li");
+            var title = document.createElement("h2");
+            title.className = "list-heading";
+            title.textContent = group.session
+              ? sessionName(group.session)
+              : "No session";
+            li.appendChild(title);
+            ul.appendChild(li);
+            group.clues.forEach(row);
+          });
+        }
+
+        function sessionName(session) {
+          return (
+            (typeof session.number === "number"
+              ? "#" + session.number + " "
+              : "") + session.name
+          );
+        }
+
+        /** The session a clue was learned in, when the GM shares that too. */
+        function learnedIn(clue) {
+          return (
+            state.elements.find(function (e) {
+              return e.type === "session" && e.id === clue.learnedIn;
+            }) || null
+          );
+        }
+
+        /** Clues under their sessions, the latest first, the rest last. */
+        function clueGroups(clues) {
+          var groups = [];
+          clues.forEach(function (clue) {
+            var session = learnedIn(clue);
+            var group = groups.find(function (g) {
+              return g.session === session;
+            });
+            if (!group) groups.push((group = { session: session, clues: [] }));
+            group.clues.push(clue);
+          });
+          function rank(group) {
+            if (!group.session) return -Infinity;
+            var n = group.session.number;
+            return typeof n === "number" ? n : Number.MAX_VALUE;
+          }
+          return groups.sort(function (a, b) {
+            return rank(a) === rank(b) ? 0 : rank(b) - rank(a);
           });
         }
 
@@ -2896,6 +2958,8 @@
             if (el.date) out.push(["Played", el.date]);
             if (el.status) out.push(["Status", el.status]);
           }
+          var found = el.type === "secret" && learnedIn(el);
+          if (found) out.push(["Learned in", sessionName(found)]);
           if (el.type === "journal" && el.date) out.push(["Written", el.date]);
           if (
             el.type === "note" &&

@@ -2,7 +2,16 @@ import assert from "node:assert/strict";
 import { mount } from "./harness.mjs";
 
 export async function checkEncounter(page, modules) {
-  await mount(page, "tests/browser/encounter-fixture.jsx", modules);
+  // The panel lists the secrets its combatants can reveal, and with them
+  // comes the table store. The scene mocks have no table.
+  await mount(page, "tests/browser/encounter-fixture.jsx", {
+    ...modules,
+    "@/lib/tauri": `${modules["@/lib/tauri"]};
+      table.onRoster=async()=>()=>{};
+      export const notifyFilesChanged=()=>{}, setRemoteGm=()=>{};`,
+    "@/lib/platform": `${modules["@/lib/platform"]};
+      export const openExternal=()=>{};`,
+  });
   await page.setViewportSize({ width: 920, height: 800 });
   await page.goto("http://127.0.0.1/");
   const show = (name) =>

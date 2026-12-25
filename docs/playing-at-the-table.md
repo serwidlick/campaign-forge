@@ -11,6 +11,7 @@ Choose who can open a page on their own device before making it shared. The GM c
 - An unprotected [map](maps.md#sharing-a-map) shares its whole image. Set up **Fog of war** before sharing to keep undiscovered areas covered. Pins, routes and territories have their own **Shared** checkboxes.
 - A Markdown mention of a private, restricted or missing page appears as **(hidden)** for anyone who cannot open it. Public links keep their labels. Check names you have typed as ordinary text separately.
 - Session **beats** stay private even when the session is shared.
+- A [secret](world-bible.md#secrets) is never shared. Players get a **Clue** with the title and text you wrote for them when you record that they learned it.
 - A shared picture or PDF can expose the complete file. The body rules below do not hide content inside it.
 
 ### Secure table connections
@@ -548,6 +549,10 @@ A page you have not opened yet has a dot beside it. **What do we know?** shows h
 - Each device keeps its own marks, separately for each player who uses it. When the GM pairs a guest, their marks carry over, also when it happens while they are away: join under the same name as before. If this device already has marks for that player from an earlier visit, those are kept instead. The GM can't see what you have opened, and nothing about it is written to the campaign folder.
 
 Clearing the browser's data, changing device or reaching the table at a different address starts again with nothing marked. A browser that blocks site storage, as some private windows do, shows no marks at all. The GM's **Preview** never shows them either.
+
+### Clues
+
+What you have learned of the GM's [secrets](world-bible.md#secrets) is under **Clues** in **What do we know?**. Clues are grouped by the session you learned them in, if the GM shares that session. Only you see the clues you learned alone.
 
 ### Who is at the table
 

@@ -12,6 +12,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 
 import { rulesOf } from "@/features/templates/rulesets";
+import { holdsSecret, readSecret } from "@/features/secrets/secret-model";
 import { sheetPatch } from "@/lib/sheet-edits.js";
 import { storage } from "@/lib/tauri";
 import {
@@ -294,6 +295,19 @@ function changesCharacterControls(fields: z.infer<typeof FieldsSchema>) {
 const GM_ONLY =
   "INVALID_INPUT: Use the character editor for assignment, role and sharing.";
 
+/** A field the model writes here could show a secret to players. */
+const SECRET_FIELDS = new Set(["secret", "shared", "audience", "type"]);
+function changesSecret(
+  secret: boolean,
+  fields: z.infer<typeof FieldsSchema>,
+): boolean {
+  return Object.keys(fields ?? {}).some(
+    (key) => key === "secret" || (secret && SECRET_FIELDS.has(key)),
+  );
+}
+const SECRET_GM_ONLY =
+  "INVALID_INPUT: Only the GM changes who knows a secret, how it can be found and its title for players. Use the secret's own page. You can write its text.";
+
 const CreateInput = z.object({
   kind: KIND_ENUM,
   name: z.string().min(1).max(200),
@@ -332,6 +346,7 @@ const createElement: AgentTool = {
     if (fields && Object.hasOwn(fields, "sheet")) return REVIEW_SHEET;
     if (kind === "character" && changesCharacterControls(fields))
       return GM_ONLY;
+    if (changesSecret(kind === "secret", fields)) return SECRET_GM_ONLY;
     const created = await storage.createElement(kind, name, fields);
     let final = created;
     if (body !== undefined || tags !== undefined) {
@@ -512,6 +527,14 @@ const updateElement: AgentTool = {
     if (fields && Object.hasOwn(fields, "sheet"))
       return updateSheet(parsed.data);
     const existing = await storage.readElement(id);
+    if (changesSecret(holdsSecret(existing), fields)) return SECRET_GM_ONLY;
+    // Text players already have goes to them as soon as it is saved, and an
+    // appended note would land in their section.
+    if (
+      (body !== undefined || append !== undefined) &&
+      readSecret(existing).learned.some((entry) => entry.sent)
+    )
+      return "INVALID_INPUT: Players already have this secret's page, so a change to its text could reach them at once. Suggest the wording and let the GM make the change.";
     if (existing.type === "character") {
       if (changesCharacterControls(fields)) return GM_ONLY;
       if (!parsed.data.baseVersion)
