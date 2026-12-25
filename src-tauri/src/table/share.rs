@@ -1341,7 +1341,8 @@ mod tests {
             assert!(open.body.trim().is_empty(), "{}", open.body);
             assert!(open.links.is_empty());
             let raw = json!([list, open]).to_string();
-            for private in ["Rumour", "d6", "Smugglers", "back door", "captain"] {
+            // Not a bare "d6", which a random ID can hold.
+            for private in ["Rumour", "| d6", "Smugglers", "back door", "captain"] {
                 assert!(!raw.contains(private), "{private} in {raw}");
             }
         }
