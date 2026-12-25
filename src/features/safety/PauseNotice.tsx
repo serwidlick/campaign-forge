@@ -51,7 +51,7 @@ function Notice({ id }: { id: string }) {
   return (
     <div
       role="status"
-      className="fixed bottom-4 left-1/2 z-[70] flex max-w-[95vw] -translate-x-1/2 flex-wrap items-center gap-2 rounded-lg border border-ember-500 bg-ink-900 px-4 py-2 text-sm text-ink-100 shadow-xl"
+      className="fixed bottom-[calc(1rem+var(--table-presence-bottom,0px))] left-1/2 z-[70] flex max-w-[95vw] -translate-x-1/2 flex-wrap items-center gap-2 rounded-lg border border-ember-500 bg-ink-900 px-4 py-2 text-sm text-ink-100 shadow-xl"
     >
       <strong>{safetyWords.PAUSED_TITLE}</strong>
       {error && <span className="text-red-300">{error}</span>}
