@@ -26,13 +26,14 @@ import type { ElementSummary } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
 
 import { CarryButton } from "./CarryButton";
+import { OpenQuests } from "./OpenQuests";
 import { PageMarkdown } from "./PageMarkdown";
 import {
   encounterOf,
   journalsOf,
   likelyCharacters,
+  openQuests,
   prepSessions,
-  questsInPlay,
   sessionTag,
   sessionsWithStatus,
   unfinishedBeats,
@@ -54,8 +55,8 @@ type Open = (id: string, pane: boolean) => void;
 
 /**
  * "Prep next session": what happened last time and what it leaves open, on
- * one page. The rules are in `prep-model.ts`; `use-carry.ts` does all it can
- * write: copy a beat into the next session, or add that session.
+ * one page. The rules are in `prep-model.ts`. It can write three things: a
+ * copy of a beat or a new session (`use-carry.ts`), and a quest's status.
  */
 export function PrepPanel({
   choice,
@@ -93,7 +94,7 @@ export function PrepPanel({
   );
   const journals = useMemo(() => journalsOf(elements, last), [elements, last]);
   const quests = useMemo(
-    () => questsInPlay(elements, last, next),
+    () => openQuests(elements, last, next),
     [elements, last, next],
   );
   const characters = useMemo(
@@ -124,7 +125,7 @@ export function PrepPanel({
             </h1>
             <p className="mt-1 text-xs text-ink-400">
               Gathered from your own pages by fixed rules. They only change when
-              you carry a beat over.
+              you carry a beat over or set a quest’s status.
             </p>
           </div>
           <Button
@@ -257,30 +258,34 @@ export function PrepPanel({
             )}
           </Section>
 
-          <Section title="Quests in play" count={quests.length}>
-            {quests.length > 0 ? (
-              <ul className="space-y-2">
-                {quests.map(({ quest, reason }) => (
-                  <li key={quest.id}>
-                    <PageLink page={quest} onOpen={open} />
-                    <p className="text-xs text-ink-500">{reason}</p>
-                  </li>
-                ))}
-              </ul>
-            ) : (
+          <Section title="Open quests" count={quests.length}>
+            {quests.length === 0 ? (
               <Empty>
-                {both
-                  ? `No quest is linked from ${both}, their journal entries or their arcs. Type @ in one of those pages to link a quest.`
-                  : "Quests linked from the last or next session appear here, and there is neither yet."}
+                {elements.some((e) => e.type === "quest")
+                  ? "Every quest is complete or dropped."
+                  : "This campaign has no quests yet."}
               </Empty>
+            ) : (
+              both &&
+              !quests.some((q) => q.reason) && (
+                <Empty>
+                  No open quest is linked from {both}, their journal entries or
+                  their arcs. Type @ in one of those pages to bring a quest to
+                  the top.
+                </Empty>
+              )
             )}
+            <OpenQuests
+              quests={quests}
+              link={(quest) => <PageLink page={quest} onOpen={open} />}
+            />
           </Section>
 
           <Section title="Characters likely" count={characters.length}>
             {characters.length === 0 && (
               <Empty>
                 {both
-                  ? `No NPC is in an encounter on an unfinished beat of ${both}, or linked from those sessions, the last one’s journal, the quests above or the next session’s arc.`
+                  ? `No NPC is in an encounter on an unfinished beat of ${both}, or linked from those sessions, the last one’s journal, the open quests they link to or the next session’s arc.`
                   : "NPCs are found through the last and next sessions, and there is neither yet."}
               </Empty>
             )}

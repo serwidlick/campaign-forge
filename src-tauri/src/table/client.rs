@@ -664,6 +664,7 @@ mod tests {
             info: TableInfo {
                 playback_revision: Some(super::super::PLAYBACK_REVISION),
                 map_fog_v1: false,
+                quest_status_v1: false,
                 live_protocol: None,
                 name: "Echo".into(),
                 system: None,

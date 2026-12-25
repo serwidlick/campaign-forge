@@ -36,14 +36,14 @@ Entries are ordinary elements, so they take @-links, pictures and sharing like a
 
 ## Prep next session
 
-**Prep next session** gathers what you need for the next evening on one page. Open it from the top of the **Everything** view, or from a planned session's panel, which picks that session as the next one. The page follows fixed rules over your own files and does not use the assistant. It changes nothing unless you carry a beat over or add a session.
+**Prep next session** gathers what you need for the next evening on one page. Open it from the top of the **Everything** view, or from a planned session's panel, which picks that session as the next one. The page follows fixed rules over your own files and does not use the assistant. It changes nothing unless you carry a beat over, set a quest's status or add a session.
 
 At the top are the two sessions it is about. The **last session** is the played one with the highest number, or the latest date if none has a number. The **next session** is the planned one with the lowest number above that, or else the earliest date from today onwards. Pick another in either menu; your choice lasts until you close the page.
 
 - **Last time** shows every journal entry that belongs to the last session, newest first and in full. Without one, it shows the session's own page. Pictures are marked, not shown; open the entry to see how it is written.
 - **Unfinished beats** are the last session's beats you have not ticked off. [Carry them over](#carry-a-beat-over) from here.
-- **Quests in play** are the quests linked from either session, their journal entries or their arcs. The page does not know whether a quest is over.
-- **Characters likely** lists NPCs with the reasons they may appear: they are in an encounter on an unfinished beat of either session, or linked from the next session, the last session, its journal entries, a quest in play or the next session's arc.
+- **Open quests** are all quests that are not complete or dropped. Those linked from either session, their journal entries or their arcs come first, with the pages that link to them. [Set a quest's status](#quest-status) from here.
+- **Characters likely** lists NPCs with the reasons they may appear: they are in an encounter on an unfinished beat of either session, or linked from the next session, the last session, its journal entries, an open quest that recent play links to, or the next session's arc.
 - **Planned for next time** shows the next session's beats. With no session planned, **New session** adds one to the last session's arc and opens it. Choose **Prep next session** in its panel to come back.
 
 Only links and encounters count. A name typed into a beat finds nobody, so type **@** in the next session's notes to link the people you expect.
@@ -61,6 +61,18 @@ Once the next session has a beat with the same title and encounter, the button i
 A beat is not carried over if it has been ticked off or deleted in the meantime, if the next session has been played or deleted, or if either session has changes that could not be saved. The page says which. A GM who joined from another computer can carry beats over while connected to the host.
 
 Beats are never sent to players. Carrying one over to a shared session shows them nothing new, and the session is not marked as changed for them.
+
+## Quest status
+
+A quest can be **Active**, **Complete** or **Dropped**. Use Dropped for one the party abandoned or failed. Set it at the top of the quest's page or beside the quest under **Open quests** on the [prep page](#prep-next-session). **Not set** removes the status, and counts as open like Active.
+
+If the file holds another word, such as `played` from a session you turned into a quest, the page shows it as written. The quest counts as open and the word stays until you choose a status.
+
+The rest of the quest is left as it is, including anything you are typing on its page. If another GM set a different status first, yours is not saved; the page shows theirs, and you can choose again.
+
+Players never receive the status, even when the quest is shared, and setting it does not mark the page as changed for them or alter a screen. An arc has its own public status with two of the same words: a quest marked active or complete that you turn into an arc shows players that word once the page is shared.
+
+**Update every computer that hosts this campaign before you host again. Older versions can send quest status to players.** The app says so the first time you set a status in a campaign. If you joined as a GM from another computer, the buttons appear only when the host is new enough to keep the status private, and work only while you are connected to it.
 
 ## Showing play on the timeline
 

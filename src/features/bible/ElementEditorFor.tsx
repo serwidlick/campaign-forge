@@ -6,6 +6,7 @@ import { SessionPanel } from "@/features/sessions/SessionPanel";
 import { JournalPanel } from "@/features/journal/JournalPanel";
 import { EventPanel } from "@/features/timeline/EventPanel";
 import { CharacterSheet5e } from "@/features/templates/CharacterSheet5e";
+import { QuestPanel } from "@/features/quests/QuestPanel";
 import { rulesOf } from "@/features/templates/rulesets";
 import { StatBlock5e } from "@/features/templates/StatBlock5e";
 import type { Element } from "@/lib/types";
@@ -95,6 +96,13 @@ export function ElementEditorFor({ element }: { element: Element }) {
         <ElementEditor
           element={element}
           panel={<MapPanel element={element} />}
+        />
+      );
+    case "quest":
+      return (
+        <ElementEditor
+          element={element}
+          panel={<QuestPanel element={element} />}
         />
       );
     case "note":

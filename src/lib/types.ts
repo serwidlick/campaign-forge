@@ -873,6 +873,8 @@ export interface FoundTable {
 
 export interface TableInfo {
   mapFogV1?: boolean;
+  /** The host keeps a quest's status from its players. */
+  questStatusV1?: boolean;
   liveProtocol?: string | null;
   playbackRevision?: number | null;
   name: string;

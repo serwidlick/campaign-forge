@@ -16,6 +16,11 @@ import {
   withCopy,
 } from "@/features/sessions/carry-beat";
 import {
+  questStatusLabel,
+  sameStatus,
+  type QuestStatus,
+} from "@/features/quests/quest-model";
+import {
   newBeatId,
   readSession,
   type Beat,
@@ -165,6 +170,13 @@ interface CampaignState {
     beat: Beat,
     to: string,
   ) => Promise<"added" | "already">;
+  /** Set or clear (null) a quest's status, open or not. `quest` is the page
+   *  as the GM saw it: a status someone else has set since is not replaced.
+   *  Rejects with the reason when the new one could not be confirmed. */
+  setQuestStatus: (
+    quest: ElementSummary,
+    status: QuestStatus | null,
+  ) => Promise<void>;
   /** Change the source encounter even when it is not open in a pane. */
   advanceEncounter: (
     encounter: ElementSummary,
@@ -340,6 +352,20 @@ function editorFields(page: Element) {
   );
 }
 
+/** Whether nothing but the status differs between two reads of a page. */
+function sameApartFromStatus(a: Element, b: Element): boolean {
+  const text = (page: Element) => {
+    const fields: Record<string, unknown> = editorFields(page);
+    delete fields.status;
+    const sorted = Object.keys(fields)
+      .sort()
+      .map((key) => [key, fields[key]]);
+    // Writing a page can change the line end of its text.
+    return JSON.stringify([page.name, page.tags, page.body.trimEnd(), sorted]);
+  };
+  return text(a) === text(b);
+}
+
 // A sheet list patch replaces membership but includes only the changed cells
 // of each existing row. Replay cell edits on the host's latest order by ID.
 // Never interpret an absent row as an insertion, or replay stale indexes.
@@ -447,6 +473,9 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
   // Ids of beats sent to another session without an answer. The copy may have
   // arrived, and may have been renamed since.
   const sentBeats = new Map<string, string>();
+  // The status this window last sent for a quest. Its answer may be lost, or
+  // not on the page yet when the GM picks the next one.
+  const sentStatus = new Map<string, QuestStatus | null>();
   // Only fields actually edited here may override a refreshed character.
   const pendingPages = new Map<string, ElementPatch>();
   /** Only "keep mine" may skip the version check for page edits. */
@@ -739,6 +768,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     pendingSheets.clear();
     pendingPages.clear();
     sentBeats.clear();
+    sentStatus.clear();
     backgroundReads.clear();
     layoutReads.clear();
     const { error, failedNavigation } = get();
@@ -1318,6 +1348,129 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
         });
       if (!result) throw new Error(problem);
       return result;
+    },
+
+    async setQuestStatus(quest, status) {
+      const { id } = quest;
+      const activeSession = session;
+      const closed = "The campaign was closed.";
+      await flushOpenEditors();
+      if (activeSession !== session) throw new Error(closed);
+
+      let done = false;
+      let saved: Element | undefined;
+      let problem = "";
+      // What the page shows is out of date, rather than out of reach.
+      let stale = true;
+      await queueWrite(id, async () => {
+        const read = async () => {
+          try {
+            return await readPage(id);
+          } catch (err) {
+            if (errorMessage(err).includes("element not found"))
+              throw new Error("The quest was deleted.", { cause: err });
+            stale = false;
+            throw err;
+          }
+        };
+        try {
+          for (let attempt = 0; !done; attempt++) {
+            if (get().conflicts[id] || failedWrites.has(id))
+              throw new Error(
+                "It has changes that are not saved. Open it and finish saving them first.",
+              );
+            const page = await read();
+            if (activeSession !== session) return;
+            if (page.type !== "quest" || !page.version)
+              throw new Error("It is no longer a quest.");
+            if (sameStatus(page.status, status)) {
+              done = true;
+              return;
+            }
+            const ours =
+              sentStatus.has(id) && sameStatus(page.status, sentStatus.get(id));
+            if (!ours && !sameStatus(page.status, quest.status))
+              throw new Error(
+                `It was changed to ${questStatusLabel(page)} somewhere else. Choose again if you still want to change it.`,
+              );
+
+            sentStatus.set(id, status);
+            set((s) => ({ saveStates: { ...s.saveStates, [id]: "saving" } }));
+            const extra: Record<string, unknown> = editorFields(page);
+            if (status) extra.status = status;
+            else delete extra.status;
+            try {
+              saved = await storage.saveElement({
+                id,
+                name: page.name,
+                tags: page.tags,
+                body: page.body,
+                extra,
+                baseVersion: page.version,
+              });
+            } catch (err) {
+              // Look again. Another edit got in first, or the status was
+              // written although the answer was lost.
+              if (attempt < 3 && isConflictError(errorMessage(err))) continue;
+              if (activeSession !== session) return;
+              const now = await read().catch((reason: Error) => {
+                // Out of reach as well: say why the save failed.
+                throw stale ? reason : err;
+              });
+              if (!sameStatus(now.status, status)) {
+                stale = false;
+                throw err;
+              }
+              // Nobody else has changed it, so this is the lost answer.
+              if (sameApartFromStatus(page, now)) saved = now;
+            }
+            done = true;
+            if (!saved || activeSession !== session) return;
+
+            // Editors hold no status, so an open page takes it in place and
+            // keeps its typing. One read before some other change keeps its
+            // version too: it is refreshed below, or its own save raises the
+            // conflict, where "Keep mine" must still have the new status.
+            const { updatedAt, version, links } = saved;
+            const merge = (open: Element): Element => {
+              const next: Element = {
+                ...open,
+                ...(open.version === page.version
+                  ? { updatedAt, version, links }
+                  : {}),
+              };
+              if (status) next.status = status;
+              else delete next.status;
+              return next;
+            };
+            const summary: ElementSummary = { ...saved };
+            delete summary.body;
+            delete summary.version;
+            set((s) => ({
+              elements: s.elements.map((e) => (e.id === id ? summary : e)),
+              selected: s.selected?.id === id ? merge(s.selected) : s.selected,
+              loaded: s.loaded[id]
+                ? { ...s.loaded, [id]: merge(s.loaded[id]) }
+                : s.loaded,
+            }));
+          }
+        } catch (err) {
+          // Keep the autosave queue usable.
+          const message = errorMessage(err);
+          problem = isConflictError(message)
+            ? "The quest keeps being changed somewhere else."
+            : message;
+        }
+      });
+      if (activeSession !== session) throw new Error(closed);
+      if (done || stale)
+        await get().applyDiskChanges({
+          elementIds: [id],
+          listChanged: false,
+          campaignChanged: false,
+          versions: saved?.version ? { [id]: saved.version } : undefined,
+        });
+      if (!done) throw new Error(problem);
     },
 
     async saveFog(id, request) {

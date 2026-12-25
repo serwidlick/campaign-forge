@@ -1803,6 +1803,21 @@ fn a_private_edit_sends_players_nothing() {
     assert_eq!(frame(true), (1, 0));
     save("Pirates\n\n## Players know\n\nDocks");
     assert_eq!(frame(false), (0, 0));
+    // A quest's status is the GM's, and stays so on a page of another kind.
+    let held = state.read_element(&page.meta.id).unwrap();
+    let mut extra = held.meta.extra.clone();
+    extra.insert("status".into(), json!("dropped"));
+    state
+        .save_element(crate::storage::SaveElementInput {
+            id: held.meta.id,
+            name: held.meta.name,
+            tags: held.meta.tags,
+            body: held.body,
+            extra: Some(extra),
+            base_version: Some(held.version),
+        })
+        .unwrap();
+    assert_eq!(frame(false), (0, 0));
     // Only the text differs, which the page list does not carry.
     save("Pirates\n\n## Players know\n\nOld docks");
     assert_eq!(frame(false), (1, 0));

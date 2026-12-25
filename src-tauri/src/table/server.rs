@@ -88,6 +88,9 @@ pub struct TableInfo {
     pub playback_revision: Option<u32>,
     #[serde(default)]
     pub map_fog_v1: bool,
+    /// Players never receive a quest's `status`, so a GM may set one.
+    #[serde(default)]
+    pub quest_status_v1: bool,
     #[serde(default)]
     pub live_protocol: Option<String>,
     pub name: String,
@@ -1307,6 +1310,7 @@ fn info_of<R: tauri::Runtime>(s: &Served<R>) -> Result<TableInfo, ApiError> {
     Ok(TableInfo {
         playback_revision: Some(super::PLAYBACK_REVISION),
         map_fog_v1: true,
+        quest_status_v1: true,
         live_protocol: Some(LIVE_PROTOCOL.to_owned()),
         name: meta.name,
         system: meta.system,
