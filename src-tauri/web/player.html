@@ -780,6 +780,94 @@
         font-size: 13px;
         cursor: pointer;
       }
+      /* The party stash: what the GM offers the group. */
+      #stash-host {
+        padding: 12px 14px;
+      }
+      #stash-host p {
+        margin: 0 0 10px;
+      }
+      #stash-host .row-note {
+        color: var(--ink-400);
+        font-size: 13px;
+      }
+      .stash-list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .stash-entry {
+        display: grid;
+        gap: 6px;
+        padding: 12px 0;
+        border-top: 1px solid var(--ink-800);
+        overflow-wrap: anywhere;
+      }
+      .stash-head,
+      .stash-mine {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .stash-left {
+        flex: 0 0 auto;
+        max-width: 50%;
+        color: var(--ink-400);
+        font-size: 13px;
+      }
+      #stash-host .stash-notes {
+        margin: 0;
+        white-space: pre-wrap;
+      }
+      .stash-actions,
+      .stash-amounts {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+      .stash-mine {
+        align-items: center;
+        color: var(--ember-300);
+        font-size: 14px;
+      }
+      #stash-host label {
+        color: var(--ink-400);
+        font-size: 13px;
+      }
+      #stash-host input {
+        width: 76px;
+        margin: 0 0 0 6px;
+        padding: 8px;
+      }
+      #stash-host select {
+        max-width: 100%;
+        padding: 8px;
+        border: 1px solid var(--ink-700);
+        border-radius: 8px;
+        background: var(--ink-900);
+        color: var(--ink-100);
+        font-size: 16px;
+      }
+      #stash-host button,
+      .rows button.item-page {
+        padding: 9px 14px;
+        border: 1px solid var(--ink-700);
+        border-radius: 999px;
+        background: var(--ink-900);
+        color: var(--ink-200);
+        font-size: 14px;
+        cursor: pointer;
+      }
+      .rows button.item-page {
+        margin-top: 4px;
+        padding: 4px 10px;
+        font-size: 12px;
+      }
+      #stash-host button:disabled {
+        opacity: 0.6;
+      }
       .theme-menu {
         position: fixed;
         top: 54px;
@@ -1494,6 +1582,9 @@
         <button id="games-btn" type="button" class="games-btn" hidden>
           Games<span id="games-badge" class="badge" hidden></span>
         </button>
+        <button id="stash-btn" type="button" class="games-btn" hidden>
+          Party stash
+        </button>
         <button id="leave" type="button">Leave</button>
       </header>
       <div id="notice" class="notice" hidden></div>
@@ -1534,6 +1625,13 @@
           <span class="hint">Drop a game whenever the GM is ready.</span>
         </div>
         <div id="games-host"></div>
+      </div>
+      <div id="stash-view" hidden>
+        <div class="games-bar">
+          <button id="stash-back" type="button">‹ Table</button>
+          <span>Party stash</span>
+        </div>
+        <div id="stash-host"></div>
       </div>
     </section>
 
@@ -2069,6 +2167,7 @@
           stopWatchingIdle();
           stopChat();
           stopGames();
+          feedStash({ delta: { reset: true } });
           renderRoster();
           try {
             sessionStorage.removeItem("cf.token");
@@ -2257,6 +2356,7 @@
         }
         function openGames() {
           if (!games) return;
+          closeStash();
           gamesOpen = true;
           flushNote(activeNote);
           $("list-view").hidden = true;
@@ -2289,6 +2389,100 @@
         }
         $("games-btn").addEventListener("click", openGames);
         $("games-back").addEventListener("click", closeGames);
+
+        // ---- Party stash ----------------------------------------------------
+        // What the GM offers the group. The host decides who may take what; a
+        // host without the feature never sends it and the button stays hidden.
+        var stash = null;
+        var stashView = null;
+        var stashOpen = false;
+        var stashLoading = null;
+        function feedStash(v) {
+          const linked = JSON.stringify(stash?.links);
+          if (v.stash) stash = v.stash.open ? v.stash : null;
+          else if (v.delta && v.delta.reset) stash = null;
+          else {
+            // Which characters are ours can change with any page or pairing.
+            if (stashOpen && (v.delta || v.playerId !== undefined))
+              stashView.paint();
+            return;
+          }
+          $("stash-btn").hidden = !stash;
+          if (!stash) closeStash();
+          if (stashView) stashView.update(stash);
+          else if (stash) loadStash();
+          if (linked !== JSON.stringify(stash?.links)) repaintItemLinks();
+        }
+        /** One load at a time; a tap meanwhile waits for the same one. */
+        function loadStash() {
+          stashLoading ??= mountStash().finally(function () {
+            stashLoading = null;
+          });
+          return stashLoading;
+        }
+        async function mountStash() {
+          try {
+            const module = await import("/party-stash-page.js");
+            stashView = module.mountStash($("stash-host"), {
+              characters: () =>
+                state.elements
+                  .filter(ownsSheet)
+                  .map(({ id, name }) => ({ id, name })),
+              playerId: () => state.playerId,
+              saved: sheetSaved,
+              send: (path, body) =>
+                json(path, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify(body || {}),
+                  signal: AbortSignal.timeout(15000),
+                }),
+              open: (id) => openElement(id),
+            });
+            stashView.update(stash);
+            repaintItemLinks();
+          } catch {
+            // The next frame, or a tap on the button, tries again.
+          }
+        }
+        /** The sheet in view offers its rows' Item pages, as far as known. */
+        function repaintItemLinks() {
+          if (draft && draft.sheet && $("sheet")) paintSheet();
+        }
+        /** Whether a sheet has no unsaved edits left, after sending them. */
+        async function sheetSaved(id) {
+          const until = Date.now() + 15000;
+          for (;;) {
+            const target = sheetDrafts.get(id);
+            if (!target || (!target.dirty && !target.saving)) return true;
+            if (target.failed && !target.saving) return false;
+            if (Date.now() > until) return false;
+            flushDraft(target);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+        }
+        async function openStash() {
+          if (!stash) return;
+          if (!stashView) await loadStash();
+          if (!stash || !stashView) {
+            setNotice("Could not open the party stash. Try again.");
+            return;
+          }
+          closeGames();
+          stashOpen = true;
+          clearReader();
+          $("stash-view").hidden = false;
+          stashView.paint();
+          window.scrollTo(0, 0);
+        }
+        function closeStash() {
+          if (!stashOpen) return;
+          stashOpen = false;
+          $("stash-view").hidden = true;
+          if (!state.openId) $("list-view").hidden = gamesOpen;
+        }
+        $("stash-btn").addEventListener("click", openStash);
+        $("stash-back").addEventListener("click", closeStash);
 
         function availableCharacters() {
           if (
@@ -2375,7 +2569,7 @@
           state.openId = null;
           $("reader").replaceChildren();
           $("reader").hidden = true;
-          $("list-view").hidden = gamesOpen;
+          $("list-view").hidden = gamesOpen || stashOpen;
           $("back").hidden = true;
         }
 
@@ -2506,6 +2700,7 @@
                     openElement(state.openId, true);
                   }
                 }
+                feedStash(v);
                 // Frames arrive in order and each socket starts with the
                 // roster, so the latest one always replaces ours.
                 if (v.roster) {
@@ -2794,6 +2989,7 @@
 
         var sheet5e;
         var sheetPatch;
+        var rebaseDraft;
         var readGeneration = 0;
         function openElement(id, silent, focusReader) {
           var token = state.token;
@@ -2819,6 +3015,7 @@
                 ]);
                 sheet5e = model;
                 sheetPatch = edits.sheetPatch;
+                rebaseDraft = edits.rebaseDraft;
               }
               if (!current()) return;
               // A save can settle after this GET started. Never paint the
@@ -2847,6 +3044,7 @@
                 return;
               }
               closeGames();
+              closeStash();
               $("reader").hidden = false;
               renderElement(el);
               // Read once its body is on screen, not when it is picked.
@@ -4194,6 +4392,15 @@
             };
             name.appendChild(nameInput);
             if (item.notes) name.appendChild(h("div", "row-note", item.notes));
+            // The host works this out; the sheet itself never says.
+            const page = stashView?.itemOf(draft.id, item.id);
+            if (page) {
+              const open = button("item-page", "Open item page", () =>
+                openElement(page),
+              );
+              open.setAttribute("data-key", key + ".page");
+              name.appendChild(open);
+            }
             line.appendChild(name);
             line.appendChild(
               stepper(
@@ -4307,6 +4514,13 @@
               }
               el.appendChild(fields);
               el.appendChild(
+                button(
+                  null,
+                  "Use the GM’s values there, keep my other edits",
+                  () => yieldSheet(current),
+                ),
+              );
+              el.appendChild(
                 button(null, "Discard draft and reload", function () {
                   current.dirty = false;
                   current.conflict = false;
@@ -4336,6 +4550,43 @@
             flushDraft(current);
           }, SAVE_DELAY_MS);
           paintSaveState();
+        }
+
+        /** The host's copy with this draft's edits on top. `sent` is what the
+         *  host may already have saved without us hearing of it. */
+        function rebaseSheet(target, latest, sent) {
+          const host = sheetParts(clone(latest.sheet), sent);
+          const ours = rebaseDraft(target.base, sent, host);
+          const later = rebaseDraft(sent, target.sheet, ours.sheet);
+          return {
+            base: ours.base,
+            sheet: later.sheet,
+            conflicts: ours.conflicts.concat(later.conflicts),
+          };
+        }
+
+        /** Settles a conflict: the host's values where both sides changed one,
+         *  and this player's edits everywhere else. */
+        function yieldSheet(target) {
+          if (target.saving) return;
+          json("/api/elements/" + target.id)
+            .then(function (latest) {
+              if (sheetDrafts.get(target.id) !== target || target.saving)
+                return;
+              const rebased = rebaseSheet(target, latest, clone(target.sheet));
+              target.base = rebased.base;
+              target.sheet = rebased.sheet;
+              target.version = latest.version;
+              target.hostSheet = null;
+              target.conflict = target.failed = false;
+              target.rebases = 0;
+              target.dirty = true;
+              if (target === draft) paintSheet();
+              flushDraft(target);
+            })
+            .catch(function () {
+              setNotice("Could not reach the GM. Try again.");
+            });
         }
 
         /** Sends the draft now, as the app does after its own short pause. */
@@ -4388,34 +4639,15 @@
                   target.hostSheet = latest.sheet;
                   if (!latest.version || !latest.sheet)
                     throw new Error("CONFLICT");
-                  const host = sheetParts(clone(latest.sheet), sent);
-                  const expected = clone(sent);
-                  // The host has committed the supplied legacy IDs. Only
-                  // ignore the marker when the actual IDs still match.
-                  const savedLists = listsOf(latest.sheet);
-                  listsOf(expected).forEach(function (rows, group) {
-                    if (!Array.isArray(rows)) return;
-                    rows.forEach(function (row, i) {
-                      if (row?.id && savedLists[group]?.[i]?.id === row.id)
-                        delete row._fromIndex;
-                    });
-                  });
-                  const different = sheetPatch(expected, host).changes;
-                  // Keep genuine conflicts for comparison. Do not rebase a
-                  // newer tap automatically if other host fields also moved.
-                  if (
-                    different.some(
-                      ({ path }) =>
-                        target.dirty ||
-                        patch.changes.some((change) =>
-                          path
-                            .slice(0, change.path.length)
-                            .every((k, i) => k === change.path[i]),
-                        ),
-                    )
-                  )
-                    throw new Error("CONFLICT");
-                  refreshed = host;
+                  // Something landed on the sheet in the meantime, such as
+                  // an item from the party stash. Only what both sides
+                  // changed is a conflict; the rest is sent again on top.
+                  const rebased = rebaseSheet(target, latest, sent);
+                  if (rebased.conflicts.length) throw new Error("CONFLICT");
+                  target.rebases = (target.rebases || 0) + 1;
+                  if (target.rebases > 5)
+                    throw new Error("the sheet keeps changing. Retry");
+                  refreshed = rebased;
                   return latest;
                 });
               }
@@ -4443,20 +4675,25 @@
               // adopted at the next repaint; swapping the draft here would
               // leave the painted fields reading a stale object.
               if (sheetDrafts.get(id) !== target) return;
-              acceptSheetIds(sent, target.sheet, saved.sheet);
-              target.base = refreshed ?? sent;
-              if (refreshed && !target.dirty) target.sheet = clone(refreshed);
+              if (refreshed) {
+                target.base = refreshed.base;
+                target.sheet = refreshed.sheet;
+                target.dirty =
+                  sheetPatch(target.base, target.sheet).changes.length > 0;
+              } else {
+                acceptSheetIds(sent, target.sheet, saved.sheet);
+                target.base = sent;
+                target.rebases = 0;
+              }
               target.hostSheet = null;
               target.saving = false;
               target.version = saved.version;
               target.savedAt = Date.now();
+              if (refreshed && target === draft) paintSheet();
               if (target.dirty) flushDraft(target);
               else {
                 forgetInactiveSheet(target);
-                if (target === draft) {
-                  if (refreshed) paintSheet();
-                  else paintSaveState();
-                }
+                if (target === draft) paintSaveState();
               }
             })
             .catch(function (e) {

@@ -51,6 +51,11 @@
 //!   is on for: everyone, the GMs among themselves, the players among
 //!   themselves, or nobody. The host checks it on every send and every
 //!   frame, and again when the GM changes the setting.
+//! - The party stash ([`stash`]) reaches a player only while its plugin is
+//!   on for them, and then only what the GM offers: a public name, amounts,
+//!   weight and public notes. Its Item page is named only to someone who can
+//!   open that page. Prepared entries, the GM's notes, whose character took
+//!   something and every other claim's ID stay with the GM.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -64,6 +69,7 @@ mod markdown;
 pub mod plugins;
 pub mod roster;
 pub(crate) mod scene;
+pub mod stash;
 
 /// A display receives one verified prepared fragment, never an original,
 /// path or a disk offset selected by the receiver.
@@ -644,7 +650,7 @@ pub fn can_edit_sheet(e: &Element, viewer: &Viewer<'_>) -> bool {
     })
 }
 
-fn sheet_owner(extra: &Extra) -> Option<&str> {
+pub(crate) fn sheet_owner(extra: &Extra) -> Option<&str> {
     extra
         .get("sheet")
         .and_then(Value::as_object)

@@ -39,6 +39,9 @@ import { deferredPanel } from "@/components/deferred-panel";
 import { JournalList } from "@/features/journal/JournalList";
 import { isShared, localPreviewSource } from "@/features/player/player-model";
 import { PluginsScreen } from "@/features/plugins/PluginsScreen";
+import { StashLinks } from "@/features/stash/stash-links";
+import { useStashPreview } from "@/features/stash/use-stash-preview";
+import { StashSync } from "@/features/stash/StashSync";
 import { portraitOf } from "@/features/images/portrait-model";
 import { OpenPrep } from "@/features/prep/open-prep";
 import { AUTO_PREP, type PrepChoice } from "@/features/prep/prep-model";
@@ -294,6 +297,11 @@ export function BibleScreen() {
         registry,
       ),
     [publicPages, offline, elements, previewPlayer, registry],
+  );
+  const stashPreview = useStashPreview(
+    playerPreview,
+    previewPlayer,
+    previewSource.elements,
   );
   // While hosting, the preview follows Show to players as a seated player
   // would: the spotlight meant for everyone, or for the player previewed
@@ -584,36 +592,46 @@ export function BibleScreen() {
       <div className="flex h-full flex-col">
         <ErrorBanner />
         {screenControls}
-        <PlayerScreen
-          source={previewSource}
-          calendar={calendar}
-          title={campaign.name}
-          subtitle={campaign.system ?? undefined}
-          banner="Previewing as a player: only shared elements, and only what is shared on them."
-          exitLabel="Back to GM view"
-          onExit={() => {
-            setPlayerPreview(false);
-            setPublicPages(undefined);
-          }}
-          focus={previewFocus}
-          bannerExtra={
-            <label className="flex items-center gap-1.5 text-xs">
-              Previewing as
-              <select
-                value={previewAs ?? ""}
-                onChange={(e) => setPreviewAs(e.target.value || null)}
-                className="rounded-md border border-ink-700 bg-ink-900 px-1.5 py-0.5 text-xs text-ink-100 outline-none"
-              >
-                <option value="">anyone</option>
-                {registry.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          }
-        />
+        <StashSync />
+        <StashLinks.Provider value={stashPreview.links}>
+          <div className="relative min-h-0 flex-1">
+            <PlayerScreen
+              page={stashPreview.page}
+              source={previewSource}
+              calendar={calendar}
+              title={campaign.name}
+              subtitle={campaign.system ?? undefined}
+              banner="Previewing as a player: only shared elements, and only what is shared on them."
+              exitLabel="Back to GM view"
+              onExit={() => {
+                setPlayerPreview(false);
+                setPublicPages(undefined);
+              }}
+              focus={previewFocus}
+              bannerExtra={
+                <>
+                  {stashPreview.button}
+                  <label className="flex items-center gap-1.5 text-xs">
+                    Previewing as
+                    <select
+                      value={previewAs ?? ""}
+                      onChange={(e) => setPreviewAs(e.target.value || null)}
+                      className="rounded-md border border-ink-700 bg-ink-900 px-1.5 py-0.5 text-xs text-ink-100 outline-none"
+                    >
+                      <option value="">anyone</option>
+                      {registry.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              }
+            />
+            {stashPreview.panel}
+          </div>
+        </StashLinks.Provider>
       </div>
     );
   }
@@ -629,6 +647,7 @@ export function BibleScreen() {
 
   const workspaceView = (
     <div className="flex h-full flex-col">
+      <StashSync />
       <ErrorBanner />
       {screenControls}
       <div className="flex min-h-0 flex-1">

@@ -39,6 +39,8 @@ my-campaign/
     playlists/                ordered cues and private notes
     bookmarks/                saved camera positions
     .trash/                   deleted scene files
+  stash/
+    party.md                  the party stash and who took what
   conversations/
     3f2b…e91.json             saved assistant conversations
   .trash/
@@ -103,6 +105,52 @@ Links in bodies look like `[Name](cf://element/<id>)`. The id is the target's `i
 ## Campaign settings
 
 `campaign.json` holds the campaign's name, system, creation dates and settings: `rules` (`dnd5e` or `generic`), the `calendar` (months, weekdays, eras, today) and `travel` (hours per day and the list of paces).
+
+## The party stash
+
+`stash/party.md` holds the [party stash](playing-at-the-table.md#party-stash). It is private: players only get a filtered view of the entries you offer, and only while the plugin is on for them. It appears once you first add something.
+
+```markdown
+---
+id: 5b0c…
+type: party-stash
+version: 1
+approval: false
+units: [pp, gp, ep, sp, cp]
+entries:
+  - id: 1a2b3c4d
+    state: offered
+    item: 9f31…
+    name: Tarnished ring
+    qty: 1
+    gmNotes: Attunes at the next full moon
+  - id: 5e6f7a8b
+    state: prepared
+    coins: { gp: 120, sp: 35 }
+claims:
+  - id: 0d9e…
+    entry: 1a2b3c4d
+    character: 77ab…
+    by: 3c5d…
+    byName: Mira
+    qty: 1
+    row: c0ffee12
+    state: done
+    at: 2026-12-24T19:30:00Z
+---
+
+Your own notes about the stash.
+```
+
+- `entries` is what you put in. `state` is `prepared` or `offered`, `item` is the ID of an Item page, and an entry has either `qty` or `coins`. The amount is what you put in, not what is left: the app works that out from the claims.
+- `claims` is who took what. `row` is the row it became on the character's sheet. `state` is `asked`, `done`, `returned` or `refused`. `writing` and `returning` mark a claim that was interrupted, with fingerprints of the sheet in `before` and `after`. Let the app finish those.
+- `approval: true` is **Ask me first**, and `units` are the names of the coins.
+
+You can edit the file by hand. Keep the IDs, and close the campaign first or wait until nobody is claiming anything. Players don't see entries the app can't read, and the editor says what is wrong with them. The app keeps keys it doesn't know.
+
+The sheet doesn't record which page an item came from, since a page's ID would tell the player that it exists.
+
+A sync program can leave a second file here, such as `party (conflicted copy).md`. The app only uses `party.md` and warns you about the other. Compare the two, move over what is missing, then delete the copy.
 
 ## Assistant conversations
 

@@ -19,13 +19,27 @@ function Fixture() {
   return (
     <CharacterSheet5e
       element={element}
-      onReadLatest={async () => ({
-        ...element,
-        version: "host",
-        sheet: { ...element.sheet, hp: { ...element.sheet.hp, current: 11 } },
-      })}
+      onReadLatest={async () =>
+        window.landed ?? {
+          ...element,
+          version: "host",
+          sheet: { ...element.sheet, hp: { ...element.sheet.hp, current: 11 } },
+        }
+      }
       onSave={async (sheet, baseVersion, base) => {
         if (window.failure) throw Error(window.failure);
+        // Something reached the host's copy first, as a stash claim does.
+        if (window.land) {
+          window.landed = {
+            ...element,
+            version: "landed",
+            sheet: window.land(element.sheet),
+          };
+          window.land = null;
+        }
+        if (window.landed && baseVersion !== "landed")
+          throw Error("conflict: element changed on disk");
+        window.landed = null;
         const saved = {
           ...element,
           sheet,

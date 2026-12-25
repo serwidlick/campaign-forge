@@ -5,6 +5,7 @@
 
 import type { FrameStyle, Scene } from "@/features/scenes/model";
 import type { VisualKind } from "@/features/scenes/visual-presets";
+import type { SharedStash } from "./stash-types";
 
 export interface CampaignMeta {
   id: string;
@@ -118,6 +119,8 @@ export interface SaveElementInput {
 export interface DiskChanges {
   scenesChanged?: boolean;
   effectsChanged?: boolean;
+  /** The party stash, or a copy beside it. */
+  stashChanged?: boolean;
   /** Only scene layouts or library records changed within the scene folders. */
   sceneFilesOnly?: boolean;
   /** Layout or library record changes with no picture or clip changes. */
@@ -873,6 +876,8 @@ export interface FoundTable {
 
 export interface TableInfo {
   mapFogV1?: boolean;
+  /** The host keeps a party stash that a GM's device can edit. */
+  partyStashV1?: boolean;
   liveProtocol?: string | null;
   playbackRevision?: number | null;
   name: string;
@@ -896,6 +901,8 @@ export interface TableChange {
   /** The recipient's exact name, sent on the first frame and on identity changes. */
   playerName?: string;
   delta?: { reset: boolean; upserts: ElementSummary[]; removed: string[] };
+  /** The party stash as this player may see it, whenever that changed. */
+  stash?: SharedStash;
 
   version: number;
   /** The GM stopped hosting; leave the table. */

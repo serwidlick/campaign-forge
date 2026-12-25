@@ -684,6 +684,7 @@ test("the phone page marks a page once its body is drawn, not a late one", async
       window: { scrollTo() {} },
       byId: () => null,
       closeGames() {},
+      closeStash() {},
       renderElement() {},
       clearReader() {},
       setNotice() {},

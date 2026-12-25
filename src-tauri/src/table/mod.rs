@@ -61,6 +61,7 @@ use crate::storage::{AppState, Element, SaveElementInput};
 
 pub use client::SessionInfo;
 pub use discovery::FoundTable;
+pub use gm::shared_stash;
 pub use server::{Player, TableChange};
 
 /// Everything about hosting and joining, managed by Tauri.
@@ -887,6 +888,22 @@ pub async fn table_patch_sheet(
     session(&table)?
         .update_sheet(&id, patch, &base_version, true)
         .await
+}
+
+#[tauri::command]
+pub async fn table_claim_stash(
+    table: State<'_, TableState>,
+    claim: serde_json::Value,
+) -> CommandResult<serde_json::Value> {
+    session(&table)?.claim_stash(&claim).await
+}
+
+#[tauri::command]
+pub async fn table_return_stash(
+    table: State<'_, TableState>,
+    claim: String,
+) -> CommandResult<serde_json::Value> {
+    session(&table)?.return_stash(&claim).await
 }
 
 #[tauri::command]

@@ -260,7 +260,17 @@ pub(super) fn write_fields(
     extra: Extra,
     public: &HashSet<String>,
 ) -> Result<String, StorageError> {
-    use std::io::Write;
+    let (doc, version) = prepare_fields(page, extra, public)?;
+    commit_fields(root, path, page, &doc, false).map_err(|failed| failed.error)?;
+    Ok(version)
+}
+
+/// The whole file a field edit would write, and the version it would have.
+pub(super) fn prepare_fields(
+    page: &Element,
+    extra: Extra,
+    public: &HashSet<String>,
+) -> Result<(String, String), StorageError> {
     let mut meta = page.meta.clone();
     meta.path.clear();
     meta.updated_at = now_rfc3339();
@@ -268,16 +278,66 @@ pub(super) fn write_fields(
     meta.player_updated_at = last_public_change(page, &meta, &page.body, public);
     let yaml = serde_yaml_ng::to_string(&meta)?;
     let doc = format!("---\n{}\n---\n{}", yaml.trim_end_matches('\n'), page.body);
-    let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(root))
-        .map_err(|e| StorageError::io(path, e))?;
+    let version = version_of(&doc);
+    Ok((doc, version))
+}
+
+/// A field edit that was not saved.
+pub(super) struct NotSaved {
+    pub error: StorageError,
+    /// It failed while replacing the file. On a network drive that can also
+    /// mean the file was replaced and only the answer got lost.
+    pub replacing: bool,
+}
+
+/// Replaces the file `page` was read from with `doc`, unless it changed
+/// since. With `flush`, the new file is on disk before this returns.
+pub(super) fn commit_fields(
+    root: &Path,
+    path: &Path,
+    page: &Element,
+    doc: &str,
+    flush: bool,
+) -> Result<(), NotSaved> {
+    use std::io::Write;
+    let refused = |error| NotSaved {
+        error,
+        replacing: false,
+    };
+    let dir = path.parent().unwrap_or(root);
+    let mut temp =
+        tempfile::NamedTempFile::new_in(dir).map_err(|e| refused(StorageError::io(path, e)))?;
     temp.write_all(doc.as_bytes())
-        .map_err(|e| StorageError::io(path, e))?;
-    if read(root, path)?.version != page.version {
-        return Err(StorageError::Conflict(meta.id));
+        .and_then(|()| {
+            if flush {
+                temp.as_file().sync_all()
+            } else {
+                Ok(())
+            }
+        })
+        .map_err(|e| refused(StorageError::io(path, e)))?;
+    if read(root, path).map_err(refused)?.version != page.version {
+        return Err(refused(StorageError::Conflict(page.meta.id.clone())));
     }
-    temp.persist(path)
-        .map_err(|e| StorageError::io(path, e.error))?;
-    Ok(version_of(&doc))
+    temp.persist(path).map_err(|e| NotSaved {
+        error: StorageError::io(path, e.error),
+        replacing: true,
+    })?;
+    if flush {
+        sync_dir(dir);
+    }
+    Ok(())
+}
+
+/// Puts a rename in `dir` on disk where the system needs telling. Not every
+/// file system can, and the file's own contents are safe either way.
+pub(super) fn sync_dir(dir: &Path) {
+    #[cfg(unix)]
+    if let Ok(dir) = fs::File::open(dir) {
+        let _ = dir.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
 }
 
 /// Makes the element at `path` a `kind`: rewrites `type` and moves the file

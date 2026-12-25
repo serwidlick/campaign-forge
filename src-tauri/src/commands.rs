@@ -8,10 +8,11 @@ use tauri::{AppHandle, State};
 
 use crate::pdf::{self, PdfText};
 use crate::storage::plugins::{Audience, PluginSetting};
+use crate::storage::stash::{Give, Settle, StashEdit};
 use crate::storage::{
     AppState, CampaignMeta, CampaignPatch, Conversation, ConversationSummary, Element,
     ElementSummary, Extra, ImportKind, ImportedDocument, ImportedImage, MAX_IMAGE_BYTES,
-    SaveElementInput, SearchHit, StorageError, TrashedElement,
+    SaveElementInput, SearchHit, StashError, StashView, StorageError, TrashedElement,
 };
 use crate::table::share;
 use crate::watcher::FolderWatch;
@@ -182,6 +183,56 @@ pub fn save_conversation(
 #[tauri::command]
 pub fn delete_conversation(state: State<'_, AppState>, id: String) -> CommandResult<()> {
     state.delete_conversation(&id).map_err(to_command_error)
+}
+
+#[tauri::command]
+pub fn read_stash(state: State<'_, AppState>) -> CommandResult<StashView> {
+    state.read_stash().map_err(|e| e.to_string())
+}
+
+/// Runs a change to the party stash and tells this window which pages it
+/// touched, without waiting for the folder watcher.
+async fn change_stash(
+    app: AppHandle,
+    change: impl FnOnce(&AppState) -> Result<StashView, StashError> + Send + 'static,
+) -> CommandResult<StashView> {
+    use tauri::{Emitter, Manager};
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = handle.state::<AppState>();
+        let before = state.version();
+        let result = change(&state);
+        let note = state.changes_since(before);
+        if !note.is_empty() {
+            let _ = handle.emit(crate::watcher::FILES_CHANGED_EVENT, note);
+        }
+        result.map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Saving the party stash was interrupted: {e}"))?
+}
+
+#[tauri::command]
+pub async fn edit_stash(app: AppHandle, input: StashEdit) -> CommandResult<StashView> {
+    change_stash(app, move |state| state.edit_stash(input)).await
+}
+
+#[tauri::command]
+pub async fn give_stash(app: AppHandle, input: Give) -> CommandResult<StashView> {
+    change_stash(app, move |state| state.give_stash(input)).await
+}
+
+#[tauri::command]
+pub async fn settle_stash(app: AppHandle, input: Settle) -> CommandResult<StashView> {
+    change_stash(app, move |state| state.settle_stash(input)).await
+}
+
+#[tauri::command]
+pub fn shared_stash(
+    state: State<'_, AppState>,
+    player_id: Option<String>,
+) -> CommandResult<Option<share::stash::SharedStash>> {
+    crate::table::shared_stash(&state, player_id.as_deref()).map_err(to_command_error)
 }
 
 #[tauri::command]
