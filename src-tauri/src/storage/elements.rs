@@ -170,6 +170,20 @@ pub fn create(
     name: &str,
     extra: Option<Extra>,
 ) -> Result<Element, StorageError> {
+    let body = format!("# {}\n", name.trim());
+    create_as(root, &new_id(), kind, name, &body, extra)
+}
+
+/// Creates a page with an id and body chosen beforehand, for a write that
+/// must be repeatable. The caller has checked that the id is free.
+pub(super) fn create_as(
+    root: &Path,
+    id: &str,
+    kind: &str,
+    name: &str,
+    body: &str,
+    extra: Option<Extra>,
+) -> Result<Element, StorageError> {
     let name = name.trim();
     if name.is_empty() {
         return Err(StorageError::InvalidInput("element name is empty".into()));
@@ -181,7 +195,7 @@ pub fn create(
     let path = unique_path(&dir, &slugify(name));
     let now = now_rfc3339();
     let meta = ElementMeta {
-        id: new_id(),
+        id: id.to_owned(),
         kind: kind_slug,
         name: name.to_owned(),
         tags: Vec::new(),
@@ -191,12 +205,11 @@ pub fn create(
         path: relative(root, &path),
         extra: sanitize_extra(extra.unwrap_or_default()),
     };
-    let body = format!("# {name}\n");
-    let version = write(&path, &meta, &body)?;
+    let version = write(&path, &meta, body)?;
     Ok(Element {
         meta,
-        links: Vec::new(),
-        body,
+        links: extract_links(body),
+        body: body.to_owned(),
         version,
     })
 }

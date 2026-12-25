@@ -50,6 +50,8 @@ pub fn run() {
             commands::patch_campaign,
             commands::list_plugins,
             commands::set_plugin_audience,
+            commands::resolve_clock,
+            commands::finish_recording,
             commands::list_elements,
             commands::read_element,
             commands::create_element,

@@ -5,6 +5,7 @@ import { Button } from "@/components/Button";
 import { kindById, type ElementSummary } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
 
+import { WorldDateBar } from "./WorldDateBar";
 import {
   calendarOf,
   compareDates,
@@ -41,10 +42,14 @@ export function TimelineList({
   selectedId,
   onOpenCalendar,
   calendarOpen,
+  reviewing,
+  onReview,
 }: {
   selectedId: string | null;
   onOpenCalendar: () => void;
   calendarOpen: boolean;
+  reviewing: boolean;
+  onReview: (open: boolean) => void;
 }) {
   const campaign = useCampaignStore((s) => s.campaign);
   const elements = useCampaignStore((s) => s.elements);
@@ -124,6 +129,11 @@ export function TimelineList({
           <Plus size={14} /> Event
         </Button>
       </div>
+      <WorldDateBar
+        reviewing={reviewing}
+        onReview={onReview}
+        onMoveDate={() => calendarOpen && onOpenCalendar()}
+      />
 
       <ul className="flex-1 overflow-y-auto py-1">
         {items.length === 0 && (

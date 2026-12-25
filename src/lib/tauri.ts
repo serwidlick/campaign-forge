@@ -29,6 +29,8 @@ import type {
   PluginAudience,
   PluginSetting,
   ChatAck,
+  ClockDecision,
+  ClockOutcome,
   ConversationSummary,
   DeviceIdentity,
   DiskChanges,
@@ -476,6 +478,23 @@ export const storage = {
     return call<CampaignMeta>("patch_campaign", {
       input: { ...patch, clearSystem: patch.system === null },
     });
+  },
+
+  /** Saves one decision about a clock, with the event it approves. Safe to
+   *  send again with the same event id. */
+  resolveClock(input: ClockDecision) {
+    return call<ClockOutcome>("resolve_clock", { input });
+  },
+
+  /** Writes the event an interrupted approval still owes. */
+  finishRecording(campaignId: string, event: string) {
+    return call<ClockOutcome>("finish_recording", { campaignId, event });
+  },
+
+  /** Whether the machine holding the campaign can review the world. A host
+   *  older than this refuses the question. */
+  worldReviewVersion() {
+    return remoteGm ? call<number>("world_review_version") : Promise.resolve(1);
   },
 
   characterPdfBytes(source: string) {

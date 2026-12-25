@@ -345,6 +345,9 @@ pub async fn call(app: &AppHandle, command: &str, args_json: Value) -> Result<Va
             ok(status)
         }
         "table_players" => ok(players::load(&state)),
+        super::clocks::VERSION | super::clocks::RESOLVE | super::clocks::FINISH => {
+            super::clocks::call(app, command, args_json)
+        }
         other => Err(ApiError(
             StatusCode::NOT_FOUND,
             format!("no such command over the table: {other}"),

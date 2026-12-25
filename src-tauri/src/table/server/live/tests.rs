@@ -1,5 +1,6 @@
 use super::*;
 mod chat_plugin;
+mod clocks;
 mod screens;
 mod sheets;
 use futures_util::{SinkExt, StreamExt};
@@ -444,6 +445,9 @@ async fn scene_call(
         ))),
         "patch_campaign" => screen::remote_patch(s, &headers, who, call.args).await,
         "save_element" => screen::remote_save(s, &headers, who, call.args).await,
+        "world_review_version" | "resolve_clock" | "finish_recording" => {
+            crate::table::clocks::call(&s.app, &call.command, call.args).map(Json)
+        }
         _ => Err(ApiError(
             StatusCode::BAD_REQUEST,
             "Unknown test command.".into(),

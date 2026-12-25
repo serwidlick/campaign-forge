@@ -6,7 +6,7 @@ A campaign is a folder. You can open it in any editor, put it in a cloud drive, 
 
 ```text
 my-campaign/
-  campaign.json              name, system, calendar, travel paces
+  campaign.json              name, system, calendar, travel paces, clocks
   elements/
     character/
       harbourmaster-ivel.md
@@ -103,6 +103,30 @@ Links in bodies look like `[Name](cf://element/<id>)`. The id is the target's `i
 ## Campaign settings
 
 `campaign.json` holds the campaign's name, system, creation dates and settings: `rules` (`dnd5e` or `generic`), the `calendar` (months, weekdays, eras, today) and `travel` (hours per day and the list of paces).
+
+Two more settings appear once you use [faction clocks and Move date](timeline-and-calendar.md#moving-the-date). Players never receive them.
+
+```json
+"clocks": [
+  {
+    "id": "4c1f09ae-2d7b-4e60-9a35-1f8c6b7d2e10",
+    "owner": { "type": "faction", "id": "7f0c6a2e-1b1a-4f5c-9d2e-0e4f3a2b1c0d" },
+    "name": "Buy the harbour watch",
+    "size": 6,
+    "value": 4,
+    "every": 7,
+    "through": { "year": 1492, "month": 12, "day": 8 },
+    "outcome": "The harbour watch answers to the Smugglers"
+  }
+],
+"worldReview": {
+  "through": { "year": 1492, "month": 12, "day": 1 },
+  "seen": [{ "event": "9a1b0c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d" }]
+}
+```
+
+- **`clocks`** lists every clock with the page it belongs to. `every` is the interval in days and `through` the date it has been counted through. Both are absent on a clock ticked by hand. A full clock can also have `completed`, the date it filled, and `event`, the event that recorded it. Entries the app cannot read, and clocks on other kinds of page, are kept.
+- **`worldReview`** holds how far events have been reviewed. `seen` lists events already decided in an unfinished review, with `when` if you kept one on that date, and events a clock wrote. `recording` appears only while an approved event is being written. Leave it there: the app uses it to finish.
 
 ## Assistant conversations
 
