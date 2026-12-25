@@ -51,6 +51,10 @@
 //!   is on for: everyone, the GMs among themselves, the players among
 //!   themselves, or nobody. The host checks it on every send and every
 //!   frame, and again when the GM changes the setting.
+//! - A pause ([`safety`]) reaches every device in the same words, and never
+//!   says who asked for it: nothing here knows. The agreed list goes to
+//!   paired players and people who entered the join code, as text without
+//!   ids; other guests are told they don't get it.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -63,6 +67,7 @@ mod map;
 mod markdown;
 pub mod plugins;
 pub mod roster;
+pub mod safety;
 pub(crate) mod scene;
 
 /// A display receives one verified prepared fragment, never an original,

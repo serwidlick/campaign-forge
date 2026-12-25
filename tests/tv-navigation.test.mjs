@@ -95,6 +95,7 @@ class El {
   matches(selector) {
     if (selector === ":disabled") return !!this.disabled;
     if (selector.includes("data-keyboard-pan")) return !!this.pannable;
+    if (selector === "dialog[open]") return !!this.modal;
     throw new Error("unexpected selector " + selector);
   }
   closest() {
@@ -150,7 +151,10 @@ function page(children) {
   const doc = {
     body,
     activeElement: body,
-    querySelectorAll: () => body.descendants.filter((item) => item.layer),
+    querySelectorAll: (selector) =>
+      body.descendants.filter((item) =>
+        selector === "[data-tv-always]" ? item.always : item.layer,
+      ),
   };
   const state = {
     doc,
@@ -234,6 +238,26 @@ test("a layer that is mounted but not showing does not take the arrows", () => {
   assert.equal(doc.activeElement, inside);
   popover.inert = true;
   assert.equal(scopeOf(doc), body);
+});
+
+test("Pause stays in reach over a panel that keeps focus, but not over a dialog", () => {
+  const pause = button({ rect: box(300, 0, 100, 40) });
+  const bar = new El({ always: true, children: [pause] });
+  const under = button({ rect: box(0, 0, 100, 40) });
+  const inside = button({ rect: box(300, 80, 100, 40) });
+  const panel = new El({ layer: true, children: [inside] });
+  const { doc, press } = page([bar, under, panel]);
+  inside.focus();
+  press("ArrowUp");
+  assert.equal(doc.activeElement, pause);
+  // Back down into the panel, never to what it covers.
+  press("ArrowLeft");
+  assert.equal(doc.activeElement, pause);
+  press("ArrowDown");
+  assert.equal(doc.activeElement, inside);
+  panel.modal = true;
+  press("ArrowUp");
+  assert.equal(doc.activeElement, inside);
 });
 
 test("a text field keeps the arrows that move its caret, and lets go at its ends", () => {
