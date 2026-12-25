@@ -105,7 +105,7 @@ function childrenOf(token: Token): Token[] {
   return ("tokens" in token && token.tokens) || [];
 }
 
-function plainText(tokens: Token[]): string {
+export function plainText(tokens: Token[]): string {
   return tokens
     .map((token) => {
       if (isLineBreak(token)) return " ";

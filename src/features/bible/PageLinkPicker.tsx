@@ -21,8 +21,11 @@ import { insertPageLink, pageLink } from "./page-link";
  */
 export function PageLinkPicker({
   field,
+  cell,
 }: {
   field: RefObject<HTMLTextAreaElement | null>;
+  /** For fields that hold a table cell: whether one has had the caret. */
+  cell?: boolean;
 }) {
   const elements = useCampaignStore((s) => s.elements);
   const [open, setOpen] = useState(false);
@@ -62,6 +65,8 @@ export function PageLinkPicker({
         ref={button}
         variant="ghost"
         size="sm"
+        disabled={cell === false}
+        title={cell === false ? "Put the caret in a cell first" : undefined}
         aria-expanded={open}
         // Keep the search box focused, so its blur does not close it first.
         onMouseDown={(e) => open && e.preventDefault()}
@@ -112,7 +117,11 @@ export function PageLinkPicker({
             command: (item) => {
               close();
               if (field.current)
-                insertPageLink(field.current, pageLink(item), placed.current);
+                insertPageLink(
+                  field.current,
+                  pageLink(item),
+                  cell || placed.current,
+                );
             },
           }}
         />
