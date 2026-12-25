@@ -21,6 +21,8 @@ Four switches decide what the assistant may do. Off means the app refuses that k
 | Put    | Change existing elements: rename, retag, append to or replace a body, set fields.                   |
 | Delete | Delete elements (they go to Recently deleted for 30 days). Leave this off unless you have a reason. |
 
+The assistant can read the players' [theory board](playing-at-the-table.md#theories) but never create or change one.
+
 The app checks every call against the switches before running it, and the assistant is told which abilities it has. You can flip a switch mid-conversation: the next message tells the assistant what changed.
 
 ## What it is good at

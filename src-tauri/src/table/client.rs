@@ -168,6 +168,7 @@ impl Session {
                 "liveProtocol": super::server::LIVE_PROTOCOL,
                 "playbackRevision": super::PLAYBACK_REVISION,
                 "mapFogV1":true,
+                "theoriesV1":true,
                 "name": player_name,
                 "code": code,
                 "device": device,
@@ -380,6 +381,27 @@ impl Session {
             return Err(describe(resp).await);
         }
         Ok(())
+    }
+
+    /// Starts the theory board, or makes one edit to it. What the host
+    /// answers is passed on with its status, so the window can tell a
+    /// refusal from an answer that got lost and is worth asking for again.
+    pub async fn theories(&self, edit: Option<(&str, &Value)>) -> Result<Value, String> {
+        let mut url = reqwest::Url::parse(&format!("{}/api/theories", self.base))
+            .map_err(|e| e.to_string())?;
+        if let Some((board, _)) = edit
+            && let Ok(mut path) = url.path_segments_mut()
+        {
+            path.push(board).push("edits");
+        }
+        let mut request = self.http.post(url).bearer_auth(&self.token);
+        if let Some((_, edit)) = edit {
+            request = request.json(edit);
+        }
+        let response = request.send().await.map_err(connection_error)?;
+        let status = response.status().as_u16();
+        let body: Value = response.json().await.unwrap_or_default();
+        Ok(serde_json::json!({ "status": status, "body": body }))
     }
 
     /// Tells the host this device's user went idle, or came back.

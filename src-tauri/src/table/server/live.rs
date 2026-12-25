@@ -262,6 +262,10 @@ async fn live<R: tauri::Runtime>(
     let mut previous_spot = None;
     // The plugins this socket was last told are on for its player.
     let mut previous_plugins = None;
+    // The revision of the theory board this socket last had, and how many
+    // frames it has been sent.
+    let mut board_sent = None;
+    let mut frames = 0;
     let mut heartbeat = tokio::time::interval(Duration::from_secs(15));
     heartbeat.tick().await;
     let mut last_pong = Instant::now();
@@ -333,11 +337,28 @@ async fn live<R: tauri::Runtime>(
                 .current_campaign()
                 .map(|meta| share::plugins::for_players(&meta.extra))
                 .unwrap_or_default();
+            let now = theories::known_to(now, who.theories_v1);
             let told = (reset || previous_plugins.as_ref() != Some(&now)).then(|| now.clone());
             previous_plugins = Some(now);
             told
         };
+        if reset {
+            board_sent = None;
+        }
+        // Only when what this player sees of the board changed. A change to
+        // a card they cannot see is no reason for a frame.
+        let mut board = None;
+        if !who.gm && who.theories_v1 && (reset || changed) {
+            let pages = view.0.keys().cloned().collect();
+            // If the campaign has moved on, the loop comes round again.
+            if let Ok(now) = theories::frame(&s, &token, &pages, current) {
+                let rev = now.as_ref().map(|b| b.rev);
+                board = now.filter(|_| rev != board_sent);
+                board_sent = rev;
+            }
+        }
         if reset
+            || board.is_some()
             || delta.is_some()
             || (who.gm && changed)
             || spotlight_changed
@@ -348,8 +369,11 @@ async fn live<R: tauri::Runtime>(
             || plugins.is_some()
             || !game_acks.is_empty()
         {
+            frames += 1;
             let response = TableChange {
-                version: current,
+                // The campaign's own counter would tell a player that
+                // something they cannot see has changed.
+                version: if who.gm { current } else { frames },
                 gm: who.gm,
                 player_id: who.player_id,
                 player_name: reset.then_some(who.name),
@@ -377,6 +401,7 @@ async fn live<R: tauri::Runtime>(
                 message_rules: chat.rules,
                 games: games_frame,
                 plugins,
+                theories: board,
                 game_acks: (!game_acks.is_empty()).then(|| std::mem::take(&mut game_acks)),
             };
             let Ok(json) = serde_json::to_string(&response) else {

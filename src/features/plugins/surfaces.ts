@@ -12,9 +12,15 @@
  * says where it is instead (`where`). Chat is one: it lives on the
  * presence bubbles that float over every screen (src/lib/presence/), so
  * it stays within reach while the map or a scene is showing, with its
- * unread counts on the bubbles.
+ * unread counts on the bubbles. The theory board is another: it is an
+ * area of the player view, and a button in the GM's sidebar.
  */
-import { Dice5, MessagesSquare, type LucideIcon } from "lucide-react";
+import {
+  Dice5,
+  Lightbulb,
+  MessagesSquare,
+  type LucideIcon,
+} from "lucide-react";
 import type { ComponentType } from "react";
 
 import { DiceTray } from "./DiceTray";
@@ -39,6 +45,16 @@ const SURFACES = new Map<string, PluginSurface>([
         "Chat is on the bubbles at the edge of the window while a table is open: Table is the conversation for everyone, and each person's bubble is a private one. Unread messages are counted on the bubbles.",
       whenOff:
         "While chat is off nobody at the table can send or read messages, and the Table bubble is hidden. Tables from before plugins had chat for everyone: choose Everyone to have that back.",
+    },
+  ],
+  [
+    "theories",
+    {
+      icon: Lightbulb,
+      where:
+        "Players open the board from Theories in their view. Yours is in the sidebar, to read, unless only players have it. Update every computer that hosts this campaign. On an older version, sharing the board’s page shows every pin to everyone.",
+      whenOff:
+        "While this is off for players nobody can open or change the board. What they wrote stays in the campaign folder.",
     },
   ],
 ]);

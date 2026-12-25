@@ -12,6 +12,8 @@
 //! POST /api/notes  {name, body}         a player writes a note into the campaign
 //! PUT  /api/notes/{id}                  the author changes or shares a note
 //! DELETE /api/notes/{id}                the author deletes a note
+//! POST /api/theories                    start the players' theory board
+//! POST /api/theories/{id}/edits {op}    a player edits it (see `theories`)
 //! POST /api/live/ticket                 mint a single-use WebSocket ticket
 //! POST /api/screen/v3/preflight         read the required playback revision
 //! POST /api/screen/v3/pair              request GM approval for one display
@@ -46,6 +48,7 @@ pub mod messages;
 pub use messages::MessageHub;
 mod roster;
 pub(super) mod screen;
+pub(super) mod theories;
 use roster::ROSTER_GRACE;
 pub use roster::RosterHub;
 
@@ -121,6 +124,9 @@ pub struct Player {
     pub(super) playback_revision: Option<u32>,
     #[serde(skip)]
     pub map_fog_v1: bool,
+    /// The device's app can show the theory board.
+    #[serde(skip)]
+    pub(super) theories_v1: bool,
     pub name: String,
     pub joined_at: String,
     pub last_seen: String,
@@ -468,6 +474,8 @@ pub struct JoinRequest {
     #[serde(default)]
     pub map_fog_v1: bool,
     #[serde(default)]
+    pub theories_v1: bool,
+    #[serde(default)]
     pub live_protocol: Option<String>,
     #[serde(default)]
     pub name: String,
@@ -607,6 +615,10 @@ pub struct TableChange {
     /// reads the settings themselves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugins: Option<Vec<share::plugins::SharedPlugin>>,
+    /// The theory board as this player may see it, on a socket's first
+    /// frame and whenever that view changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theories: Option<theories::BoardFrame>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -639,6 +651,8 @@ struct ServerState<R: tauri::Runtime> {
     messages: Arc<MessageHub>,
     /// Minigames, in memory for the session.
     games: Arc<GamesHub>,
+    /// Each seat's view of the theory board, and its edits lately.
+    theories: theories::Desk,
     /// The tables broadcasting on the network, for the phone page's rooms
     /// list (a browser cannot listen for them itself). None when
     /// mDNS is unavailable here.
@@ -824,6 +838,7 @@ pub async fn start(
         roster: roster.clone(),
         messages: messages.clone(),
         games: games.clone(),
+        theories: Default::default(),
         rooms: discovery::Browser::start().ok().map(Arc::new),
         easy: easy.clone(),
         easy_joins: Arc::default(),
@@ -1036,6 +1051,7 @@ fn player_routes<R: tauri::Runtime>() -> Router<Served<R>> {
             "/api/elements/{id}/sheet",
             put(update_sheet).patch(update_sheet),
         )
+        .merge(theories::routes())
 }
 
 async fn sheet_model() -> Response {
@@ -1311,7 +1327,9 @@ fn info_of<R: tauri::Runtime>(s: &Served<R>) -> Result<TableInfo, ApiError> {
         name: meta.name,
         system: meta.system,
         calendar: meta.extra.get("calendar").cloned(),
-        version: state.version(),
+        // Not the campaign's change counter: anyone may ask, and it moves
+        // with changes no player may know of.
+        version: 0,
         open: s.easy.is_on(),
         players: players::load(&state)
             .into_iter()
@@ -1378,6 +1396,7 @@ fn authorize<R: tauri::Runtime>(s: &Served<R>, token: &str, seen: bool) -> Resul
     }
     Ok(Who {
         map_fog_v1: p.map_fog_v1,
+        theories_v1: p.theories_v1,
         name: p.name.clone(),
         player_id: p.player_id.clone(),
         gm: p.gm,
@@ -1389,6 +1408,7 @@ fn authorize<R: tauri::Runtime>(s: &Served<R>, token: &str, seen: bool) -> Resul
 /// A joined connection's identity, as the sharing rules see it.
 struct Who {
     map_fog_v1: bool,
+    theories_v1: bool,
     name: String,
     player_id: Option<String>,
     gm: bool,
@@ -1590,6 +1610,7 @@ async fn join<R: tauri::Runtime>(
     let seat = Player {
         playback_revision: req.playback_revision,
         map_fog_v1: req.map_fog_v1,
+        theories_v1: req.theories_v1,
         name: name.clone(),
         joined_at: stamp.clone(),
         last_seen: stamp,
@@ -2189,6 +2210,7 @@ mod tests {
         Player {
             playback_revision: None,
             map_fog_v1: false,
+            theories_v1: false,
             name: name.to_owned(),
             joined_at: when.clone(),
             last_seen: when,

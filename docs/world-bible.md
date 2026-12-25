@@ -15,6 +15,8 @@ Everything in a campaign is an **element**: one Markdown file with a name, tags,
 
 Most kinds are just a body. Sessions, arcs, encounters, maps, events, journal entries and documents add a panel of fields above the body; those are covered on their own pages. A **note** is the plainest kind of all: a title and a body, for anything that does not belong anywhere else. Players at the table can write notes too; those land in your folder like any other element, marked with who wrote them (see [Playing at the table](playing-at-the-table.md#notes)).
 
+If your players keep a [theory board](playing-at-the-table.md#theories), it appears under Play as **Theories**. Only players can start one, so it is not among the kinds you can create.
+
 ## Creating, naming, tagging, deleting
 
 - **New** in the list column creates an element of the kind you are looking at. On the Everything view it asks which kind first.

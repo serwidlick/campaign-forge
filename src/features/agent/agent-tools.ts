@@ -15,6 +15,7 @@ import { rulesOf } from "@/features/templates/rulesets";
 import { sheetPatch } from "@/lib/sheet-edits.js";
 import { storage } from "@/lib/tauri";
 import {
+  CREATABLE_KINDS,
   ELEMENT_KINDS,
   RESERVED_ELEMENT_KEYS,
   characterRoleOf,
@@ -34,6 +35,8 @@ export interface AgentTool {
 
 const KIND_IDS = ELEMENT_KINDS.map((k) => k.id);
 const KIND_ENUM = z.enum(KIND_IDS as [string, ...string[]]);
+const NEW_KIND_IDS = CREATABLE_KINDS.map((k) => k.id);
+const NEW_KIND_ENUM = z.enum(NEW_KIND_IDS as [string, ...string[]]);
 
 function invalid(error: z.ZodError): string {
   return `INVALID_INPUT: ${error.issues
@@ -294,8 +297,11 @@ function changesCharacterControls(fields: z.infer<typeof FieldsSchema>) {
 const GM_ONLY =
   "INVALID_INPUT: Use the character editor for assignment, role and sharing.";
 
+const THEORY_BOARD =
+  "INVALID_INPUT: The theory board belongs to the players. Read it, but do not write to it.";
+
 const CreateInput = z.object({
-  kind: KIND_ENUM,
+  kind: NEW_KIND_ENUM,
   name: z.string().min(1).max(200),
   body: z.string().optional(),
   tags: z.array(z.string()).optional(),
@@ -311,7 +317,7 @@ const createElement: AgentTool = {
     input_schema: {
       type: "object",
       properties: {
-        kind: { type: "string", enum: KIND_IDS },
+        kind: { type: "string", enum: NEW_KIND_IDS },
         name: { type: "string" },
         body: { type: "string", description: "Markdown body." },
         tags: { type: "array", items: { type: "string" } },
@@ -329,6 +335,7 @@ const createElement: AgentTool = {
     const parsed = CreateInput.safeParse(raw);
     if (!parsed.success) return invalid(parsed.error);
     const { kind, name, body, tags, fields } = parsed.data;
+    if (fields && Object.hasOwn(fields, "theory")) return THEORY_BOARD;
     if (fields && Object.hasOwn(fields, "sheet")) return REVIEW_SHEET;
     if (kind === "character" && changesCharacterControls(fields))
       return GM_ONLY;
@@ -509,9 +516,12 @@ const updateElement: AgentTool = {
     const parsed = UpdateInput.safeParse(raw);
     if (!parsed.success) return invalid(parsed.error);
     const { id, name, tags, body, append, fields } = parsed.data;
+    if (fields && Object.hasOwn(fields, "theory")) return THEORY_BOARD;
     if (fields && Object.hasOwn(fields, "sheet"))
       return updateSheet(parsed.data);
     const existing = await storage.readElement(id);
+    if (existing.type === "theory" || Object.hasOwn(existing, "theory"))
+      return THEORY_BOARD;
     if (existing.type === "character") {
       if (changesCharacterControls(fields)) return GM_ONLY;
       if (!parsed.data.baseVersion)

@@ -1,6 +1,7 @@
 import {
   BookOpen,
   Home,
+  Lightbulb,
   Map as MapIcon,
   PenLine,
   Scroll,
@@ -17,6 +18,7 @@ const ICONS: Record<PlayerView, typeof Home> = {
   story: Scroll,
   lore: BookOpen,
   notes: PenLine,
+  theories: Lightbulb,
 };
 
 /** A dot for a page this device has not opened, read out as "New". */
@@ -56,6 +58,7 @@ export function PlayerRail({
   view,
   counts,
   unread,
+  theories,
   title,
   subtitle,
   status,
@@ -67,6 +70,8 @@ export function PlayerRail({
   counts: Partial<Record<PlayerView, string>>;
   /** New pages, counted beside "What do we know?" in place of its figure. */
   unread: number;
+  /** The GM has the theory board on for players. */
+  theories: boolean;
   title: string;
   subtitle?: string;
   /** "At the table as Priya", when sitting at one. */
@@ -91,7 +96,7 @@ export function PlayerRail({
           <p className="truncate text-xs text-ink-400">{subtitle}</p>
         )}
       </header>
-      {PLAYER_VIEWS.map((v) => {
+      {PLAYER_VIEWS.filter((v) => theories || v.id !== "theories").map((v) => {
         const Icon = ICONS[v.id];
         const active = v.id === view;
         return (

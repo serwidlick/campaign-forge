@@ -8,6 +8,7 @@ import { EventPanel } from "@/features/timeline/EventPanel";
 import { CharacterSheet5e } from "@/features/templates/CharacterSheet5e";
 import { rulesOf } from "@/features/templates/rulesets";
 import { StatBlock5e } from "@/features/templates/StatBlock5e";
+import { GmTheories } from "@/features/theories/GmTheories";
 import type { Element } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
 
@@ -25,6 +26,7 @@ const MapPanel = deferredPanel(() =>
  */
 export function ElementEditorFor({ element }: { element: Element }) {
   const campaign = useCampaignStore((s) => s.campaign);
+  const navigate = useCampaignStore((s) => s.navigate);
   const rules = rulesOf(campaign);
   switch (element.type) {
     case "creature":
@@ -96,6 +98,11 @@ export function ElementEditorFor({ element }: { element: Element }) {
           element={element}
           panel={<MapPanel element={element} />}
         />
+      );
+    case "theory":
+      // The players' own page: read only, and nothing to share.
+      return (
+        <GmTheories pageId={element.id} onOpen={(id) => void navigate(id)} />
       );
     case "note":
       return (

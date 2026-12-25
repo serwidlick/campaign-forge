@@ -101,6 +101,9 @@ function phone() {
       closeNoteForm() {},
       paintNoteFields() {},
       closeGames() {},
+      closeTheories() {},
+      offerPin() {},
+      theoriesOpen: false,
     },
   );
   return { browser, calls, state };

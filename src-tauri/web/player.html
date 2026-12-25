@@ -1494,6 +1494,9 @@
         <button id="games-btn" type="button" class="games-btn" hidden>
           Games<span id="games-badge" class="badge" hidden></span>
         </button>
+        <button id="theories-btn" type="button" class="games-btn" hidden>
+          Theories
+        </button>
         <button id="leave" type="button">Leave</button>
       </header>
       <div id="notice" class="notice" hidden></div>
@@ -1534,6 +1537,13 @@
           <span class="hint">Drop a game whenever the GM is ready.</span>
         </div>
         <div id="games-host"></div>
+      </div>
+      <div id="theories-view" hidden>
+        <div class="games-bar">
+          <button id="theories-back" type="button">‹ Table</button>
+          <span>What is going on?</span>
+        </div>
+        <div id="theories-host"></div>
       </div>
     </section>
 
@@ -1967,6 +1977,7 @@
               var body = {
                 name: name,
                 mapFogV1: true,
+                theoriesV1: true,
                 liveProtocol: LIVE_PROTOCOL,
                 playbackRevision: 3,
               };
@@ -2069,6 +2080,7 @@
           stopWatchingIdle();
           stopChat();
           stopGames();
+          stopTheories();
           renderRoster();
           try {
             sessionStorage.removeItem("cf.token");
@@ -2257,6 +2269,7 @@
         }
         function openGames() {
           if (!games) return;
+          closeTheories();
           gamesOpen = true;
           flushNote(activeNote);
           $("list-view").hidden = true;
@@ -2289,6 +2302,117 @@
         }
         $("games-btn").addEventListener("click", openGames);
         $("games-back").addEventListener("click", closeGames);
+
+        // ---- Theories -----------------------------------------------------
+        // The party's board as a list (src/lib/theories/page.js), served by
+        // the host and loaded once the GM has it on for players. Until then
+        // the last board sent waits here.
+        var theories = null;
+        var theoriesLoading = false;
+        var theoriesHeld = null;
+        var theoriesOpen = false;
+        function feedTheories(v) {
+          if (theories) {
+            theories.receive(v);
+            return;
+          }
+          if (v.theories) theoriesHeld = { theories: v.theories };
+          else if (
+            v.plugins &&
+            !v.plugins.some(function (p) {
+              return p.id === "theories";
+            })
+          )
+            theoriesHeld = null;
+          if (!theoriesHeld || theoriesLoading) return;
+          theoriesLoading = true;
+          import("/theories/page.js")
+            .then(startTheories)
+            .catch(function () {})
+            .finally(function () {
+              theoriesLoading = false;
+            });
+        }
+        function startTheories(module) {
+          if (theories || !theoriesHeld || !state.token) return;
+          if (!$("theories-css")) {
+            var css = document.createElement("link");
+            css.id = "theories-css";
+            css.rel = "stylesheet";
+            css.href = "/theories/page.css";
+            document.head.appendChild(css);
+          }
+          theories = new module.TheoryPage({
+            host: $("theories-host"),
+            send: async function (board, edit) {
+              var answer = await api(
+                "/api/theories" +
+                  (edit ? "/" + encodeURIComponent(board) + "/edits" : ""),
+                {
+                  method: "POST",
+                  headers: edit ? { "Content-Type": "application/json" } : {},
+                  body: edit ? JSON.stringify(edit) : undefined,
+                  signal: AbortSignal.timeout(15000),
+                },
+              );
+              return {
+                status: answer.status,
+                body: await answer.json().catch(function () {
+                  return null;
+                }),
+              };
+            },
+            pages: function () {
+              return state.elements;
+            },
+            kindOf: function (page) {
+              return kindLabel[page.type] || page.type;
+            },
+            open: function (id) {
+              openElement(id);
+            },
+            onChange: function (on) {
+              $("theories-btn").hidden = !on;
+              // The GM switched the board off: back to the table.
+              if (!on) closeTheories();
+            },
+          });
+          theories.receive(theoriesHeld);
+          theoriesHeld = null;
+          if (state.offline) theories.connected(false);
+          if (state.openId) offerPin(state.openId);
+        }
+        function openTheories() {
+          closeGames();
+          theoriesOpen = true;
+          flushNote(activeNote);
+          $("list-view").hidden = true;
+          $("reader").hidden = true;
+          $("back").hidden = true;
+          $("theories-view").hidden = false;
+          window.scrollTo(0, 0);
+        }
+        function closeTheories() {
+          if (!theoriesOpen) return;
+          theoriesOpen = false;
+          $("theories-view").hidden = true;
+          $("reader").hidden = $("back").hidden = !state.openId;
+          $("list-view").hidden = !!state.openId;
+        }
+        function stopTheories() {
+          closeTheories();
+          if (theories) theories.dispose();
+          theories = null;
+          theoriesHeld = null;
+          $("theories-btn").hidden = true;
+        }
+        /** In the reader, under the page's name. */
+        function offerPin(id) {
+          var heading = $("reader").querySelector("h1");
+          if (theories && heading) heading.after(theories.pinButton(id));
+        }
+        $("theories-btn").addEventListener("click", openTheories);
+        $("theories-back").addEventListener("click", closeTheories);
 
         function availableCharacters() {
           if (
@@ -2375,7 +2499,7 @@
           state.openId = null;
           $("reader").replaceChildren();
           $("reader").hidden = true;
-          $("list-view").hidden = gamesOpen;
+          $("list-view").hidden = gamesOpen || theoriesOpen;
           $("back").hidden = true;
         }
 
@@ -2506,6 +2630,7 @@
                     openElement(state.openId, true);
                   }
                 }
+                feedTheories(v);
                 // Frames arrive in order and each socket starts with the
                 // roster, so the latest one always replaces ours.
                 if (v.roster) {
@@ -2560,6 +2685,7 @@
               }
               if (chat) chat.connected(false);
               if (games) games.connected(false);
+              if (theories) theories.connected(false);
             } finally {
               if (socket) socket.close();
               if (state.live === socket) state.live = null;
@@ -2847,12 +2973,15 @@
                 return;
               }
               closeGames();
-              $("reader").hidden = false;
+              // A page that changed must not close the board over it.
+              if (!silent) closeTheories();
+              $("reader").hidden = theoriesOpen;
               renderElement(el);
+              offerPin(el.id);
               // Read once its body is on screen, not when it is picked.
               state.marks?.open([el.id]);
               $("list-view").hidden = true;
-              $("back").hidden = false;
+              $("back").hidden = theoriesOpen;
               if (!silent) window.scrollTo(0, 0);
               if (focusReader) {
                 var heading = $("reader").querySelector("h1");

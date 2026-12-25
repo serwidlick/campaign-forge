@@ -13,6 +13,7 @@
 import { Lexer, walkTokens, type Token } from "marked";
 import { published } from "@/features/map/fog-model";
 import type { ReadMarks } from "@/lib/read-marks.js";
+import type { TheoryBoard } from "@/lib/theories/board.js";
 import { storage, table } from "@/lib/tauri";
 import { audienceOf } from "@/features/table/players-model";
 import type {
@@ -38,6 +39,8 @@ export interface PlayerSource {
   /** What this device has opened, for the "New" marks. Only at a joined
    *  table: the GM's preview shows no marks and records nothing. */
   readMarks?: ReadMarks;
+  /** The party's theory board. Only at a joined table. */
+  theories?: TheoryBoard;
   /** Saves the sheet of a character this player owns. */
   updateSheet?(
     id: string,
@@ -233,10 +236,12 @@ export function remoteSource(
   playerId: string | null = null,
   players: PlayerName[] = [],
   readMarks?: ReadMarks,
+  theories?: TheoryBoard,
 ): PlayerSource {
   return {
     elements,
     readMarks,
+    theories,
     readElement: (id) => table.fetchElement(id),
     readAsset: (path) => table.fetchAsset(path),
     playerName,

@@ -77,6 +77,10 @@ pub struct Plugin {
 /// (`table/server/messages.rs`, governed by `table/share/chat.rs`).
 pub const CHAT: &str = "chat";
 
+/// The theory board's id: the switch for players reading and editing it
+/// (`storage/theories.rs`, governed by `table/share/theories.rs`).
+pub const THEORIES: &str = "theories";
+
 /// Every plugin this version of the app has.
 pub const BUILT_IN: &[Plugin] = &[
     Plugin {
@@ -88,6 +92,11 @@ pub const BUILT_IN: &[Plugin] = &[
         id: CHAT,
         name: "Chat",
         description: "Messages at the table: one conversation for everyone and private ones between two people, opened from the bubbles. Kept for the session only, never saved.",
+    },
+    Plugin {
+        id: THEORIES,
+        name: "Theories",
+        description: "A board where players pin what they know, write what they suspect and connect the two. Everyone at the table can edit it; the GM can read it.",
     },
 ];
 

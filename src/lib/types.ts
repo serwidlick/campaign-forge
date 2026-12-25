@@ -5,6 +5,7 @@
 
 import type { FrameStyle, Scene } from "@/features/scenes/model";
 import type { VisualKind } from "@/features/scenes/visual-presets";
+import type { TheoryFrame } from "./theories/board.js";
 
 export interface CampaignMeta {
   id: string;
@@ -220,6 +221,8 @@ export interface ElementKind {
   label: string;
   plural: string;
   family: ElementFamily;
+  /** Made by the app itself, never from a New list or by the assistant. */
+  builtIn?: boolean;
 }
 
 export type ElementFamily = "play" | "people" | "places" | "things" | "story";
@@ -244,6 +247,13 @@ export const ELEMENT_KINDS: ElementKind[] = [
   },
   { id: "note", label: "Note", plural: "Notes", family: "play" },
   {
+    id: "theory",
+    label: "Theory board",
+    plural: "Theories",
+    family: "play",
+    builtIn: true,
+  },
+  {
     id: "character",
     label: "Character",
     plural: "Characters",
@@ -259,6 +269,11 @@ export const ELEMENT_KINDS: ElementKind[] = [
   { id: "event", label: "Event", plural: "Events", family: "story" },
   { id: "lore", label: "Lore", plural: "Lore", family: "story" },
 ];
+
+/** The kinds a GM, or the assistant, can make a page of. */
+export const CREATABLE_KINDS: ElementKind[] = ELEMENT_KINDS.filter(
+  (k) => !k.builtIn,
+);
 
 export function kindById(id: string): ElementKind {
   return (
@@ -938,6 +953,9 @@ export interface TableChange {
   /** The plugins switched on for this player: on the first frame and
    *  whenever the GM changes the set. Players only. */
   plugins?: SharedPlugin[];
+  /** The theory board as this player may see it: on the first frame and
+   *  whenever that view changes. */
+  theories?: TheoryFrame;
 }
 
 // ---- Plugins ---------------------------------------------------------------

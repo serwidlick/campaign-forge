@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/Button";
 import {
   ELEMENT_FAMILIES,
+  CREATABLE_KINDS,
   ELEMENT_KINDS,
   elementIdFromHref,
   kindById,
@@ -643,7 +644,7 @@ function KindPicker({
         {!known && <option value={kind}>{kind}</option>}
         {ELEMENT_FAMILIES.map((family) => (
           <optgroup key={family.id} label={family.label}>
-            {ELEMENT_KINDS.filter((k) => k.family === family.id).map((k) => (
+            {CREATABLE_KINDS.filter((k) => k.family === family.id).map((k) => (
               <option key={k.id} value={k.id}>
                 {k.label}
               </option>
