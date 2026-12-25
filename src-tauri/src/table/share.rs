@@ -2057,6 +2057,68 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_improvised_npc_reveals_only_its_name() {
+        let folder = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        state
+            .create_campaign(folder.path().to_str().unwrap().into(), "Table".into(), None)
+            .unwrap();
+        let mira = Viewer {
+            name: "Mira",
+            player_id: Some(A),
+        };
+        let extra = |fields| Some(serde_json::from_value::<Extra>(fields).unwrap());
+        let friend = state
+            .create_element("character", "Ivel", extra(json!({ "shared": true })))
+            .unwrap();
+        let npc = state
+            .create_element("character", "Tamsel Ketch", extra(json!({ "role": "npc" })))
+            .unwrap();
+        let save = |fields| {
+            state
+                .save_element_unseen(SaveElementInput {
+                    id: npc.meta.id.clone(),
+                    name: npc.meta.name.clone(),
+                    tags: vec![],
+                    body: format!(
+                        "## At a glance\n\n- **Want:** Get even with [the harbourmaster](cf://element/{}).\n\
+                         - **Quirk:** Counts coins aloud.\n\n## Notes\n\n\n## Players know\n\n",
+                        friend.meta.id
+                    ),
+                    extra: extra(fields),
+                    base_version: None,
+                })
+                .unwrap()
+        };
+        save(json!({ "role": "npc" }));
+        assert!(
+            shared_element(&state, &npc.meta.id, Some(&mira))
+                .unwrap()
+                .is_none()
+        );
+
+        save(json!({ "role": "npc", "shared": true }));
+        let list = shared_summaries(&state, Some(&mira)).unwrap();
+        let summary = list.iter().find(|e| e.meta.id == npc.meta.id).unwrap();
+        let open = shared_element(&state, &npc.meta.id, Some(&mira))
+            .unwrap()
+            .unwrap();
+        let raw = json!([summary, open]).to_string();
+        assert!(raw.contains("Tamsel Ketch"));
+        for private in [
+            "glance",
+            "Want",
+            "harbourmaster",
+            "Quirk",
+            "coins",
+            "mprovise",
+        ] {
+            assert!(!raw.contains(private), "{private} in {raw}");
+        }
+        assert!(!raw.contains(&friend.meta.id), "{raw}");
+    }
+
+    #[test]
     fn a_players_own_note_stays_theirs_without_its_private_fields() {
         let extra: Extra =
             serde_json::from_value(json!({ "author": A, "shared": true, "secret": {} })).unwrap();

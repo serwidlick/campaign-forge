@@ -105,7 +105,8 @@ function childrenOf(token: Token): Token[] {
   return ("tokens" in token && token.tokens) || [];
 }
 
-function plainText(tokens: Token[]): string {
+/** Inline tokens as a reader sees them, with links reduced to labels. */
+export function plainText(tokens: Token[]): string {
   return tokens
     .map((token) => {
       if (isLineBreak(token)) return " ";

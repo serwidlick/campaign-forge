@@ -23,6 +23,7 @@ import {
   RANDOM_TABLE_KIND,
 } from "@/lib/types";
 import {
+  registerBlockInsert,
   registerEditorFlush,
   useCampaignStore,
   type ElementPatch,
@@ -50,6 +51,7 @@ import {
   matchesSharedDraft,
   shareDraft,
 } from "./player-section";
+import { insertIntoEditor, insertIntoSource } from "./insert-block";
 import { MentionPopup } from "./MentionPopup";
 import { PageLinkPicker } from "./PageLinkPicker";
 
@@ -267,6 +269,8 @@ export function ElementEditor({ element, panel }: Props) {
   const source =
     sourceBody ?? (element.type === RANDOM_TABLE_KIND ? draftBody : null);
   const sourceField = useRef<HTMLTextAreaElement>(null);
+  // Until the GM puts a caret in the body, results go below their own text.
+  const caretPlaced = useRef(false);
   function updateSource(body: string) {
     setSource(body);
     queue({ body });
@@ -304,8 +308,28 @@ export function ElementEditor({ element, panel }: Props) {
         return true;
       },
     },
+    onFocus: () => {
+      caretPlaced.current = true;
+    },
     onUpdate: ({ editor }) => queue({ body: editor.getMarkdown() }),
   });
+
+  const inSource = source !== null;
+  useEffect(
+    () =>
+      registerBlockInsert(element.id, (block) => {
+        // The page is on its way out, so nothing more would be saved.
+        if (deleting) return "failed";
+        if (!inSource)
+          return editor
+            ? insertIntoEditor(editor, block, caretPlaced.current)
+            : "failed";
+        return sourceField.current
+          ? insertIntoSource(sourceField.current, block, caretPlaced.current)
+          : "failed";
+      }),
+    [element.id, editor, inSource, deleting],
+  );
 
   const { linksTo, linkedFrom } = useMemo(() => {
     const byId = new Map(elements.map((e) => [e.id, e]));
@@ -590,6 +614,9 @@ export function ElementEditor({ element, panel }: Props) {
                   ref={sourceField}
                   value={source.replace(/\r\n?/g, "\n")}
                   aria-label="Markdown source"
+                  onFocus={() => {
+                    caretPlaced.current = true;
+                  }}
                   onChange={(event) =>
                     updateSource(applySourceEdit(source, event.target.value))
                   }
