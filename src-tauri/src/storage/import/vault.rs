@@ -4,7 +4,7 @@
 //! are bounded, and nothing it says reaches a page's frontmatter except its
 //! tags. Messages name files by their path within the vault only.
 
-mod convert;
+pub(super) mod convert;
 #[cfg(test)]
 mod tests;
 

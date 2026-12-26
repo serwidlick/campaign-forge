@@ -106,7 +106,8 @@ function headingLabel(tokens: Token[] = []): string {
   ).replace(/[A-Z]/g, (ch) => ch.toLowerCase());
 }
 
-function isPlayerHeading(label: string): boolean {
+/** Whether a heading's text names the public part. */
+export function isPlayerHeading(label: string): boolean {
   return /^(?:players know|what (?:the )?players know|player[- ]facing)[:.]*$/.test(
     label.replace(/\p{White_Space}+/gu, " ").trim(),
   );

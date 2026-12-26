@@ -1,12 +1,20 @@
-import { FileUp, FolderInput, History, TriangleAlert } from "lucide-react";
+import {
+  BookUp,
+  FileUp,
+  FolderInput,
+  History,
+  PackageOpen,
+  TriangleAlert,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { MenuItem, MenuNote, SceneMenu } from "@/features/scenes/SceneMenu";
 import { canManageMedia, vaultImport } from "@/lib/tauri";
 import type { ImportHistory } from "@/lib/types";
 import { isWorking, useVaultImportStore } from "@/stores/batch-import-store";
+import { usePackStore } from "@/stores/pack-store";
 
-export type ImportView = "import" | "vault";
+export type ImportView = "import" | "vault" | "pack" | "export";
 
 const buttonClass = (active: boolean) =>
   `relative rounded-md p-1.5 transition-colors ${
@@ -64,7 +72,7 @@ export function ImportMenu({
       title={
         interrupted
           ? "Import (an earlier import needs attention)"
-          : "Import a PDF or a vault"
+          : "Import a PDF, a vault or an adventure pack"
       }
       className={buttonClass(active !== null)}
       trigger={
@@ -84,6 +92,17 @@ export function ImportMenu({
       </MenuItem>
       <MenuItem onClick={() => onOpen("vault")}>
         <FolderInput size={14} /> Obsidian vault or Markdown folder
+      </MenuItem>
+      <MenuItem onClick={() => onOpen("pack")}>
+        <PackageOpen size={14} /> Adventure pack
+      </MenuItem>
+      <MenuItem
+        onClick={() => {
+          usePackStore.getState().begin([]);
+          onOpen("export");
+        }}
+      >
+        <BookUp size={14} /> Make an adventure pack
       </MenuItem>
       {interrupted && (
         <MenuItem onClick={() => onOpen("vault")}>

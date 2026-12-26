@@ -137,6 +137,7 @@ pub(crate) fn preview(state: &AppState, key: &str) -> Result<Preview, String> {
     let mime = match item.record.extension.as_str() {
         "mp3" => "audio/mpeg",
         "wav" => "audio/wav",
+        "mp4" if info.sound_only() => "audio/mp4",
         "mp4" => "video/mp4",
         _ => return Err(CONFLICT.into()),
     };
@@ -382,6 +383,7 @@ fn import_file(
             codec: info.codec,
             duration_ms: info.duration_ms,
             audio_tracks: info.audio_tracks,
+            standalone: false,
         })
     };
     let existing = if relink_id.is_none() {
