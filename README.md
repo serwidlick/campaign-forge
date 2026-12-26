@@ -44,6 +44,8 @@ The [roadmap](ROADMAP.md) tracks progress on `development`. The [plan index](doc
   scenes/                  private layouts, notes, playlists, templates, collections, bookmarks and scene trash
   conversations/
     <id>.json              saved assistant conversations (GM-only)
+  captures/
+    <date>.md              lines captured during play (GM-only)
   .trash/                  recently deleted elements
 ```
 

@@ -320,6 +320,8 @@ export interface ImportedProperties {
 export interface DiskChanges {
   scenesChanged?: boolean;
   effectsChanged?: boolean;
+  /** Captured lines changed. Only GM windows are told. */
+  capturesChanged?: boolean;
   /** The party stash, or a copy beside it. */
   stashChanged?: boolean;
   /** Only scene layouts or library records changed within the scene folders. */
@@ -332,6 +334,49 @@ export interface DiskChanges {
   /** The file version each changed element now has. A window already
    *  showing that version made the change itself and need not reload. */
   versions?: Record<string, string>;
+}
+
+/** A line jotted down mid-session, from `captures/<date>.md`. */
+export interface Capture {
+  id: string;
+  /** The day of its file; with `id`, what names the line. */
+  date: string;
+  /** Clock time with the capturing device's offset. */
+  time: string;
+  text: string;
+  settled: boolean;
+  outcome:
+    { type: "sorted"; id: string; name: string } | { type: "discarded" } | null;
+  /** More than one when a sync client left a conflict copy. */
+  copies: number;
+  otherTexts: string[];
+}
+
+export interface CaptureList {
+  lines: Capture[];
+  /** Lines in the files that are not captures; they are kept. */
+  unrecognised: number;
+  unreadable: string[];
+}
+
+/** A line, with the text the GM was looking at when they chose. */
+export type CaptureRef = Pick<Capture, "date" | "id" | "text">;
+
+export type CaptureOutcome =
+  { type: "sorted"; id: string } | { type: "discarded" } | { type: "waiting" };
+
+/** Who, besides the GM, reads a page in full. */
+export interface CaptureReaders {
+  everyone: boolean;
+  players: string[];
+}
+
+export interface PreparedSort {
+  /** Null until the GM agrees to `readers`. */
+  body: string | null;
+  baseVersion: string;
+  added: number;
+  readers: CaptureReaders | null;
 }
 
 /** One decision in a world review; see `src-tauri/src/storage/clocks.rs`. */

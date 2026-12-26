@@ -28,7 +28,7 @@ import { templateFor } from "@/features/templates/templates";
 import { releaseCampaignAssets } from "@/lib/asset-cache";
 import { createDraftSave, type DraftFlush } from "@/lib/draft-save";
 import { forgetCampaign, rememberCampaign } from "@/lib/recent";
-import { errorMessage, storage, sceneCommand } from "@/lib/tauri";
+import { captures, errorMessage, storage, sceneCommand } from "@/lib/tauri";
 import {
   RESERVED_CAMPAIGN_KEYS,
   RESERVED_ELEMENT_KEYS,
@@ -37,6 +37,8 @@ import {
   extraOf,
   isConflictError,
   type CampaignMeta,
+  type CaptureReaders,
+  type CaptureRef,
   type DiskChanges,
   type Element,
   type ElementSummary,
@@ -173,7 +175,17 @@ interface CampaignState {
     kind: string,
     name: string,
     extra?: Record<string, unknown>,
+    /** False to stay on the current page instead of opening the new one. */
+    open?: boolean,
   ) => Promise<Element | null>;
+  /** Add captured lines to a page's private "Captured" section. Resolves to
+   *  the players who would read them when the GM must agree first, and to
+   *  null once they are on the page. */
+  addCaptured: (
+    id: string,
+    lines: CaptureRef[],
+    confirmed?: CaptureReaders,
+  ) => Promise<CaptureReaders | null>;
   /** Write a complete page and leave the selection, panes and drafts alone.
    *  After a failure, pass the returned attempt back to finish the page. */
   keepElement: (page: KeepPage, attempt?: KeepAttempt) => Promise<KeepResult>;
@@ -1057,7 +1069,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       persistSelection();
     },
 
-    async createElement(kind, name, extra) {
+    async createElement(kind, name, extra, open = true) {
       const current = beginNavigation();
       if (!(await flushOpenEditors()) || !current()) return null;
       set({ error: null });
@@ -1080,7 +1092,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           });
         }
         await get().refreshElements();
-        if (current() && (await flushOpenEditors()) && current()) {
+        if (open && current() && (await flushOpenEditors()) && current()) {
           set((s) => ({
             selectedId: element.id,
             selected: element,
@@ -1399,6 +1411,82 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           campaignChanged: false,
         });
       if (problem) throw problem;
+    },
+
+    async addCaptured(id, lines, confirmed) {
+      const { campaign } = get();
+      const stillOpen = () =>
+        get().campaign?.id === campaign?.id &&
+        get().campaign?.path === campaign?.path;
+      const changed = new Error(
+        "The page changed while the line was being added. Try again.",
+      );
+      let readers: CaptureReaders | null = null;
+      let problem: Error | undefined;
+      // Typed text goes first, through the same queue.
+      for (const flush of editorFlushes) flush();
+      await queueWrite(id, async () => {
+        try {
+          if (!campaign || !stillOpen()) throw changed;
+          if (get().conflicts[id] || failedWrites.has(id) || editing.has(id))
+            throw new Error(
+              "This page has edits that are not saved yet. Save or resolve them, then try again.",
+            );
+          const pane = shown(id);
+          const ready = await captures.prepareSort(
+            campaign.id,
+            id,
+            lines,
+            confirmed,
+          );
+          if (typeof ready.body !== "string") {
+            readers = ready.readers;
+            if (!readers) throw changed;
+            return;
+          }
+          if (!ready.added) return;
+          const current = await storage.readElement(id);
+          if (
+            !stillOpen() ||
+            current.version !== ready.baseVersion ||
+            (pane && pane.version !== current.version) ||
+            shown(id) !== pane ||
+            editing.has(id)
+          )
+            throw changed;
+          // Without `extra`, the host leaves every other field as it is.
+          const saved = await storage.saveElement({
+            id,
+            name: current.name,
+            tags: current.tags,
+            body: ready.body,
+            baseVersion: ready.baseVersion,
+          });
+          if (!stillOpen()) return;
+          if (saved.id !== id || !saved.version) throw changed;
+          for (const flush of editorFlushes) flush();
+          if (shown(id) !== pane || editing.has(id)) {
+            // Keep both: what was typed here, and what is now on disk.
+            set((s) => ({ conflicts: { ...s.conflicts, [id]: true } }));
+            throw new Error(
+              "The page was being edited at the same time. Resolve that on the page, then add the line again.",
+            );
+          }
+          applySaved(saved, ["body"]);
+          if (pane)
+            set((s) => ({
+              revisions: { ...s.revisions, [id]: (s.revisions[id] ?? 0) + 1 },
+            }));
+        } catch (error) {
+          // Keep the page's save queue usable.
+          const message = errorMessage(error);
+          problem = isConflictError(message)
+            ? changed
+            : new Error(message.replace(/^invalid input: /, ""));
+        }
+      });
+      if (problem) throw problem;
+      return readers;
     },
 
     async saveBeatIds(session) {
