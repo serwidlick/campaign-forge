@@ -66,7 +66,8 @@ pub(in crate::storage) fn limit(name: &str) -> Option<u64> {
     let picture = matches!(ext, "png" | "jpg" | "webp" | "gif");
     match parts[..] {
         ["elements", kind, _] if ext == "md" => {
-            (super::fields::kind(kind).is_some() && plain(stem)).then_some(MAX_TEXT)
+            let open = super::fields::kind(kind).is_some_and(|k| k.private.is_none());
+            (open && plain(stem)).then_some(MAX_TEXT)
         }
         ["scenes", _] if ext == "md" => plain(stem).then_some(MAX_TEXT),
         ["screen-media", _] if ext == "md" => looks_like_uuid(stem).then_some(MAX_TEXT),

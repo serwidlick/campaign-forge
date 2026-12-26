@@ -532,28 +532,79 @@ const withStash = {
   },
 };
 
-/** Back closes a dialog, and leaves the page where it was. */
-async function backCloses() {
-  const tab = await app({ width: 375, height: 740 }, "");
-  await frame(tab, { ...first, safety: calm });
-  await button(tab, "Pause").waitFor();
-  const depth = await tab.evaluate(() => {
-    document.querySelector("table-safety").back = true;
-    return history.length;
-  });
-  await button(tab, "Pause").click();
-  await tab.getByText("Pause the game for everyone?").waitFor();
-  assert.equal(await tab.evaluate(() => history.length), depth + 1);
-  await tab.evaluate(() => history.back());
-  await dialog(tab).waitFor({ state: "hidden" });
-  // Closed by its button, the entry goes too.
-  await button(tab, "Pause").click();
-  await button(tab, "Cancel").click();
-  await tab.waitForFunction(() => !history.state?.cfSafety);
-  await pauseAtOnce(tab);
-  await tab.evaluate(() => history.back());
-  await dialog(tab).waitFor({ state: "hidden" });
-  await tab.close();
+const withBoth = {
+  ...withStash,
+  plugins: [...withStash.plugins, { id: "theories", name: "Theories" }],
+  theories: {
+    view: "seat",
+    rev: 1,
+    id: "board",
+    readOnly: false,
+    cards: [{ id: "c1", text: "The mayor lies", x: 5000, y: 5000, by: "Bo" }],
+    threads: [],
+  },
+};
+
+/** The theory board and the stash take turns, both under Pause. */
+async function pauseOverTheories() {
+  const page = await openPhonePage();
+  await frame(page, withBoth);
+  const view = (name) => page.locator(name + "-view");
+  await button(page, "Theories").click();
+  await view("#theories").getByText("The mayor lies").first().waitFor();
+  await twoTaps(page, "the phone page's theories");
+  for (const [open, shown, hidden] of [
+    ["Party stash", "#stash", "#theories"],
+    ["Theories", "#theories", "#stash"],
+  ]) {
+    await button(page, open).click();
+    await view(shown).waitFor();
+    assert.ok(await view(hidden).isHidden(), "Two views at once");
+    assert.ok(await page.locator("#list-view").isHidden());
+  }
+  await fits(page);
+  await shot(page, "page-theories");
+  await page.locator("#theories-back").click();
+  await page.locator("#list-view").waitFor();
+  assert.ok(await view("#stash").isHidden());
+  await page.close();
+
+  for (const [width, query] of [
+    [375, ""],
+    [1280, "?tv"],
+  ]) {
+    const tab = await app({ width, height: 740 }, query);
+    await tab.evaluate(() => {
+      window.campaignForgeDisplay = { postMessage() {}, onmessage: null };
+    });
+    await frame(tab, withBoth);
+    const board = tab.getByRole("region", { name: "Theories" });
+    const theories = tab.getByRole("button", { name: /^(Open )?theories$/i });
+    // From one to the other, each with its own hold on Android's Back.
+    await button(tab, "Party stash").click();
+    await tab.getByText("Tarnished ring").waitFor();
+    await tab.evaluate(() => window.campaignForgeDisplay.onmessage());
+    await theories.first().click();
+    await board.waitFor();
+    await twoTaps(tab, "the theories");
+    await shot(tab, "app-theories-" + width);
+    for (const back of [
+      () => tab.keyboard.press("Escape"),
+      () => tab.evaluate(() => window.campaignForgeDisplay.onmessage()),
+    ]) {
+      await button(tab, "Pause").click();
+      await dialog(tab).waitFor();
+      await back();
+      await dialog(tab).waitFor({ state: "hidden" });
+      await tab.waitForTimeout(200);
+      assert.ok(await board.isVisible(), "Back closed the board as well");
+      await back();
+      await board.waitFor({ state: "detached" });
+      await theories.first().click();
+      await board.waitFor();
+    }
+    await tab.close();
+  }
 }
 
 /** The party stash fills the screen, and Pause stays above it. */
@@ -600,6 +651,30 @@ async function pauseOverStash() {
     }
     await tab.close();
   }
+}
+
+/** Back closes a dialog, and leaves the page where it was. */
+async function backCloses() {
+  const tab = await app({ width: 375, height: 740 }, "");
+  await frame(tab, { ...first, safety: calm });
+  await button(tab, "Pause").waitFor();
+  const depth = await tab.evaluate(() => {
+    document.querySelector("table-safety").back = true;
+    return history.length;
+  });
+  await button(tab, "Pause").click();
+  await tab.getByText("Pause the game for everyone?").waitFor();
+  assert.equal(await tab.evaluate(() => history.length), depth + 1);
+  await tab.evaluate(() => history.back());
+  await dialog(tab).waitFor({ state: "hidden" });
+  // Closed by its button, the entry goes too.
+  await button(tab, "Pause").click();
+  await button(tab, "Cancel").click();
+  await tab.waitForFunction(() => !history.state?.cfSafety);
+  await pauseAtOnce(tab);
+  await tab.evaluate(() => history.back());
+  await dialog(tab).waitFor({ state: "hidden" });
+  await tab.close();
 }
 
 async function gmWindow() {
@@ -690,8 +765,9 @@ try {
     appAnywhere,
     appOnTv,
     backCloses,
-    gmWindow,
     pauseOverStash,
+    pauseOverTheories,
+    gmWindow,
   ]) {
     await walk();
     process.stdout.write(walk.name + " passed\n");

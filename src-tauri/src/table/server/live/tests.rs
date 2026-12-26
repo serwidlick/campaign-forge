@@ -8,6 +8,7 @@ mod screens;
 mod search;
 mod sheets;
 mod stash;
+mod theories;
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::{Message as Frame, client::IntoClientRequest};
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
@@ -198,6 +199,7 @@ async fn exercise_table(secure: bool) {
         roster: Arc::new(RosterHub::new(Duration::from_secs(60))),
         messages: Arc::new(MessageHub::default()),
         games: Arc::default(),
+        theories: Default::default(),
         safety: Arc::default(),
         safety_rounds: Arc::default(),
         rooms: None,
@@ -500,6 +502,7 @@ async fn plain_table_with_code(code: &str) -> Table {
             enabled: true,
             ..games::GameRules::default()
         })),
+        theories: Default::default(),
         safety: Arc::default(),
         safety_rounds: Arc::default(),
         rooms: None,
@@ -780,6 +783,7 @@ async fn a_paired_device_can_rejoin_a_full_table_without_taking_another_seat() {
             Json(JoinRequest {
                 playback_revision: Some(crate::table::PLAYBACK_REVISION),
                 map_fog_v1: false,
+                theories_v1: false,
                 safety_v1: false,
                 live_protocol: Some(LIVE_PROTOCOL.into()),
                 name: String::new(),
@@ -1541,6 +1545,7 @@ async fn a_broadcast_table_seats_a_new_device_without_the_code() {
             Json(JoinRequest {
                 playback_revision: Some(crate::table::PLAYBACK_REVISION),
                 map_fog_v1: false,
+                theories_v1: false,
                 safety_v1: false,
                 live_protocol: Some(LIVE_PROTOCOL.into()),
                 name: name.into(),

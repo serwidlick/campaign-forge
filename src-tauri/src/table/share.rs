@@ -40,8 +40,8 @@
 //! - Pages for secrets and player theories are the GM's, by kind or by
 //!   frontmatter key, whatever their sharing says. Those keys, `relations`
 //!   and a `status` that isn't part of play, such as a quest's, never reach
-//!   a player. No feature writes these yet: hosts must know the rule a
-//!   release earlier.
+//!   a player. No feature writes `secret` yet: hosts must know the rule
+//!   a release earlier.
 //! - Who is at the table ([`roster`]) is public to everyone there: display
 //!   names (cleaned and cut short), roles and here/away. Never tokens,
 //!   connection ids, devices or timestamps.
@@ -52,6 +52,9 @@
 //!   is on for: everyone, the GMs among themselves, the players among
 //!   themselves, or nobody. The host checks it on every send and every
 //!   frame, and again when the GM changes the setting.
+//! - The theory board ([`theories`]) reaches players through its own view and
+//!   never as a page: each player gets the cards they could know of, and no
+//!   sign of the rest. Nobody can put it on a shared screen.
 //! - The party stash ([`stash`]) reaches a player only while its plugin is
 //!   on for them, and then only what the GM offers: a public name, amounts,
 //!   weight and public notes. Its Item page is named only to someone who can
@@ -77,6 +80,7 @@ pub mod safety;
 pub(crate) mod scene;
 pub mod search;
 pub mod stash;
+pub(crate) mod theories;
 
 /// A display receives one verified prepared fragment, never an original,
 /// path or a disk offset selected by the receiver.
@@ -554,7 +558,10 @@ pub(crate) fn screen_handout(state: &AppState, id: &str) -> Result<ScreenHandout
                 .entry(element.meta.id.to_ascii_lowercase())
                 .and_modify(|entry| *entry = None)
                 .or_insert_with(|| Some((version, public)));
-            if element.meta.id == id && !scene::protected(&element.meta.extra) {
+            if element.meta.id == id
+                && !scene::protected(&element.meta.extra)
+                && !theories::kept_from_screens(&element.meta.kind, &element.meta.extra)
+            {
                 source = Some(element);
             }
         })

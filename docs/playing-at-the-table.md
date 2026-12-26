@@ -698,6 +698,29 @@ If an item has a page that you can open, **Open page** shows it, and so does **O
 
 In a campaign with generic rules nothing is written to a character. The stash itself keeps who holds what, and players need a paired device to take things. Name your own coins under **Coins, separated by commas**, such as crowns or credits. If you switch the campaign to D&D 5e later, those coins stay in the stash, but a sheet has no place for them until you enter them again as pp, gp, ep, sp or cp.
 
+### Theories
+
+Players can keep a shared board of what they think is going on. The GM switches it on in **Plugins** under **Theories**, for **Everyone** or **Players only**. It starts off. **GM only** counts as off for players.
+
+> Update every computer that hosts this campaign. On an older version, sharing the board's page shows every pin to everyone.
+
+There is one board for the party. Players open it from **Theories** in the sidebar. On a phone it is on **Home** and in **Known**, and in the phone browser page it is a button in the header. Any player at the table can press **Start a board**. If two people press it together, they get the same board. Everyone at the table can edit it, and the GM can read it.
+
+- **Write a card** adds a thought of up to 280 characters. It is shown exactly as typed, without formatting or links.
+- **Pin a page** adds a page that is shared with you. In the app and the phone browser page, an open page also has **Pin to theories**. A page can be pinned once.
+- **Connect to…** joins two cards with a thread, which can carry a label of up to 80 characters. In the board view you can also drag from the dot on a card's edge to another card. Two cards can have one thread between them.
+- **Remove** takes away a card with its threads, or a single thread. It never touches the pinned page. Anyone can remove any card they can see. **Undo** puts back the last thing you removed on this device, until you leave or the GM stops hosting.
+
+Each card says who added it. Changes reach everyone at once, and two people can work on the board at the same time. If your connection drops, you can read the board and it takes edits again once you are back.
+
+**List** and **Board** show the same cards. The list is what a phone or TV starts with. In the board view, drag cards to move them, drag the background to pan, and scroll or pinch to zoom. With a keyboard or a TV remote, press Enter or OK on a card to select it, use the arrows to move it, press again for its actions, and press Escape or Back to let go. The phone browser page has the list only, so cards cannot be moved there.
+
+**What others see.** A pin only appears for people who can open its page. For everyone else the card and its threads are not there at all, and nothing says that something is missing. Pinning a page never shares it. If the GM stops sharing a page, its card disappears for the players who lost it and comes back if the page does. Written cards and their labels are visible to everybody at the table, so be careful what you type about a page that only you can open.
+
+A board holds up to 200 cards and 400 threads, counting only the ones you can see.
+
+**For the GM.** **Theories** in your sidebar opens the board, with or without a table running. You can read it and open the pinned pages, but not change it. A dashed card is one that some players cannot see; select it to see who can. **Delete…** moves the board to Recently deleted, where you can restore it. The sidebar button is hidden while the plugin is set to **Players only**, though the board's page stays in your campaign like any other. Switching the plugin off keeps the board for when you switch it on again. The board cannot be shared, sent to a screen or used in a scene.
+
 ## Players and devices
 
 Players need no account. Every copy of the app makes itself a key the first time it runs and keeps it in the operating system's credential store. When someone joins your table, from the app or from the phone page, their row in **At the table** shows their device and a **Pair as new player** button (or a dropdown to attach the device to a player you already have). Pairing writes the player, with their device, into `campaign.json`, so it travels with the folder.

@@ -33,6 +33,7 @@ export function TableScreen() {
   const links = useTableStore((s) => s.stash?.links);
   // An Item page opened from the stash or from a row of a sheet.
   const [page, setPage] = useState<{ id: string; nonce: number }>();
+  const theories = useTableStore((s) => s.theories);
   // A plugin lies over the player view like the games do. The GM switching
   // it off closes it for good, and so does anything that covers it.
   const {
@@ -97,6 +98,7 @@ export function TableScreen() {
         session?.info.players ?? [],
         readMarks ?? undefined,
         session?.info.searchV1,
+        theories ?? undefined,
       ),
     [
       elements,
@@ -105,6 +107,7 @@ export function TableScreen() {
       session?.info.players,
       session?.info.searchV1,
       readMarks,
+      theories,
     ],
   );
   const stashLinks = useMemo(

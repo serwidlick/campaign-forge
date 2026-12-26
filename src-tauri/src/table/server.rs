@@ -13,6 +13,8 @@
 //! POST /api/notes  {name, body}         a player writes a note into the campaign
 //! PUT  /api/notes/{id}                  the author changes or shares a note
 //! DELETE /api/notes/{id}                the author deletes a note
+//! POST /api/theories                    start the players' theory board
+//! POST /api/theories/{id}/edits {op}    a player edits it (see `theories`)
 //! POST /api/live/ticket                 mint a single-use WebSocket ticket
 //! POST /api/screen/v3/preflight         read the required playback revision
 //! POST /api/screen/v3/pair              request GM approval for one display
@@ -49,6 +51,7 @@ mod roster;
 pub(super) mod screen;
 mod search;
 mod stash;
+pub(super) mod theories;
 use roster::ROSTER_GRACE;
 pub use roster::RosterHub;
 pub mod safety;
@@ -134,6 +137,9 @@ pub struct Player {
     pub(super) playback_revision: Option<u32>,
     #[serde(skip)]
     pub map_fog_v1: bool,
+    /// The device's app can show the theory board.
+    #[serde(skip)]
+    pub(super) theories_v1: bool,
     /// Its app has the pause button and shows pauses.
     pub safety_v1: bool,
     /// Whoever joined on this device entered the join code.
@@ -488,6 +494,8 @@ pub struct JoinRequest {
     #[serde(default)]
     pub map_fog_v1: bool,
     #[serde(default)]
+    pub theories_v1: bool,
+    #[serde(default)]
     pub safety_v1: bool,
     #[serde(default)]
     pub live_protocol: Option<String>,
@@ -629,6 +637,10 @@ pub struct TableChange {
     /// reads the settings themselves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugins: Option<Vec<share::plugins::SharedPlugin>>,
+    /// The theory board as this player may see it, on a socket's first
+    /// frame and whenever that view changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theories: Option<theories::BoardFrame>,
     /// The party stash as this player may see it, on a socket's first frame
     /// and whenever it changes. Once more, closed and empty, when it is
     /// switched off for them.
@@ -683,6 +695,8 @@ struct ServerState<R: tauri::Runtime> {
     messages: Arc<MessageHub>,
     /// Minigames, in memory for the session.
     games: Arc<GamesHub>,
+    /// Each seat's view of the theory board, and its edits lately.
+    theories: theories::Desk,
     /// The pause, in memory only, and Ask the table's rounds.
     safety: Arc<SafetyHub>,
     safety_rounds: Arc<RoundHub>,
@@ -876,6 +890,7 @@ pub async fn start(
         roster: roster.clone(),
         messages: messages.clone(),
         games: games.clone(),
+        theories: Default::default(),
         safety: safety.clone(),
         safety_rounds: safety_rounds.clone(),
         rooms: discovery::Browser::start().ok().map(Arc::new),
@@ -1104,6 +1119,7 @@ fn player_routes<R: tauri::Runtime>() -> Router<Served<R>> {
             "/api/elements/{id}/sheet",
             put(update_sheet).patch(update_sheet),
         )
+        .merge(theories::routes())
         .merge(stash::routes())
 }
 
@@ -1416,7 +1432,9 @@ fn info_of<R: tauri::Runtime>(s: &Served<R>) -> Result<TableInfo, ApiError> {
         name: meta.name,
         system: meta.system,
         calendar: meta.extra.get("calendar").cloned(),
-        version: state.version(),
+        // Not the campaign's change counter: anyone may ask, and it moves
+        // with changes no player may know of.
+        version: 0,
         open: s.easy.is_on(),
         players: players::load(&state)
             .into_iter()
@@ -1483,6 +1501,7 @@ fn authorize<R: tauri::Runtime>(s: &Served<R>, token: &str, seen: bool) -> Resul
     }
     Ok(Who {
         map_fog_v1: p.map_fog_v1,
+        theories_v1: p.theories_v1,
         agreed_list: p.player_id.is_some() || p.entered_code,
         name: p.name.clone(),
         player_id: p.player_id.clone(),
@@ -1495,6 +1514,7 @@ fn authorize<R: tauri::Runtime>(s: &Served<R>, token: &str, seen: bool) -> Resul
 /// A joined connection's identity, as the sharing rules see it.
 struct Who {
     map_fog_v1: bool,
+    theories_v1: bool,
     /// Gets the agreed safety list: paired, or joined with the code.
     agreed_list: bool,
     name: String,
@@ -1707,6 +1727,7 @@ async fn join<R: tauri::Runtime>(
     let seat = Player {
         playback_revision: req.playback_revision,
         map_fog_v1: req.map_fog_v1,
+        theories_v1: req.theories_v1,
         safety_v1: req.safety_v1,
         entered_code,
         name: name.clone(),
@@ -2308,6 +2329,7 @@ mod tests {
         Player {
             playback_revision: None,
             map_fog_v1: false,
+            theories_v1: false,
             safety_v1: false,
             entered_code: false,
             name: name.to_owned(),

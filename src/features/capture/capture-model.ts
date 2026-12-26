@@ -1,5 +1,6 @@
 import { byDateDesc } from "@/features/journal/journal-model";
 import { readSession } from "@/features/sessions/session-model";
+import { THEORY_KIND } from "@/features/theories/theory-model";
 import type {
   Capture,
   CaptureReaders,
@@ -140,7 +141,12 @@ export function pageChoices(
   const words = query.trim().toLowerCase();
   const first = sessionOn(elements, date);
   return elements
-    .filter((e) => !words || e.name.toLowerCase().includes(words))
+    .filter(
+      (e) =>
+        // The theory board is the players' own; the GM only reads it.
+        e.type !== THEORY_KIND &&
+        (!words || e.name.toLowerCase().includes(words)),
+    )
     .sort(
       (a, b) =>
         Number(b === first) - Number(a === first) ||

@@ -301,7 +301,9 @@ impl Sources {
         }
         let public = self.public_version(id)?.is_some();
         let source = self.selected.get(id).ok_or(PRIVATE)?;
-        if !public && protected(&source.meta.extra) {
+        if !public && protected(&source.meta.extra)
+            || super::theories::kept_from_screens(&source.meta.kind, &source.meta.extra)
+        {
             return Err(PRIVATE.into());
         }
         Ok(source)

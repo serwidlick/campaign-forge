@@ -181,6 +181,7 @@ pub fn run() {
             table::table_create_note,
             table::table_update_note,
             table::table_delete_note,
+            table::table_theories,
             table::table_report_presence,
             table::table_send_message,
             table::table_set_typing,

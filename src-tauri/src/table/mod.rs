@@ -1037,6 +1037,18 @@ pub async fn table_update_note(
     session(&table)?.update_note(&id, &input).await
 }
 
+/// Starts the players' theory board (no `board`), or makes one edit to it.
+#[tauri::command]
+pub async fn table_theories(
+    table: State<'_, TableState>,
+    board: Option<String>,
+    edit: Option<Value>,
+) -> CommandResult<Value> {
+    session(&table)?
+        .theories(board.as_deref().zip(edit.as_ref()))
+        .await
+}
+
 /// This window's user went idle, or came back: shown to everyone at the
 /// table. Hosting, it is the GM's own status; joined, it goes to the host.
 #[tauri::command]

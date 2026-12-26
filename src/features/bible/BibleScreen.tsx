@@ -7,6 +7,7 @@ import {
   Eye,
   FileArchive,
   Inbox,
+  Lightbulb,
   Library,
   PanelsTopLeft,
   Puzzle,
@@ -45,6 +46,9 @@ import { ImproviseNpc } from "@/features/improvise/ImproviseNpc";
 import { JournalList } from "@/features/journal/JournalList";
 import { isShared, localPreviewSource } from "@/features/player/player-model";
 import { PluginsScreen } from "@/features/plugins/PluginsScreen";
+import { audienceIn, onForGm } from "@/features/plugins/plugin-model";
+import { GmTheories } from "@/features/theories/GmTheories";
+import { THEORIES, THEORY_KIND } from "@/features/theories/theory-model";
 import { StashLinks } from "@/features/stash/stash-links";
 import { useStashPreview } from "@/features/stash/use-stash-preview";
 import { StashSync } from "@/features/stash/StashSync";
@@ -84,6 +88,7 @@ import { storage } from "@/lib/tauri";
 import {
   DEFAULT_CHARACTER_ROLE,
   ELEMENT_FAMILIES,
+  CREATABLE_KINDS,
   ELEMENT_KINDS,
   filterNames,
   filtersForKind,
@@ -191,6 +196,7 @@ export function BibleScreen() {
     | "journal"
     | "table"
     | "plugins"
+    | "theories"
     | "import"
     | "vault"
     | "pack"
@@ -272,6 +278,7 @@ export function BibleScreen() {
           v === "graph" ||
           v === "table" ||
           v === "plugins" ||
+          v === "theories" ||
           v === "import" ||
           v === "vault" ||
           v === "pack" ||
@@ -544,6 +551,9 @@ export function BibleScreen() {
     return out;
   }, [bodyHits, visible, elements, filter, query]);
 
+  // Players make the theory board, at the table.
+  const noNew = filter?.kind === THEORY_KIND;
+  const theoriesForGm = onForGm(audienceIn(campaign, THEORIES));
   const creatingKind = filter?.kind ?? newKind;
   // Inside the player characters or NPCs list the role is implied; on
   // "Everything" or "Characters" a new character is an NPC unless chosen.
@@ -830,6 +840,17 @@ export function BibleScreen() {
             tone={agentOpen ? "accent" : "default"}
             onClick={toggleAgent}
           />
+          {theoriesForGm && (
+            <RailButton
+              label="Theories"
+              icon={<Lightbulb size={18} />}
+              title="The players’ theory board"
+              active={view === "theories"}
+              onClick={() =>
+                setView((v) => (v === "theories" ? "elements" : "theories"))
+              }
+            />
+          )}
           <RailButton
             label="Plugins"
             icon={<Puzzle size={18} />}
@@ -909,7 +930,11 @@ export function BibleScreen() {
                   <div className="px-2 text-[10px] font-semibold uppercase tracking-wider text-ink-600">
                     {family.label}
                   </div>
-                  {ELEMENT_KINDS.filter((k) => k.family === family.id)
+                  {ELEMENT_KINDS.filter(
+                    (k) =>
+                      k.family === family.id &&
+                      (!k.builtIn || (counts.get(k.id) ?? 0) > 0),
+                  )
                     .flatMap((k) => filtersForKind(k.id))
                     .map((f) => (
                       <KindRow
@@ -1000,6 +1025,7 @@ export function BibleScreen() {
                   </div>
                   <Button
                     size="sm"
+                    disabled={noNew}
                     onClick={openNewForm}
                     aria-label="New element"
                   >
@@ -1019,7 +1045,7 @@ export function BibleScreen() {
                   />
                 </div>
 
-                {newName !== null && (
+                {newName !== null && !noNew && (
                   <form
                     onSubmit={handleCreate}
                     className="border-b border-ink-800 px-3 py-2"
@@ -1042,7 +1068,7 @@ export function BibleScreen() {
                         >
                           {ELEMENT_FAMILIES.map((family) => (
                             <optgroup key={family.id} label={family.label}>
-                              {ELEMENT_KINDS.filter(
+                              {CREATABLE_KINDS.filter(
                                 (k) => k.family === family.id,
                               ).map((k) => (
                                 <option key={k.id} value={k.id}>
@@ -1136,31 +1162,33 @@ export function BibleScreen() {
                   ? "Table"
                   : view === "plugins"
                     ? "Plugins"
-                    : view === "graph"
-                      ? "Graph"
-                      : view === "timeline"
-                        ? "Timeline"
-                        : view === "journal"
-                          ? "Journal"
-                          : view === "import"
-                            ? "Import a PDF"
-                            : view === "vault"
-                              ? "Import a vault"
-                              : view === "pack"
-                                ? "Import an adventure pack"
-                                : view === "export"
-                                  ? "Make an adventure pack"
-                                  : view === "prep"
-                                    ? "Prep next session"
-                                    : view === "loose-ends"
-                                      ? "Loose ends"
-                                      : view === "captures"
-                                        ? "Captures"
-                                        : view === "trash"
-                                          ? "Recently deleted"
-                                          : filter
-                                            ? filterNames(filter).plural
-                                            : "Everything"}
+                    : view === "theories"
+                      ? "Theories"
+                      : view === "graph"
+                        ? "Graph"
+                        : view === "timeline"
+                          ? "Timeline"
+                          : view === "journal"
+                            ? "Journal"
+                            : view === "import"
+                              ? "Import a PDF"
+                              : view === "vault"
+                                ? "Import a vault"
+                                : view === "pack"
+                                  ? "Import an adventure pack"
+                                  : view === "export"
+                                    ? "Make an adventure pack"
+                                    : view === "prep"
+                                      ? "Prep next session"
+                                      : view === "loose-ends"
+                                        ? "Loose ends"
+                                        : view === "captures"
+                                          ? "Captures"
+                                          : view === "trash"
+                                            ? "Recently deleted"
+                                            : filter
+                                              ? filterNames(filter).plural
+                                              : "Everything"}
               </span>
               <span className="flex-1" />
               {view === "elements" &&
@@ -1262,6 +1290,8 @@ export function BibleScreen() {
                   />
                 ) : view === "plugins" ? (
                   <PluginsScreen onClose={() => setView("elements")} />
+                ) : view === "theories" && theoriesForGm ? (
+                  <GmTheories onOpen={(id) => void navigate(id)} />
                 ) : view === "graph" ? (
                   <GraphPanel />
                 ) : view === "import" ? (
