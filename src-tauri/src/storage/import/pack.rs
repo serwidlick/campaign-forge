@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::archive::{self, Archive, MANIFEST, MAX_MANIFEST, MAX_TEXT};
 use super::fields::{self, Rewrite, make_private};
+use super::place::Place;
 use super::record::{Asset, Item, PackSource, Record, Skipped, Unconverted};
 use super::{Batch, ImportReport, Phase, Progress, Report, check_space, clean, digest, sha256};
 use crate::storage::links::looks_like_uuid;
@@ -393,10 +394,11 @@ impl Pack {
                 total,
             })?;
             let blame = |e: String| format!("{name}: {e}");
-            if name.starts_with("elements/") {
+            let place = Place::of(name);
+            if place == Some(Place::Page) {
                 let (bytes, _) = self.archive.read(name, MAX_TEXT)?;
                 self.pages.push(read_page(name, &bytes).map_err(blame)?);
-            } else if name.starts_with("scenes/") {
+            } else if place == Some(Place::Scene) {
                 let (bytes, _) = self.archive.read(name, MAX_TEXT)?;
                 match scenes::unpack(&bytes).map_err(blame)? {
                     Unpacked::Scene(scene) => self.scenes.push(Layout {
@@ -408,7 +410,7 @@ impl Pack {
                         self.newer.push((name.clone(), id, title));
                     }
                 }
-            } else if name.starts_with("screen-media/") {
+            } else if place == Some(Place::Media) {
                 let (bytes, _) = self.archive.read(name, MAX_TEXT)?;
                 let media = scenes::Media::unpack(&bytes).map_err(blame)?;
                 let id = match &media {
@@ -426,11 +428,9 @@ impl Pack {
                         self.recordings.insert(id, recording);
                     }
                 }
-            } else if name.starts_with("assets/") {
+            } else if name != MANIFEST {
                 let media = self.check_asset(name).map_err(blame)?;
                 self.assets.insert(name.clone(), media);
-            } else if name != MANIFEST {
-                return Err(blame("This app can't import this file.".into()));
             }
         }
         if self.pages.is_empty() && self.scenes.is_empty() {
@@ -521,7 +521,7 @@ impl Pack {
         }
         for path in self.assets.keys() {
             // What a newer scene uses can't be known here.
-            if path.starts_with("assets/screen/") {
+            if let Some(Place::Still | Place::Film | Place::Sound) = Place::of(path) {
                 let recorded = self.screen_files(stem_of(path)).contains(path);
                 if recorded && (used.contains(path) || !self.newer.is_empty()) {
                     continue;
@@ -620,7 +620,8 @@ impl Pack {
     }
 
     fn check_asset(&self, name: &str) -> Result<Media, String> {
-        if name.ends_with(".mp4") || name.ends_with(".m4a") {
+        let place = Place::of(name).ok_or(UNKNOWN)?;
+        if let Place::Film | Place::Sound = place {
             // Compared with the list already. Checked with its record.
             let listed = self.manifest.files.iter().find(|f| f.path == name);
             let listed = listed.ok_or("It is not in the pack's own list.")?;
@@ -632,27 +633,38 @@ impl Pack {
         }
         let limit = archive::limit(name).unwrap_or(0);
         let (bytes, sha) = self.archive.read(name, limit)?;
-        if name.ends_with(".pdf") {
-            let tail = &bytes[bytes.len().saturating_sub(1024)..];
-            if !bytes.starts_with(b"%PDF-") || !tail.windows(5).any(|w| w == b"%%EOF") {
-                return Err("It is not a complete PDF.".into());
+        match place {
+            Place::Pdf => {
+                let tail = &bytes[bytes.len().saturating_sub(1024)..];
+                if !bytes.starts_with(b"%PDF-") || !tail.windows(5).any(|w| w == b"%%EOF") {
+                    return Err("It is not a complete PDF.".into());
+                }
             }
-        } else if name.ends_with(".txt") {
-            std::str::from_utf8(&bytes).map_err(|_| "It is not a text file.")?;
-        } else {
-            let picture = clean::picture(&bytes)?;
-            if name.starts_with("assets/screen/") {
-                // The limits of every other picture meant for a screen.
-                crate::storage::scenes::decode(&picture.bytes)?;
+            Place::PdfText => {
+                std::str::from_utf8(&bytes).map_err(|_| "It is not a text file.")?;
             }
-            if !name.ends_with(&format!(".{}", picture.ext)) {
-                return Err("Its contents don't match its name.".into());
+            Place::Picture | Place::Still => {
+                let picture = clean::picture(&bytes)?;
+                if place == Place::Still {
+                    // The limits of every other picture meant for a screen.
+                    crate::storage::scenes::decode(&picture.bytes)?;
+                }
+                if !name.ends_with(&format!(".{}", picture.ext)) {
+                    return Err("Its contents don't match its name.".into());
+                }
+                return Ok(Media {
+                    sha256: sha256(&picture.bytes),
+                    bytes: picture.bytes.len() as u64,
+                    size: Some([picture.width, picture.height]),
+                });
             }
-            return Ok(Media {
-                sha256: sha256(&picture.bytes),
-                bytes: picture.bytes.len() as u64,
-                size: Some([picture.width, picture.height]),
-            });
+            Place::Page
+            | Place::Scene
+            | Place::Media
+            | Place::Film
+            | Place::Sound
+            | Place::Playback
+            | Place::Record => return Err(UNKNOWN.into()),
         }
         Ok(Media {
             sha256: sha,
@@ -754,6 +766,7 @@ impl Pack {
     }
 }
 
+const UNKNOWN: &str = "This app can't import this file.";
 const NEWER: &str = "Made with a newer version of the app. Update the app to import this scene.";
 
 fn screen_file(picture: &scenes::Picture) -> String {
@@ -762,13 +775,12 @@ fn screen_file(picture: &scenes::Picture) -> String {
 
 /// Pictures go with pictures and PDFs with Documents.
 fn fits(group: &str, path: &str) -> bool {
-    match group {
-        "docs" => path.starts_with("assets/docs/") && path.ends_with(".pdf"),
-        _ => {
-            (path.starts_with("assets/maps/") || path.starts_with("assets/images/"))
-                && !path.ends_with(".pdf")
-        }
-    }
+    let place = if group == "docs" {
+        Place::Pdf
+    } else {
+        Place::Picture
+    };
+    Place::of(path) == Some(place)
 }
 
 fn rebuild(page: &Page, to: &mut Rewrite<'_>) -> (Extra, String) {

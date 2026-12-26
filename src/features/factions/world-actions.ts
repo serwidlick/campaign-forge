@@ -4,11 +4,18 @@
  * is no longer what they were shown, so a second GM, an outside edit or a
  * lost reply never applies a decision twice.
  */
+import {
+  editSetting,
+  openCampaign,
+  sameCampaign,
+  takeError,
+} from "@/features/campaign/edit-setting";
 import { calendarOf, type WorldDate } from "@/features/timeline/calendar-model";
 import { errorMessage, storage } from "@/lib/tauri";
 import {
   RESERVED_ELEMENT_KEYS,
   isConflictError,
+  isSettingChanged,
   type CampaignMeta,
   type ClockOutcome,
   type ElementSummary,
@@ -38,25 +45,10 @@ import {
 
 const store = useCampaignStore.getState;
 
-/** How `patch_campaign` refuses a setting that is no longer what we read. */
-const REFUSED = "changed elsewhere";
 const MOVED_ON =
   "This changed somewhere else. The review shows it as it is now.";
 const DATE_CHANGED =
   "The campaign date or calendar changed somewhere else. Check it and try again.";
-
-function sameCampaign(opened: CampaignMeta): CampaignMeta {
-  const { campaign } = store();
-  if (campaign?.id !== opened.id || campaign.path !== opened.path)
-    throw new Error("The campaign was closed.");
-  return campaign;
-}
-
-function openCampaign(): CampaignMeta {
-  const { campaign } = store();
-  if (!campaign) throw new Error("The campaign was closed.");
-  return campaign;
-}
 
 /** Pending edits first, so a decision is made on what is really saved. */
 async function settled(): Promise<CampaignMeta> {
@@ -64,53 +56,6 @@ async function settled(): Promise<CampaignMeta> {
   if (!(await flushCampaignSaves()))
     throw new Error("Save or discard your unsaved changes first.");
   return sameCampaign(opened);
-}
-
-/** Moves the store's error to whoever asked, who shows it in place. */
-function takeError(): string {
-  const { error, clearError } = store();
-  if (error) clearError();
-  return error ?? "The change could not be saved.";
-}
-
-const attempts = new Set<Promise<boolean>>();
-let retries: Promise<unknown> = Promise.resolve();
-
-/**
- * Applies one edit to a setting. When it was refused because somebody else
- * changed the setting first, the edit is worked out once more on their copy;
- * it throws there if the part it is about is what they changed.
- */
-async function editSetting(
-  key: "clocks" | "worldReview",
-  edit: (raw: unknown, campaign: CampaignMeta) => unknown,
-): Promise<void> {
-  const opened = openCampaign();
-  const apply = async () => {
-    const campaign = sameCampaign(opened);
-    const next = edit(campaign[key], campaign);
-    return (
-      sameJson(next, campaign[key]) ||
-      store().updateCampaignSettings({ [key]: next })
-    );
-  };
-  const attempt = apply();
-  attempts.add(attempt);
-  try {
-    if (await attempt) return;
-  } finally {
-    attempts.delete(attempt);
-  }
-  const problem = takeError();
-  if (!problem.includes(REFUSED)) throw new Error(problem);
-  const retry = retries.then(async () => {
-    // A later edit still being refused would put its older copy back.
-    await Promise.allSettled(attempts);
-    await store().reloadCampaignMeta();
-    if (!(await apply())) throw new Error(takeError());
-  });
-  retries = retry.catch(() => undefined);
-  await retry;
 }
 
 export function editClocks(edit: (raw: unknown) => unknown): Promise<void> {
@@ -402,5 +347,5 @@ export async function moveDate(to: WorldDate, seen: unknown): Promise<void> {
   await store().reloadCampaignMeta();
   // Saved after all, and only the reply was lost.
   if (sameJson(store().campaign?.calendar, patch.calendar)) return;
-  throw new Error(problem.includes(REFUSED) ? DATE_CHANGED : problem);
+  throw new Error(isSettingChanged(problem) ? DATE_CHANGED : problem);
 }
