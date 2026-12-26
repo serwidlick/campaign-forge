@@ -55,7 +55,7 @@ Share the encounter and seated players see the board above the turn order, live.
 - Tokens of hidden combatants are never sent to players.
 - A map with fog of war cannot be a battle map for players yet; they see the turn order only.
 
-This works the same in the Campaign Forge app, on desktop or Android, and for players who joined from a web browser on a phone, tablet or computer. To put the board on a TV, see [Battle map on a TV](#battle-map-on-a-tv).
+This works the same in the Campaign Forge app, on desktop or Android, and for players who joined from a web browser on a phone, tablet or computer. The one difference is [drawings](maps.md#drawing): the browser page doesn't show them on a map without fog. To put the board on a TV, see [Battle map on a TV](#battle-map-on-a-tv).
 
 ## What players see
 
