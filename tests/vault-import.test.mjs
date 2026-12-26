@@ -154,6 +154,25 @@ test("links are chosen one by one or by name, and block the import until then", 
   });
 });
 
+test("an embedded PDF counts as the page it becomes, once", () => {
+  const notes = [
+    note("A.md", { files: ["map.png", "Rules.PDF"] }),
+    note("B.md", {
+      state: "changed",
+      pageId: "b",
+      files: ["Rules.PDF", "tides.pdf"],
+    }),
+    note("C.md", { state: "unchanged", pageId: "c", files: ["left.pdf"] }),
+  ];
+  const all = { name: "V", notes, skipped: [], missing: [] };
+  const summary = review.summarise(all, D, none);
+  assert.deepEqual(summary, { created: 3, updated: 1, files: 1, waiting: 0 });
+  assert.equal(
+    review.importLabel(summary),
+    "Import 3 pages, update 1 page and copy 1 file",
+  );
+});
+
 test("the button says what will happen", () => {
   const label = (created, updated, files) =>
     review.importLabel({ created, updated, files, waiting: 0 });

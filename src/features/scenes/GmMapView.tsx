@@ -1,6 +1,7 @@
 import { useId, useMemo, useState, type CSSProperties } from "react";
 
 import { FogMask } from "@/features/map/FogMask";
+import { DrawingShapes } from "@/features/map/MapDrawings";
 import { outline } from "@/features/map/fog-model";
 import { useMapImage } from "@/features/map/use-map-image";
 import { storage } from "@/lib/tauri";
@@ -67,18 +68,22 @@ export function GmMapArtwork({
           {grey && (
             <FogMask id={mask} width={width} height={height} paths={paths} />
           )}
-          <image
-            href={url}
-            width={width}
-            height={height}
-            preserveAspectRatio="none"
+          <g
             mask={grey ? `url(#${mask})` : undefined}
             style={{
               filter: grey ? "grayscale(1) brightness(0.75)" : undefined,
             }}
-            onLoad={() => setLoaded(true)}
-            onError={() => setError("Could not display this image.")}
-          />
+          >
+            <image
+              href={url}
+              width={width}
+              height={height}
+              preserveAspectRatio="none"
+              onLoad={() => setLoaded(true)}
+              onError={() => setError("Could not display this image.")}
+            />
+            {loaded && <DrawingShapes drawings={artwork.drawings} />}
+          </g>
         </svg>
       )}
       <span className="absolute right-1.5 top-1.5 z-10 rounded bg-ink-950/95 px-2 py-1 text-[11px] font-medium text-ember-300">

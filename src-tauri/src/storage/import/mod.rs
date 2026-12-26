@@ -19,6 +19,7 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -26,7 +27,7 @@ use sha2::{Digest, Sha256};
 use super::elements;
 use super::links::looks_like_uuid;
 use super::model::ElementMeta;
-use super::slug::slugify;
+use super::slug::{file_stem, slugify};
 use super::{AppState, DiskChanges, TableEntry};
 use record::Record;
 
@@ -36,6 +37,8 @@ const MANIFEST: &str = "commit.json";
 const MANIFEST_LIMIT: u64 = 64 * 1024 * 1024;
 /// Left free after an import, for the campaign's own saves.
 const SPARE_BYTES: u64 = 64 * 1024 * 1024;
+/// How many files are flushed at once.
+const FLUSHERS: usize = 8;
 
 const CHANGED: &str =
     "The campaign changed during the import. Nothing was imported. Review the notes again.";
@@ -205,23 +208,6 @@ fn digest(path: &Path) -> Option<String> {
 
 fn save_error(e: impl std::fmt::Display) -> String {
     format!("Could not write to the campaign folder: {e}")
-}
-
-/// A file name that is safe on every system. `slugify` already removes
-/// separators and dots, but not names Windows keeps for devices.
-pub(super) fn file_stem(name: &str) -> String {
-    let mut slug = slugify(name);
-    slug.truncate(100);
-    let slug = slug.trim_end_matches('-');
-    let device = matches!(slug, "con" | "prn" | "aux" | "nul")
-        || (slug.len() == 4
-            && (slug.starts_with("com") || slug.starts_with("lpt"))
-            && slug.ends_with(|c: char| c.is_ascii_digit()));
-    if device {
-        format!("{slug}-page")
-    } else {
-        slug.to_owned()
-    }
 }
 
 /// Picks free campaign paths without testing every earlier number again.
@@ -432,9 +418,40 @@ impl Batch {
         self.stage(path, &bytes, old.as_deref())
     }
 
+    /// Puts the staged files on disk. A power cut could otherwise leave an
+    /// empty file where the list says a complete one is waiting.
+    fn flush(&self) -> io::Result<()> {
+        let (dir, moves, next) = (&self.dir, &self.moves, AtomicUsize::new(0));
+        let work = || -> io::Result<()> {
+            while let Some(item) = moves.get(next.fetch_add(1, Ordering::Relaxed)) {
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open(dir.join(&item.from))?
+                    .sync_all()?;
+            }
+            Ok(())
+        };
+        // Several at once, as a large vault has thousands.
+        std::thread::scope(|scope| {
+            let all: Vec<_> = (0..FLUSHERS).map(|_| scope.spawn(work)).collect();
+            all.into_iter().try_for_each(|one| {
+                one.join()
+                    .unwrap_or_else(|_| Err(io::Error::other("a file could not be saved")))
+            })
+        })
+    }
+
     /// Publishes everything or nothing. `campaign_id` is the campaign the
     /// batch was reviewed for.
     fn commit(mut self, state: &AppState, campaign_id: &str) -> Result<(), String> {
+        // What recovery would refuse is never started.
+        if let Some(item) = self.moves.iter().find(|item| !allowed(item)) {
+            return Err(format!(
+                "An import cannot write to {}. Rename that file and try again. Nothing was imported.",
+                item.to
+            ));
+        }
+        self.flush().map_err(save_error)?;
         let _running = COMMIT.lock().map_err(|_| "Import unavailable.")?;
         let mut guard = state.lock().map_err(|e| e.to_string())?;
         let open = guard
@@ -481,6 +498,7 @@ impl Batch {
         saved
             .and_then(|()| fs::rename(&pending, self.dir.join(MANIFEST)))
             .map_err(save_error)?;
+        elements::sync_dir(&self.dir);
 
         let mut done = Vec::new();
         for (n, item) in self.moves.iter().enumerate() {
@@ -505,6 +523,7 @@ impl Batch {
         if let Some(Fault::Crash) = fault(self.moves.len()) {
             return Err("stopped".into());
         }
+        settle(&self.root, &self.moves);
         clear(&self.dir);
 
         let mut note = DiskChanges::list();
@@ -529,6 +548,18 @@ impl Batch {
         drop(guard);
         state.bump_with(note);
         Ok(())
+    }
+}
+
+/// Puts the renames on disk, new folders included, before the list goes.
+fn settle(root: &Path, moves: &[Move]) {
+    let mut dirs = HashSet::new();
+    for item in moves {
+        let mut dir = Path::new(&item.to).parent();
+        while let Some(path) = dir.filter(|path| dirs.insert(path.to_owned())) {
+            elements::sync_dir(&root.join(path));
+            dir = path.parent();
+        }
     }
 }
 
@@ -636,8 +667,19 @@ fn allowed(item: &Move) -> bool {
         name.strip_suffix(ext)
             .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
     };
+    // A page that is updated keeps the file name it has, which the GM or
+    // another program may have chosen. One name each, never a way out.
+    let own = |name: &str| {
+        !name.is_empty()
+            && !name.ends_with(['.', ' '])
+            && !name.contains('\\')
+            && !(cfg!(windows) && name.contains(':'))
+    };
+    let updated = item.previous.is_some();
     let parts: Vec<&str> = item.to.split('/').collect();
     let target = match parts[..] {
+        ["elements", kind, file] if updated => own(kind) && own(file) && file.ends_with(".md"),
+        ["scenes", file] if updated => own(file) && file.ends_with(".md"),
         ["elements", kind, file] => plain(kind) && file.strip_suffix(".md").is_some_and(plain),
         ["assets", "images" | "docs", file] => file.split_once('.').is_some_and(|(stem, ext)| {
             plain(stem)
@@ -730,6 +772,7 @@ fn finish(root: &Path, dir: &Path) -> Result<(), Vec<String>> {
         // Anything not moved now is tried again on the next open.
         publish(root, dir, item).map_err(|_| vec![item.to.clone()])?;
     }
+    settle(root, &moves);
     clear(dir);
     Ok(())
 }

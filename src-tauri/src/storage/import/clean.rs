@@ -5,7 +5,7 @@
 //! positions, comments, thumbnails, colour profiles and anything after the
 //! picture's end are gone. A photo's rotation is the one tag carried over.
 
-use pdf_extract::{Dictionary, Document, Object};
+use pdf_extract::{Dictionary, Document, Object, Stream};
 
 use crate::storage::assets;
 
@@ -319,6 +319,92 @@ fn webp(bytes: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Takes a JPEG 2000 photo apart and leaves out its text, place and
+/// comments. It is either a bare picture or one inside a row of boxes.
+fn jpeg2000(bytes: &[u8]) -> Option<Vec<u8>> {
+    if bytes.starts_with(b"\xff\x4f") {
+        return codestream(bytes);
+    }
+    if bytes.get(4..8)? != b"jP  " {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let kind = bytes.get(at + 4..at + 8)?;
+        let (head, len) = match u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?) {
+            // The last box may leave its length out.
+            0 => (8, bytes.len() - at),
+            1 => {
+                let long = u64::from_be_bytes(bytes.get(at + 8..at + 16)?.try_into().ok()?);
+                (16, usize::try_from(long).ok()?)
+            }
+            len => (8, len as usize),
+        };
+        let end = at.checked_add(len)?;
+        let data = bytes.get(at + head..end)?;
+        let kept = match kind {
+            b"jp2c" => codestream(data)?,
+            // How to read and colour the picture. The other boxes only
+            // describe it.
+            b"jP  " | b"ftyp" | b"rreq" | b"jp2h" | b"jpch" | b"jplh" => {
+                if has(data, &[b"xml ", b"uuid", b"lbl "]) {
+                    return None;
+                }
+                data.to_vec()
+            }
+            _ => Vec::new(),
+        };
+        if !kept.is_empty() {
+            out.extend(u32::try_from(kept.len() + 8).ok()?.to_be_bytes());
+            out.extend(kind);
+            out.extend(kept);
+        }
+        at = end;
+    }
+    Some(out)
+}
+
+/// The picture itself: a header, then its tiles.
+fn codestream(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut out = bytes.strip_prefix(b"\xff\x4f").map(|_| vec![0xff, 0x4f])?;
+    let mut at = 2;
+    let mut tiles = false;
+    // Some writers leave out the end marker.
+    while !tiles || at < bytes.len() {
+        let end = match bytes.get(at..at + 2)? {
+            [0xff, 0xd9] => {
+                out.extend([0xff, 0xd9]);
+                return tiles.then_some(out);
+            }
+            [0xff, 0x90] => {
+                tiles = true;
+                match u32::from_be_bytes(bytes.get(at + 6..at + 10)?.try_into().ok()?) {
+                    // The last tile runs up to the end marker.
+                    0 => bytes[at..]
+                        .windows(2)
+                        .position(|w| w == b"\xff\xd9")
+                        .map_or(bytes.len(), |n| at + n),
+                    len => at.checked_add(len as usize)?,
+                }
+            }
+            [0xff, _] if !tiles => {
+                at + 2
+                    + usize::from(u16::from_be_bytes(
+                        bytes.get(at + 2..at + 4)?.try_into().ok()?,
+                    ))
+            }
+            _ => return None,
+        };
+        let part = bytes.get(at..end)?;
+        if !part.starts_with(b"\xff\x64") {
+            out.extend(part);
+        }
+        at = end;
+    }
+    Some(out)
+}
+
 /// Rewrites a PDF without its document details, earlier versions, attached
 /// files, scripts, comment authors and the metadata of its photos.
 pub(in crate::storage) fn pdf(bytes: &[u8]) -> Result<Vec<u8>, String> {
@@ -338,28 +424,32 @@ fn rewrite_pdf(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let root = doc.trailer.get(b"Root").map_err(|_| PDF)?.clone();
     doc.trailer = Dictionary::new();
     doc.trailer.set("Root", root);
+    let mut photos = Vec::new();
+    for (id, object) in &doc.objects {
+        if let Object::Stream(stream) = object
+            && let Some(photo) = clean_photo(&doc, stream)?
+        {
+            photos.push((*id, photo));
+        }
+    }
+    for (id, photo) in photos {
+        doc.objects.insert(id, photo.into());
+    }
     for object in doc.objects.values_mut() {
-        if let Object::Stream(stream) = object {
-            clean_entries(&mut stream.dict)?;
-            let photo = match stream.dict.get(b"Filter") {
-                Ok(Object::Name(name)) => name == b"DCTDecode",
-                Ok(Object::Array(all)) => {
-                    all.len() == 1 && matches!(&all[0], Object::Name(n) if n == b"DCTDecode")
-                }
-                _ => false,
-            };
-            if photo {
-                match jpeg(&stream.content) {
-                    Some(clean) => stream.set_content(clean),
-                    None if marked(&stream.content) => return Err(PDF.into()),
-                    None => {}
-                }
-            }
-        } else {
-            clean_object(object)?;
+        match object {
+            Object::Stream(stream) => clean_entries(&mut stream.dict)?,
+            _ => clean_object(object)?,
         }
     }
     doc.prune_objects();
+    // A small photo can also sit inside a page's own drawing.
+    if doc.objects.values().any(|object| {
+        matches!(object, Object::Stream(stream)
+            if !matches!(stream.dict.get(b"Subtype"), Ok(Object::Name(kind)) if kind == b"Image")
+                && stream.decompressed_content().is_ok_and(|text| has(&text, &[EXIF])))
+    }) {
+        return Err(PDF.into());
+    }
     let mut out = Vec::new();
     doc.save_to(&mut out).map_err(|_| PDF)?;
     let again = Document::load_mem(&out).map_err(|_| PDF)?;
@@ -369,9 +459,89 @@ fn rewrite_pdf(bytes: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Whether a photo that can't be taken apart holds metadata.
-fn marked(bytes: &[u8]) -> bool {
-    [&b"Exif\0"[..], b"http://ns.adobe.com", b"Photoshop 3.0"]
+/// The same photo without its metadata, or `None` for any other stream.
+fn clean_photo(doc: &Document, stream: &Stream) -> Result<Option<Stream>, String> {
+    let mut chain = filters(doc, &stream.dict)?;
+    let Some(at) = chain
+        .iter()
+        .position(|(name, _)| matches!(&name[..], b"DCTDecode" | b"DCT" | b"JPXDecode"))
+    else {
+        return Ok(None);
+    };
+    let wrapped = chain.split_off(at);
+    let [(name, settings)] = &wrapped[..] else {
+        return Err(PDF.into());
+    };
+    // A photo can be packed again on the way into the file. Unpack it.
+    let packed = !chain.is_empty();
+    let mut content = stream.content.clone();
+    for (name, settings) in chain {
+        let outer = Stream::new(packing(name, settings), content);
+        content = outer.decompressed_content().map_err(|_| PDF)?;
+    }
+    let content = if name == b"JPXDecode" {
+        jpeg2000(&content).ok_or(PDF)?
+    } else {
+        match jpeg(&content) {
+            Some(clean) => clean,
+            // Damaged data can unpack to nothing without an error.
+            None if packed => return Err(PDF.into()),
+            None if has(&content, &[EXIF, b"http://ns.adobe.com", b"Photoshop 3.0"]) => {
+                return Err(PDF.into());
+            }
+            None => content,
+        }
+    };
+    let mut dict = stream.dict.clone();
+    dict.remove(b"DecodeParms");
+    for (key, value) in packing(name.clone(), settings.clone()) {
+        dict.set(key, value);
+    }
+    Ok(Some(Stream::new(dict, content)))
+}
+
+type Filter = (Vec<u8>, Option<Dictionary>);
+
+/// How a stream is packed, outermost first. Any part of the answer may be
+/// kept elsewhere in the file.
+fn filters(doc: &Document, dict: &Dictionary) -> Result<Vec<Filter>, String> {
+    // A reference to nothing counts as null.
+    let find = |value: &Object| {
+        doc.dereference(value)
+            .map_or(Object::Null, |(_, o)| o.clone())
+    };
+    let list = |key: &[u8]| match dict.get(key).map(find) {
+        Ok(Object::Array(all)) => all.iter().map(find).collect(),
+        Ok(one) => vec![one],
+        Err(_) => Vec::new(),
+    };
+    let mut settings = list(b"DecodeParms").into_iter();
+    list(b"Filter")
+        .into_iter()
+        .map(|name| (name, settings.next()))
+        .filter(|(name, _)| !matches!(name, Object::Null))
+        .map(|(name, settings)| match (name, settings) {
+            (Object::Name(name), Some(Object::Dictionary(settings))) => Ok((name, Some(settings))),
+            (Object::Name(name), _) => Ok((name, None)),
+            _ => Err(PDF.into()),
+        })
+        .collect()
+}
+
+fn packing(name: Vec<u8>, settings: Option<Dictionary>) -> Dictionary {
+    let mut dict = Dictionary::new();
+    dict.set("Filter", Object::Name(name));
+    if let Some(settings) = settings {
+        dict.set("DecodeParms", settings);
+    }
+    dict
+}
+
+/// How camera details start.
+const EXIF: &[u8] = b"Exif\0";
+
+fn has(bytes: &[u8], marks: &[&[u8]]) -> bool {
+    marks
         .iter()
         .any(|mark| bytes.windows(mark.len()).any(|w| w == *mark))
 }
@@ -609,5 +779,191 @@ pub(in crate::storage) mod tests {
         assert_eq!(Document::load_mem(&clean).unwrap().get_pages().len(), 1);
         assert!(pdf(b"%PDF-1.4 nothing").is_err());
         assert!(pdf(&book[..book.len() / 2]).is_err());
+    }
+
+    /// The book with its photo stored another way.
+    fn stored(change: impl FnOnce(&mut Document, &mut Stream)) -> Vec<u8> {
+        let mut doc = Document::load_mem(&book()).unwrap();
+        let (id, mut photo) = doc
+            .objects
+            .iter()
+            .find_map(|(id, object)| match object {
+                Object::Stream(s) if s.dict.has(b"Filter") => Some((*id, s.clone())),
+                _ => None,
+            })
+            .unwrap();
+        change(&mut doc, &mut photo);
+        doc.objects.insert(id, photo.into());
+        let mut out = Vec::new();
+        doc.save_to(&mut out).unwrap();
+        out
+    }
+
+    fn names(all: &[&str]) -> Object {
+        let name = |n: &&str| Object::Name(n.as_bytes().to_vec());
+        Object::Array(all.iter().map(name).collect())
+    }
+
+    fn ascii85(bytes: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for part in bytes.chunks(4) {
+            let mut word = [0; 4];
+            word[..part.len()].copy_from_slice(part);
+            let mut n = u32::from_be_bytes(word);
+            let mut digits = [0; 5];
+            for digit in digits.iter_mut().rev() {
+                *digit = (n % 85) as u8 + b'!';
+                n /= 85;
+            }
+            out.extend(&digits[..=part.len()]);
+        }
+        out.extend(b"~>");
+        out
+    }
+
+    fn boxed(kind: &[u8], data: &[u8]) -> Vec<u8> {
+        let mut out = (data.len() as u32 + 8).to_be_bytes().to_vec();
+        out.extend(kind);
+        out.extend(data);
+        out
+    }
+
+    /// A bare JPEG 2000 picture: a header, a comment and one tile.
+    fn bare(comment: &[u8]) -> Vec<u8> {
+        let mut out = b"\xff\x4f\xff\x51\0\x04\x01\x02".to_vec();
+        if !comment.is_empty() {
+            out.extend(b"\xff\x64");
+            out.extend((comment.len() as u16 + 2).to_be_bytes());
+            out.extend(comment);
+        }
+        out.extend(b"\xff\x90\0\x0a\0\0\0\0\0\x12\0\x01\xff\x93tile\xff\xd9");
+        out
+    }
+
+    #[test]
+    fn photos_in_a_pdf_are_cleaned_however_they_are_packed() {
+        use pdf_extract::dictionary;
+        let zip = |bytes: Vec<u8>| {
+            let mut stream = Stream::new(Dictionary::new(), bytes);
+            // Small streams are only packed when that saves space.
+            stream.content.extend([0; 400]);
+            stream.compress().unwrap();
+            assert!(stream.dict.has(b"Filter"));
+            stream.content
+        };
+        let zipped = zip(photo());
+        let cases = [
+            stored(|_, _| {}),
+            stored(|doc, photo| {
+                let name = doc.add_object(Object::Name(b"DCTDecode".to_vec()));
+                photo.dict.set("Filter", name);
+            }),
+            stored(|doc, photo| {
+                let name = doc.add_object(Object::Name(b"DCTDecode".to_vec()));
+                let all = doc.add_object(vec![name.into()]);
+                photo.dict.set("Filter", all);
+            }),
+            stored(|doc, photo| {
+                let nothing = doc.new_object_id();
+                photo.dict.set("DecodeParms", nothing);
+            }),
+            stored(|_, stream| {
+                stream
+                    .dict
+                    .set("Filter", names(&["ASCII85Decode", "DCTDecode"]));
+                stream.set_content(ascii85(&photo()));
+            }),
+            stored(|_, stream| {
+                stream
+                    .dict
+                    .set("Filter", names(&["FlateDecode", "DCTDecode"]));
+                let settings = dictionary! {"ColorTransform" => 1};
+                let both = vec![Object::Null, settings.into()];
+                stream.dict.set("DecodeParms", both);
+                stream.set_content(zipped.clone());
+            }),
+        ];
+        let plain = jpeg(&photo()).unwrap();
+        for (case, bytes) in cases.iter().enumerate() {
+            let clean = pdf(bytes).unwrap_or_else(|why| panic!("{case}: {why}"));
+            assert!(!holds(&clean, b"GPS"), "{case}");
+            assert!(holds(&clean, &plain), "{case}");
+            let doc = Document::load_mem(&clean).unwrap();
+            let photo = doc
+                .objects
+                .values()
+                .find_map(|o| o.as_stream().ok().filter(|s| s.dict.has(b"Filter")))
+                .unwrap();
+            assert_eq!(photo.filters().unwrap(), [b"DCTDecode"], "{case}");
+            assert_eq!(photo.dict.has(b"DecodeParms"), case == 5);
+        }
+    }
+
+    #[test]
+    fn a_photo_that_cannot_be_unpacked_keeps_its_pdf_out() {
+        for all in [
+            &["ASCIIHexDecode", "DCTDecode"][..],
+            &["Crypt", "JPXDecode"],
+            &["DCTDecode", "FlateDecode"],
+            &["FlateDecode", "DCTDecode"],
+            &["JPXDecode"],
+        ] {
+            let bytes = stored(|_, photo| photo.dict.set("Filter", names(all)));
+            assert!(pdf(&bytes).is_err(), "{all:?}");
+        }
+        // One drawn inside the page's own text.
+        let inline = stored(|doc, _| {
+            let drawn = [b"BI /W 1 /H 1 /F /DCT ID ", &photo()[..], b" EI"].concat();
+            for object in doc.objects.values_mut() {
+                if let Object::Stream(text) = object
+                    && holds(&text.content, b"(Dock)")
+                {
+                    text.set_content(drawn.clone());
+                }
+            }
+        });
+        assert!(pdf(&inline).is_err());
+    }
+
+    #[test]
+    fn jpeg_2000_photos_keep_only_the_picture() {
+        let picture = bare(b"");
+        let mut trailed = [&bare(GPS)[..], GPS].concat();
+        assert_eq!(jpeg2000(&trailed).as_deref(), Some(&picture[..]));
+        // A last tile that does not give its length.
+        let tile = trailed.windows(2).position(|w| w == b"\xff\x90").unwrap();
+        trailed[tile + 6..tile + 10].fill(0);
+        assert!(!holds(&jpeg2000(&trailed).unwrap(), b"GPS"));
+        let head = [
+            boxed(b"jP  ", b"\r\n\x87\n"),
+            boxed(b"ftyp", b"jp2 "),
+            boxed(b"jp2h", b"size and colours"),
+        ]
+        .concat();
+        let mut open = boxed(b"jp2c", &bare(GPS));
+        open[..4].fill(0);
+        let whole = [
+            &head[..],
+            &boxed(b"xml ", GPS),
+            &boxed(b"uuid", GPS),
+            &boxed(b"asoc", &boxed(b"lbl ", GPS)),
+            &open,
+        ]
+        .concat();
+        let want = [&head[..], &boxed(b"jp2c", &picture)].concat();
+        assert_eq!(jpeg2000(&whole).as_deref(), Some(&want[..]));
+        let hidden = [&head[..], &boxed(b"jp2h", &boxed(b"uuid", GPS))].concat();
+        assert_eq!(jpeg2000(&hidden), None);
+        for end in 0..whole.len() {
+            let cut = jpeg2000(&whole[..end]);
+            assert!(cut.is_none_or(|cut| !holds(&cut, b"GPS")), "{end}");
+        }
+
+        let bytes = stored(|_, photo| {
+            photo.dict.set("Filter", "JPXDecode");
+            photo.set_content(whole.clone());
+        });
+        let clean = pdf(&bytes).unwrap();
+        assert!(!holds(&clean, b"GPS") && holds(&clean, &want));
     }
 }

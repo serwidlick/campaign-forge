@@ -3,10 +3,11 @@ import "@/index.css";
 import { createRoot } from "react-dom/client";
 import { BattleMap } from "@/features/battle/BattleMap";
 import { MapPanel } from "@/features/map/MapPanel";
+import { PlayerHome } from "@/features/player/PlayerHome";
 import { useCampaignStore } from "@/stores/campaign-store";
 
 // A new, empty map as the GM sees it, and beside it the board a player is
-// given for a fight on that map.
+// given for a fight on that map and the map's card on their Home.
 let page = {
   id: "map",
   name: "Cellar",
@@ -90,6 +91,27 @@ function Fixture() {
             scope="player"
             onMove={() => {}}
             height={300}
+          />
+        </div>
+      )}
+      {board && (
+        <div data-testid="home" className="mt-4">
+          <PlayerHome
+            source={{
+              elements: [{ ...element, ...board }],
+              readElement: async () => null,
+              readAsset: async () => window.picture(),
+            }}
+            title="Test room"
+            showing={null}
+            unread={[]}
+            updated={[]}
+            narrow={false}
+            onOpen={() => {}}
+            onView={() => {}}
+            onNew={() => {}}
+            onUpdated={() => {}}
+            onSearch={() => {}}
           />
         </div>
       )}

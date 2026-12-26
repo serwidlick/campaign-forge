@@ -40,6 +40,7 @@
 //! additionally check the device's current role.
 
 mod live;
+mod rate;
 use live::{Tickets, issue_ticket, load_tls, upgrade};
 pub mod games;
 pub use games::GamesHub;
@@ -62,12 +63,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
-use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequest, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use base64::prelude::*;
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -701,6 +703,8 @@ struct ServerState<R: tauri::Runtime> {
     /// One-tap joins by address, to bound them.
     easy_joins: Arc<Mutex<HashMap<IpAddr, AddressCount>>>,
     searches: Arc<search::SearchGate>,
+    /// Stash claims and returns by person, to bound them.
+    claims: rate::Rate,
 }
 
 /// Whether a broadcast table lets new devices sit down without the code.
@@ -815,9 +819,16 @@ pub struct Running {
 /// port is the last resort.
 const PREFERRED_PORTS: [u16; 2] = [80, 47530];
 
-/// Request bodies up to a whole document, plus room for a base64 image in
-/// a JSON call. Only GM uploads come anywhere near it.
-const BODY_LIMIT: usize = MAX_DOCUMENT_BYTES as usize + 16 * 1024 * 1024;
+/// The largest request body, for every route that does not set its own.
+/// Handlers for people at the table take theirs as [`FromSeat`] or [`FromGm`].
+const BODY_LIMIT: usize = 16 * 1024;
+/// A player's own page: a note or a character sheet.
+const PAGE_LIMIT: usize = 4 * 1024 * 1024;
+/// A whole document from a GM's other machine, plus room for a base64 image
+/// in a JSON call.
+const GM_LIMIT: usize = MAX_DOCUMENT_BYTES as usize + 16 * 1024 * 1024;
+/// How long to go on taking in a body that was refused.
+const REFUSED_BODY: Duration = Duration::from_secs(30);
 
 /// Binds the first free preferred port (or any free one) on every
 /// interface and serves until `stop` is sent. `game_rules` are the GM's
@@ -888,6 +899,7 @@ pub async fn start(
         easy: easy.clone(),
         easy_joins: Arc::default(),
         searches: Arc::default(),
+        claims: stash::rate(),
     });
     tauri::async_runtime::spawn(roster::run(served.clone()));
     tauri::async_runtime::spawn(messages::run(
@@ -915,28 +927,10 @@ pub async fn start(
             }
         }
     });
-    let router = Router::new()
-        .merge(screen::routes())
-        .merge(player_routes())
-        .merge(search::routes())
-        .route("/api/join", post(join))
-        .route("/api/elements", get(elements))
-        .route("/api/elements/{id}", get(element))
-        .route("/api/encounters/{id}/tokens/{combatant}", put(move_token))
-        .route("/api/notes", post(create_note))
-        .route("/api/notes/{id}", put(update_note).delete(delete_note))
-        .route("/api/assets/{*path}", get(asset))
-        .route("/api/live/ticket", post(issue_ticket))
-        .route("/api/live", get(upgrade))
-        .route("/api/presence", post(report_presence))
-        .route("/api/gm/call", post(gm_call))
-        .route("/api/gm/assets/{*path}", get(gm_asset))
-        .route("/api/gm/preview-asset", post(gm_preview_asset))
-        .route("/api/gm/upload/{kind}", post(gm_upload))
+    let router = routes()
         .route("/gm", get(gm_page))
         .route("/gm/", get(gm_page))
         .fallback(get(app_asset))
-        .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .with_state(served);
 
     let listener = listener.into_std().map_err(|e| e.to_string())?;
@@ -1078,8 +1072,36 @@ fn socket_csp(policy: &str, secure: bool, headers: &HeaderMap) -> String {
     }
 }
 
+/// Everything the table serves besides the app's own files for a GM's
+/// browser. Tests and the loopback browser harness serve it unchanged.
+fn routes<R: tauri::Runtime>() -> Router<Served<R>> {
+    let page = DefaultBodyLimit::max(PAGE_LIMIT);
+    let gm = DefaultBodyLimit::max(GM_LIMIT);
+    Router::new()
+        .merge(screen::routes())
+        .merge(player_routes())
+        .merge(search::routes())
+        .route("/api/join", post(join))
+        .route("/api/elements", get(elements))
+        .route("/api/elements/{id}", get(element))
+        .route("/api/encounters/{id}/tokens/{combatant}", put(move_token))
+        .route("/api/notes", post(create_note).layer(page))
+        .route(
+            "/api/notes/{id}",
+            put(update_note).delete(delete_note).layer(page),
+        )
+        .route("/api/assets/{*path}", get(asset))
+        .route("/api/live/ticket", post(issue_ticket))
+        .route("/api/live", get(upgrade))
+        .route("/api/presence", post(report_presence))
+        .route("/api/gm/call", post(gm_call).layer(gm))
+        .route("/api/gm/assets/{*path}", get(gm_asset))
+        .route("/api/gm/preview-asset", post(gm_preview_asset))
+        .route("/api/gm/upload/{kind}", post(gm_upload).layer(gm))
+        .layer(DefaultBodyLimit::max(BODY_LIMIT))
+}
+
 /// The real phone client and the same sheet endpoint used by joined desktops.
-/// The loopback browser harness serves these routes unchanged.
 fn player_routes<R: tauri::Runtime>() -> Router<Served<R>> {
     Router::new()
         .route("/", get(player_page))
@@ -1108,7 +1130,9 @@ fn player_routes<R: tauri::Runtime>() -> Router<Served<R>> {
         .route("/sheet-edits.js", get(sheet_edits))
         .route(
             "/api/elements/{id}/sheet",
-            put(update_sheet).patch(update_sheet),
+            put(update_sheet)
+                .patch(update_sheet)
+                .layer(DefaultBodyLimit::max(PAGE_LIMIT)),
         )
         .merge(stash::routes())
 }
@@ -1535,6 +1559,64 @@ impl Who {
     }
 }
 
+/// A request body, and the joined connection that sent it. For any other
+/// device nothing of it is kept.
+struct FromSeat<T>(Who, T);
+
+/// The same, for a GM's connection only.
+struct FromGm<T>(Who, T);
+
+impl<R: tauri::Runtime, T: FromRequest<Served<R>>> FromRequest<Served<R>> for FromSeat<T> {
+    type Rejection = ApiError;
+
+    async fn from_request(request: Request, s: &Served<R>) -> Result<Self, ApiError> {
+        let (who, body) = body_from(request, s, |headers| authed(s, headers)).await?;
+        Ok(Self(who, body))
+    }
+}
+
+impl<R: tauri::Runtime, T: FromRequest<Served<R>>> FromRequest<Served<R>> for FromGm<T> {
+    type Rejection = ApiError;
+
+    async fn from_request(request: Request, s: &Served<R>) -> Result<Self, ApiError> {
+        let gm = |headers: &HeaderMap| {
+            let who = authed(s, headers)?;
+            who.require_gm()?;
+            Ok(who)
+        };
+        let (who, body) = body_from(request, s, gm).await?;
+        Ok(Self(who, body))
+    }
+}
+
+/// Reads a body only for whom `check` lets in, before it and after: a large
+/// one takes a while, and the seat may be gone by then.
+async fn body_from<S, T: FromRequest<S>>(
+    request: Request,
+    state: &S,
+    check: impl Fn(&HeaderMap) -> Result<Who, ApiError>,
+) -> Result<(Who, T), ApiError> {
+    let headers = request.headers().clone();
+    if let Err(refused) = check(&headers) {
+        // Closing with data unread can cost the device its answer. Take in
+        // the rest while the answer goes out, and drop it.
+        let mut rest = request.into_body().into_data_stream();
+        tokio::spawn(tokio::time::timeout(REFUSED_BODY, async move {
+            while let Some(Ok(_)) = rest.next().await {}
+        }));
+        return Err(refused);
+    }
+    let body = T::from_request(request, state).await.map_err(|refused| {
+        let status = refused.into_response().status();
+        let why = match status {
+            StatusCode::PAYLOAD_TOO_LARGE => "this is too large to send to the table",
+            _ => "the table could not read this request",
+        };
+        ApiError(status, why.to_owned())
+    })?;
+    Ok((check(&headers)?, body))
+}
+
 fn poisoned() -> ApiError {
     ApiError(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -1795,10 +1877,9 @@ pub struct PresenceReport {
 async fn report_presence<R: tauri::Runtime>(
     State(s): State<Served<R>>,
     headers: HeaderMap,
-    Json(report): Json<PresenceReport>,
+    FromSeat(_, Json(report)): FromSeat<Json<PresenceReport>>,
 ) -> Result<StatusCode, ApiError> {
     let token = bearer(&headers);
-    authed(&s, &headers)?;
     {
         let mut seats = s.players.lock().map_err(|_| poisoned())?;
         let seat = seats.get_mut(token).ok_or_else(|| {
@@ -1908,10 +1989,10 @@ struct AssetPreview {
     player_id: Option<String>,
 }
 
-async fn gm_preview_asset(
-    State(s): State<Served>,
+async fn gm_preview_asset<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
     headers: HeaderMap,
-    Json(input): Json<AssetPreview>,
+    FromGm(_, Json(input)): FromGm<Json<AssetPreview>>,
 ) -> Result<Response, ApiError> {
     serve_asset(s, headers, AssetRequest::Preview(input)).await
 }
@@ -1997,10 +2078,8 @@ pub struct UploadQuery {
 async fn gm_call<R: tauri::Runtime>(
     State(s): State<Served<R>>,
     headers: HeaderMap,
-    Json(req): Json<GmCall>,
+    FromGm(who, Json(req)): FromGm<Json<GmCall>>,
 ) -> Result<Json<Value>, ApiError> {
-    let who = authed(&s, &headers)?;
-    who.require_gm()?;
     if req.command == "table_screen" {
         return screen::remote(s, &headers, who, req.args).await;
     }
@@ -2020,8 +2099,8 @@ async fn gm_call<R: tauri::Runtime>(
 }
 
 /// Any asset of the campaign, for a GM's device.
-async fn gm_asset(
-    State(s): State<Served>,
+async fn gm_asset<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
     headers: HeaderMap,
     Path(path): Path<String>,
 ) -> Result<Response, ApiError> {
@@ -2035,14 +2114,12 @@ async fn gm_asset(
 }
 
 /// A file from a GM's other machine, imported as if picked on this one.
-async fn gm_upload(
-    State(s): State<Served>,
-    headers: HeaderMap,
+async fn gm_upload<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
     Path(kind): Path<String>,
     Query(q): Query<UploadQuery>,
-    body: Bytes,
+    FromGm(_, body): FromGm<Bytes>,
 ) -> Result<Json<Value>, ApiError> {
-    authed(&s, &headers)?.require_gm()?;
     gm::upload(&s.app, &kind, q.id.as_deref(), q.name.as_deref(), &body).map(Json)
 }
 
@@ -2052,9 +2129,8 @@ async fn update_sheet<R: tauri::Runtime>(
     headers: HeaderMap,
     Path(id): Path<String>,
     method: axum::http::Method,
-    Json(sheet): Json<Value>,
+    FromSeat(who, Json(sheet)): FromSeat<Json<Value>>,
 ) -> Result<Json<Element>, ApiError> {
-    let who = authed(&s, &headers)?;
     let state = s.app.state::<AppState>();
     let base = headers
         .get("x-base-version")
@@ -2097,11 +2173,9 @@ struct TokenMove {
 /// place reaches every client the way any encounter change does.
 async fn move_token<R: tauri::Runtime>(
     State(s): State<Served<R>>,
-    headers: HeaderMap,
     Path((id, combatant)): Path<(String, String)>,
-    Json(input): Json<TokenMove>,
+    FromSeat(who, Json(input)): FromSeat<Json<TokenMove>>,
 ) -> Result<StatusCode, ApiError> {
-    let who = authed(&s, &headers)?;
     let state = s.app.state::<AppState>();
     let checked = share::token_move(&state, &id, &who.viewer(), &combatant, input.cell)
         .map_err(storage_error)?
@@ -2122,12 +2196,10 @@ async fn move_token<R: tauri::Runtime>(
 
 /// A player writing a note: a new file in the GM's campaign folder, theirs
 /// and the GM's until they share it.
-async fn create_note(
-    State(s): State<Served>,
-    headers: HeaderMap,
-    Json(input): Json<share::NoteInput>,
+async fn create_note<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
+    FromSeat(who, Json(input)): FromSeat<Json<share::NoteInput>>,
 ) -> Result<Json<Element>, ApiError> {
-    let who = authed(&s, &headers)?;
     let state = s.app.state::<AppState>();
     share::create_note(&state, &who.viewer(), who.map_fog_v1, input)
         .map(Json)
@@ -2135,13 +2207,11 @@ async fn create_note(
 }
 
 /// The author of a note changing its title, body or sharing.
-async fn update_note(
-    State(s): State<Served>,
-    headers: HeaderMap,
+async fn update_note<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
     Path(id): Path<String>,
-    Json(input): Json<share::NoteInput>,
+    FromSeat(who, Json(input)): FromSeat<Json<share::NoteInput>>,
 ) -> Result<Json<Element>, ApiError> {
-    let who = authed(&s, &headers)?;
     let state = s.app.state::<AppState>();
     match share::update_note(&state, &id, &who.viewer(), who.map_fog_v1, input)
         .map_err(storage_error)?
@@ -2155,8 +2225,8 @@ async fn update_note(
 }
 
 /// The author of a note deleting it, file and all.
-async fn delete_note(
-    State(s): State<Served>,
+async fn delete_note<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 
+import { readDrawings } from "@/features/map/drawing-model";
 import { readFog } from "@/features/map/fog-model";
 import { useCampaignStore } from "@/stores/campaign-store";
 import type { Picture } from "./editor-layers";
@@ -37,6 +38,7 @@ export function useGmMapView(
       width: page.width,
       height: page.height,
       revealed: fog.revealed,
+      drawings: readDrawings(page.drawings),
     };
   }, [campaignId, sceneId, layerId, mapId, elements]);
 
@@ -50,6 +52,7 @@ export function useGmMapView(
       key: map.key,
       path: map.path,
       revealed: map.revealed,
+      drawings: map.drawings,
       mode: choice.mode,
     };
   }, [map, ready, choice]);

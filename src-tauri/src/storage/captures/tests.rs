@@ -397,6 +397,41 @@ fn preparing_a_sort_writes_nothing_and_never_doubles_a_line() {
 }
 
 #[test]
+fn lines_with_the_same_words_and_minute_each_reach_the_page() {
+    let game = game();
+    game.add("00000001", "20:14:05", "A bell rings");
+    game.add("00000002", "20:14:40", "A bell rings");
+    let page = game.page("location", json!({}), "Old");
+    let on_page = |body: &str| body.matches("- 20:14 A bell rings").count();
+    let to_page = || Settle::Sorted {
+        id: page.meta.id.clone(),
+    };
+    let both = game.prepare(&page, &["00000001", "00000002"]).unwrap();
+    assert_eq!((both.added, on_page(&both.body.unwrap())), (2, 2));
+
+    // One by one, with the app stopping before each mark.
+    let one = game.prepare(&page, &["00000001"]).unwrap();
+    let saved = game.save(&page, &one.body.unwrap());
+    assert_eq!(game.prepare(&saved, &["00000001"]).unwrap().added, 0);
+    game.settle(&["00000001"], to_page()).unwrap();
+    let two = game.prepare(&saved, &["00000002"]).unwrap();
+    let body = two.body.unwrap();
+    assert_eq!((two.added, on_page(&body)), (1, 2));
+    let saved = game.save(&saved, &body);
+    assert_eq!(game.prepare(&saved, &["00000002"]).unwrap().added, 0);
+    game.settle(&["00000002"], to_page()).unwrap();
+
+    // The page keeps the text of a line that is put back.
+    game.settle(&["00000001"], Settle::Waiting).unwrap();
+    assert_eq!(game.prepare(&saved, &["00000001"]).unwrap().added, 0);
+
+    // Naming a line twice is still one line.
+    let empty = game.page("location", json!({}), "");
+    let twice = game.prepare(&empty, &["00000001", "00000001"]).unwrap();
+    assert_eq!(twice.added, 1);
+}
+
+#[test]
 fn whoever_reads_the_whole_page_is_named_before_the_text_is_given() {
     let game = game();
     game.add("00000001", "20:14:32", "secret");

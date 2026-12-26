@@ -10,17 +10,29 @@ On Windows and with the Linux AppImage the update installs itself. The `.deb` is
 
 Copies of 0.1.0 predate the updater and need one last manual download.
 
+## Moving to 0.8.0
+
+Update the computer that hosts, every GM and the installed player and TV apps together, and reload any browser that has the table open. Searching inside pages, **Updated** marks, **Pause** and the party stash need a current version on both sides.
+
+**Chat is now off until the GM switches it on.** To have it back in a campaign, open [**Plugins**](playing-at-the-table.md#plugins) and set **Chat** to **Everyone**. You do this once for each campaign.
+
+The **Pause** button is on in every campaign, older ones included. Read [what it can and can't hide](playing-at-the-table.md#safety) with your players before the first session.
+
 ## For whoever makes releases
 
 Installers are built on GitHub Actions for Windows, macOS (Apple Silicon) and Linux, plus the Android APK, by the Release workflow. To ship a version:
 
-1. Bump the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` to the same number.
-2. Commit, then tag and push the tag:
+1. Bump the version in `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock` to the same number, in a pull request to `development`.
+2. Open a pull request from `development` to `master` and merge it with **Squash and merge**.
+3. Tag the promoted commit on `master` and push the tag:
 
 ```bash
-git tag v0.2.0 && git push origin v0.2.0
+git fetch origin
+git tag v0.8.0 origin/master
+git push origin v0.8.0
 ```
 
-3. Wait roughly twenty minutes. The workflow publishes the release with installers, signed update packages and the `latest.json` manifest the app reads. The download page picks it up by itself.
+4. Merge `origin/master` back into `development`, so the next release shows only new work.
+5. Wait roughly twenty minutes. The workflow publishes the release with installers, signed update packages and the `latest.json` manifest the app reads. The download page picks it up by itself.
 
 The private signing key is a repository secret. Losing it means installed copies can never update again, so keep a copy somewhere safe. macOS builds are signed and notarised when the Apple secrets are set, and the Android APK with the release keystore when its secrets are set; see the repository README for both lists.

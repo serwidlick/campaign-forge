@@ -300,3 +300,37 @@ fn adopt_blank_ids_and_validate_only_changed_resource_counts() {
     patch::apply(&mut fields, edit, patch::Mode::Owner).unwrap();
     assert_eq!(fields["sheet"]["resources"][0]["used"], 1);
 }
+
+#[test]
+fn a_players_sheet_save_reads_the_campaign_once() {
+    use crate::table::share::{shared_element, update_sheet};
+    let (dir, state, _) = campaign();
+    let extra = json!({"shared": true, "sheet": {"owner": "Mira", "level": 1}});
+    let page = state
+        .create_element("character", "Ash", serde_json::from_value(extra).unwrap())
+        .unwrap();
+    let id = &page.meta.id;
+    let mira = Viewer {
+        name: "Mira",
+        player_id: None,
+    };
+    let read = || shared_element(&state, id, Some(&mira)).unwrap().unwrap();
+    let save = |level: u32, base: &str| {
+        let sheet = json!({"owner": "Mira", "level": level});
+        update_sheet(&state, id, &mira, true, sheet, base, false)
+    };
+    let base = read().version;
+    let before = elements::VISITS.get();
+    let saved = save(2, &base).unwrap().unwrap();
+    assert_eq!(elements::VISITS.get() - before, 1);
+    assert_eq!(saved.version, read().version);
+    assert_eq!(saved.meta.extra["sheet"]["level"], 2);
+
+    // A sync client's copy of the page still stops the save.
+    let path = dir.path().join(&page.meta.path);
+    let copy = path.with_file_name("ash (conflicted copy).md");
+    std::fs::copy(&path, &copy).unwrap();
+    assert!(!matches!(save(3, &saved.version), Ok(Some(_))));
+    let level = |path| std::fs::read_to_string(path).unwrap().contains("level: 2");
+    assert!(level(&path) && level(&copy));
+}

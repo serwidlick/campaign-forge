@@ -568,6 +568,38 @@ async fn the_agreed_list_goes_to_paired_players_and_those_with_the_code() {
 }
 
 #[tokio::test]
+async fn one_player_cannot_fill_a_round_for_the_others() {
+    let table = plain_table().await;
+    let (mut ana, _, epoch) = table.player("Ana").await;
+    let (mut bo, _, bo_epoch) = table.player("Bo").await;
+    let rounds = &table.served.safety_rounds;
+    rounds.open();
+    let round = frame_until(&mut ana, |f| {
+        f.safety_round.as_ref().is_some_and(|r| r.open.is_some())
+    })
+    .await
+    .safety_round
+    .unwrap()
+    .open
+    .unwrap();
+    let answer = |epoch: u64, text: &str| {
+        json!({"t": "safetyAnswer", "epoch": epoch, "round": round,
+            "submission": uuid::Uuid::new_v4().to_string(), "entries": [text]})
+    };
+    let mut refused = 0;
+    for _ in 0..12 {
+        command(&mut ana, answer(epoch, "Flood")).await;
+        let ack = frame_until(&mut ana, |f| f.safety_acks.is_some()).await;
+        refused += usize::from(ack.safety_acks.unwrap()[0].error.is_some());
+    }
+    assert_eq!(refused, 4);
+    command(&mut bo, answer(bo_epoch, "Gore")).await;
+    let ack = frame_until(&mut bo, |f| f.safety_acks.is_some()).await;
+    assert_eq!(ack.safety_acks.unwrap()[0].error, None);
+    table.close().await;
+}
+
+#[tokio::test]
 async fn a_round_tells_the_gm_nothing_until_it_closes() {
     let table = plain_table().await;
     let ana_token = table.sit("Ana").await.token;

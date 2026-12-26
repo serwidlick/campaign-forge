@@ -6,8 +6,11 @@ use std::ops::Range;
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 
 use super::fields::Rewrite;
-use super::vault::convert::{destination, percent_decode};
+use super::vault::convert::{destination, merged, percent_decode};
 use crate::storage::links::{LINK_PREFIX, looks_like_uuid};
+
+/// The most characters of a link's words that a note repeats.
+const LABEL: usize = 80;
 
 enum Target {
     Keep,
@@ -32,6 +35,15 @@ fn starts_with(text: &str, prefix: &str) -> bool {
         .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
 }
 
+/// The start of a link's words, enough to recognise it by. Links can sit
+/// inside each other, so a pack could make every label nearly the whole text.
+fn brief(words: &str) -> String {
+    match words.char_indices().nth(LABEL) {
+        Some((end, _)) => format!("{}…", &words[..end]),
+        None => words.to_owned(),
+    }
+}
+
 fn target(dest: &str, image: bool, words: &str, to: &mut Rewrite<'_>) -> Target {
     if starts_with(dest, "cf://") {
         let id = dest.get(LINK_PREFIX.len()..).unwrap_or_default();
@@ -42,7 +54,8 @@ fn target(dest: &str, image: bool, words: &str, to: &mut Rewrite<'_>) -> Target 
             Some(id) => Target::To(format!("{LINK_PREFIX}{id}")),
             None => {
                 to.note(format!(
-                    "The words “{words}” stay as plain text: the page they link to is left out."
+                    "The words “{}” stay as plain text: the page they link to is left out.",
+                    brief(words)
                 ));
                 Target::Words
             }
@@ -69,7 +82,8 @@ fn target(dest: &str, image: bool, words: &str, to: &mut Rewrite<'_>) -> Target 
         }
     }
     to.note(format!(
-        "A link to a file outside the pack became plain text: “{words}”."
+        "A link to a file outside the pack became plain text: “{}”.",
+        brief(words)
     ));
     Target::Words
 }
@@ -123,21 +137,25 @@ fn device_paths(text: &str) -> Vec<Range<usize>> {
     out
 }
 
+/// Whether a span touches none of these, which are in order and apart.
+fn free(span: &Range<usize>, taken: &[Range<usize>]) -> bool {
+    let next = taken.partition_point(|other| other.end <= span.start);
+    taken.get(next).is_none_or(|other| span.end <= other.start)
+}
+
 pub(super) fn rewrite(text: &str, to: &mut Rewrite<'_>) -> String {
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     if text.contains(['[', '<', ':']) {
         links(text, to, &mut edits);
     }
-    edits.sort_by_key(|(span, _)| (span.start, span.end));
+    let spans = |edits: &[(Range<usize>, String)]| {
+        merged(edits.iter().map(|(span, _)| span.clone()).collect())
+    };
+    let taken = spans(&edits);
 
     // Links in code, HTML or broken Markdown still hold an ID.
     let lower = text.to_ascii_lowercase();
-    let mut extra: Vec<(Range<usize>, String)> = Vec::new();
-    let free = |span: &Range<usize>, edits: &[(Range<usize>, String)]| {
-        !edits
-            .iter()
-            .any(|(other, _)| span.start < other.end && other.start < span.end)
-    };
+    let mut word_end = 0;
     for (at, _) in lower.match_indices("cf://") {
         let id = text
             .get(at + LINK_PREFIX.len()..at + LINK_PREFIX.len() + 36)
@@ -145,28 +163,32 @@ pub(super) fn rewrite(text: &str, to: &mut Rewrite<'_>) -> String {
         let end = match id {
             Some(_) => at + LINK_PREFIX.len() + 36,
             None => {
-                at + text[at..]
-                    .find(|c: char| c.is_whitespace() || "\"'<>)]`".contains(c))
-                    .unwrap_or(text.len() - at)
+                // One word can hold many of these. They all end where it does.
+                if at >= word_end {
+                    word_end = text[at..]
+                        .find(|c: char| c.is_whitespace() || "\"'<>)]`".contains(c))
+                        .map_or(text.len(), |len| at + len);
+                }
+                word_end
             }
         };
-        if !free(&(at..end), &edits) {
+        if !free(&(at..end), &taken) {
             continue;
         }
         let new = id
             .and_then(|id| to.page(id))
             .map_or_else(|| "#".to_owned(), |id| format!("{LINK_PREFIX}{id}"));
-        extra.push((at..end, new));
+        edits.push((at..end, new));
     }
     if !to.import {
+        let taken = spans(&edits);
         for span in device_paths(text) {
-            if free(&span, &edits) && free(&span, &extra) {
-                extra.push((span, "(file path removed)".into()));
+            if free(&span, &taken) {
+                edits.push((span, "(file path removed)".into()));
                 to.note("Removed a file path on this computer from the text.");
             }
         }
     }
-    edits.extend(extra);
     edits.sort_by_key(|(span, _)| (span.start, span.end));
 
     let mut out = String::with_capacity(text.len());
@@ -266,8 +288,8 @@ fn finish(text: &str, link: Open, to: &mut Rewrite<'_>, edits: &mut Vec<(Range<u
         return;
     };
     let close = inner + text[inner..span.end].find("](").unwrap_or(0);
-    let words = text.get(label..close).unwrap_or_default().to_owned();
-    match target(&dest, image, &words, to) {
+    let words = text.get(label..close).unwrap_or_default();
+    match target(&dest, image, words, to) {
         Target::Keep => {}
         Target::To(new) => edits.push((place, new)),
         Target::Words => {
@@ -333,6 +355,18 @@ mod tests {
                 format!("[x][y]\n\n[y]: cf://element/{B}\n"),
             ),
             (
+                format!("> the [old\n> inn](\n> cf://element/{A}) x"),
+                format!("> the [old\n> inn](\n> cf://element/{B}) x"),
+            ),
+            (
+                format!("> - [old inn](\n>   <cf://element/{A}>\n>   \"t\") x"),
+                format!("> - [old inn](\n>   cf://element/{B}\n>   \"t\") x"),
+            ),
+            (
+                format!("> the [old\n> inn](\n> cf://element/{OUT}) x"),
+                "> the old\n> inn x".into(),
+            ),
+            (
                 "![p](<assets/images/old name.png>) ![p](assets/images/old%20name.png)".into(),
                 "![p](assets/images/new.png) ![p](assets/images/new.png)".into(),
             ),
@@ -380,6 +414,37 @@ mod tests {
                  | 5-6 | (file path removed)\\| kept |\n| 7 | (file path removed)\\| kept |\n"
             )
         );
+    }
+
+    /// Each label holds all the ones inside it. Kept whole, they need memory
+    /// for the square of the depth: 48 MB for this text, 90 GB for a full page.
+    #[test]
+    fn pictures_inside_pictures_stay_small_in_the_notes() {
+        let deep = 4000;
+        let text = format!("{}{}", "![é".repeat(deep), "](x)".repeat(deep));
+        for import in [true, false] {
+            let (out, notes, _) = run(&text, import);
+            assert_eq!(out, "é".repeat(deep));
+            assert!(notes.iter().map(String::len).sum::<usize>() < 100_000);
+            assert!(notes.iter().any(|note| note.contains("…”")));
+        }
+        let (_, notes, _) = run("[Notes for the GM](file:///C:/notes.txt)", true);
+        assert!(notes[0].contains("“Notes for the GM”"), "{notes:?}");
+    }
+
+    /// A pack page holds up to 1 MiB of these. Comparing each with all the
+    /// others, or reading each to the end of the text, takes minutes.
+    #[test]
+    fn a_page_full_of_loose_links_is_checked_quickly() {
+        let (n, start) = (100_000, std::time::Instant::now());
+        assert_eq!(run(&"cf://x ".repeat(n), true).0, "# ".repeat(n));
+        assert_eq!(run(&"cf://x".repeat(n), true).0, "#");
+        // One address holds them all, so none of them is loose.
+        let address = format!("[a]: {}\n\n[a]", "cf://x".repeat(n));
+        assert_eq!(run(&address, true).0.trim(), "[a]");
+        let paths = "C:\\a\n".repeat(n);
+        assert_eq!(run(&paths, false).0, "(file path removed)\n".repeat(n));
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
     }
 
     #[test]

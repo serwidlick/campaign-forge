@@ -61,7 +61,7 @@ export function audienceIn(
 }
 
 /**
- * Where a key moves a radio group's choice from `at`, among `count`: the
+ * Where a key moves a radio group's focus from `at`, among `count`: the
  * arrows step and wrap, Home and End jump. Null for any other key.
  */
 export function radioTarget(

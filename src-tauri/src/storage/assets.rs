@@ -10,11 +10,13 @@ use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 use serde::Serialize;
 
 use super::elements::relative;
 use super::error::StorageError;
-use super::slug::slugify;
+use super::slug::{file_stem, slugify};
 
 pub const ASSETS_DIR: &str = "assets";
 
@@ -113,7 +115,7 @@ pub fn import_document_bytes(
     };
     let dir = root.join(ASSETS_DIR).join(slugify(group));
     fs::create_dir_all(&dir).map_err(|e| StorageError::io(&dir, e))?;
-    let target = unique_path(&dir, &slugify(&name), "pdf");
+    let target = unique_path(&dir, &file_stem(&name), "pdf");
     fs::write(&target, bytes).map_err(|e| StorageError::io(&target, e))?;
     Ok(ImportedDocument {
         path: relative(root, &target),
@@ -178,7 +180,7 @@ pub fn import_image_bytes(
 
     let dir = root.join(ASSETS_DIR).join(slugify(group));
     fs::create_dir_all(&dir).map_err(|e| StorageError::io(&dir, e))?;
-    let target = unique_path(&dir, &slugify(stem), ext);
+    let target = unique_path(&dir, &file_stem(stem), ext);
     fs::write(&target, bytes).map_err(|e| StorageError::io(&target, e))?;
 
     Ok(ImportedImage {
@@ -208,13 +210,15 @@ pub const THUMBNAIL_EDGE: u32 = 192;
 /// decode, is returned as it is on disk, exactly as [`read`] would.
 pub fn thumbnail(root: &Path, rel: &str) -> Result<Vec<u8>, StorageError> {
     let bytes = read(root, rel)?;
-    let Ok(picture) = image::load_from_memory(&bytes) else {
+    let Ok((picture, orientation)) = upright(&bytes) else {
         return Ok(bytes);
     };
     if picture.width() <= THUMBNAIL_EDGE && picture.height() <= THUMBNAIL_EDGE {
         return Ok(bytes);
     }
-    let small = picture.thumbnail(THUMBNAIL_EDGE, THUMBNAIL_EDGE);
+    let mut small = picture.thumbnail(THUMBNAIL_EDGE, THUMBNAIL_EDGE);
+    // The new file says nothing about how the camera was held.
+    small.apply_orientation(orientation);
     let mut out = Vec::new();
     let encoder = image::codecs::png::PngEncoder::new_with_quality(
         &mut out,
@@ -225,6 +229,19 @@ pub fn thumbnail(root: &Path, rel: &str) -> Result<Vec<u8>, StorageError> {
         Ok(()) => Ok(out),
         Err(_) => Ok(bytes),
     }
+}
+
+/// A picture as stored, and how it has to be turned to be seen upright.
+fn upright(bytes: &[u8]) -> image::ImageResult<(DynamicImage, Orientation)> {
+    let mut decoder = ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()?
+        .into_decoder()?;
+    // The memory limit `ImageReader::decode` sets, which a decoder leaves out.
+    let mut limits = Limits::default();
+    limits.reserve(decoder.total_bytes())?;
+    decoder.set_limits(limits)?;
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    Ok((DynamicImage::from_decoder(decoder)?, orientation))
 }
 
 /// Resolves a campaign-relative asset path, refusing anything that is not a
@@ -382,6 +399,25 @@ mod tests {
             (decoded.width(), decoded.height()),
             (THUMBNAIL_EDGE, THUMBNAIL_EDGE / 2)
         );
+
+        // A photo taken with the camera on its side stands upright, as the
+        // full picture does.
+        let mut photo = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_fn(800, 400, |x, _| {
+            image::Rgb([if x < 400 { 250 } else { 5 }; 3])
+        })
+        .write_to(&mut photo, image::ImageFormat::Jpeg)
+        .unwrap();
+        let mut photo = photo.into_inner();
+        // APP1 with Orientation=6: a quarter turn clockwise.
+        let exif = b"\xff\xe1\0\x22Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+        photo.splice(2..2, exif.iter().copied());
+        std::fs::write(dir.join("photo.jpg"), &photo).unwrap();
+        let small = thumbnail(&root, "assets/images/photo.jpg").unwrap();
+        let turned = image::load_from_memory(&small).unwrap().to_luma8();
+        assert_eq!(turned.dimensions(), (THUMBNAIL_EDGE / 2, THUMBNAIL_EDGE));
+        assert!(turned.get_pixel(9, 9)[0] > 200, "the left side is on top");
+        assert!(turned.get_pixel(9, THUMBNAIL_EDGE - 9)[0] < 50);
 
         // Already small, or not a picture this build decodes: the file itself.
         std::fs::write(dir.join("dot.png"), PNG_1X1).unwrap();

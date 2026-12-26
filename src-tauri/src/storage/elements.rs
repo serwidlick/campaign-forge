@@ -9,14 +9,22 @@ use super::error::StorageError;
 use super::frontmatter;
 use super::links::extract_links;
 use super::model::{Element, ElementMeta, Extra, SaveElementInput, new_id, now_rfc3339};
-use super::slug::slugify;
+use super::slug::{file_stem, slugify};
 use crate::table::share::last_public_change;
+
+#[cfg(test)]
+thread_local! {
+    /// How often this thread has read every page.
+    pub(super) static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// Visit the same set of live Markdown files for indexing and duplicate checks.
 pub(super) fn visit(
     root: &Path,
     mut inspect: impl FnMut(&Path, Element) -> Result<(), StorageError>,
 ) -> Result<(), StorageError> {
+    #[cfg(test)]
+    VISITS.set(VISITS.get() + 1);
     let dir = root.join(ELEMENTS_DIR);
     if !dir.is_dir() {
         return Ok(());
@@ -192,7 +200,7 @@ pub(super) fn create_as(
     let dir = root.join(ELEMENTS_DIR).join(&kind_slug);
     fs::create_dir_all(&dir).map_err(|e| StorageError::io(&dir, e))?;
 
-    let path = unique_path(&dir, &slugify(name));
+    let path = unique_path(&dir, &file_stem(name));
     let now = now_rfc3339();
     let meta = ElementMeta {
         id: id.to_owned(),
@@ -388,7 +396,7 @@ pub fn change_kind(
             .and_then(|s| s.to_str())
             .map(slugify)
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| slugify(&existing.meta.name));
+            .unwrap_or_else(|| file_stem(&existing.meta.name));
         unique_path(&dir, &stem)
     };
 
