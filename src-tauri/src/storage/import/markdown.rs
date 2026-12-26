@@ -355,6 +355,18 @@ mod tests {
                 format!("[x][y]\n\n[y]: cf://element/{B}\n"),
             ),
             (
+                format!("> the [old\n> inn](\n> cf://element/{A}) x"),
+                format!("> the [old\n> inn](\n> cf://element/{B}) x"),
+            ),
+            (
+                format!("> - [old inn](\n>   <cf://element/{A}>\n>   \"t\") x"),
+                format!("> - [old inn](\n>   cf://element/{B}\n>   \"t\") x"),
+            ),
+            (
+                format!("> the [old\n> inn](\n> cf://element/{OUT}) x"),
+                "> the old\n> inn x".into(),
+            ),
+            (
                 "![p](<assets/images/old name.png>) ![p](assets/images/old%20name.png)".into(),
                 "![p](assets/images/new.png) ![p](assets/images/new.png)".into(),
             ),

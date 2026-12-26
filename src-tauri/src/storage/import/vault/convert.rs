@@ -138,8 +138,19 @@ pub(in crate::storage::import) fn destination(
 ) -> Option<Range<usize>> {
     let rest = body.get(label_end..end)?;
     let open = label_end + rest.find("](")? + 2;
-    let start = open + body[open..end].len() - body[open..end].trim_start().len();
     let bytes = body.as_bytes();
+    let mut start = open;
+    let mut line = false;
+    while start < end {
+        match bytes[start] {
+            b'\n' | b'\r' => line = true,
+            // In a quote, the next line starts with the quote's own mark.
+            b'>' if line => {}
+            b if b.is_ascii_whitespace() => {}
+            _ => break,
+        }
+        start += 1;
+    }
     let angled = bytes.get(start) == Some(&b'<');
     let mut depth = 0usize;
     let mut i = start + usize::from(angled);
@@ -618,6 +629,14 @@ mod tests {
             ),
             ("[[[Ivel]]]", format!("[{}]", link("Ivel"))),
             ("\\![[Ivel]]", format!("\\!{}", link("Ivel"))),
+            (
+                "> [her\n> name](Ivel.md)",
+                format!("> [her\n> name](cf://element/{ID})"),
+            ),
+            (
+                "> > [her name](\r\n> > Ivel.md\r\n> > \"title\") x",
+                format!("> > [her name](\r\n> > cf://element/{ID}\r\n> > \"title\") x"),
+            ),
         ] {
             assert_eq!(run(from), to, "{from}");
         }
