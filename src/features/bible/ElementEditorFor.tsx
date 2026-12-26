@@ -4,6 +4,7 @@ import { deferredPanel } from "@/components/deferred-panel";
 import { ArcPanel } from "@/features/sessions/ArcPanel";
 import { SessionPanel } from "@/features/sessions/SessionPanel";
 import { JournalPanel } from "@/features/journal/JournalPanel";
+import { ClockPanel } from "@/features/factions/ClockPanel";
 import { EventPanel } from "@/features/timeline/EventPanel";
 import { CharacterSheet5e } from "@/features/templates/CharacterSheet5e";
 import { rulesOf } from "@/features/templates/rulesets";
@@ -97,6 +98,13 @@ function KindEditor({ element }: { element: Element }) {
         <ElementEditor
           element={element}
           panel={<EventPanel element={element} />}
+        />
+      );
+    case "faction":
+      return (
+        <ElementEditor
+          element={element}
+          panel={<ClockPanel element={element} />}
         />
       );
     case "document":

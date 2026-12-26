@@ -10,9 +10,9 @@ use crate::pdf::{self, PdfText};
 use crate::storage::plugins::{Audience, PluginSetting};
 use crate::storage::safety::{SafetyEdit, SafetySettings};
 use crate::storage::{
-    AppState, CampaignMeta, CampaignPatch, Conversation, ConversationSummary, Element,
-    ElementSummary, Extra, ImportKind, ImportedDocument, ImportedImage, MAX_IMAGE_BYTES,
-    SaveElementInput, SearchHit, StorageError, TrashedElement,
+    AppState, CampaignMeta, CampaignPatch, ClockDecision, ClockOutcome, Conversation,
+    ConversationSummary, Element, ElementSummary, Extra, ImportKind, ImportedDocument,
+    ImportedImage, MAX_IMAGE_BYTES, SaveElementInput, SearchHit, StorageError, TrashedElement,
 };
 use crate::table::share;
 use crate::watcher::FolderWatch;
@@ -165,6 +165,25 @@ async fn off_main_thread<T: Send + 'static>(
         .await
         .map_err(|e| format!("Reading the campaign was interrupted: {e}"))?
         .map_err(to_command_error)
+}
+
+/// One approved, skipped or recorded clock in a world review.
+#[tauri::command]
+pub async fn resolve_clock(app: AppHandle, input: ClockDecision) -> CommandResult<ClockOutcome> {
+    off_main_thread(app, move |state| state.resolve_clock(input)).await
+}
+
+/// Writes the event an interrupted approval still owes.
+#[tauri::command]
+pub async fn finish_recording(
+    app: AppHandle,
+    campaign_id: String,
+    event: String,
+) -> CommandResult<ClockOutcome> {
+    off_main_thread(app, move |state| {
+        state.finish_recording(&campaign_id, &event)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -507,6 +526,19 @@ pub fn list_shared_elements(
         player_id: Some(&p.id),
     });
     share::shared_summaries(&state, viewer.as_ref()).map_err(to_command_error)
+}
+
+/// The search of that preview, answered as the table server would.
+#[tauri::command]
+pub async fn search_shared_elements(
+    app: AppHandle,
+    query: String,
+    player_id: Option<String>,
+) -> CommandResult<Vec<share::search::TextMatch>> {
+    off_main_thread(app, move |state| {
+        share::search::preview_search(state, &query, player_id.as_deref())
+    })
+    .await
 }
 
 #[tauri::command]

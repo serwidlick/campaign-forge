@@ -1,12 +1,18 @@
 /**
- * Which shared pages this device has opened, for the "New" marks in the
- * player view. The app imports this file and the host serves the same one to
- * the phone page at `/read-marks.js`, so both follow one set of rules.
+ * Which shared pages this device has opened, for the "New" and "Updated"
+ * marks in the player view. The app imports this file and the host serves the
+ * same one to the phone page at `/read-marks.js`, so both follow one set of
+ * rules.
  *
- * What a player has read stays in their own device's storage: page IDs only,
- * one record per player. It is never sent to the host. A page is new when it
- * is listed and its ID is not in the record; its dates and version say
- * nothing about that, since the GM's private edits move them too.
+ * What a player has read stays in their own device's storage: page IDs and
+ * versions, one record per player. It is never sent to the host. A page is
+ * new when it is listed and its ID is not in the record.
+ *
+ * With each ID goes the version the page had, which the host makes from what
+ * it sends this player, so a private edit leaves it alone. A read page whose
+ * version is another now is updated. Without a version to compare, or with
+ * one made in another way (an older host, a record from before versions, an
+ * upgrade), the page counts as seen as it is now.
  */
 
 /** How many IDs a record keeps, the newest. */
@@ -32,8 +38,29 @@ export function parseRead(text) {
   return null;
 }
 
-export function serializeRead(ids) {
-  return JSON.stringify({ version: 1, read: [...ids].slice(-READ_LIMIT) });
+/** The version each page in a stored record was seen at. */
+export function parseSeen(text) {
+  try {
+    const { seen } = JSON.parse(text);
+    return new Map(
+      Object.entries(seen ?? {}).filter(([, v]) => typeof v === "string"),
+    );
+  } catch {
+    return new Map();
+  }
+}
+
+export function serializeRead(ids, seen = new Map()) {
+  const read = [...ids].slice(-READ_LIMIT);
+  const versions = read.filter((id) => seen.has(id));
+  // Beside the IDs, where an app that only knows those ignores it.
+  return JSON.stringify({
+    version: 1,
+    read,
+    ...(versions.length > 0 && {
+      seen: Object.fromEntries(versions.map((id) => [id, seen.get(id)])),
+    }),
+  });
 }
 
 /** Both lists without repeats, the second list's IDs as the newest. */
@@ -57,8 +84,35 @@ export function newPages(elements, read, mine) {
 }
 
 /**
+ * A page that changes with every turn of play: an encounter's order, or the
+ * hit points on a player character's sheet. A mark for each would say
+ * nothing, so these are never marked as updated.
+ */
+function inPlay(e) {
+  return (
+    e.type === "encounter" ||
+    (e.type === "character" && (e.role ?? e.sheet?.role) === "pc")
+  );
+}
+
+/** The listed pages that changed since this device opened them, in list
+ *  order; none while `updated` is null. */
+export function updatedPages(elements, updated, mine) {
+  return updated
+    ? elements.filter((e) => updated.has(e.id) && !mine(e) && !inPlay(e))
+    : [];
+}
+
+/** A version as it is kept: how the host made it, then the part that covers
+ *  what the player sees. What follows a "-" is for saving. */
+function stamp(scheme, version) {
+  return scheme + ":" + version.split("-")[0];
+}
+
+/**
  * The record of whoever sits at this device, for one stay at a table. Tell
- * it who that is with `seat`, then hand each complete list to `list`.
+ * it who that is with `seat`, hand it every change the host sends with `sent`,
+ * then each complete list to `list`.
  */
 export class ReadMarks {
   #storage = null;
@@ -71,7 +125,13 @@ export class ReadMarks {
   /** A complete list has been seen, so whatever comes after it is new. */
   #begun = false;
   #read = new Set();
+  /** The version each read page was seen at. */
+  #seen = new Map();
+  /** The version of each listed page now, and how the host makes them. */
+  #now = new Map();
+  #scheme = null;
   #shown = null;
+  #updated = null;
   #listeners = new Set();
 
   constructor(open = () => globalThis.localStorage) {
@@ -92,7 +152,14 @@ export class ReadMarks {
     return this.#shown;
   }
 
-  /** Calls back after every change to `read`; returns how to stop. */
+  /** The IDs of read pages that changed since, a new set after each change.
+   *  Null while marks are hidden. */
+  get updated() {
+    return this.#updated;
+  }
+
+  /** Calls back after every change to `read` or `updated`; returns how to
+   *  stop. */
   onChange(listener) {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
@@ -112,15 +179,32 @@ export class ReadMarks {
     // Before the first list, `list` decides whether the guest's record fits.
     const paired = guest !== null && this.#begun;
     const guestRead = paired ? this.#read : [];
+    const guestSeen = paired ? this.#seen : [];
     this.#key = key;
     this.#guest = key !== null && !playerId ? name : null;
     this.#joinedAs = guest ?? joinedAs;
     this.#begun = paired;
     const record = this.#load(key);
     this.#known = record !== null;
-    this.#read = new Set(mergeRead(record ?? [], guestRead));
-    if (paired) this.#save();
+    this.#read = new Set(mergeRead(record?.read ?? [], guestRead));
+    this.#seen = new Map([...(record?.seen ?? []), ...guestSeen]);
+    if (paired) this.#save(this.#seen);
     this.#publish();
+  }
+
+  /** A change to the listed pages, as the host sent it. */
+  sent(delta) {
+    if (!this.#storage) return;
+    if (delta.reset) {
+      this.#now = new Map();
+      this.#scheme = null;
+    }
+    for (const id of delta.removed) this.#now.delete(id);
+    if (delta.scheme) this.#scheme = delta.scheme;
+    if (this.#scheme !== null)
+      for (const [id, version] of Object.entries(delta.versions ?? {}))
+        this.#now.set(id, stamp(this.#scheme, version));
+    if (this.#begun) this.#compare();
   }
 
   /**
@@ -139,41 +223,90 @@ export class ReadMarks {
     const player = this.#guest === null;
     let visited = player ? this.#known : knowsAny(this.#read, elements);
     if (player && !visited) {
-      const guest = new Set(this.#load(readKey(null, this.#joinedAs)) ?? []);
+      const record = this.#load(readKey(null, this.#joinedAs));
+      const guest = new Set(record?.read);
       visited = knowsAny(guest, elements);
-      if (visited) this.#read = guest;
+      if (visited) {
+        this.#read = guest;
+        this.#seen = record.seen;
+      }
     }
     if (!visited && !resumed) for (const e of elements) this.#read.add(e.id);
     // Even an empty record tells a player's next visit from their first.
     if (player || !visited) this.#save();
     this.#publish();
+    this.#compare();
   }
 
-  /** The player was shown these pages, or marked them all as read. */
-  open(ids) {
+  /**
+   * The player was shown these pages, or marked them all as read. `version`
+   * is that of the one page on screen: if the host has sent word of a newer
+   * one, the page stays updated until that is shown.
+   */
+  open(ids, version) {
     if (!this.#shown) return;
     const fresh = ids.filter((id) => !this.#read.has(id));
-    if (fresh.length === 0) return;
+    const seen = new Map();
+    for (const id of ids) {
+      const now = this.#now.get(id);
+      if (!now || now === this.#seen.get(id)) continue;
+      if (version && stamp(this.#scheme, version) !== now) continue;
+      seen.set(id, now);
+    }
+    if (fresh.length === 0 && seen.size === 0) return;
     for (const id of fresh) this.#read.add(id);
-    this.#save();
+    this.#save(seen);
     this.#publish();
+  }
+
+  /** Finds what changed. A read page with nothing to compare is taken as it
+   *  is now. */
+  #compare() {
+    const unknown = new Map();
+    for (const [id, now] of this.#now) {
+      if (!this.#read.has(id)) continue;
+      const scheme = this.#seen.get(id)?.split(":")[0];
+      if (scheme !== now.split(":")[0]) unknown.set(id, now);
+    }
+    if (unknown.size > 0) this.#save(unknown);
+    const before = this.#updated;
+    const updated = this.#changed();
+    if (
+      !this.#storage ||
+      updated.size !== before?.size ||
+      [...updated].some((id) => !before.has(id))
+    )
+      this.#publish();
+  }
+
+  #changed() {
+    const changed = new Set();
+    for (const [id, now] of this.#now)
+      if (this.#read.has(id) && (this.#seen.get(id) ?? now) !== now)
+        changed.add(id);
+    return changed;
   }
 
   #load(key) {
     if (!this.#storage || !key) return null;
     try {
-      return parseRead(this.#storage.getItem(key));
+      const text = this.#storage.getItem(key);
+      const read = parseRead(text);
+      return read && { read, seen: parseSeen(text) };
     } catch {
       this.#storage = null;
       return null;
     }
   }
 
-  #save() {
+  /** `seen` holds the versions that are news from this tab. */
+  #save(seen = new Map()) {
     // Another tab may have added to the record since it was read here.
-    this.#read = new Set(mergeRead(this.#load(this.#key) ?? [], this.#read));
+    const record = this.#load(this.#key);
+    this.#read = new Set(mergeRead(record?.read ?? [], this.#read));
+    this.#seen = new Map([...(record?.seen ?? this.#seen), ...seen]);
     try {
-      this.#storage?.setItem(this.#key, serializeRead(this.#read));
+      this.#storage?.setItem(this.#key, serializeRead(this.#read, this.#seen));
     } catch {
       this.#storage = null;
     }
@@ -181,6 +314,7 @@ export class ReadMarks {
 
   #publish() {
     this.#shown = this.#storage && this.#begun ? new Set(this.#read) : null;
+    this.#updated = this.#shown && this.#changed();
     for (const listener of [...this.#listeners]) listener();
   }
 }

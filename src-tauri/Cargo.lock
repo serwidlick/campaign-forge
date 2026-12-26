@@ -663,6 +663,7 @@ dependencies = [
  "tiny-skia",
  "tokio",
  "tokio-tungstenite",
+ "unicode-normalization",
  "uuid",
  "walkdir",
  "windows-sys 0.61.2",
