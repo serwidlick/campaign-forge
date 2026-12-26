@@ -592,7 +592,7 @@ Anyone at the table can ask everyone to stop, without saying why and without the
 
 Every player sees “The table is paused. Someone asked for a pause.” So does the GM, over whatever they were doing. The person who pressed sees the same message as everyone else. Choose **Keep reading** to fold it into a strip. Nothing is locked: notes, sheets, chat and games keep what you were writing.
 
-As the GM, stop the scene and check in with everyone. Don’t ask who it was. The notice has **Blank all screens** and **Stop all audio** for [paired TVs and projectors](#controlling-tvs-and-projectors), which never show the pause or change by themselves. A blanked screen stays blank until you show something. **Resume** ends the pause. Only a GM can press it. A GM can start a pause too, with **Table → Safety → Pause the table**, and it looks the same.
+As the GM, stop the scene and check in with everyone. Don’t ask who it was. The notice has **Blank all screens** and **Stop all audio** for [paired TVs and projectors](#controlling-tvs-and-projectors), which never show the pause or change by themselves. A blanked screen stays blank until you show something. **Keep working** folds the notice into a strip at the edge of the window, and **Now playing** has **Resume table** at the top while the pause lasts. **Resume** ends the pause. Only a GM can press it. A GM can start a pause too, with **Table → Safety → Pause the table**, and it looks the same.
 
 If your device isn’t connected, **Pause** tells you to say it out loud. If you press it and no pause shows within three seconds, you see “We can’t tell whether the pause went through. Say it out loud.” The app never sends it again by itself. A locked phone shows a pause only once you open it.
 

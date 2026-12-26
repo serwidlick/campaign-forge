@@ -91,7 +91,7 @@ On a map with a grid, **Measure** also counts squares in a straight line. A diag
 
 **Players see drawings unless you say otherwise.** A drawing counts as part of the map's picture, so anyone who can see the map, or an encounter fought on it, gets each shape as soon as you finish it. Tick **GM only** before drawing something for yourself. The app remembers that choice for the map, and the bar says who gets the next shape.
 
-On a map with [fog](#fog-of-war), players see a drawing only as far as the map is revealed. TVs show drawings when they show an encounter's [battle map](encounters.md#battle-map-on-a-tv); a scene layer that shows a plain map leaves them out. The table sends players at most 2,000 drawings or 40,000 points for one map, and the bar tells you when a map has more.
+On a map with [fog](#fog-of-war), players see a drawing only as far as the map is revealed. TVs show drawings too, on a map in a scene and on an encounter's [battle map](encounters.md#battle-map-on-a-tv). The table sends players at most 2,000 drawings or 40,000 points for one map, and the bar tells you when a map has more.
 
 Drawings are saved in the map's frontmatter as `drawings`.
 
@@ -109,7 +109,7 @@ New pins, routes and territories start private. Select a detail and tick **Share
 
 [Scenes](playing-at-the-table.md#explore-a-map-in-a-scene) can show a map without fog even if the map is private or shared with selected players. Only details shared with everyone appear. The TV hides the whole detail if its link is private, restricted or missing. Select the scene’s map layer and check **Pins**, **Routes** and **Territories** under **Shared map details**. Expand **hidden map details** in the Inspector to find out why a detail in an enabled category is missing.
 
-**When a TV is showing this map**, saving a pin, route or territory in Maps updates every confirmed view of the map. Each screen keeps its own zoom, position, selected categories and saved fog. If you edit again while a TV is drawing the map, it catches up to the latest saved view. A new private pin stays hidden. Ticking **Shared** can put it on the TV immediately. To prepare a change privately, blank the affected screens first. Preview again after replacing artwork or editing the source file outside the app.
+**When a TV is showing this map**, saving a pin, route, territory or drawing in Maps updates every confirmed view of the map. Each screen keeps its own zoom, position, selected categories and saved fog. If you edit again while a TV is drawing the map, it catches up to the latest saved view. A new private pin stays hidden. Ticking **Shared** can put it on the TV immediately. To prepare a change privately, blank the affected screens first. Preview again after replacing artwork or editing the source file outside the app.
 
 On a map without fog, a route or territory can extend beyond the image. Scenes show the part on the artwork. A road that leaves the image and returns keeps both sections separate. Editing the scene leaves the original points and distance measurements intact.
 

@@ -18,6 +18,8 @@ window.leaveScenes = leaveSceneEditor;
 import { SceneScreens } from "@/features/scenes/screen-context";
 import { createScreenController } from "@/features/table/screen-controller";
 import { NowPlaying } from "@/features/table/NowPlaying";
+import { PauseNotice } from "@/features/safety/PauseNotice";
+import { useTableStore } from "@/stores/table-store";
 import { cameraOnly, newScene, newItem } from "@/features/scenes/model";
 const root = document.getElementById("board");
 const board = createRoot(root);
@@ -401,6 +403,30 @@ useCampaignStore.setState({
       image: "map.png",
       width: 500,
       height: fog ? 250 : 500,
+      // One on each side of the fog's edge, and one for the GM alone.
+      ...(params.has("walls") && {
+        drawings: [
+          {
+            kind: "wall",
+            points: "125,0 125,250",
+            color: "#0000ff",
+            width: 80,
+          },
+          {
+            kind: "wall",
+            points: "375,0 375,250",
+            color: "#0000ff",
+            width: 80,
+          },
+          {
+            kind: "wall",
+            points: "0,125 500,125",
+            color: "#ffffff",
+            width: 80,
+            hidden: true,
+          },
+        ],
+      }),
       ...(fog && {
         fog: {
           version: 1,
@@ -1788,6 +1814,14 @@ window.setScreenSizes = (sizes) => {
   }));
   return controller.poll();
 };
+window.pauseTable = (pause) =>
+  useTableStore.setState({ hostSafety: { pause } });
+window.resumed = [];
+window.resumeTable = async (id) => {
+  if (window.refuseResume) throw new Error("The host did not answer.");
+  window.resumed.push(id);
+  window.pauseTable(null);
+};
 // Now playing on another page: Scenes opens only when asked, and the
 // guards may refuse.
 window.scenesOpened = 0;
@@ -1836,6 +1870,7 @@ async function mount() {
           // Scenes carries Now playing in its own safety group.
           <ScenesPanel initial={initial} />
         )}
+        <PauseNotice />
       </SceneScreens.Provider>,
     );
   window.offline(false);

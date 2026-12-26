@@ -7,9 +7,10 @@ import { makeScreenController } from "@/features/scenes/screen-context";
 import { EmergencyWarnings } from "@/features/table/EmergencyWarnings";
 import { screenAudience } from "@/features/table/screen-status";
 import { safetyWords } from "@/lib/table-safety.js";
-import { errorMessage } from "@/lib/tauri";
 import { useCaptureStore } from "@/stores/capture-store";
 import { useTableStore } from "@/stores/table-store";
+
+import { useResume } from "./use-resume";
 
 const SCREEN_POLL_MS = 3000;
 
@@ -17,8 +18,9 @@ const SCREEN_POLL_MS = 3000;
  * The GM's notice that the table is paused, for the hosting window and a
  * joined GM alike. It sits at the root of the app as a native modal dialog,
  * so it covers whatever is up, Now playing included, and folds into a strip
- * so the GM can keep working. It has no way to say who asked: nothing it is
- * given does.
+ * so the GM can keep working. Now playing covers that strip, so it carries
+ * `ResumeTable`. The notice has no way to say who asked: nothing it is given
+ * does.
  */
 export function PauseNotice() {
   const pause = useTableStore((s) => s.hostSafety?.pause ?? null);
@@ -29,25 +31,15 @@ export function PauseNotice() {
 
 function Notice({ id }: { id: string }) {
   const [folded, setFolded] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { error, resume } = useResume(id);
   const capturing = useCaptureStore((s) => s.open === "strip");
-  const resumeTable = useTableStore((s) => s.resumeTable);
-
-  async function resume() {
-    setError(null);
-    try {
-      await resumeTable(id);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  }
 
   if (!folded)
     return (
       <NoticeDialog
         error={error}
         onFold={() => setFolded(true)}
-        onResume={() => void resume()}
+        onResume={resume}
       />
     );
   return (
@@ -61,7 +53,7 @@ function Notice({ id }: { id: string }) {
       <Button size="sm" variant="ghost" onClick={() => setFolded(false)}>
         Show message
       </Button>
-      <Button size="sm" onClick={() => void resume()}>
+      <Button size="sm" onClick={resume}>
         Resume
       </Button>
     </div>

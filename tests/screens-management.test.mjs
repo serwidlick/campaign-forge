@@ -5,6 +5,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createStore } from "zustand/vanilla";
 import { loadModule } from "./load-module.mjs";
 
+globalThis.HTMLElement ??= class {};
+globalThis.customElements ??= { define() {}, get() {} };
+
 const { ScreenControls } = await loadModule(
   "/src/features/table/ScreenControls.tsx",
 );

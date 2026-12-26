@@ -647,6 +647,19 @@ async fn successive_pin_edits_refresh_only_the_displayed_map_and_preserve_its_ca
     let mut page = move_gate(&table, &gm.token, page, 40).await;
     assert_eq!(poll_media(&table, &second, None).await["state"], "present");
     paint(&table, 2, &second).await;
+    // A wall drawn on the map reaches the screen like a moved pin.
+    let (_, bare) = review(&table, &scene, 2).await;
+    page.meta.extra.insert(
+        "drawings".into(),
+        json!([{"id":"w","kind":"wall","points":"0,10 60,30","color":"#00ff00","width":6}]),
+    );
+    let mut page = move_gate(&table, &gm.token, page, 40).await;
+    assert_eq!(poll_media(&table, &second, None).await["state"], "present");
+    let walled = paint(&table, 2, &second).await;
+    let (_, expected) = review(&table, &scene, 2).await;
+    assert!(expected != bare, "the wall is part of the picture");
+    let bytes = frame(&table, &second, &walled).await.bytes().await.unwrap();
+    assert!(BASE64_STANDARD.encode(bytes) == expected);
     // Page access is independent of a deliberate edit to a visible pin.
     page.meta.extra.insert("shared".into(), json!(false));
     let mut page = move_gate(&table, &gm.token, page, 45).await;
