@@ -220,6 +220,41 @@ export async function checkMapDrawing(browser, shot) {
     assert.equal(rows[3].points, "400,200 500,250");
     assert.equal(rows[3].hidden, undefined);
 
+    // ---- Letting go while still moving keeps the whole shape ----
+    // Every event in one go, before the screen has been drawn again.
+    const flick = (from, via, to) =>
+      Promise.all([from, via, to].map((p) => at(...p))).then((path) =>
+        page.evaluate((path) => {
+          const map = document.querySelector(".leaflet-container");
+          const send = (type, [clientX, clientY]) =>
+            map.dispatchEvent(
+              new PointerEvent(type, {
+                pointerType: "mouse",
+                pointerId: 1,
+                isPrimary: true,
+                bubbles: true,
+                cancelable: true,
+                clientX,
+                clientY,
+              }),
+            );
+          send("pointerdown", path[0]);
+          send("pointermove", path[1]);
+          send("pointerup", path[2]);
+        }, path),
+      );
+    await flick([50, 200], [70, 210], [150, 300]);
+    assert.equal((await drawn(5))[4].points, "50,200 150,300");
+    await button("Freehand: drag to draw").click();
+    await flick([300, 20], [340, 60], [380, 20]);
+    assert.equal((await drawn(6))[5].points, "300,20 340,60 380,20");
+    // A press that goes nowhere is not a line.
+    await flick([300, 20], [300, 20], [300, 20]);
+    for (const left of [5, 4]) {
+      await button("Undo").click();
+      await drawn(left);
+    }
+
     // ---- Undo takes back this sitting's work, an erase included ----
     const kinds = () => saved().then((map) => map.drawings.map((r) => r.kind));
     await button("Erase: click a drawing").click();
