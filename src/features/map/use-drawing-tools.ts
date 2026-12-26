@@ -4,6 +4,7 @@ import {
   useEffect,
   useEffectEvent,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -108,7 +109,9 @@ export function useDrawingTools(
   // Corners placed so far, and where the pointer is now.
   const [points, setPoints] = useState<Point[]>([]);
   const [cursor, setCursor] = useState<Point | null>(null);
-  const [dragging, setDragging] = useState(false);
+  // The drag as the pointer made it. Moves can arrive faster than they are
+  // drawn, so the state above may be behind when the button is let go.
+  const drag = useRef<Point[] | null>(null);
 
   const width = lineWidth(data, style.weight);
   const snapping = style.snap && !!data.grid;
@@ -116,7 +119,7 @@ export function useDrawingTools(
   const reset = useCallback(() => {
     setPoints([]);
     setCursor(null);
-    setDragging(false);
+    drag.current = null;
   }, []);
 
   const pick = useCallback(
@@ -156,11 +159,10 @@ export function useDrawingTools(
   });
 
   /** Saves the shape in progress if it is one, and starts afresh. */
-  const finish = (end?: Point) => {
+  const finish = (at = points) => {
     const kind = tool;
     reset();
     if (!kind || kind === "erase") return;
-    let at = end ? [...points, end] : points;
     if (kind === "stroke")
       at = simplifyStroke(withoutRepeats(at), Math.max(0.75, pixel() * 1.5));
     else if (kind === "wall" || kind === "area") at = withoutRepeats(at);
@@ -189,10 +191,16 @@ export function useDrawingTools(
     } catch {
       // A pointer that cannot be captured still draws while over the map.
     }
+    drag.current = [at];
     setPoints([at]);
     setCursor(null);
-    setDragging(true);
   });
+
+  /** A slow hand makes hundreds of points a pixel apart. Keep one in two. */
+  const apart = (line: Point[], at: Point) => {
+    const last = line[line.length - 1];
+    return !last || Math.hypot(at.x - last.x, at.y - last.y) >= pixel() * 2;
+  };
 
   const onMove = useEffectEvent((e: PointerEvent) => {
     if (tool === null || tool === "erase" || !e.isPrimary) return;
@@ -202,19 +210,20 @@ export function useDrawingTools(
       if (points.length) setCursor(at);
       return;
     }
-    if (!dragging) return;
+    if (!drag.current) return;
     if (tool !== "stroke") return setCursor(at);
-    const last = points[points.length - 1];
-    // A slow hand makes hundreds of points a pixel apart. Keep one in two.
-    if (!last || Math.hypot(at.x - last.x, at.y - last.y) >= pixel() * 2)
-      setPoints((line) => [...line, at]);
+    if (!apart(drag.current, at)) return;
+    drag.current = [...drag.current, at];
+    setPoints(drag.current);
   });
 
   const onRelease = useEffectEvent((e: PointerEvent) => {
-    if (!dragging || !e.isPrimary) return;
+    const line = drag.current;
+    if (!line || !e.isPrimary) return;
+    const at = under(e);
     // A cancelled touch (the system took it) is not a finished shape.
-    if (e.type === "pointercancel") return reset();
-    finish(tool === "stroke" ? undefined : (cursor ?? undefined));
+    if (e.type === "pointercancel" || !at) return reset();
+    finish(tool !== "stroke" || apart(line, at) ? [...line, at] : line);
   });
 
   const onClick = useEffectEvent((e: L.LeafletMouseEvent) => {
@@ -228,12 +237,17 @@ export function useDrawingTools(
     }
   });
 
+  const undoCorner = () => {
+    if (drag.current) drag.current = drag.current.slice(0, -1);
+    setPoints((line) => line.slice(0, -1));
+  };
+
   const onKey = useEffectEvent((e: KeyboardEvent) => {
     if (tool === null) return;
     const target = e.target as HTMLElement | null;
     if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
     if (e.key === "Enter") finish();
-    else if (e.key === "Backspace") setPoints((line) => line.slice(0, -1));
+    else if (e.key === "Backspace") undoCorner();
     else if (e.key === "Escape") {
       // The first press drops the shape, the next puts the tool away.
       if (points.length) reset();
@@ -283,8 +297,7 @@ export function useDrawingTools(
   // two corners is still a line.
   const draft = useMemo((): MapDrawing | null => {
     if (tool === null || tool === "erase") return null;
-    const at =
-      cursor && (tool !== "stroke" || !dragging) ? [...points, cursor] : points;
+    const at = cursor ? [...points, cursor] : points;
     if (at.length < 2) return null;
     const kind = tool === "area" && at.length < 3 ? "wall" : tool;
     if ((kind === "rect" || kind === "ellipse") && at.length !== 2) return null;
@@ -297,7 +310,7 @@ export function useDrawingTools(
       fill: style.fill && isClosed(kind),
       hidden: style.hidden,
     };
-  }, [tool, points, cursor, dragging, style, width]);
+  }, [tool, points, cursor, style, width]);
 
   useEffect(() => {
     showDraft(draft);
@@ -314,7 +327,7 @@ export function useDrawingTools(
     /** Corners placed so far for a wall or an area. */
     corners: tool === "wall" || tool === "area" ? points.length : 0,
     finish: () => finish(),
-    undoCorner: () => setPoints((line) => line.slice(0, -1)),
+    undoCorner,
     snapping,
   };
 }

@@ -134,19 +134,35 @@ async function refresh(event?: string): Promise<void> {
 }
 
 /**
- * The id an approval gives its event. It stays the same for as long as the
- * clock does, also after the panel is closed, so approving again after a
- * lost reply is recognised as the same approval.
+ * The id an approval gives its event. It stays the same until the approval is
+ * known to be saved, also after the panel is closed, so approving again after
+ * a lost reply is recognised as the same approval. A clock that is corrected
+ * or reset afterwards can look just as it did before, and approving it then
+ * is a new decision.
  */
 const eventIds = new Map<string, { of: Clock; id: string }>();
 
 function eventIdFor(campaign: CampaignMeta, clock: Clock): string {
   const key = `${campaign.id}:${clock.id}`;
   const known = eventIds.get(key);
-  if (known && sameJson(known.of.raw, clock.raw)) return known.id;
+  if (
+    known &&
+    sameJson(known.of.raw, clock.raw) &&
+    !isRecorded(campaign, known.id)
+  )
+    return known.id;
   const id = crypto.randomUUID();
   eventIds.set(key, { of: clock, id });
   return id;
+}
+
+/** Whether the host would take this event for one it already has. */
+function isRecorded(campaign: CampaignMeta, event: string): boolean {
+  const { elements, trash } = store();
+  return (
+    [...elements, ...trash].some((e) => e.id === event) ||
+    readReview(campaign.worldReview).seen.some((s) => s.event === event)
+  );
 }
 
 export interface Decided {
@@ -202,13 +218,14 @@ async function resolve(
     await refresh(event?.event);
     const latest = store().campaign;
     if (event && latest?.id === campaign.id) {
-      const review = readReview(latest.worldReview);
       const written = store().elements.some((e) => e.id === event.event);
-      if (written || review.seen.some((s) => s.event === event.event))
+      if (isRecorded(latest, event.event))
         return {
           event: written ? event.event : null,
           repeated: false,
-          pending: review.recording ? errorMessage(err) : null,
+          pending: readReview(latest.worldReview).recording
+            ? errorMessage(err)
+            : null,
         };
     }
     const message = errorMessage(err);

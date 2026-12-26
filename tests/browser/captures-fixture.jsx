@@ -74,6 +74,7 @@ function Desk() {
     <div className="flex min-h-0 flex-1 flex-col bg-ink-950 text-ink-100">
       <div className="flex gap-2 p-2">
         <input aria-label="Notes" defaultValue="The harbour at dusk" />
+        <input aria-label="Other" />
         <div contentEditable aria-label="Page" suppressContentEditableWarning>
           Ivel waits by the ropewalk
         </div>

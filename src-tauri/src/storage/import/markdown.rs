@@ -9,6 +9,9 @@ use super::fields::Rewrite;
 use super::vault::convert::{destination, percent_decode};
 use crate::storage::links::{LINK_PREFIX, looks_like_uuid};
 
+/// The most characters of a link's words that a note repeats.
+const LABEL: usize = 80;
+
 enum Target {
     Keep,
     To(String),
@@ -32,6 +35,15 @@ fn starts_with(text: &str, prefix: &str) -> bool {
         .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
 }
 
+/// The start of a link's words, enough to recognise it by. Links can sit
+/// inside each other, so a pack could make every label nearly the whole text.
+fn brief(words: &str) -> String {
+    match words.char_indices().nth(LABEL) {
+        Some((end, _)) => format!("{}…", &words[..end]),
+        None => words.to_owned(),
+    }
+}
+
 fn target(dest: &str, image: bool, words: &str, to: &mut Rewrite<'_>) -> Target {
     if starts_with(dest, "cf://") {
         let id = dest.get(LINK_PREFIX.len()..).unwrap_or_default();
@@ -42,7 +54,8 @@ fn target(dest: &str, image: bool, words: &str, to: &mut Rewrite<'_>) -> Target 
             Some(id) => Target::To(format!("{LINK_PREFIX}{id}")),
             None => {
                 to.note(format!(
-                    "The words “{words}” stay as plain text: the page they link to is left out."
+                    "The words “{}” stay as plain text: the page they link to is left out.",
+                    brief(words)
                 ));
                 Target::Words
             }
@@ -69,7 +82,8 @@ fn target(dest: &str, image: bool, words: &str, to: &mut Rewrite<'_>) -> Target 
         }
     }
     to.note(format!(
-        "A link to a file outside the pack became plain text: “{words}”."
+        "A link to a file outside the pack became plain text: “{}”.",
+        brief(words)
     ));
     Target::Words
 }
@@ -266,8 +280,8 @@ fn finish(text: &str, link: Open, to: &mut Rewrite<'_>, edits: &mut Vec<(Range<u
         return;
     };
     let close = inner + text[inner..span.end].find("](").unwrap_or(0);
-    let words = text.get(label..close).unwrap_or_default().to_owned();
-    match target(&dest, image, &words, to) {
+    let words = text.get(label..close).unwrap_or_default();
+    match target(&dest, image, words, to) {
         Target::Keep => {}
         Target::To(new) => edits.push((place, new)),
         Target::Words => {
@@ -380,6 +394,22 @@ mod tests {
                  | 5-6 | (file path removed)\\| kept |\n| 7 | (file path removed)\\| kept |\n"
             )
         );
+    }
+
+    /// Each label holds all the ones inside it. Kept whole, they need memory
+    /// for the square of the depth: 48 MB for this text, 90 GB for a full page.
+    #[test]
+    fn pictures_inside_pictures_stay_small_in_the_notes() {
+        let deep = 4000;
+        let text = format!("{}{}", "![é".repeat(deep), "](x)".repeat(deep));
+        for import in [true, false] {
+            let (out, notes, _) = run(&text, import);
+            assert_eq!(out, "é".repeat(deep));
+            assert!(notes.iter().map(String::len).sum::<usize>() < 100_000);
+            assert!(notes.iter().any(|note| note.contains("…”")));
+        }
+        let (_, notes, _) = run("[Notes for the GM](file:///C:/notes.txt)", true);
+        assert!(notes[0].contains("“Notes for the GM”"), "{notes:?}");
     }
 
     #[test]
