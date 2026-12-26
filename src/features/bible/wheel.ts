@@ -62,7 +62,7 @@ export const WHEEL: WheelNode[] = [
   {
     id: "story",
     label: "Story",
-    kinds: ["quest", "event", "lore"],
+    kinds: ["quest", "event", "lore", "secret"],
     icon: Scroll,
     color: "#7dd3fc",
   },

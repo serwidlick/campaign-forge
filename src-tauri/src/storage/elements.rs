@@ -235,6 +235,7 @@ pub fn save(
         return Err(StorageError::Conflict(input.id));
     }
     super::fog::guard(&existing, input.extra.as_mut(), editing)?;
+    super::secrets::guard(&existing, input.extra.as_mut());
     let name = input.name.trim();
     if name.is_empty() {
         return Err(StorageError::InvalidInput("element name is empty".into()));
@@ -409,6 +410,7 @@ pub fn change_kind(
             mask.insert("published".into(), serde_json::Value::Bool(false));
         }
     }
+    super::secrets::change_kind(&existing.meta.kind, &meta.kind, &mut meta.extra);
     meta.player_updated_at = last_public_change(&existing, &meta, &existing.body, public);
     let version = write(&target, &meta, &existing.body)?;
     // The new file is complete before the old one goes, so a crash in

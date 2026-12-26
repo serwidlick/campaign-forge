@@ -130,6 +130,13 @@ fn without_ids(text: &str) -> String {
     out
 }
 
+/// A frame without its number, and the number.
+fn numbered(frame: &str) -> (String, u64) {
+    let mut frame: Value = serde_json::from_str(frame).unwrap();
+    let number = frame.as_object_mut().unwrap().remove("version");
+    (frame.to_string(), number.unwrap().as_u64().unwrap())
+}
+
 /// The runs happen at different times. That no time changes with a pause is
 /// checked within each run.
 fn without_times(mut value: Value) -> Value {
@@ -202,8 +209,11 @@ async fn one_player_pauses() {
     let (gm, _, _) = table.gm("Dana").await;
     sockets.push((gm, sockets[0].1.clone(), 0));
     table.can_pause(3).await;
+    // How many frames each device has had, by the last one's own number.
+    let mut had = Vec::new();
     for (socket, ..) in &mut sockets {
-        drain(socket).await;
+        let last = raw_frames(socket).await.pop();
+        had.push(last.map(|frame| numbered(&frame).1));
     }
 
     let events = Arc::new(Mutex::new(Vec::new()));
@@ -253,9 +263,17 @@ async fn one_player_pauses() {
     for (n, (socket, ..)) in sockets.iter_mut().enumerate() {
         let frames = raw_frames(socket).await;
         assert_eq!(frames.len(), 1, "one frame each: {frames:?}");
-        out.push(without_ids(&frames[0]));
         if n < 3 {
-            players.extend(frames);
+            // A player's frames are numbered per device. That count says only
+            // that this is their next one.
+            let (frame, number) = numbered(&frames[0]);
+            if let Some(before) = had[n] {
+                assert_eq!(number, before + 1);
+            }
+            out.push(without_ids(&frame));
+            players.push(frame);
+        } else {
+            out.push(without_ids(&frames[0]));
         }
     }
     assert!(

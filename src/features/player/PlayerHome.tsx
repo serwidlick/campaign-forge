@@ -17,7 +17,7 @@ import {
   sheetSummary,
   signed,
 } from "@/features/templates/dnd5e-model";
-import { kindById, type ElementSummary, type RosterEntry } from "@/lib/types";
+import { type ElementSummary, type RosterEntry } from "@/lib/types";
 import { useTableRoster } from "@/stores/table-store";
 
 import { ownerLabel, ownsCharacter, type PlayerSource } from "./player-model";
@@ -25,6 +25,7 @@ import {
   byName,
   greeting,
   hitPoints,
+  kindForPlayers,
   ownCharacter,
   partyCharacters,
   sharedMaps,
@@ -162,7 +163,7 @@ export function PlayerHome({
                 {showing.name}
               </h2>
               <p className="text-xs text-ink-400">
-                {kindById(showing.type).label}
+                {kindForPlayers(showing.type).label}
                 {showing.tags.length > 0 ? ` · ${showing.tags.join(", ")}` : ""}
               </p>
               <div className="mt-1">
@@ -278,7 +279,7 @@ export function PlayerHome({
                     </button>
                     <span className="shrink-0 text-xs text-ink-500">
                       {updated.includes(e) && "Updated · "}
-                      {kindById(e.type).label}
+                      {kindForPlayers(e.type).label}
                     </span>
                   </li>
                 ))}

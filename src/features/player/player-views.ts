@@ -6,7 +6,13 @@
  */
 import { readSheet5e } from "@/features/templates/dnd5e-model";
 import { newPages, updatedPages } from "@/lib/read-marks.js";
-import { characterRoleOf, type ElementSummary } from "@/lib/types";
+import { bySessionNumber } from "@/features/sessions/session-model";
+import {
+  characterRoleOf,
+  kindById,
+  type ElementKind,
+  type ElementSummary,
+} from "@/lib/types";
 
 import { ownsCharacter, ownsNote } from "./player-model";
 
@@ -49,6 +55,44 @@ export const STORY_KINDS: readonly string[] = [
   "quest",
   "event",
 ];
+
+/** A kind as players read it: what the GM keeps as a secret is their clue. */
+export function kindForPlayers(id: string): ElementKind {
+  const kind = kindById(id);
+  return id === "secret" ? { ...kind, label: "Clue", plural: "Clues" } : kind;
+}
+
+export interface ClueGroup {
+  /** Null for clues without a session this player can see. */
+  session: ElementSummary | null;
+  clues: ElementSummary[];
+}
+
+/**
+ * Clues under the session they were learned in, the latest first. The host
+ * names the session only when it is shared too; the rest come last, without
+ * a guess about when they were found.
+ */
+export function clueGroups(
+  clues: ElementSummary[],
+  elements: ElementSummary[],
+): ClueGroup[] {
+  const groups = new Map<string, ClueGroup>();
+  for (const clue of clues) {
+    const session =
+      elements.find((e) => e.type === "session" && e.id === clue.learnedIn) ??
+      null;
+    const key = session?.id ?? "";
+    const group = groups.get(key) ?? { session, clues: [] };
+    group.clues.push(clue);
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) =>
+    a.session && b.session
+      ? bySessionNumber(b.session, a.session)
+      : Number(!a.session) - Number(!b.session),
+  );
+}
 
 /** The kinds a view's list may hold; null means every kind, with the kinds sidebar. */
 export function kindsOfView(view: PlayerView): readonly string[] | null {

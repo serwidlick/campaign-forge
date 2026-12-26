@@ -19,6 +19,8 @@ A session is one evening at the table. Its panel holds:
 
 The body is for anything else: the recap you read out, notes, loot, what changed. After you keep an [improvised NPC](world-bible.md#improvising-an-npc), **Add to session** links them under **Notes** here.
 
+If the campaign has [secrets](world-bible.md#secrets), the panel ends with **Secrets learned**: what came out in this session, and a menu to record another discovery in it.
+
 In [Scenes → Queue](playing-at-the-table.md#run-a-session), link a playlist cue to a session and an optional beat. If an older session needs permanent links, choose **Save missing beat IDs** before selecting a beat. A failed save leaves the cue unlinked. Deleting a linked beat leaves the cue available to repair.
 
 Beats stay private when a session is shared. Players can see the session number, date, status and [player-facing part of the body](playing-at-the-table.md#players-know).
@@ -120,7 +122,7 @@ The page counts sessions, not days, so a group that meets monthly does not see e
 
 - **Quiet quests** are quests no recent session mentions. Quests marked complete or dropped in their file, and quests made on or after the date of the oldest recent session, are left out.
 - **Seen once** lists NPCs mentioned in exactly one session, before the recent ones. Player characters, factions and locations are not checked.
-- **Nothing links here** lists pages that no other page links to and that no arc, journal, beat, encounter, map pin, territory, [faction clock](timeline-and-calendar.md#moving-the-date), [scene](playing-at-the-table.md#prepare-and-switch-scenes) or [party stash](playing-at-the-table.md#party-stash) uses. The stash counts only while its plugin is on. Arcs, sessions, journal entries, notes, random tables, player characters and events with an in-world date are left out. If the page says scenes are not checked, the computer hosting your campaign needs a newer version of the app.
+- **Nothing links here** lists pages that no other page links to and that no arc, journal, beat, encounter, map pin, territory, [faction clock](timeline-and-calendar.md#moving-the-date), [scene](playing-at-the-table.md#prepare-and-switch-scenes) or [party stash](playing-at-the-table.md#party-stash) uses, and that is not a way to find a [secret](world-bible.md#secrets). The stash counts only while its plugin is on. Arcs, sessions, journal entries, notes, random tables, secrets, player characters and events with an in-world date are left out. If the page says scenes are not checked, the computer hosting your campaign needs a newer version of the app.
 
 The first two lists start once you have played as many sessions as you chose. Sessions are ordered by number. One without a number goes by its date, and one with neither is left out; the page tells you how many.
 

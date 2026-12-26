@@ -62,6 +62,7 @@ const GENERIC: Record<string, ElementTemplate> = {
     extra: {},
   },
   lore: { body: body("Summary", "Details", PLAYERS), extra: {} },
+  secret: { body: body("The truth", "Consequences", PLAYERS), extra: {} },
   event: { body: body("What happened", "Consequences", PLAYERS), extra: {} },
   session: { body: body("Recap", "Notes", "Loot and rewards"), extra: {} },
   arc: {

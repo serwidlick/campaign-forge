@@ -323,6 +323,9 @@ test("a page is unlinked only when its last reference goes", () => {
     battle: page("encounter", "x", { battle: { map: upper } }),
     pin: page("map", "x", { pins: [{ element: upper }] }),
     territory: page("map", "x", { territories: [{ element: upper }] }),
+    way: page("secret", "x", {
+      secret: { version: 1, sources: [{ id: "s", element: upper }] },
+    }),
   };
   const target = page("location", T);
   for (const [name, source] of Object.entries(sources)) {
@@ -355,8 +358,8 @@ test("links that lead nowhere do not hide a page, and unknown kinds are listed",
     page("event", "someday"),
     page("event", "broken", { when: "soon" }),
     // None of these needs anything to point at it.
-    ...["arc", "session", "journal", "note", "random-table"].map((kind) =>
-      page(kind, kind),
+    ...["arc", "session", "journal", "note", "random-table", "secret"].map(
+      (kind) => page(kind, kind),
     ),
     npc("hero", { role: "pc" }),
     npc("old-hero", { sheet: { role: "pc" } }),

@@ -277,6 +277,7 @@ async fn live<R: tauri::Runtime>(
     let mut view = PlayerView::default();
     let mut identity = None;
     let mut previous_version = 0;
+    let mut frames = 0;
     let mut previous_spot = None;
     // The plugins this socket was last told are on for its player.
     let mut previous_plugins = None;
@@ -404,8 +405,11 @@ async fn live<R: tauri::Runtime>(
             || plugins.is_some()
             || !game_acks.is_empty()
         {
+            frames += 1;
             let response = TableChange {
-                version: current,
+                // The host's counter moves with every private edit. A player
+                // gets the number of this frame instead.
+                version: if who.gm { current } else { frames },
                 gm: who.gm,
                 player_id: who.player_id,
                 player_name: reset.then_some(who.name),

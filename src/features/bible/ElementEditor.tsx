@@ -43,6 +43,9 @@ import {
 } from "@/features/player/player-model";
 import { applySourceEdit, needsMarkdownSource } from "./markdown-source";
 import { PortraitPicker } from "@/features/images/PortraitPicker";
+import { CanReveal } from "@/features/secrets/CanReveal";
+import { holdsSecret, isSecret } from "@/features/secrets/secret-model";
+import { useSecretsSupported } from "@/features/secrets/use-secrets";
 import { AudiencePicker } from "@/features/table/AudiencePicker";
 import { audienceOf, playersOf } from "@/features/table/players-model";
 import { useTableStore } from "@/stores/table-store";
@@ -124,6 +127,9 @@ export function ElementEditor({ element, panel, BodyEditor }: Props) {
   const [linkMode, setLinkMode] = useState(false);
   const protectedMap = "fog" in element;
   const shared = isShared(element);
+  // Only what is learned reaches players, and only from the secret's panel.
+  const secret = holdsSecret(element);
+  const secretsSupported = useSecretsSupported();
   const fogSupported = useTableStore(
     (s) => !s.session || s.session.info.mapFogV1 === true,
   );
@@ -191,7 +197,7 @@ export function ElementEditor({ element, panel, BodyEditor }: Props) {
     mode: "private" | "publish" | "audience",
     ids: string[],
   ) {
-    if (lockedFog) return false;
+    if (lockedFog || secret) return false;
     if (!protectedMap) {
       await shareDraft(
         queue,
@@ -394,12 +400,12 @@ export function ElementEditor({ element, panel, BodyEditor }: Props) {
         source +
           "\n\n## " +
           PLAYERS_HEADING +
-          "\n\nWhat the party has learned so far.\n",
+          (secret ? "\n" : "\n\nWhat the party has learned so far.\n"),
       );
       return;
     }
     if (!editor) return;
-    appendPlayerSection(editor);
+    appendPlayerSection(editor, secret);
     editor.commands.focus("end");
   }
 
@@ -479,6 +485,7 @@ export function ElementEditor({ element, panel, BodyEditor }: Props) {
         <div className="min-w-0 flex-1">
           <KindPicker
             kind={element.type}
+            secrets={secretsSupported}
             onChange={(kind) => void changeElementKind(element.id, kind)}
           />
           <input
@@ -500,35 +507,41 @@ export function ElementEditor({ element, panel, BodyEditor }: Props) {
           />
         </div>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={audience === null || lockedFog}
-            onClick={() => {
-              if (audience !== null)
-                void changeSharing(shared ? "private" : "publish", audience);
-            }}
-            aria-pressed={shared}
-            title={
-              audience === null
-                ? "Choose recipients below before sharing."
-                : protectedMap
-                  ? shared
-                    ? "Stop sharing the revealed map with players and screens."
-                    : "Share the revealed map with the selected players."
-                  : shared
-                    ? "Stop sharing this page on player devices. Manage TV displays in Scenes."
-                    : "Share this page on player devices. You can also show it in Scenes while it stays private."
-            }
-            className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors ${
-              shared
-                ? "bg-ember-500/25 text-ember-200"
-                : "text-ink-400 hover:bg-ink-800 hover:text-ink-200"
-            }`}
-          >
-            {shared ? <Eye size={13} /> : <EyeOff size={13} />}
-            {shared ? "Shared" : "Private"}
-          </button>
-          {hosting && (audience !== null || showing) && (
+          {secret ? (
+            <span className="flex items-center gap-1 px-2 py-1 text-[11px] text-ink-400">
+              <EyeOff size={13} /> Secret
+            </span>
+          ) : (
+            <button
+              type="button"
+              disabled={audience === null || lockedFog}
+              onClick={() => {
+                if (audience !== null)
+                  void changeSharing(shared ? "private" : "publish", audience);
+              }}
+              aria-pressed={shared}
+              title={
+                audience === null
+                  ? "Choose recipients below before sharing."
+                  : protectedMap
+                    ? shared
+                      ? "Stop sharing the revealed map with players and screens."
+                      : "Share the revealed map with the selected players."
+                    : shared
+                      ? "Stop sharing this page on player devices. Manage TV displays in Scenes."
+                      : "Share this page on player devices. You can also show it in Scenes while it stays private."
+              }
+              className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors ${
+                shared
+                  ? "bg-ember-500/25 text-ember-200"
+                  : "text-ink-400 hover:bg-ink-800 hover:text-ink-200"
+              }`}
+            >
+              {shared ? <Eye size={13} /> : <EyeOff size={13} />}
+              {shared ? "Shared" : "Private"}
+            </button>
+          )}
+          {hosting && (showing || (!secret && audience !== null)) && (
             <button
               type="button"
               disabled={!showing && lockedFog}
@@ -639,7 +652,13 @@ export function ElementEditor({ element, panel, BodyEditor }: Props) {
       <div
         className={`flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-6 py-1.5 text-[11px] ${shared ? "border-ember-500/20 bg-ember-500/5 text-ember-200/90" : "border-ink-800 text-ink-400"}`}
       >
-        {lockedFog ? (
+        {secret ? (
+          <span>
+            {isSecret(element)
+              ? "Private. Only players recorded as having learned it get a page."
+              : "This page stays private because it was a secret. Change its kind back to Secret to manage that."}
+          </span>
+        ) : lockedFog ? (
           <span>
             Use a compatible GM app and the original map type to manage
             protected sharing.
@@ -652,35 +671,46 @@ export function ElementEditor({ element, panel, BodyEditor }: Props) {
             onChange={(ids) => void changeSharing("audience", ids)}
           />
         )}
-        <span className="text-ember-500/50">·</span>
-        {playersSection === "check" ? (
-          <span>
-            Check the headings in Preview. Use one clear{" "}
-            <strong>{PLAYERS_HEADING}</strong> heading outside lists, quotes and
-            code.
-          </span>
-        ) : playersSection === "section" ? (
-          <span>
-            Found a <strong>{PLAYERS_HEADING}</strong> section. Check Preview to
-            see what players receive.
-          </span>
-        ) : (
+        {(!secret || isSecret(element)) && (
           <>
-            {shared
-              ? "Players may see the whole body."
-              : "Sharing may reveal the whole body."}
-            <button
-              type="button"
-              onClick={insertPlayersSection}
-              className="rounded px-1.5 py-0.5 text-ember-100 underline decoration-ember-500/60 hover:bg-ember-500/15"
-            >
-              Add a {PLAYERS_HEADING} section
-            </button>
+            <span className="text-ember-500/50">·</span>
+            {playersSection === "check" ? (
+              <span>
+                Check the headings in Preview. Use one clear{" "}
+                <strong>{PLAYERS_HEADING}</strong> heading outside lists, quotes
+                and code.
+              </span>
+            ) : playersSection === "section" ? (
+              <span>
+                Found a <strong>{PLAYERS_HEADING}</strong> section. Check
+                Preview to see what players receive.
+              </span>
+            ) : (
+              <>
+                {secret
+                  ? "There is no text for players yet."
+                  : shared
+                    ? "Players may see the whole body."
+                    : "Sharing may reveal the whole body."}
+                <button
+                  type="button"
+                  onClick={insertPlayersSection}
+                  className="rounded px-1.5 py-0.5 text-ember-100 underline decoration-ember-500/60 hover:bg-ember-500/15"
+                >
+                  Add a {PLAYERS_HEADING} section
+                </button>
+              </>
+            )}
           </>
         )}
       </div>
 
       <div className="flex-1 overflow-y-auto px-8 py-6">
+        {!isSecret(element) && (
+          <div className="mx-auto mb-8 max-w-3xl empty:hidden">
+            <CanReveal pages={[element.id]} />
+          </div>
+        )}
         {panel && (
           <div className="mx-auto mb-8 max-w-3xl">
             {typeof panel === "function" ? panel(draftBody) : panel}
@@ -764,9 +794,12 @@ export function ElementEditor({ element, panel, BodyEditor }: Props) {
  */
 function KindPicker({
   kind,
+  secrets,
   onChange,
 }: {
   kind: string;
+  /** Whether the host keeps secrets; an older one could reveal them. */
+  secrets: boolean;
   onChange: (kind: string) => void;
 }) {
   const known = ELEMENT_KINDS.some((k) => k.id === kind);
@@ -786,7 +819,11 @@ function KindPicker({
         {!known && <option value={kind}>{kind}</option>}
         {ELEMENT_FAMILIES.map((family) => (
           <optgroup key={family.id} label={family.label}>
-            {ELEMENT_KINDS.filter((k) => k.family === family.id).map((k) => (
+            {ELEMENT_KINDS.filter(
+              (k) =>
+                k.family === family.id &&
+                (k.id !== "secret" || secrets || kind === "secret"),
+            ).map((k) => (
               <option key={k.id} value={k.id}>
                 {k.label}
               </option>

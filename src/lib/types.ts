@@ -546,6 +546,7 @@ export const ELEMENT_KINDS: ElementKind[] = [
   { id: "quest", label: "Quest", plural: "Quests", family: "story" },
   { id: "event", label: "Event", plural: "Events", family: "story" },
   { id: "lore", label: "Lore", plural: "Lore", family: "story" },
+  { id: "secret", label: "Secret", plural: "Secrets", family: "story" },
 ];
 
 export function kindById(id: string): ElementKind {
@@ -1166,6 +1167,8 @@ export interface FoundTable {
 
 export interface TableInfo {
   mapFogV1?: boolean;
+  /** Missing on a host that does not know secrets: it could reveal one. */
+  secretsV1?: boolean;
   /** The host keeps a party stash that a GM's device can edit. */
   partyStashV1?: boolean;
   /** The host can search the text of the shared pages. */
@@ -1507,4 +1510,38 @@ export interface TableSession {
   /** This device belongs to a GM: the GM screen, fed from the table. */
   gm: boolean;
   info: TableInfo;
+}
+
+// ---- Secrets (src-tauri/src/storage/secrets.rs) ------------------------------
+
+/** Who learned a secret: everyone at the table, or players by id. */
+export type Learners = "party" | string[];
+
+export type SecretOp =
+  | { type: "setTitle"; title: string }
+  | {
+      type: "putSource";
+      row: string;
+      element?: string;
+      note?: string;
+      closed?: boolean;
+    }
+  | { type: "removeSource"; row: string }
+  | {
+      type: "learn";
+      row: string;
+      by: Learners;
+      session?: string;
+      via?: string;
+      /** From the preview the GM was shown. Without it nothing is sent. */
+      approve?: string;
+    }
+  | { type: "send"; rows: string[]; approve: string }
+  | { type: "unlearn"; row: string };
+
+export interface SecretPreview {
+  title: string | null;
+  /** Missing when there is nothing to send, or not to everyone named. */
+  approve: string | null;
+  copies: { to: string[]; body: string }[];
 }

@@ -53,6 +53,12 @@ A reopened conversation carries on with the same instructions and index it start
 
 Conversations hold the campaign text the assistant read, so they are GM-only: the table never serves them to players. If you share the campaign folder with someone, the conversations go with it unless you leave the `conversations/` folder out.
 
+## Secrets
+
+The assistant can read your [secrets](world-bible.md#secrets) like any other private page, and what it reads is sent to Anthropic. Turn off **Read** if you do not want that.
+
+It can write the text of a secret. It cannot change who learned it, the ways to find it or the title for players, and it cannot change the text of a secret that players already have.
+
 ## Player-facing text
 
 The assistant knows the `## Players know` convention. Ask it to write player-facing text and it puts it under that heading.

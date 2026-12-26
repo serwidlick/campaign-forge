@@ -101,14 +101,51 @@ The part between the `---` lines is YAML frontmatter. Keys the app knows:
 | `date`, `worldDate`, `scope`                                                       | journal   | Real date, in-world date, and `{ type, id }` where type is campaign, arc or session.                 |
 | `image`, `width`, `height`, `fit`, `scale`, `pins`, `routes`, `territories`, `fog` | map       | See [maps](maps.md). Pins, routes and territories each carry `shared`.                               |
 | `file`, `fileName`, `fileBytes`                                                    | document  | The PDF under `assets/docs/`.                                                                        |
+| `secret`                                                                           | secret    | Title for players, ways to find it and who learned it. [See below](#a-secret).                       |
 
-Unknown keys are preserved, so other tools can add their own. If you share the page, players' devices receive most keys the app does not recognise, so keep private details out of them. Players never receive `relations`, `secret` or `theory`, or a `status` on anything but an arc, session or encounter. The app reserves these names for future features. A page with a `secret` or `theory` key, or with either as its `type`, cannot be shared. The author of a note can still read it.
+Unknown keys are preserved, so other tools can add their own. If you share the page, players' devices receive most keys the app does not recognise, so keep private details out of them. Players never receive `relations`, `secret` or `theory`, or a `status` on anything but an arc, session or encounter. The app reserves `relations`, `theory` and other uses of `status` for future features. A page with a `secret` or `theory` key, or with either as its `type`, cannot be shared. The author of a note can still read it.
 
 `playerUpdatedAt` appears when your latest edits changed nothing players can see. It holds two times separated by `/`: when players last saw the page change, and the `updatedAt` it was saved with. Players get the first as the page's date, so a private edit does not show. If the second no longer matches `updatedAt`, the app ignores the key. You never need to edit it, and it is safe to delete.
 
 Links in bodies look like `[Name](cf://element/<id>)`. The id is the target's `id`. The text is just the label that was current when the link was made.
 
 A [random table](world-bible.md#random-tables) has `type: random-table` and no keys of its own. The app rolls the first Markdown table in the body, and the heading of its first column says how: dice, `Weight` or equal chances. Rolling never writes to the file. Editing rows in the app rewrites only the lines of those rows.
+
+### A secret
+
+A [secret](world-bible.md#secrets) is `elements/secret/<name>.md`. Everything private about it is under one key:
+
+```yaml
+type: secret
+name: Ivel forged the tide ledger
+secret:
+  version: 1
+  title: The tide ledger is a forgery
+  sources:
+    - id: k3v9q2
+      element: 0b9d3f52-6f0e-4b0f-8f39-6f8f4c0a7e21
+      note: If pressed about the tide tables
+    - id: m81xze
+      element: 9a7e1c44-2c55-4f7c-b0cb-3a1b8f0f5d02
+      closed: true
+  learned:
+    - id: r5t0ab
+      by: [7d1c0a52-90a4-4c39-8a0e-5a4d6a1f3c77]
+      session: c2f4e8aa-1f0b-4c43-a3b7-0f2f7f3b9e10
+      via: k3v9q2
+      at: 2027-01-09T21:14:00Z
+      sent: true
+```
+
+- `title` is the only name players get. `name`, the tags and the file name stay with you.
+- `sources` are the ways to find it, each pointing at a page by `id`.
+- `learned` records who found it out. `by` is `party` for everyone at the table, or a list of player ids from `campaign.json`. Anything else, such as an empty list or a player's name, is nobody. `session` and `via` (one of the `sources`) are optional.
+- `sent: true` puts the page on the devices of the players in `by`. Without it the entry is only your own record. The app writes it when you confirm the text players will get, so take care when adding it by hand.
+- `shared: true` has no effect on a secret, and the app removes it at the next change.
+
+Extra keys are kept. A secret with a different `version` stays private, and the app does not change its record.
+
+**Update every computer that hosts this campaign. On an older version, sharing a secret page reveals everything in it**: the name, who learned it, the ways to find it and, without a **Players know** section, the whole body. An older version that only opens the campaign keeps the `secret` key when it saves the page.
 
 ## Campaign settings
 

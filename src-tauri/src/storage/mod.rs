@@ -43,6 +43,7 @@ pub mod plugins;
 pub mod safety;
 pub(crate) mod scenes;
 mod search;
+pub(crate) mod secrets;
 mod sheets;
 mod slug;
 pub(crate) mod stash;
@@ -136,13 +137,28 @@ pub struct TableEntry {
     pub player_links: Vec<String>,
     /// The page's text, when a player may be able to see some of it. The
     /// table compares each player's part to tell a public edit from a
-    /// private one.
+    /// private one. Of a secret, only the part for players is kept, once
+    /// somebody has been sent it.
     pub body: Arc<str>,
     pub version: String,
 }
 
 impl TableEntry {
     fn at(root: &Path, element: &Element) -> Self {
+        if secrets::holds_secret(&element.meta.kind, &element.meta.extra)
+            && element.meta.kind != crate::table::share::NOTE_KIND
+        {
+            let (body, player_links) =
+                crate::table::share::secrets::table_text(element).unwrap_or_default();
+            return Self {
+                summary: element.summary(),
+                image_digest: fog::source_digest(root, &element.meta.extra),
+                duplicate: false,
+                player_links,
+                body: body.into(),
+                version: element.version.clone(),
+            };
+        }
         let shareable = crate::table::share::is_shared(&element.meta.extra)
             || element.meta.extra.contains_key("fog");
         let player_links = if !element.links.is_empty() && shareable {
@@ -682,6 +698,7 @@ impl AppState {
         name: &str,
         extra: Option<Extra>,
     ) -> Result<Element, StorageError> {
+        let extra = secrets::prepare(kind, extra)?;
         let mut guard = self.lock()?;
         let open = guard.as_mut().ok_or(StorageError::NoCampaignOpen)?;
         if extra

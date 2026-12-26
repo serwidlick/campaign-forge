@@ -34,7 +34,8 @@ export function matchesSharedDraft(
   );
 }
 
-export function appendPlayerSection(editor: Editor) {
+/** A secret's section starts empty: any words in it can be sent as they are. */
+export function appendPlayerSection(editor: Editor, blank = false) {
   editor.commands.insertContentAt(editor.state.doc.content.size, [
     {
       type: "heading",
@@ -43,7 +44,13 @@ export function appendPlayerSection(editor: Editor) {
     },
     {
       type: "paragraph",
-      content: [{ type: "text", text: "What the party has learned so far." }],
+      ...(blank
+        ? {}
+        : {
+            content: [
+              { type: "text", text: "What the party has learned so far." },
+            ],
+          }),
     },
   ]);
 }

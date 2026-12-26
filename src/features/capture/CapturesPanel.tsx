@@ -630,13 +630,14 @@ function SortForm({
               >
                 {ELEMENT_FAMILIES.map((family) => (
                   <optgroup key={family.id} label={family.label}>
-                    {ELEMENT_KINDS.filter((k) => k.family === family.id).map(
-                      (k) => (
-                        <option key={k.id} value={k.id}>
-                          {k.label}
-                        </option>
-                      ),
-                    )}
+                    {/* A secret starts on its own page, not from a line. */}
+                    {ELEMENT_KINDS.filter(
+                      (k) => k.family === family.id && k.id !== "secret",
+                    ).map((k) => (
+                      <option key={k.id} value={k.id}>
+                        {k.label}
+                      </option>
+                    ))}
                   </optgroup>
                 ))}
               </select>

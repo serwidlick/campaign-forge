@@ -11,7 +11,7 @@ Everything in a campaign is an **element**: one Markdown file with a name, tags,
 | Factions | Faction                                                    |
 | Places   | Location, Map                                              |
 | Things   | Item, Document                                             |
-| Story    | Quest, Event, Lore                                         |
+| Story    | Quest, Event, Lore, Secret                                 |
 
 Most kinds are just a body. A [random table](#random-tables) adds a **Roll** panel. Sessions, arcs, encounters, maps, events, journal entries and documents add a panel of fields above the body; those are covered on their own pages. A **note** is the plainest kind of all: a title and a body, for anything that does not belong anywhere else. Players at the table can write notes too; those land in your folder like any other element, marked with who wrote them (see [Playing at the table](playing-at-the-table.md#notes)).
 
@@ -147,6 +147,37 @@ The `sheet` field lives in the character file’s frontmatter. For a PDF, choose
 ## Creature stat blocks
 
 In a D&D 5e campaign every creature has a stat block above its body: size, type, alignment and challenge rating (XP and proficiency bonus follow), armour class and hit points with their notes and formula, speed, the six ability scores with modifiers, then saving throws, skills, damage vulnerabilities, resistances and immunities, condition immunities, senses and languages as text lines, and lists of traits, actions, bonus actions, reactions and legendary actions, each a name and a sentence or two. Players who are shown a shared creature see it laid out like a printed stat block.
+
+## Secrets
+
+A **secret** is something the party can find out. The page has your own name and notes, the pages it can be learned from, and a record of who has learned it. Players see nothing of it until you record that they did.
+
+**Update every computer that hosts this campaign before you use secrets. On an older version, sharing a secret page reveals everything in it.**
+
+### Writing one
+
+- The page's name is for you, so it can say what is true: “Ivel forged the tide ledger”. Players get the **Title for players** instead.
+- Write what they will read under the **Players know** heading. A secret never falls back to its whole body: without a title and text for players, nothing is sent.
+- Under **Ways to find it**, add the page of each witness, object or place that can give it away, with a private note if you like. Tick **Closed** when that way is gone.
+- A secret has no Share button. Its name, tags, notes and ways to find it never leave your screen. A link to a secret on a shared page reads **(hidden)**, even for players who learned it. A TV cannot show it either; use a **Text** item for the words you want there.
+
+### Recording who learned it
+
+Press **Learned** on the secret, on a page that can reveal it (under **Can reveal**), on a [session](sessions-and-journals.md#sessions) or in an [encounter](encounters.md#secrets-they-can-reveal). Choose who learned it, in which session and how. **Everyone at the table** includes guests and players who join later. For somebody who has never joined with a device, choose **Add a player by name**; when they do join, pair their device with that player.
+
+The dialog shows exactly what those players will get. **Record and show** sends it. Untick **Show it on their devices** to keep the record to yourself; you can send it later with **Review and send**.
+
+Once somebody has the page, changes to its title for players and its **Players know** section reach them as you type. To take a page back, remove the entry under **Learned**. They may already have read it.
+
+### The Secrets view
+
+**Secrets** in the sidebar shows them together:
+
+- **Not known yet**: what a player has not learned, or what nobody has.
+- **Fragile**: secrets nobody has learned, with one open way to find them or none.
+- **Learned**: what came out in each session, who learned it and how.
+
+If you change a secret into another kind, the page keeps its record and stays private. Change it back to manage it.
 
 ## Pictures
 
