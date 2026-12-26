@@ -33,6 +33,7 @@ async function gm(viewport, query = "", options) {
   const tab = await open(viewport, options);
   await mount(tab, "tests/browser/relations-fixture.jsx", {
     "@/lib/table-games.css?url": 'export default ""',
+    "@/lib/table-safety.css?url": 'export default ""',
   });
   await tab.goto(origin + "/" + query);
   await tab.waitForFunction(() => window.ready);
@@ -356,6 +357,7 @@ async function playerApp(viewport, query = "") {
   const tab = await open(viewport);
   await mount(tab, "tests/browser/read-marks-fixture.jsx", {
     "@/lib/table-games.css?url": 'export default ""',
+    "@/lib/table-safety.css?url": 'export default ""',
   });
   await tab.goto(origin + "/" + query);
   await tab.waitForFunction(() => window.share);

@@ -168,6 +168,7 @@ impl Session {
                 "liveProtocol": super::server::LIVE_PROTOCOL,
                 "playbackRevision": super::PLAYBACK_REVISION,
                 "mapFogV1":true,
+                "safetyV1": true,
                 "name": player_name,
                 "code": code,
                 "device": device,

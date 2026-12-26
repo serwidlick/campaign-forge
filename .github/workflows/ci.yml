@@ -106,7 +106,7 @@ jobs:
   rust:
     name: cargo check + clippy (${{ matrix.os }})${{ github.event.action == 'edited' && !github.event.changes.base && ' (metadata edit)' || '' }}
     if: github.event.action != 'edited' || github.event.changes.base
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-latest' && 'macos-26-intel' || matrix.os }}
     strategy:
       fail-fast: false
       matrix:

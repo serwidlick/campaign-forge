@@ -564,14 +564,14 @@ Clearing the browser's data, changing device or reaching the table at a differen
 
 ### Who is at the table
 
-Everyone at the table, the GM included, sees a bubble for each person along the left edge of the screen: their initials, in a colour that stays the same for them on every device. A green dot means they are here; a crown marks the GM and any player the GM has made a GM. The bubbles float over whatever you are looking at and stay put as you move between pages. Hover over a bubble to see the name, or press it to open that person's card. When there are more people than fit, a **+N** bubble shows the rest.
+Everyone at the table, the GM included, sees a bubble for each person along the left edge of the screen (the bottom edge on a phone held upright): their initials, in a colour that stays the same for them on every device. A green dot means they are here; a crown marks the GM and any player the GM has made a GM. The bubbles stay put as you move between pages, and the page makes room for them along that edge so they do not cover its buttons. Hover over a bubble to see the name, or press it to open that person's card. When there are more people than fit, a **+N** bubble shows the rest.
 
 Drag any bubble and they all move together; let go and they snap to the nearest edge of the screen, top, bottom, left or right. With a keyboard, focus a bubble and use the arrow keys. To get them out of the way, press the small eye at the start of the row: everyone hides behind it, and the eye shows how many are at the table; press it again to bring them back. Each device remembers where you put them and whether you hid them.
 
 Each bubble shows how its person is:
 
 - **Active**: a green dot. They are connected and have used their device in the last five minutes.
-- **Away**: a moon, and the bubble turns grey. Their device has had no input for five minutes. Hover over the moon to see how long they have been away ("Away for 7 min"); it updates as time passes. Using the device again makes them active.
+- **Away**: a moon, and the bubble turns grey. Their device has had no input for five minutes. Hover over the moon to see how long they have been away ("Away for 7 min"); it updates as time passes. Using the device again makes them active 10 to 20 seconds later. Everyone waits that long, always, so that picking up a phone to [pause](#safety) doesn’t show. After a pause everyone counts as active for a few minutes.
 - **Disconnected**: a crossed-out Wi-Fi sign and a dashed ring. Their connection dropped; a phone that locks or a laptop that changes Wi-Fi comes back without anyone noticing. If they are not back within a minute, they leave the list. Leaving the table works the same way. A device that walks out of Wi-Fi range without closing can take up to a minute to be noticed, and that minute counts towards the one it has to come back. A phone whose screen locks usually shows as disconnected rather than away: phones pause a locked page's connection and timers, so the table stops hearing from it before five idle minutes are up. Unlocking it brings the person back.
 
 Your own bubble has a light ring around it and a **You** tag. It comes right after the GM, so the order is the GM, you, then everyone else in the order they arrived, and it always shows, even when the rest fold into **+N**.
@@ -581,6 +581,54 @@ If your device loses the GM (the bar at the top says it is trying to reconnect),
 On an Android phone the bubbles give a light buzz when you pick them up, when they snap to an edge, when you press the eye or **+N**, and when the connection to the GM is lost. iPhones do not let web pages vibrate, so the phone page there is silent.
 
 The GM's own bubble goes away and comes back the same way. The roster shows names, roles and these statuses only; it never shows devices or addresses.
+
+### Safety
+
+Anyone at the table can ask everyone to stop, without saying why and without the app showing who asked. The GM can also write down what the group agreed to keep out of the game. Talk about both before the first session: the app helps with that talk and doesn’t replace it.
+
+#### Pause the table
+
+1. Press **Pause**. It stays above maps, PDFs, notes, games and plugins in the app, and in the header of the phone page. The phone page opens a PDF in a browser tab of its own: go back to the table’s tab to press **Pause**.
+2. Read who might guess it was you, then press **Pause for everyone**. **Cancel** tells nobody.
+
+Every player sees “The table is paused. Someone asked for a pause.” So does the GM, over whatever they were doing. The person who pressed sees the same message as everyone else. Choose **Keep reading** to fold it into a strip. Nothing is locked: notes, sheets, chat and games keep what you were writing.
+
+As the GM, stop the scene and check in with everyone. Don’t ask who it was. The notice has **Blank all screens** and **Stop all audio** for [paired TVs and projectors](#controlling-tvs-and-projectors), which never show the pause or change by themselves. A blanked screen stays blank until you show something. **Resume** ends the pause. Only a GM can press it. A GM can start a pause too, with **Table → Safety → Pause the table**, and it looks the same.
+
+If your device isn’t connected, **Pause** tells you to say it out loud. If you press it and no pause shows within three seconds, you see “We can’t tell whether the pause went through. Say it out loud.” The app never sends it again by itself. A locked phone shows a pause only once you open it.
+
+The button is on in every campaign, older ones included. To turn it off, open **Table → Safety** and untick **Pause button**. Players are told that it’s off and that they can still speak up. A pause already in force stays until you resume.
+
+#### What Pause can’t hide
+
+The app doesn’t show, save or log who pressed. **It can’t make a pause anonymous.** Somebody may still work it out:
+
+- **From the room.** People see who is holding a phone or a remote. For a moment only your screen shows the question before a pause, or the advice to say it out loud.
+- **From the numbers.** With one player the GM knows it was you. With two, the other player does. The dialog tells you when this is the case.
+- **From the bubbles.** A phone that was locked or offline shows as connected again when you open it. If a pause follows at once, people may link the two.
+- **From what stops.** If you were typing a message or watching a game, that notice can end as you open the question.
+- **From who can press.** Someone whose app is too old to have the button can’t have pressed it, and neither can someone who is disconnected. The Safety panel names the people with an old app to the GM, which leaves fewer to guess from.
+- **From the timing.** The pause reaches each device at a slightly different moment. The app doesn’t choose the order, but it can’t rule out that the order hints at who pressed.
+- **From the network.** Without [TLS](#secure-table-connections), someone recording the Wi-Fi can read which device sent the pause. With TLS, they may still guess from the size and time of what was sent.
+- **From a changed app.** The host has to receive the pause from your device. A modified copy of Campaign Forge could note which one.
+
+If any of that matters, say it out loud, or agree on a signal that needs no app.
+
+Older versions of the app can’t show a pause. The Safety panel names anyone at the table who needs an update. If the GM’s app is older, players have no **Safety** or **Pause** button.
+
+#### Write the agreed list
+
+Open **Table → Safety**. You can do this without hosting. **Lines** stay out of the game. **Veils** can happen, but off-screen. Each list holds 50 entries of up to 200 characters. Changes reach players at once.
+
+Players read the list under **Safety**. It goes to paired players and to everyone who joined with the code. Someone who tapped **Join** on a broadcast table without the code is told to ask the GM. **Don’t write who asked for something.** The list stays off paired screens and handouts, and the assistant isn’t given it. It is saved in [`campaign.json`](your-files.md#campaign-settings) and included in backups.
+
+#### Ask the table
+
+To collect suggestions without names, choose **Ask the table** in the Safety panel while hosting. Every player gets the same form for up to five entries and can send it empty. **Later** folds it away with what they wrote. You see nothing until you press **Close round**, not even how many have answered, so leave enough time.
+
+Closing shows all entries in random order, with repeats removed. Reword each one and add it to **Lines** or **Veils**, or discard it. Answers are kept only in memory: anything you haven’t added is gone when you stop hosting.
+
+The limits of Pause apply here too, and wording can give someone away. With one player, the GM knows who wrote everything. Someone who reloads the page or uses a second device can answer twice. A player who joins with an older app isn’t asked.
 
 ### Characters
 

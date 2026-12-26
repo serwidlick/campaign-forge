@@ -14,6 +14,12 @@ export const SIDES = Object.freeze(["left", "top", "right", "bottom"]);
 /** On the left edge, a third of the way down, clear of most top bars. */
 export const DEFAULT_SPOT = Object.freeze({ side: "left", t: 0.3 });
 
+/** On a phone a column would take a fifth of the width: a row at the bottom. */
+export const DEFAULT_SPOT_NARROW = Object.freeze({ side: "bottom", t: 0.5 });
+
+/** Windows as narrow as a phone held upright. */
+export const NARROW = "(max-width: 480px)";
+
 export function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
@@ -43,6 +49,20 @@ export function placeOnEdge(area, spot, size) {
     default:
       return { x: area.left, y: along(area.top, area.height, size.height) };
   }
+}
+
+/**
+ * How far the docked group reaches in from each edge of a width by
+ * height window: what a page leaves free so nothing sits under it. Only
+ * the edge it is docked to counts.
+ */
+export function roomTaken(side, { x, y }, size, { width, height }) {
+  const room = { left: 0, top: 0, right: 0, bottom: 0 };
+  if (side === "left") room.left = x + size.width;
+  else if (side === "right") room.right = width - x;
+  else if (side === "top") room.top = y + size.height;
+  else room.bottom = height - y;
+  return room;
 }
 
 /** Keeps a group of `size` with its corner at (x, y) inside the area. */
