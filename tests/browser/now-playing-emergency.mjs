@@ -81,6 +81,37 @@ export async function checkEmergencyUx({ open, page, button }) {
     ),
     false,
   );
+  // A pause covers Now playing until the GM folds it. The folded strip lies
+  // behind this window, so the way back has to be in the window itself.
+  for (const width of [1280, 390]) {
+    await open(width, "watch&media&mix");
+    await button("Now playing").click();
+    await panel.waitFor();
+    assert.equal(await panel.getByText("The table is paused.").count(), 0);
+    await page.evaluate(() => {
+      window.refuseResume = true;
+      window.pauseTable({ id: "p1" });
+    });
+    const notice = page.getByRole("dialog", { name: "The table is paused." });
+    await button("Keep working", notice).click();
+    await notice.waitFor({ state: "hidden" });
+    const resume = button("Resume table", panel);
+    if (process.env.CF_SCENE_SHOTS)
+      await page.screenshot({
+        path: "src-tauri/target/paused-" + width + ".png",
+      });
+    assert.ok(
+      await panel.evaluate((node) => node.scrollWidth <= node.clientWidth),
+      "the paused header is too wide at " + width,
+    );
+    await resume.click();
+    await panel.getByText("The host did not answer.").waitFor();
+    await page.evaluate(() => (window.refuseResume = false));
+    await resume.click();
+    await panel.getByText("The table is paused.").waitFor({ state: "hidden" });
+    assert.deepEqual(await page.evaluate(() => window.resumed), ["p1"]);
+    assert.ok(await panel.isVisible());
+  }
   // Nested dialogs own the active focus and must surface their own failure
   // too. Use the controller's selected All target, which takes the run path.
   await open(1280, "watch&playingControls&camera&items");
