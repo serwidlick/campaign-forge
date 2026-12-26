@@ -1526,6 +1526,48 @@ fn players_get_nothing_from_a_pack_that_shares_itself() {
 }
 
 #[test]
+fn a_random_table_travels_with_the_session_that_rolls_on_it() {
+    let (home, away) = (table(), table());
+    let guard = home.page("creature", "Dock guard", json!({}), "Bored.");
+    let spy = home.page("character", "Spy", json!({"role": "npc"}), "Hidden.");
+    let rumours = home.page(
+        "random-table",
+        "Dockside rumours",
+        json!({"shared": true, "invented": "x"}),
+        &format!(
+            "| Weight | Rumour |\n| --- | --- |\n| 3 | [A guard]({}) wants `2d6` gold |\n| 1 | [A spy \\| or two]({}) |\n",
+            link(&guard),
+            link(&spy)
+        ),
+    );
+    let session = home.page(
+        "session",
+        "Arrival",
+        json!({"status": "planned", "beats": []}),
+        &format!("Roll on [Rumours]({}).", link(&rumours)),
+    );
+    let mut wanted = roots(&[&session]);
+    wanted.include = vec![guard];
+    let (file, _) = home.save(wanted, None, "table.zip");
+    away.import(&file, PackChoices::default()).unwrap();
+    let pages = away.state.list_elements().unwrap();
+    let named = |name: &str| pages.iter().find(|p| p.meta.name == name).unwrap();
+    let found = away
+        .state
+        .read_element(&named("Dockside rumours").meta.id)
+        .unwrap();
+    assert_eq!(found.meta.kind, "random-table");
+    assert_eq!(json!(found.meta.extra), json!({"shared": false}));
+    assert_eq!(
+        found.body.trim(),
+        format!(
+            "| Weight | Rumour |\n| --- | --- |\n| 3 | [A guard]({}) wants `2d6` gold |\n| 1 | A spy \\| or two |",
+            link(&named("Dock guard").meta.id)
+        )
+    );
+}
+
+#[test]
 fn a_page_left_out_on_import_becomes_words() {
     let from = table();
     let arc = adventure(&from);

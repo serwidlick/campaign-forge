@@ -418,6 +418,8 @@ pub(in crate::storage) const KINDS: &[Kind] = &[
         fields: &[("when", DATE), ("until", DATE)],
     },
     plain("lore"),
+    // Its rows are a Markdown table in the page's text, cleaned as any other.
+    plain("random-table"),
 ];
 
 /// Any page can have a picture.
@@ -704,9 +706,19 @@ fn every_page_kind_in_the_app_has_an_entry() {
         .unwrap()
         .0;
     let known: BTreeSet<&str> = list
-        .split("id: \"")
+        .split(" id: ")
         .skip(1)
-        .map(|part| part.split('"').next().unwrap())
+        .map(|part| {
+            // Some kinds are written as a constant from the same file.
+            let id = part.split(',').next().unwrap();
+            let quoted = id.starts_with('"').then_some(id).or_else(|| {
+                let (_, rest) = source.split_once(&format!("export const {id} = "))?;
+                rest.split(';').next()
+            });
+            quoted
+                .expect("a page kind with a readable id")
+                .trim_matches('"')
+        })
         .collect();
     let here: BTreeSet<&str> = KINDS.iter().map(|k| k.id).collect();
     assert!(known.len() > 10);

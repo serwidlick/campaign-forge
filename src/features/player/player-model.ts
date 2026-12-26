@@ -108,6 +108,13 @@ function isPlayerHeading(label: string): boolean {
   );
 }
 
+/** Whether a parsed block is the heading that starts the public part. */
+export function opensPlayerSection(token: Token): boolean {
+  return (
+    token.type === "heading" && isPlayerHeading(headingLabel(token.tokens))
+  );
+}
+
 export function playerSectionStatus(
   body: string,
 ): "section" | "whole" | "check" {

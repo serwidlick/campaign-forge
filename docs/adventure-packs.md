@@ -18,6 +18,8 @@ Open an arc and choose **Export**, or choose **Make an adventure pack** from the
 
 When a linked page stays behind, its link becomes plain words. Read them: the words themselves can give a secret away.
 
+A [random table](world-bible.md#random-tables) keeps its dice, weights and rows. Rows are cleaned like any other text, so a link to a page you left out becomes words.
+
 ### What never goes in
 
 - Notes, journal entries, conversations, playlists, import records, deleted pages and campaign settings

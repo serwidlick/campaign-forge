@@ -28,7 +28,7 @@ export {
 export { defineStatus, statusOf } from "./presence/statuses.js";
 export { defineActivity, activityOf } from "./presence/activities.js";
 export { defineIcon } from "./presence/icons.js";
-export { IDLE_AFTER, watchIdle } from "./presence/idle.js";
+export { IDLE_AFTER, tableStirred, watchIdle } from "./presence/idle.js";
 export { formatDuration } from "./presence/time.js";
 export { TableChat } from "./presence/chat.js";
 export {
