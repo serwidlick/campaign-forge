@@ -121,7 +121,12 @@ try {
   await side.getByText("At a glance").waitFor();
   assert.equal(await tab.getByLabel("Markdown source").count(), 0);
   await side.getByText("Quirk:").click();
-  await tab.keyboard.press("End");
+  // A long quirk wraps, and End would stop at the end of its first line.
+  await side
+    .locator("li p", { hasText: "Quirk:" })
+    .evaluate((line) =>
+      window.getSelection().setPosition(line, line.childNodes.length),
+    );
   await tab.keyboard.type("!");
   await tab.evaluate(() => window.flush());
   assert.equal(
