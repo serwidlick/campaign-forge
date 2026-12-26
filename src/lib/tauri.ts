@@ -29,6 +29,8 @@ import type {
   PluginAudience,
   PluginSetting,
   ChatAck,
+  ClockDecision,
+  ClockOutcome,
   ConversationSummary,
   DeviceIdentity,
   DiskChanges,
@@ -42,6 +44,10 @@ import type {
   PlayerRecord,
   ImportedDocument,
   ImportedImage,
+  ImportedProperties,
+  ImportHistory,
+  ImportProgress,
+  ImportReport,
   NoteInput,
   PdfSlice,
   PdfText,
@@ -58,7 +64,12 @@ import type {
   TableChange,
   TableCommand,
   TableSession,
+  TextMatch,
   TrashedElement,
+  VaultChoices,
+  VaultPreview,
+  VaultReview,
+  VaultScan,
 } from "./types";
 import { deviceLabel, web } from "./web-table";
 
@@ -129,6 +140,8 @@ async function webCommand(
       return web.session();
     case "table_fetch_element":
       return web.fetchElement(args.id as string);
+    case "table_search":
+      return web.search(args.query as string);
     case "table_fetch_asset":
       return web.fetchAsset(args.path as string);
     case "table_patch_sheet":
@@ -278,13 +291,14 @@ async function mediaTask<T, Update = number>(
   args: Record<string, unknown>,
   signal: AbortSignal,
   onProgress: (update: Update) => void,
+  cancelCommand = "cancel_scene_import",
 ) {
   requireMediaHost();
   signal.throwIfAborted();
   const job = crypto.randomUUID();
   const progress = new Channel<Update>();
   const cancel = () => {
-    void ipc("cancel_scene_import", { job }).catch(() => undefined);
+    void ipc(cancelCommand, { job }).catch(() => undefined);
   };
   // Cancel can reach the host before the async import registers its job.
   // Progress confirms registration, so retry once if cancellation raced it.
@@ -303,6 +317,75 @@ async function mediaTask<T, Update = number>(
     signal.removeEventListener("abort", cancel);
   }
 }
+
+function importTask<T>(
+  command: string,
+  args: Record<string, unknown>,
+  signal: AbortSignal,
+  onProgress: (progress: ImportProgress) => void,
+) {
+  return mediaTask<T, ImportProgress>(
+    command,
+    args,
+    signal,
+    onProgress,
+    "cancel_import",
+  );
+}
+
+/**
+ * Imports from an Obsidian vault or a folder of Markdown. They run only on
+ * the computer that holds the campaign. The host opens the folder picker
+ * itself, so no path on this disk ever passes through the window.
+ */
+export const vaultImport = {
+  /** Null when the GM closes the folder picker. */
+  pick(signal: AbortSignal, onProgress: (progress: ImportProgress) => void) {
+    return importTask<VaultScan | null>("pick_vault", {}, signal, onProgress);
+  },
+  /** `earlier` is the import to continue, or null to treat it as new. */
+  review(
+    token: string,
+    earlier: string | null,
+    signal: AbortSignal,
+    onProgress: (progress: ImportProgress) => void,
+  ) {
+    return importTask<VaultReview>(
+      "review_vault",
+      { token, earlier },
+      signal,
+      onProgress,
+    );
+  },
+  preview(token: string, key: string, choices: VaultChoices) {
+    return ipc<VaultPreview>("preview_vault_note", { token, key, choices });
+  },
+  run(
+    token: string,
+    choices: VaultChoices,
+    signal: AbortSignal,
+    onProgress: (progress: ImportProgress) => void,
+  ) {
+    return importTask<ImportReport>(
+      "import_vault",
+      { token, choices },
+      signal,
+      onProgress,
+    );
+  },
+  discard(token: string) {
+    return ipc<void>("discard_vault", { token });
+  },
+  history() {
+    return ipc<ImportHistory>("import_history");
+  },
+  report(id: string) {
+    return ipc<ImportReport>("import_report", { id });
+  },
+  properties(id: string) {
+    return ipc<ImportedProperties | null>("imported_properties", { id });
+  },
+};
 
 export function importSceneMedia(
   campaignId: string,
@@ -486,6 +569,23 @@ export const storage = {
     return call<CampaignMeta>("patch_campaign", {
       input: { ...patch, clearSystem: patch.system === null },
     });
+  },
+
+  /** Saves one decision about a clock, with the event it approves. Safe to
+   *  send again with the same event id. */
+  resolveClock(input: ClockDecision) {
+    return call<ClockOutcome>("resolve_clock", { input });
+  },
+
+  /** Writes the event an interrupted approval still owes. */
+  finishRecording(campaignId: string, event: string) {
+    return call<ClockOutcome>("finish_recording", { campaignId, event });
+  },
+
+  /** Whether the machine holding the campaign can review the world. A host
+   *  older than this refuses the question. */
+  worldReviewVersion() {
+    return remoteGm ? call<number>("world_review_version") : Promise.resolve(1);
   },
 
   characterPdfBytes(source: string) {
@@ -705,6 +805,14 @@ export const storage = {
     });
   },
 
+  /** What that preview's search would find in the text of its pages. */
+  searchSharedElements(query: string, playerId?: string) {
+    return call<TextMatch[]>("search_shared_elements", {
+      query,
+      playerId: playerId ?? null,
+    });
+  },
+
   readSharedElement(id: string, playerId?: string) {
     return call<Element | null>("read_shared_element", {
       id,
@@ -824,6 +932,11 @@ export const table = {
   },
   fetchElement(id: string) {
     return ipc<Element | null>("table_fetch_element", { id });
+  },
+  /** Player: the shared pages with these words in their text. Only when the
+   *  host's info has `searchV1`. */
+  search(query: string) {
+    return ipc<TextMatch[]>("table_search", { query });
   },
   fetchAsset(path: string) {
     return ipc<ArrayBuffer>("table_fetch_asset", { path });

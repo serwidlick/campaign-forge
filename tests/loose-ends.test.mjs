@@ -113,6 +113,48 @@ test("play order is one stable order for numbered, unnumbered and undated sessio
   assert.deepEqual(play.playOrder([]), { sessions: [], unplaced: 0 });
 });
 
+test("a fight on a carried-over beat counts for one session", () => {
+  const at = (...ticked) => {
+    const elements = [
+      ...sessions(3),
+      npc("guard"),
+      page("encounter", "fight", {
+        status: "done",
+        combatants: [{ id: "row", element: "guard" }],
+      }),
+    ];
+    ticked.forEach((done, i) => {
+      elements[i].beats = [
+        { id: "b", title: "Goal", done, encounterId: "fight" },
+      ];
+    });
+    return play.playRecord(elements).mentionsOf("guard");
+  };
+  assert.deepEqual(at(false, true), [1]);
+  assert.deepEqual(at(false, false), [1]);
+  // The same encounter fought twice.
+  assert.deepEqual(at(true, true), [0, 1]);
+  assert.deepEqual(at(true, false), [0]);
+});
+
+test("a faction that owns a clock is in use", () => {
+  const clock = {
+    id: "clock",
+    owner: { type: "faction", id: "smugglers" },
+    name: "Buy the harbour watch",
+    size: 6,
+    value: 4,
+  };
+  const elements = [page("faction", "smugglers"), page("faction", "idle")];
+  const loose = (clocks) =>
+    model
+      .looseEnds(elements, model.readLooseEnds(undefined), [], clocks)
+      .results.unlinked.map((r) => r.page.id);
+  assert.deepEqual(loose([clock]), ["idle"]);
+  assert.deepEqual(loose(undefined), ["idle", "smugglers"]);
+  assert.deepEqual(loose("unreadable"), ["idle", "smugglers"]);
+});
+
 test("a quest is quiet once the recent sessions leave it out", () => {
   const elements = [
     ...sessions(6, { 3: ["fourth-last"], 4: ["third-last"] }),

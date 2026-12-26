@@ -6,7 +6,6 @@ import {
   Dices,
   Eye,
   FileArchive,
-  FileUp,
   Library,
   PanelsTopLeft,
   Puzzle,
@@ -39,6 +38,7 @@ import { ErrorBanner } from "@/components/ErrorBanner";
 import { Rail, RailButton, RailDivider, RailSpacer } from "@/components/Rail";
 import { ThemePicker } from "@/components/ThemePicker";
 import { deferredPanel } from "@/components/deferred-panel";
+import { ImportMenu } from "@/features/import/ImportMenu";
 import { ImproviseNpc } from "@/features/improvise/ImproviseNpc";
 import { JournalList } from "@/features/journal/JournalList";
 import { isShared, localPreviewSource } from "@/features/player/player-model";
@@ -69,6 +69,7 @@ import { playersOf } from "@/features/table/players-model";
 import { calendarOf } from "@/features/timeline/calendar-model";
 import { CalendarSettings } from "@/features/timeline/CalendarSettings";
 import { TimelineList } from "@/features/timeline/TimelineList";
+import { WorldReview } from "@/features/timeline/WorldReview";
 import { sortForList } from "@/features/sessions/session-model";
 import { OraclePanel } from "@/features/solo/OraclePanel";
 import { readSolo } from "@/features/solo/solo-setting";
@@ -114,6 +115,9 @@ const ImportPdfPanel = deferredPanel(() =>
 );
 const LooseEndsPanel = deferredPanel(() =>
   import("@/features/loose-ends/LooseEndsPanel").then((m) => m.LooseEndsPanel),
+);
+const VaultImportPanel = deferredPanel(() =>
+  import("@/features/import/VaultImportPanel").then((m) => m.VaultImportPanel),
 );
 const PrepPanel = deferredPanel(() =>
   import("@/features/prep/PrepPanel").then((m) => m.PrepPanel),
@@ -168,6 +172,7 @@ export function BibleScreen() {
     | "table"
     | "plugins"
     | "import"
+    | "vault"
     | "prep"
     | "loose-ends"
     | "trash"
@@ -203,6 +208,7 @@ export function BibleScreen() {
   );
   const leaveTable = useTableStore((s) => s.leave);
   const [calendarOpen, updateCalendarOpen] = useState(false);
+  const [reviewOpen, updateReviewOpen] = useState(false);
   const cancelNavigation = useCampaignStore((s) => s.cancelNavigation);
   // Entering a panel is itself a navigation choice. A delayed page read
   // must not dismiss the panel and discard its local work.
@@ -212,7 +218,13 @@ export function BibleScreen() {
   }
   function setCalendarOpen(next: Parameters<typeof updateCalendarOpen>[0]) {
     cancelNavigation();
+    updateReviewOpen(false);
     updateCalendarOpen(next);
+  }
+  function setReviewOpen(next: boolean) {
+    cancelNavigation();
+    updateCalendarOpen(false);
+    updateReviewOpen(next);
   }
   // A retry from the error banner has the same destination as the original
   // click. Keep the current panel in place until the page is actually open.
@@ -225,12 +237,14 @@ export function BibleScreen() {
           v === "table" ||
           v === "plugins" ||
           v === "import" ||
+          v === "vault" ||
           v === "prep" ||
           v === "loose-ends"
             ? "elements"
             : v,
         );
         updateCalendarOpen(false);
+        updateReviewOpen(false);
       }),
     [],
   );
@@ -316,6 +330,10 @@ export function BibleScreen() {
       clearInterval(interval);
     };
   }, [playerPreview, elements, previewPlayer?.id, offline]);
+  // At another machine's table, its app answers the preview's searches.
+  const canSearch = useTableStore(
+    (s) => !s.session || s.session.info.searchV1 === true,
+  );
   // Never hold the previous audience's image while its replacement loads.
   const previewSource = useMemo(
     () =>
@@ -327,8 +345,9 @@ export function BibleScreen() {
           : [],
         previewPlayer,
         registry,
+        canSearch,
       ),
-    [publicPages, offline, elements, previewPlayer, registry],
+    [publicPages, offline, elements, previewPlayer, registry, canSearch],
   );
   // While hosting, the preview follows Show to players as a seated player
   // would: the spotlight meant for everyone, or for the player previewed
@@ -658,6 +677,7 @@ export function BibleScreen() {
   const listKind = view === "elements" ? filter?.kind : undefined;
   const bibleActive =
     view === "import" ||
+    view === "vault" ||
     view === "prep" ||
     view === "loose-ends" ||
     (view === "elements" && listKind !== "map" && listKind !== "encounter");
@@ -887,6 +907,8 @@ export function BibleScreen() {
                 selectedId={selectedId}
                 calendarOpen={calendarOpen}
                 onOpenCalendar={() => setCalendarOpen((v) => !v)}
+                reviewing={reviewOpen}
+                onReview={setReviewOpen}
               />
             ) : (
               <>
@@ -911,22 +933,11 @@ export function BibleScreen() {
                   >
                     <Plus size={14} /> New
                   </Button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setView((v) => (v === "import" ? "elements" : "import"))
-                    }
-                    title="Import a PDF and build elements from it"
-                    aria-label="Import a PDF"
-                    aria-pressed={view === "import"}
-                    className={`rounded-md p-1.5 transition-colors ${
-                      view === "import"
-                        ? "bg-ember-500/25 text-ember-200"
-                        : "text-ink-400 hover:bg-ink-800 hover:text-ink-200"
-                    }`}
-                  >
-                    <FileUp size={14} />
-                  </button>
+                  <ImportMenu
+                    active={view === "import" || view === "vault" ? view : null}
+                    onOpen={(next) => setView(next)}
+                    onClose={() => setView("elements")}
+                  />
                 </div>
 
                 {newName !== null && (
@@ -1054,15 +1065,17 @@ export function BibleScreen() {
                           ? "Journal"
                           : view === "import"
                             ? "Import a PDF"
-                            : view === "prep"
-                              ? "Prep next session"
-                              : view === "loose-ends"
-                                ? "Loose ends"
-                                : view === "trash"
-                                  ? "Recently deleted"
-                                  : filter
-                                    ? filterNames(filter).plural
-                                    : "Everything"}
+                            : view === "vault"
+                              ? "Import a vault"
+                              : view === "prep"
+                                ? "Prep next session"
+                                : view === "loose-ends"
+                                  ? "Loose ends"
+                                  : view === "trash"
+                                    ? "Recently deleted"
+                                    : filter
+                                      ? filterNames(filter).plural
+                                      : "Everything"}
               </span>
               <span className="flex-1" />
               {view === "elements" &&
@@ -1168,6 +1181,8 @@ export function BibleScreen() {
                   <GraphPanel />
                 ) : view === "import" ? (
                   <ImportPdfPanel onClose={() => setView("elements")} />
+                ) : view === "vault" ? (
+                  <VaultImportPanel onClose={() => setView("elements")} />
                 ) : view === "prep" ? (
                   <PrepPanel
                     key={`${campaign.id}:${campaign.path}:${prepVisit}`}
@@ -1182,6 +1197,8 @@ export function BibleScreen() {
                   />
                 ) : calendarOpen && view === "timeline" ? (
                   <CalendarSettings onClose={() => setCalendarOpen(false)} />
+                ) : reviewOpen && view === "timeline" ? (
+                  <WorldReview onClose={() => setReviewOpen(false)} />
                 ) : view === "elements" && filter === null && !selected ? (
                   <OverviewPanel
                     onNew={startNew}

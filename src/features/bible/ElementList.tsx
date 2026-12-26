@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from "react";
 
+import { Highlight } from "@/components/Highlight";
 import { Portrait } from "@/features/images/Portrait";
 import { portraitOf } from "@/features/images/portrait-model";
 import { isShared } from "@/features/player/player-model";
@@ -146,7 +147,7 @@ export const ElementList = memo(function ElementList({
               {isShared(e) && <SharedMark />}
             </div>
             <p className="line-clamp-2 text-[11px] leading-snug text-ink-400">
-              {highlight(snippet, query)}
+              <Highlight text={snippet} query={query} />
             </p>
           </RowButton>
         </li>
@@ -197,26 +198,4 @@ function SharedMark() {
       <Eye size={12} />
     </span>
   );
-}
-
-/** The excerpt with every occurrence of the search phrase marked. */
-function highlight(text: string, query: string): ReactNode {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return text;
-  const lower = text.toLowerCase();
-  const parts: ReactNode[] = [];
-  let from = 0;
-  for (;;) {
-    const at = lower.indexOf(needle, from);
-    if (at === -1) break;
-    if (at > from) parts.push(text.slice(from, at));
-    parts.push(
-      <mark key={at} className="rounded-sm bg-ember-500/25 px-0.5 text-ink-100">
-        {text.slice(at, at + needle.length)}
-      </mark>,
-    );
-    from = at + needle.length;
-  }
-  if (from < text.length) parts.push(text.slice(from));
-  return parts;
 }

@@ -41,7 +41,7 @@ Player backlinks come from the visible part of the body only.
 
 ### Preview as a player
 
-The **Preview** tile (the eye) at the bottom of the sidebar switches the whole window to the player view, fed from your own files. Use it to check what a handout looks like before the session. **Back to GM view** returns.
+The **Preview** tile (the eye) at the bottom of the sidebar switches the whole window to the player view, fed from your own files. Use it to check what a handout looks like before the session. Its search finds what that player's own would. **Back to GM view** returns.
 
 ## Hosting a table
 
@@ -538,13 +538,25 @@ The player view then fills the window. **Home** gathers what matters now, and **
 
 If the GM's machine goes quiet, the banner says the connection was lost and the app keeps trying until you leave or the GM is back.
 
+### Searching
+
+The search box on Home and in **What do we know?** lists pages whose name or tags match as you type. After a short pause, **In the text** adds pages with those words in what you can read, each with the sentence around them. The phone browser page searches in the same way. Type 2 to 100 characters. At most 50 pages are listed.
+
+- The GM's machine does the searching, and only in the text you would get by opening each page. Private text, hidden names, other players' notes and pages you can't open are never found, and a search never says that something was left out.
+- Names and tags are searched, but details such as map pins, sheets and dates are not. Your own notes are searched whole.
+- If the GM withdraws or changes a page, its match disappears at once.
+- With an older version of the app on the GM's machine, the box searches names and tags only, and says so.
+
 ### What's new to you
 
 A page you have not opened yet has a dot beside it. **What do we know?** shows how many there are, and its **New** filter lists only those. In the app, the **New to you** card on Home lists them too; once you have read everything it becomes **Shared with you**. Opening a page clears its dot, and **Mark all as read** clears the rest. The phone browser page has the same dots, count and filter above its list.
 
+A page you have read is marked **Updated** when what you can see of it changes, and an **Updated** filter lists those pages until you have opened them. That includes a name that was **(hidden)** and can now be read, and a newly revealed part of a map. A GM's edit to private text, or sharing the page with someone else, marks nothing. Encounters and player characters change with every turn, so they are never marked as updated.
+
 - The first time you sit down, everything already shared counts as read. Pages that arrive after that are new, even if you leave before opening any. That holds once the GM has paired your device. As a guest, sitting down again counts as a first visit if you have read none of the pages now shared, because the same name can be used at more than one table. Reloading the phone browser page does not count as sitting down again.
 - Your own notes and your own character are never marked.
-- If the GM withdraws a page and shares it again, it comes back as you left it, read or new. A GM's edit to a page you have read does not mark it again.
+- If the GM withdraws a page and shares it again, it comes back as you left it, read or new, or updated if it changed meanwhile.
+- **Updated** needs a recent version of the app on the GM's machine. After either side updates the app, pages you have read may count as seen as they are then, so a change from just before can go unmarked.
 - Each device keeps its own marks, separately for each player who uses it. When the GM pairs a guest, their marks carry over, also when it happens while they are away: join under the same name as before. If this device already has marks for that player from an earlier visit, those are kept instead. The GM can't see what you have opened, and nothing about it is written to the campaign folder.
 
 Clearing the browser's data, changing device or reaching the table at a different address starts again with nothing marked. A browser that blocks site storage, as some private windows do, shows no marks at all. The GM's **Preview** never shows them either.

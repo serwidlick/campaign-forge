@@ -6,7 +6,7 @@ A campaign is a folder. You can open it in any editor, put it in a cloud drive, 
 
 ```text
 my-campaign/
-  campaign.json              name, system, calendar, travel paces, dismissed loose ends
+  campaign.json              name, system, calendar, travel paces, clocks, dismissed loose ends
   elements/
     character/
       harbourmaster-ivel.md
@@ -39,6 +39,8 @@ my-campaign/
     playlists/                ordered cues and private notes
     bookmarks/                saved camera positions
     .trash/                   deleted scene files
+  imports/
+    b7f3…a20.json             what a vault import made, and its original properties
   conversations/
     3f2b…e91.json             saved assistant conversations
   .trash/
@@ -143,9 +145,41 @@ The pause button is on unless `pause` is `false`. Each entry needs an `id` of it
 
 An entry the app cannot read is ignored, so the page is listed again. Delete `looseEnds` to start over. Players never receive any of it.
 
+Two more settings appear once you use [faction clocks and Move date](timeline-and-calendar.md#moving-the-date). Players never receive them.
+
+```json
+"clocks": [
+  {
+    "id": "4c1f09ae-2d7b-4e60-9a35-1f8c6b7d2e10",
+    "owner": { "type": "faction", "id": "7f0c6a2e-1b1a-4f5c-9d2e-0e4f3a2b1c0d" },
+    "name": "Buy the harbour watch",
+    "size": 6,
+    "value": 4,
+    "every": 7,
+    "through": { "year": 1492, "month": 12, "day": 8 },
+    "outcome": "The harbour watch answers to the Smugglers"
+  }
+],
+"worldReview": {
+  "through": { "year": 1492, "month": 12, "day": 1 },
+  "seen": [{ "event": "9a1b0c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d" }]
+}
+```
+
+- **`clocks`** lists every clock with the page it belongs to. `every` is the interval in days and `through` the date it has been counted through. Both are absent on a clock ticked by hand. A full clock can also have `completed`, the date it filled, and `event`, the event that recorded it. Entries the app cannot read, and clocks on other kinds of page, are kept.
+- **`worldReview`** holds how far events have been reviewed. `seen` lists events already decided in an unfinished review, with `when` if you kept one on that date, and events a clock wrote. `recording` appears only while an approved event is being written. Leave it there: the app uses it to finish.
+
 ## Assistant conversations
 
 `conversations/` holds one JSON file per [assistant](assistant.md) conversation: its title and dates, the chat as you saw it, and the exact transcript sent to Anthropic, which the app replays when you reopen it. They are GM-only and never shown to players. Deleting a file removes that conversation from the list; the rest of the campaign does not depend on them. If you keep the campaign in git and do not want them tracked, add `conversations/` to your `.gitignore`.
+
+## Import records
+
+`imports/` holds one JSON file for each [imported vault](importing-a-vault.md): the path of every note within the vault, the page it made, its original properties, the links that were changed and what was left out. It never holds the vault's location on your computer. Players and GMs on other devices cannot read it.
+
+Importing the vault again uses this file to recognise your pages. If you delete it, the pages keep working, but the imported properties are gone and the vault is treated as new.
+
+A folder called `imports/.staging-…` holds an import that is still being written. The app removes it when the import ends. If one remains, see [If something goes wrong](importing-a-vault.md#if-something-goes-wrong).
 
 ## Recently deleted
 
@@ -159,7 +193,7 @@ On the desktop that holds your campaign, press **Back up now** at the foot of th
 
 Keep this archive private. The ZIP is unencrypted and includes GM notes, maps, PDFs, saved assistant conversations and recently deleted files. Git metadata (`.git`) is excluded. Symbolic links and junctions stop the backup so you can resolve them before trying again.
 
-Backups include the full private recordings, completed playback copies, indexes and approvals. Someone with the archive can access the entire original, including material outside a shared cut. Temporary import files are skipped. Let imports and conversion finish before backing up. Check the total size in **Scenes → Media** when planning space for large videos and repeated backups.
+Backups include the full private recordings, completed playback copies, indexes and approvals. Someone with the archive can access the entire original, including material outside a shared cut. Import records are included. Temporary import files are skipped. Let imports and conversion finish before backing up. Check the total size in **Scenes → Media** when planning space for large videos and repeated backups.
 
 To give players a handout today, [share the relevant page at the table](playing-at-the-table.md#what-players-see). The [export plan](plans/campaign-and-handout-exports.md) describes proposed print, PDF and offline HTML options for public material.
 

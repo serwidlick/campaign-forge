@@ -41,6 +41,7 @@ const TITLES: Record<Rule, string> = {
 export function LooseEndsPanel({ onClose }: { onClose: () => void }) {
   const campaignId = useCampaignStore((s) => s.campaign?.id);
   const saved = useCampaignStore((s) => s.campaign?.looseEnds);
+  const clocks = useCampaignStore((s) => s.campaign?.clocks);
   const elements = useCampaignStore((s) => s.elements);
   const navigate = useCampaignStore((s) => s.navigate);
   const holdMain = useCampaignStore((s) => s.holdMain);
@@ -59,8 +60,8 @@ export function LooseEndsPanel({ onClose }: { onClose: () => void }) {
   const settings = useMemo(() => readLooseEnds(saved), [saved]);
   const scenePages = scenes.state === "checked" ? scenes.pages : undefined;
   const report = useMemo(
-    () => looseEnds(elements, settings, scenePages),
-    [elements, settings, scenePages],
+    () => looseEnds(elements, settings, scenePages, clocks),
+    [elements, settings, scenePages, clocks],
   );
   const { results, dismissed } = report;
 
@@ -210,7 +211,7 @@ export function LooseEndsPanel({ onClose }: { onClose: () => void }) {
           {section(
             "unlinked",
             <>
-              Pages that no other page, map or encounter points to. Arcs,
+              Pages that no other page, map, encounter or clock points to. Arcs,
               sessions, journal entries, notes, random tables, player characters
               and dated events are left out. {sceneNote(scenes)}
             </>,

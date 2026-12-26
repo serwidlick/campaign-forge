@@ -4,6 +4,7 @@
  * dismissals and the chosen number of sessions live in `campaign.json` under
  * `looseEnds`.
  */
+import { readClocks } from "@/features/factions/clock-model";
 import {
   byName,
   playRecord,
@@ -198,12 +199,13 @@ function standsAlone(page: ElementSummary): boolean {
 
 /**
  * The whole report. `scenePages` are the ids saved scenes use, when they
- * could be read.
+ * could be read; `clocks` is the campaign's setting as stored.
  */
 export function looseEnds(
   elements: ElementSummary[],
   settings: LooseEndsSettings,
   scenePages: Iterable<string> = [],
+  clocks: unknown = undefined,
 ): LooseEndsReport {
   const { sessions, unplaced, mentionsOf } = playRecord(elements);
   const firstRecent = sessions.length - settings.sessions;
@@ -232,6 +234,8 @@ export function looseEnds(
 
   const byId = new Map(elements.map((e) => [idKey(e.id), e]));
   const referred = new Set(Array.from(scenePages, idKey));
+  for (const { owner } of readClocks(clocks).clocks)
+    referred.add(idKey(owner.id));
   for (const page of elements) {
     for (const id of referencesOf(page))
       if (id !== idKey(page.id)) referred.add(id);

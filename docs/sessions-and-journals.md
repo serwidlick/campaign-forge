@@ -53,19 +53,31 @@ To change the odds or the words, open **Choose oracle tables…** and pick a tab
 
 ## Prep next session
 
-**Prep next session** gathers what you need for the next evening on one page. Open it from the top of the **Everything** view, or from a planned session's panel, which picks that session as the next one. The page follows fixed rules over your own files. It changes nothing and does not use the assistant.
+**Prep next session** gathers what you need for the next evening on one page. Open it from the top of the **Everything** view, or from a planned session's panel, which picks that session as the next one. The page follows fixed rules over your own files and does not use the assistant. It changes nothing unless you carry a beat over or add a session.
 
 At the top are the two sessions it is about. The **last session** is the played one with the highest number, or the latest date if none has a number. The **next session** is the planned one with the lowest number above that, or else the earliest date from today onwards. Pick another in either menu; your choice lasts until you close the page.
 
 - **Last time** shows every journal entry that belongs to the last session, newest first and in full. Without one, it shows the session's own page. Pictures are marked, not shown; open the entry to see how it is written.
-- **Unfinished beats** are the last session's beats you have not ticked off.
+- **Unfinished beats** are the last session's beats you have not ticked off. [Carry them over](#carry-a-beat-over) from here.
 - **Quests in play** are the quests linked from either session, their journal entries or their arcs. The page does not know whether a quest is over.
 - **Characters likely** lists NPCs with the reasons they may appear: they are in an encounter on an unfinished beat of either session, or linked from the next session, the last session, its journal entries, a quest in play or the next session's arc.
-- **Planned for next time** shows the next session's beats.
+- **Planned for next time** shows the next session's beats. With no session planned, **New session** adds one to the last session's arc and opens it. Choose **Prep next session** in its panel to come back.
 
 Only links and encounters count. A name typed into a beat finds nobody, so type **@** in the next session's notes to link the people you expect.
 
 Click the name of a session, journal entry, encounter, quest or character to open it in place of the page, or Ctrl+click to open it beside the page and keep both in view. Beats have no page of their own; open their session to change them. Players never see this page.
+
+### Carry a beat over
+
+Choose **Carry over** beside an unfinished beat to add a copy to the end of the next session's beats, with its title, notes and encounter. The original stays in the last session, still unfinished, so scene cues linked to it keep working. A session has one main encounter and one cliffhanger; if the next one already has them, the copy becomes an ordinary beat.
+
+The copy is of the beat as it is now, including anything you have just typed. The sessions can be open beside the page while you do this. If someone else changed the next session, the copy is added to their version.
+
+Once the next session has a beat with the same title and encounter, the button is replaced by **Already in #13**. Notes count too if the beat has no title, or if the last session has another beat with that title and encounter. If you rename the copy, you can carry the beat over again. If the app could not confirm that a copy was saved, try again: it checks first and never adds the same copy twice.
+
+A beat is not carried over if it has been ticked off or deleted in the meantime, if the next session has been played or deleted, or if either session has changes that could not be saved. The page says which. A GM who joined from another computer can carry beats over while connected to the host.
+
+Beats are never sent to players. Carrying one over to a shared session shows them nothing new, and the session is not marked as changed for them.
 
 ## Loose ends
 
@@ -84,7 +96,7 @@ The page counts sessions, not days, so a group that meets monthly does not see e
 
 - **Quiet quests** are quests no recent session mentions. Quests marked complete or dropped in their file, and quests made on or after the date of the oldest recent session, are left out.
 - **Seen once** lists NPCs mentioned in exactly one session, before the recent ones. Player characters, factions and locations are not checked.
-- **Nothing links here** lists pages that no other page links to and that no arc, journal, beat, encounter, map pin, territory or [scene](playing-at-the-table.md#prepare-and-switch-scenes) uses. Arcs, sessions, journal entries, notes, random tables, player characters and events with an in-world date are left out. If the page says scenes are not checked, the computer hosting your campaign needs a newer version of the app.
+- **Nothing links here** lists pages that no other page links to and that no arc, journal, beat, encounter, map pin, territory, [faction clock](timeline-and-calendar.md#moving-the-date) or [scene](playing-at-the-table.md#prepare-and-switch-scenes) uses. Arcs, sessions, journal entries, notes, random tables, player characters and events with an in-world date are left out. If the page says scenes are not checked, the computer hosting your campaign needs a newer version of the app.
 
 The first two lists start once you have played as many sessions as you chose. Sessions are ordered by number. One without a number goes by its date, and one with neither is left out; the page tells you how many.
 

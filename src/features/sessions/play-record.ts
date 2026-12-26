@@ -112,13 +112,28 @@ export function playRecord(elements: ElementSummary[]): PlayRecord {
     else map.set(key, new Set([at]));
   };
 
+  // A beat carried over leaves its original behind, unticked, with the same
+  // encounter. That fight belongs to the session that ticked it off, or else
+  // to the last one that had it.
+  const fought = new Map<string, { at: number; done: boolean }>();
+  order.sessions.forEach((session, at) => {
+    for (const { encounterId, done } of readSession(session).beats) {
+      if (!encounterId) continue;
+      const key = idKey(encounterId);
+      if (done || !fought.get(key)?.done) fought.set(key, { at, done });
+    }
+  });
+
   order.sessions.forEach((session, at) => {
     add(records, session.id, at);
     for (const beat of readSession(session).beats) {
       const page = beat.encounterId && byId.get(idKey(beat.encounterId));
       if (!page || page.type !== "encounter") continue;
       const { status, combatants } = readEncounter(page);
-      if (!beat.done && status === "planned") continue;
+      if (!beat.done) {
+        const last = fought.get(idKey(page.id));
+        if (status === "planned" || last?.done || last?.at !== at) continue;
+      }
       add(records, page.id, at);
       for (const c of combatants) if (c.element) add(mentions, c.element, at);
     }

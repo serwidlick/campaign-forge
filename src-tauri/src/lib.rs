@@ -1,5 +1,7 @@
 mod commands;
 mod identity;
+#[cfg(desktop)]
+mod import_jobs;
 mod pdf;
 #[cfg(desktop)]
 mod scene_media;
@@ -24,6 +26,7 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder
         .manage(scene_media::Imports::default())
+        .manage(import_jobs::ImportJobs::default())
         .register_asynchronous_uri_scheme_protocol("sceneclip", scene_media::serve)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_http::init())
@@ -50,6 +53,8 @@ pub fn run() {
             commands::patch_campaign,
             commands::list_plugins,
             commands::set_plugin_audience,
+            commands::resolve_clock,
+            commands::finish_recording,
             commands::table_safety,
             commands::edit_table_safety,
             commands::list_elements,
@@ -75,6 +80,24 @@ pub fn run() {
             commands::read_document_text,
             commands::slice_document_pages,
             commands::save_document_text,
+            #[cfg(desktop)]
+            import_jobs::pick_vault,
+            #[cfg(desktop)]
+            import_jobs::review_vault,
+            #[cfg(desktop)]
+            import_jobs::preview_vault_note,
+            #[cfg(desktop)]
+            import_jobs::import_vault,
+            #[cfg(desktop)]
+            import_jobs::discard_vault,
+            #[cfg(desktop)]
+            import_jobs::cancel_import,
+            #[cfg(desktop)]
+            import_jobs::import_history,
+            #[cfg(desktop)]
+            import_jobs::import_report,
+            #[cfg(desktop)]
+            import_jobs::imported_properties,
             commands::search_elements,
             commands::list_conversations,
             commands::read_conversation,
@@ -82,6 +105,7 @@ pub fn run() {
             commands::delete_conversation,
             commands::list_shared_elements,
             commands::read_shared_element,
+            commands::search_shared_elements,
             table::read_shared_asset,
             table::table_start_hosting,
             table::table_stop_hosting,
@@ -116,6 +140,7 @@ pub fn run() {
             table::table_leave,
             table::table_session,
             table::table_fetch_element,
+            table::table_search,
             table::table_fetch_asset,
             table::table_update_sheet,
             table::table_patch_sheet,
