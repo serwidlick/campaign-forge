@@ -53,6 +53,8 @@ pub fn run() {
             commands::patch_campaign,
             commands::list_plugins,
             commands::set_plugin_audience,
+            commands::resolve_clock,
+            commands::finish_recording,
             commands::table_safety,
             commands::edit_table_safety,
             commands::list_elements,
