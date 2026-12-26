@@ -6,7 +6,7 @@
  *
  * To add a plugin: list it in `BUILT_IN` (src-tauri/src/storage/plugins.rs)
  * and give it a surface here. The same surface serves the GM's Plugins
- * screen and the player view.
+ * screen and the player view, unless it has a `GmSurface` for the former.
  *
  * A plugin that already has its place on screen has no panel to open and
  * says where it is instead (`where`). Chat is one: it lives on the
@@ -14,8 +14,10 @@
  * it stays within reach while the map or a scene is showing, with its
  * unread counts on the bubbles.
  */
-import { Dice5, MessagesSquare, type LucideIcon } from "lucide-react";
+import { Backpack, Dice5, MessagesSquare, type LucideIcon } from "lucide-react";
 import type { ComponentType } from "react";
+
+import { deferredPanel } from "@/components/deferred-panel";
 
 import { DiceTray } from "./DiceTray";
 
@@ -23,14 +25,28 @@ export interface PluginSurface {
   icon: LucideIcon;
   /** The panel it opens in, for a plugin that has one. */
   Surface?: ComponentType;
+  /** The GM's own panel, where that is a different one. It prepares what
+   *  players get, so it stays open to the GM under Players only. */
+  GmSurface?: ComponentType;
   /** Where to find it, for a plugin that is already on screen. */
   where?: string;
   /** What being off means, for a plugin whose absence would be missed. */
   whenOff?: string;
 }
 
+const PlayerStash = deferredPanel(() =>
+  import("@/features/stash/PlayerStash").then((m) => m.PlayerStash),
+);
+const StashEditor = deferredPanel(() =>
+  import("@/features/stash/StashEditor").then((m) => m.StashEditor),
+);
+
 const SURFACES = new Map<string, PluginSurface>([
   ["dice-tray", { icon: Dice5, Surface: DiceTray }],
+  [
+    "party-stash",
+    { icon: Backpack, Surface: PlayerStash, GmSurface: StashEditor },
+  ],
   [
     "chat",
     {

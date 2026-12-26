@@ -4,11 +4,17 @@ import { deferredPanel } from "@/components/deferred-panel";
 import { ArcPanel } from "@/features/sessions/ArcPanel";
 import { SessionPanel } from "@/features/sessions/SessionPanel";
 import { JournalPanel } from "@/features/journal/JournalPanel";
+import { ClockPanel } from "@/features/factions/ClockPanel";
 import { EventPanel } from "@/features/timeline/EventPanel";
 import { CharacterSheet5e } from "@/features/templates/CharacterSheet5e";
 import { rulesOf } from "@/features/templates/rulesets";
 import { StatBlock5e } from "@/features/templates/StatBlock5e";
+import { RandomTableBody } from "@/features/tables/RandomTableBody";
 import { RandomTablePanel } from "@/features/tables/RandomTablePanel";
+import {
+  TableViewContext,
+  useTableViewState,
+} from "@/features/tables/table-view";
 import type { Element } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
 
@@ -25,6 +31,16 @@ const MapPanel = deferredPanel(() =>
  * header, Markdown body and backlinks; sessions and arcs add structure above.
  */
 export function ElementEditorFor({ element }: { element: Element }) {
+  // Around every kind, so changing the kind keeps the editor mounted.
+  const tableView = useTableViewState();
+  return (
+    <TableViewContext value={tableView}>
+      <KindEditor element={element} />
+    </TableViewContext>
+  );
+}
+
+function KindEditor({ element }: { element: Element }) {
   const campaign = useCampaignStore((s) => s.campaign);
   const rules = rulesOf(campaign);
   switch (element.type) {
@@ -84,6 +100,13 @@ export function ElementEditorFor({ element }: { element: Element }) {
           panel={<EventPanel element={element} />}
         />
       );
+    case "faction":
+      return (
+        <ElementEditor
+          element={element}
+          panel={<ClockPanel element={element} />}
+        />
+      );
     case "document":
       return (
         <ElementEditor
@@ -109,6 +132,7 @@ export function ElementEditorFor({ element }: { element: Element }) {
       return (
         <ElementEditor
           element={element}
+          BodyEditor={RandomTableBody}
           panel={(body) => <RandomTablePanel element={element} body={body} />}
         />
       );

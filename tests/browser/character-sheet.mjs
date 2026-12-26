@@ -117,6 +117,60 @@ try {
   assert.deepEqual(reconciled.patch.changes, [
     { path: ["hp", "current"], value: 12 },
   ]);
+
+  // An item from the party stash lands under an unsaved edit: both stay, and
+  // nobody is asked anything.
+  const land = () =>
+    page.evaluate(() => {
+      window.land = (sheet) => ({
+        ...sheet,
+        currency: { ...sheet.currency, gp: 77 },
+        inventory: [
+          ...sheet.inventory,
+          {
+            id: "c0ffee12",
+            name: "Claimed ring",
+            qty: 1,
+            weight: "",
+            notes: "",
+          },
+        ],
+      });
+    });
+  await land();
+  await hp.fill("9");
+  const merged = await flush();
+  assert.equal(merged.baseVersion, "landed");
+  assert.equal(merged.sheet.hp.current, 9);
+  assert.equal(merged.sheet.currency.gp, 77);
+  assert.equal(merged.sheet.inventory.at(-1).name, "Claimed ring");
+  assert.deepEqual(merged.patch.changes, [
+    { path: ["hp", "current"], value: 9 },
+  ]);
+  assert.equal(await alert.count(), 0);
+
+  // Coins changed on both sides can't both be right. The way out keeps
+  // everything else.
+  await land();
+  await page.evaluate(() => {
+    const { land } = window;
+    window.land = (sheet) => {
+      const next = land(sheet);
+      return { ...next, currency: { ...next.currency, gp: 90 } };
+    };
+  });
+  await hp.fill("8");
+  await page.getByLabel("gp", { exact: true }).fill("70");
+  assert.equal(await page.evaluate(() => window.flushSheet()), false);
+  assert.match(
+    await alert.innerText(),
+    /currency.gp · Your draft 70 · Host 90/,
+  );
+  await button("Use the host’s values there and keep my other edits").click();
+  await alert.waitFor({ state: "hidden" });
+  const settled = await flush();
+  assert.equal(settled.sheet.hp.current, 8);
+  assert.equal(settled.sheet.currency.gp, 90);
   assert.deepEqual(errors, []);
   console.log("React character sheet interactions passed");
 } finally {

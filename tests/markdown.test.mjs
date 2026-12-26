@@ -26,6 +26,14 @@ test("bypass lossy editor conversion for unsupported Markdown, including nested 
     "> - [x] Found",
     "before\n\n<!-- GM only -->\n\nafter",
     "[map][link]\n\n[link]: scene.png",
+    "Ask [[Ivel]]",
+    "- **see** [[Places/*Inn*|the inn]]",
+    "![[map.canvas]]",
+    "> [!warning] Traps\n> Two of them",
+    "A claim[^1]",
+    "%%\n\nThe butler_did it\n\n%%",
+    "so ==very_loud==",
+    "$a_b$ and\n\n$\nx\n$",
   ]) {
     assert.equal(needsMarkdownSource(body), true, body);
   }
@@ -38,6 +46,9 @@ test("ordinary prose, element links and literal code stay rich text", () => {
     "## Players know\r\n\r\nThe gate is open.",
     "Dungeons &amp; Dragons, 1 &lt; 2 &gt; 0",
     "\\[note\\] and \\*literal stars\\*",
+    "`[[Ivel]]` costs $5, or $6 for two",
+    "```md\n[[Ivel]] %%x%%\n```",
+    "if a == b == c",
     "`\\## Players know`",
     "```md\n\\- Example\n&#35;# Players know\n```",
     "\`![example](example.png)\`",
@@ -117,6 +128,11 @@ test("editing another paragraph preserves Markdown on reopen", () => {
     ["[map](<assets/(keep).pdf> 'Castle map')", false],
     ["[map](assets/(keep(2)).pdf)", false],
     ["[Inn](cf://element/123)", false],
+    ["Ask [[Ivel|her]] and ![[ivel.png]]", true],
+    ["> [!warning]- Traps\n> Two of them", true],
+    ["A claim[^1] and ^[inline]", true],
+    ["%%the butler_did it%%", true],
+    ["$a_b$", true],
     ["```md\nUse ``` for code.\n```", false],
   ]) {
     const body = block + "\n\nLater";

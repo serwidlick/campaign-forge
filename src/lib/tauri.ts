@@ -29,6 +29,8 @@ import type {
   PluginAudience,
   PluginSetting,
   ChatAck,
+  ClockDecision,
+  ClockOutcome,
   ConversationSummary,
   DeviceIdentity,
   DiskChanges,
@@ -42,6 +44,10 @@ import type {
   PlayerRecord,
   ImportedDocument,
   ImportedImage,
+  ImportedProperties,
+  ImportHistory,
+  ImportProgress,
+  ImportReport,
   NoteInput,
   PdfSlice,
   PdfText,
@@ -58,8 +64,30 @@ import type {
   TableChange,
   TableCommand,
   TableSession,
+  TextMatch,
   TrashedElement,
+  PackChoices,
+  PackDetails,
+  PackExportReview,
+  PackImportReview,
+  PackReport,
+  PackRow,
+  PackSelection,
+  PastPack,
+  VaultChoices,
+  VaultPreview,
+  VaultReview,
+  VaultScan,
 } from "./types";
+import type {
+  ClaimState,
+  SharedStash,
+  StashChange,
+  StashClaimInput,
+  StashGift,
+  StashSettlement,
+  StashView,
+} from "./stash-types";
 import { deviceLabel, web } from "./web-table";
 
 // ---- Where commands run ------------------------------------------------------
@@ -129,6 +157,8 @@ async function webCommand(
       return web.session();
     case "table_fetch_element":
       return web.fetchElement(args.id as string);
+    case "table_search":
+      return web.search(args.query as string);
     case "table_fetch_asset":
       return web.fetchAsset(args.path as string);
     case "table_patch_sheet":
@@ -143,6 +173,10 @@ async function webCommand(
         args.combatant as string,
         args.cell as [number, number],
       );
+    case "table_claim_stash":
+      return web.claimStash(args.claim as StashClaimInput);
+    case "table_return_stash":
+      return web.returnStash(args.claim as string);
     case "table_create_note":
       return web.createNote(args.input as NoteInput);
     case "table_update_note":
@@ -206,6 +240,12 @@ export function sceneCommand<T>(input: Record<string, unknown>): Promise<T> {
   return call<T>("scene_command", {
     input: { ...input, ...sceneCapabilities },
   });
+}
+
+/** The element ids saved scenes use, and how many scene files are damaged. */
+export interface ScenePages {
+  pages: string[];
+  unreadable: number;
 }
 
 /** Read-only GM projection. The host still rechecks any publication. */
@@ -272,13 +312,14 @@ async function mediaTask<T, Update = number>(
   args: Record<string, unknown>,
   signal: AbortSignal,
   onProgress: (update: Update) => void,
+  cancelCommand = "cancel_scene_import",
 ) {
   requireMediaHost();
   signal.throwIfAborted();
   const job = crypto.randomUUID();
   const progress = new Channel<Update>();
   const cancel = () => {
-    void ipc("cancel_scene_import", { job }).catch(() => undefined);
+    void ipc(cancelCommand, { job }).catch(() => undefined);
   };
   // Cancel can reach the host before the async import registers its job.
   // Progress confirms registration, so retry once if cancellation raced it.
@@ -297,6 +338,151 @@ async function mediaTask<T, Update = number>(
     signal.removeEventListener("abort", cancel);
   }
 }
+
+function importTask<T>(
+  command: string,
+  args: Record<string, unknown>,
+  signal: AbortSignal,
+  onProgress: (progress: ImportProgress) => void,
+) {
+  return mediaTask<T, ImportProgress>(
+    command,
+    args,
+    signal,
+    onProgress,
+    "cancel_import",
+  );
+}
+
+/**
+ * Imports from an Obsidian vault or a folder of Markdown. They run only on
+ * the computer that holds the campaign. The host opens the folder picker
+ * itself, so no path on this disk ever passes through the window.
+ */
+export const vaultImport = {
+  /** Null when the GM closes the folder picker. */
+  pick(signal: AbortSignal, onProgress: (progress: ImportProgress) => void) {
+    return importTask<VaultScan | null>("pick_vault", {}, signal, onProgress);
+  },
+  /** `earlier` is the import to continue, or null to treat it as new. */
+  review(
+    token: string,
+    earlier: string | null,
+    signal: AbortSignal,
+    onProgress: (progress: ImportProgress) => void,
+  ) {
+    return importTask<VaultReview>(
+      "review_vault",
+      { token, earlier },
+      signal,
+      onProgress,
+    );
+  },
+  preview(token: string, key: string, choices: VaultChoices) {
+    return ipc<VaultPreview>("preview_vault_note", { token, key, choices });
+  },
+  run(
+    token: string,
+    choices: VaultChoices,
+    signal: AbortSignal,
+    onProgress: (progress: ImportProgress) => void,
+  ) {
+    return importTask<ImportReport>(
+      "import_vault",
+      { token, choices },
+      signal,
+      onProgress,
+    );
+  },
+  discard(token: string) {
+    return ipc<void>("discard_vault", { token });
+  },
+  history() {
+    return ipc<ImportHistory>("import_history");
+  },
+  report(id: string) {
+    return ipc<ImportReport>("import_report", { id });
+  },
+  properties(id: string) {
+    return ipc<ImportedProperties | null>("imported_properties", { id });
+  },
+};
+
+/**
+ * Adventure packs, on the computer that holds the campaign. The host opens
+ * both file dialogs, so the window only ever holds a pack's token.
+ */
+export const adventurePack = {
+  contents(selection: PackSelection) {
+    return ipc<PackRow[]>("pack_contents", { selection });
+  },
+  past() {
+    return ipc<PastPack[]>("past_packs");
+  },
+  /** Builds the pack to read. `packId` makes the next release of it. */
+  review(
+    selection: PackSelection,
+    details: PackDetails,
+    packId: string | null,
+    signal: AbortSignal,
+    onProgress: (progress: ImportProgress) => void,
+  ) {
+    return importTask<PackExportReview>(
+      "review_pack",
+      { selection, details, packId },
+      signal,
+      onProgress,
+    );
+  },
+  /** The new file's name, or null when the GM closes the dialog. */
+  save(
+    token: string,
+    fileName: string,
+    rights: boolean,
+    signal: AbortSignal,
+    onProgress: (progress: ImportProgress) => void,
+  ) {
+    return importTask<string | null>(
+      "save_pack",
+      { token, fileName, rights },
+      signal,
+      onProgress,
+    );
+  },
+  /** Null when the GM closes the file picker. */
+  pick(signal: AbortSignal, onProgress: (progress: ImportProgress) => void) {
+    return importTask<PackImportReview | null>(
+      "pick_pack",
+      {},
+      signal,
+      onProgress,
+    );
+  },
+  /** One file of the open pack, byte for byte. */
+  file(token: string, path: string) {
+    return ipc<ArrayBuffer>("pack_file", { token, path });
+  },
+  /** One page as this campaign would get it. */
+  preview(token: string, id: string, choices: PackChoices) {
+    return ipc<string>("preview_pack_page", { token, id, choices });
+  },
+  run(
+    token: string,
+    choices: PackChoices,
+    signal: AbortSignal,
+    onProgress: (progress: ImportProgress) => void,
+  ) {
+    return importTask<PackReport>(
+      "import_pack",
+      { token, choices },
+      signal,
+      onProgress,
+    );
+  },
+  discard(token: string) {
+    return ipc<void>("discard_pack", { token });
+  },
+};
 
 export function importSceneMedia(
   campaignId: string,
@@ -482,6 +668,23 @@ export const storage = {
     });
   },
 
+  /** Saves one decision about a clock, with the event it approves. Safe to
+   *  send again with the same event id. */
+  resolveClock(input: ClockDecision) {
+    return call<ClockOutcome>("resolve_clock", { input });
+  },
+
+  /** Writes the event an interrupted approval still owes. */
+  finishRecording(campaignId: string, event: string) {
+    return call<ClockOutcome>("finish_recording", { campaignId, event });
+  },
+
+  /** Whether the machine holding the campaign can review the world. A host
+   *  older than this refuses the question. */
+  worldReviewVersion() {
+    return remoteGm ? call<number>("world_review_version") : Promise.resolve(1);
+  },
+
   characterPdfBytes(source: string) {
     return call<ArrayBuffer>("character_pdf_bytes", { source });
   },
@@ -659,6 +862,11 @@ export const storage = {
     return call<SearchHit[]>("search_elements", { query, limit });
   },
 
+  /** Which pages saved scenes use. A host older than this refuses it. */
+  listScenePages(campaignId: string) {
+    return sceneCommand<ScenePages>({ action: "pageReferences", campaignId });
+  },
+
   /** Raw bytes of an asset by campaign-relative path. */
   readAsset(path: string) {
     return remoteGm
@@ -694,6 +902,14 @@ export const storage = {
     });
   },
 
+  /** What that preview's search would find in the text of its pages. */
+  searchSharedElements(query: string, playerId?: string) {
+    return call<TextMatch[]>("search_shared_elements", {
+      query,
+      playerId: playerId ?? null,
+    });
+  },
+
   readSharedElement(id: string, playerId?: string) {
     return call<Element | null>("read_shared_element", {
       id,
@@ -725,6 +941,28 @@ export const plugins = {
       id,
       audience,
     });
+  },
+};
+
+/** The GM's side of the party stash, `stash/party.md`. */
+export const stash = {
+  read() {
+    return call<StashView>("read_stash");
+  },
+  edit(campaignId: string, change: StashChange) {
+    return call<StashView>("edit_stash", { input: { campaignId, change } });
+  },
+  give(input: StashGift) {
+    return call<StashView>("give_stash", { input });
+  },
+  settle(campaignId: string, claim: string, action: StashSettlement) {
+    return call<StashView>("settle_stash", {
+      input: { campaignId, claim, action },
+    });
+  },
+  /** What a player would see of it, or anyone; null while it is closed. */
+  shared(playerId: string | null) {
+    return call<SharedStash | null>("shared_stash", { playerId });
   },
 };
 
@@ -814,6 +1052,11 @@ export const table = {
   fetchElement(id: string) {
     return ipc<Element | null>("table_fetch_element", { id });
   },
+  /** Player: the shared pages with these words in their text. Only when the
+   *  host's info has `searchV1`. */
+  search(query: string) {
+    return ipc<TextMatch[]>("table_search", { query });
+  },
   fetchAsset(path: string) {
     return ipc<ArrayBuffer>("table_fetch_asset", { path });
   },
@@ -824,6 +1067,15 @@ export const table = {
   /** Player: move your own character's token on an encounter's battle map. */
   moveToken(encounter: string, combatant: string, cell: [number, number]) {
     return ipc<void>("table_move_token", { encounter, combatant, cell });
+  },
+  /** Player: take something from the party stash. Repeating a claim with the
+   *  same ID answers what became of the first one. */
+  claimStash(claim: StashClaimInput) {
+    return ipc<{ state: ClaimState }>("table_claim_stash", { claim });
+  },
+  /** Player: put back something you took, or withdraw a request. */
+  returnStash(claim: string) {
+    return ipc<{ state: ClaimState }>("table_return_stash", { claim });
   },
   /** Player: write a note into the GM's campaign folder, as yours. */
   createNote(input: NoteInput) {

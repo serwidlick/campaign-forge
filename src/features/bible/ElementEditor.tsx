@@ -5,12 +5,20 @@ import {
   ArrowRight,
   ArrowLeft,
   ChevronDown,
+  Dices,
   Eye,
   EyeOff,
   Presentation,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+} from "react";
 
 import { Button } from "@/components/Button";
 import {
@@ -51,10 +59,16 @@ import {
   matchesSharedDraft,
   shareDraft,
 } from "./player-section";
-import { insertIntoEditor, insertIntoSource } from "./insert-block";
+import {
+  insertIntoEditor,
+  insertIntoSource,
+  type Placing,
+} from "./insert-block";
+import { ImportedProperties } from "@/features/import/ImportedProperties";
 import { MentionPopup } from "./MentionPopup";
 import { RelationsSection } from "./RelationsSection";
 import { PageLinkPicker } from "./PageLinkPicker";
+import { RollOnTable } from "@/features/tables/RollOnTable";
 
 const AUTOSAVE_MS = 600;
 
@@ -63,6 +77,13 @@ interface Props {
   /** Kind-specific controls rendered between the header and the body. One
    *  that depends on the body is given the text as typed, saved or not. */
   panel?: React.ReactNode | ((body: string) => React.ReactNode);
+  /** Wraps the Markdown text area, given as children, in an editor of its
+   *  own. It changes the same draft, so autosave and conflicts still apply. */
+  BodyEditor?: ComponentType<{
+    body: string;
+    onChange: (body: string) => void;
+    children: React.ReactNode;
+  }>;
 }
 
 function getMentionItems(query: string): ElementSummary[] {
@@ -74,7 +95,7 @@ function getMentionItems(query: string): ElementSummary[] {
  * when the selection changes; the component owns a debounced autosave and
  * flushes it on unmount.
  */
-export function ElementEditor({ element, panel }: Props) {
+export function ElementEditor({ element, panel, BodyEditor }: Props) {
   const saveElement = useCampaignStore((s) => s.saveElement);
   const setEditing = useCampaignStore((s) => s.setEditing);
   const saveState = useCampaignStore((s) => s.saveStates[element.id]);
@@ -272,6 +293,11 @@ export function ElementEditor({ element, panel }: Props) {
   const sourceField = useRef<HTMLTextAreaElement>(null);
   // Until the GM puts a caret in the body, results go below their own text.
   const caretPlaced = useRef(false);
+  const [rollingOn, setRollingOn] = useState(false);
+  // A random table's own page has a Roll panel already.
+  const canRollOn =
+    element.type !== RANDOM_TABLE_KIND &&
+    elements.some((e) => e.type === RANDOM_TABLE_KIND);
   function updateSource(body: string) {
     setSource(body);
     queue({ body });
@@ -316,20 +342,31 @@ export function ElementEditor({ element, panel }: Props) {
   });
 
   const inSource = source !== null;
+  const insertMarkdown = useCallback(
+    (block: string, placing: Placing) => {
+      // The page is on its way out, so nothing more would be saved.
+      if (deleting) return "failed";
+      const placed = caretPlaced.current;
+      if (!inSource)
+        return editor
+          ? insertIntoEditor(editor, block, placed, placing)
+          : "failed";
+      return sourceField.current
+        ? insertIntoSource(sourceField.current, block, placed, placing)
+        : "failed";
+    },
+    [editor, inSource, deleting],
+  );
+  // Blocks from outside the editor stay out of the players' part.
   useEffect(
     () =>
       registerBlockInsert(element.id, (block) => {
-        // The page is on its way out, so nothing more would be saved.
-        if (deleting) return "failed";
-        if (!inSource)
-          return editor
-            ? insertIntoEditor(editor, block, caretPlaced.current)
-            : "failed";
-        return sourceField.current
-          ? insertIntoSource(sourceField.current, block, caretPlaced.current)
-          : "failed";
+        const outcome = insertMarkdown(block, "private");
+        return outcome === "private" || outcome === "public"
+          ? "inserted"
+          : outcome;
       }),
-    [element.id, editor, inSource, deleting],
+    [element.id, insertMarkdown],
   );
 
   const { linksTo, linkedFrom } = useMemo(() => {
@@ -367,6 +404,32 @@ export function ElementEditor({ element, panel }: Props) {
     editor.commands.focus("end");
   }
 
+  /** At the top, so it stays above any Players know section. */
+  function insertImportedProperties(yaml: string) {
+    const text = yaml.replace(/\r\n?/g, "\n").trimEnd();
+    const fenced = /^[ \t]*`{3,}/m.test(text);
+    if (source !== null || (editor && fenced)) {
+      const fence = "`".repeat(
+        Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)),
+      );
+      updateSource(
+        fence +
+          "yaml\n" +
+          text +
+          "\n" +
+          fence +
+          "\n\n" +
+          (source ?? editor?.getMarkdown() ?? ""),
+      );
+      return;
+    }
+    editor?.commands.insertContentAt(0, {
+      type: "codeBlock",
+      attrs: { language: "yaml" },
+      content: [{ type: "text", text }],
+    });
+  }
+
   async function handleDelete() {
     setConfirmingDelete(false);
     // Don't accept fresh typing after the final flush on a slow host.
@@ -377,6 +440,30 @@ export function ElementEditor({ element, panel }: Props) {
       setDeleting(false);
     }
   }
+
+  const sourceEditor = source !== null && (
+    <div className="space-y-2">
+      <PageLinkPicker field={sourceField} />
+      <label className="block space-y-2">
+        <span className="block text-xs text-ink-400">
+          Markdown source preserves formatting the rich editor cannot display.
+        </span>
+        <textarea
+          ref={sourceField}
+          value={source.replace(/\r\n?/g, "\n")}
+          aria-label="Markdown source"
+          onFocus={() => {
+            caretPlaced.current = true;
+          }}
+          onChange={(event) =>
+            updateSource(applySourceEdit(source, event.target.value))
+          }
+          rows={Math.max(15, Math.min(60, source.split("\n").length + 2))}
+          className="w-full resize-y rounded border border-ink-700 bg-ink-900 p-3 font-mono text-sm leading-relaxed text-ink-100 focus:border-ember-500 focus:outline-none"
+        />
+      </label>
+    </div>
+  );
 
   // Clicking anywhere else drops the question.
   useEffect(() => {
@@ -603,36 +690,23 @@ export function ElementEditor({ element, panel }: Props) {
         <div className={`mx-auto max-w-3xl ${linkMode ? "link-mode" : ""}`}>
           {source === null ? (
             <EditorContent editor={editor} />
+          ) : BodyEditor ? (
+            <BodyEditor body={source} onChange={updateSource}>
+              {sourceEditor}
+            </BodyEditor>
           ) : (
-            <div className="space-y-2">
-              <PageLinkPicker field={sourceField} />
-              <label className="block space-y-2">
-                <span className="block text-xs text-ink-400">
-                  Markdown source preserves formatting the rich editor cannot
-                  display.
-                </span>
-                <textarea
-                  ref={sourceField}
-                  value={source.replace(/\r\n?/g, "\n")}
-                  aria-label="Markdown source"
-                  onFocus={() => {
-                    caretPlaced.current = true;
-                  }}
-                  onChange={(event) =>
-                    updateSource(applySourceEdit(source, event.target.value))
-                  }
-                  rows={Math.max(
-                    15,
-                    Math.min(60, source.split("\n").length + 2),
-                  )}
-                  className="w-full resize-y rounded border border-ink-700 bg-ink-900 p-3 font-mono text-sm leading-relaxed text-ink-100 focus:border-ember-500 focus:outline-none"
-                />
-              </label>
-            </div>
+            sourceEditor
           )}
         </div>
 
         <RelationsSection element={element} />
+        <ImportedProperties
+          id={element.id}
+          // Everything outside a Players know section goes out with a shared
+          // page, so there is no private place to copy to without one.
+          canCopy={!shared || playersSection === "section"}
+          onCopy={insertImportedProperties}
+        />
 
         {(linksTo.length > 0 || linkedFrom.length > 0) && (
           <aside className="mx-auto mt-12 max-w-3xl border-t border-ink-800 pt-4">
@@ -652,8 +726,26 @@ export function ElementEditor({ element, panel }: Props) {
         )}
       </div>
 
-      <footer className="flex items-center justify-between border-t border-ink-800 px-6 py-1.5 text-[11px] text-ink-600">
+      {rollingOn && canRollOn && (
+        <RollOnTable
+          insert={(block) => insertMarkdown(block, "caret")}
+          close={() => setRollingOn(false)}
+        />
+      )}
+
+      <footer className="flex items-center justify-between gap-3 border-t border-ink-800 px-6 py-1.5 text-[11px] text-ink-600">
         <span className="font-mono">{element.path}</span>
+        {canRollOn && (
+          <button
+            type="button"
+            aria-expanded={rollingOn}
+            onClick={() => setRollingOn((open) => !open)}
+            title="Roll on a random table without leaving this page"
+            className="ml-auto flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-ink-300 hover:bg-ink-800 hover:text-ink-100"
+          >
+            <Dices size={12} /> Roll on…
+          </button>
+        )}
         <span>
           Type @ to link · Ctrl+click opens beside · Alt+click opens here
         </span>

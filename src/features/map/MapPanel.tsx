@@ -1219,6 +1219,7 @@ export function MapPanel({ element }: { element: Element }) {
       {selectedRoute && tool === "pan" && (
         <RouteEditor
           key={selectedRoute.id}
+          map={element}
           route={selectedRoute}
           scale={data.scale}
           travel={travel}

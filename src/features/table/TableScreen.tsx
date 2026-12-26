@@ -7,6 +7,7 @@ import {
   PlayerPluginPanel,
 } from "@/features/plugins/PlayerPlugins";
 import { usePlayerPlugin } from "@/features/plugins/use-player-plugin";
+import { StashLinks } from "@/features/stash/stash-links";
 import { remoteSource } from "@/features/player/player-model";
 import { readCalendar } from "@/features/timeline/calendar-model";
 import { isMobile, isTv } from "@/lib/platform";
@@ -29,6 +30,9 @@ export function TableScreen() {
   const gamesShow = useTableStore((s) => s.gamesShow);
   const plugins = useTableStore((s) => s.plugins);
   const readMarks = useTableStore((s) => s.readMarks);
+  const links = useTableStore((s) => s.stash?.links);
+  // An Item page opened from the stash or from a row of a sheet.
+  const [page, setPage] = useState<{ id: string; nonce: number }>();
   // A plugin lies over the player view like the games do. The GM switching
   // it off closes it for good, and so does anything that covers it.
   const {
@@ -92,14 +96,26 @@ export function TableScreen() {
         session?.playerId ?? null,
         session?.info.players ?? [],
         readMarks ?? undefined,
+        session?.info.searchV1,
       ),
     [
       elements,
       session?.playerName,
       session?.playerId,
       session?.info.players,
+      session?.info.searchV1,
       readMarks,
     ],
+  );
+  const stashLinks = useMemo(
+    () => ({
+      links: links ?? [],
+      open(id: string) {
+        closePlugin();
+        setPage((last) => ({ id, nonce: (last?.nonce ?? 0) + 1 }));
+      },
+    }),
+    [links, closePlugin],
   );
   const calendar = useMemo(
     () => readCalendar({ calendar: session?.info.calendar ?? undefined }),
@@ -114,43 +130,49 @@ export function TableScreen() {
       : `At the table as ${session.playerName}${session.recognized ? " (paired device)" : ""}. The GM can change what you see at any time.`;
 
   return (
-    <div className="flex h-full flex-col">
-      <div ref={safetyBar} className="relative z-[60] shrink-0 bg-ink-900" />
-      <div className="relative flex min-h-0 flex-1 flex-col">
-        <ErrorBanner />
-        <PlayerScreen
-          tableCharacterShortcuts
-          source={source}
-          calendar={calendar}
-          title={session.info.name}
-          subtitle={session.info.system ?? undefined}
-          banner={banner}
-          bannerExtra={
-            <>
-              <PlayerPluginButtons plugins={plugins} onOpen={openPluginById} />
-              <TableGamesButton
-                enabled={gamesEnabled}
-                turns={gamesTurns}
-                onClick={() => {
-                  setPlaying(true);
-                  closePlugin();
-                }}
-              />
-            </>
-          }
-          exitLabel="Leave table"
-          onExit={() => void leave()}
-          focus={
-            spotlight ? { id: spotlight.id, nonce: spotlight.seq } : undefined
-          }
-        />
-        {showingGames && (
-          <TableGamesPanel games={games} onClose={() => setPlaying(false)} />
-        )}
-        {plugin && !showingGames && (
-          <PlayerPluginPanel plugin={plugin} onClose={closePlugin} />
-        )}
+    <StashLinks.Provider value={stashLinks}>
+      <div className="flex h-full flex-col">
+        <div ref={safetyBar} className="relative z-[60] shrink-0 bg-ink-900" />
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <ErrorBanner />
+          <PlayerScreen
+            page={page}
+            tableCharacterShortcuts
+            source={source}
+            calendar={calendar}
+            title={session.info.name}
+            subtitle={session.info.system ?? undefined}
+            banner={banner}
+            bannerExtra={
+              <>
+                <PlayerPluginButtons
+                  plugins={plugins}
+                  onOpen={openPluginById}
+                />
+                <TableGamesButton
+                  enabled={gamesEnabled}
+                  turns={gamesTurns}
+                  onClick={() => {
+                    setPlaying(true);
+                    closePlugin();
+                  }}
+                />
+              </>
+            }
+            exitLabel="Leave table"
+            onExit={() => void leave()}
+            focus={
+              spotlight ? { id: spotlight.id, nonce: spotlight.seq } : undefined
+            }
+          />
+          {showingGames && (
+            <TableGamesPanel games={games} onClose={() => setPlaying(false)} />
+          )}
+          {plugin && !showingGames && (
+            <PlayerPluginPanel plugin={plugin} onClose={closePlugin} />
+          )}
+        </div>
       </div>
-    </div>
+    </StashLinks.Provider>
   );
 }

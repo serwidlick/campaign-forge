@@ -373,6 +373,9 @@ pub(crate) fn prepare_selected(
     if revision(&item, stamp(&item.path)?) != expected {
         return Err(CONFLICT.into());
     }
+    if info.standalone {
+        return Err("This recording came from an adventure pack as a finished playback copy. Import the original recording to prepare another one.".into());
+    }
     let demuxer = match item.record.extension.as_str() {
         "mp4" => "mov",
         "mp3" => "mp3",
