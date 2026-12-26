@@ -86,6 +86,23 @@ export async function checkSceneFog({ page, open, button, canvas }) {
   assert.deepEqual(await preview(), before);
   assert.ok(await button("Save scene").isDisabled());
 
+  // What the GM drew is part of the picture, under the fog as well.
+  await open(1400, "liveMap&fog&walls");
+  await button("No fog", view).click();
+  await canvas.getByText("GM only · No fog").waitFor();
+  assert.deepEqual(await colours(canvas), [
+    [0, 0, 255],
+    [0, 0, 255],
+  ]);
+  await button("Grey fog", view).click();
+  await canvas.getByText("GM only · Grey fog").waitFor();
+  const [open_, covered] = await colours(canvas);
+  assert.deepEqual(open_, exposed, "Grey fog leaves the revealed part alone");
+  assert.ok(
+    Math.max(...covered) - Math.min(...covered) <= 2 && covered[0] < right[0],
+    "A covered wall should be grey, got " + covered,
+  );
+  await open(1400, "liveMap&fog");
   await button(/^Last ferry/).click();
   await button("The ferry", canvas).waitFor();
   assert.equal(await view.count(), 0);

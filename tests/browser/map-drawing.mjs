@@ -5,7 +5,7 @@ import { mount } from "./harness.mjs";
 
 const stubs = {
   "@/stores/table-store":
-    "import {create} from 'zustand';export const useTableStore=create(()=>({}));",
+    "import {create} from 'zustand';export const useTableStore=create(()=>({})),useTableRoster=()=>[];",
   "@/lib/tauri": `export const table={},captures={},isRemoteGm=()=>false,sceneCommand=async()=>({}),errorMessage=e=>e.message||String(e);
     export const storage={
       async readAsset(){return window.picture();},
@@ -171,8 +171,30 @@ export async function checkMapDrawing(browser, shot) {
         ).length === 2,
     );
     assert.deepEqual(await shapes(player), ["polyline", "rect"]);
+    // The map's card on a player's Home crops the picture to fill its box.
+    // The drawings have to be cropped with it.
+    const home = page
+      .getByTestId("home")
+      .getByRole("button", { name: "Open the map Cellar" })
+      .locator("svg");
+    await home.waitFor({ state: "attached" });
+    assert.deepEqual(await shapes(home), ["polyline", "rect"]);
+    const off = await home.evaluate((svg) => {
+      const picture = svg.parentElement.querySelector("img");
+      const { left, top, width, height } = picture.getBoundingClientRect();
+      const { naturalWidth: w, naturalHeight: h } = picture;
+      const scale = Math.max(width / w, height / h);
+      const at = svg.querySelector("rect").getScreenCTM();
+      return Math.max(
+        Math.abs(at.a - scale) * w,
+        Math.abs(at.d - scale) * h,
+        Math.abs(at.e - left - (width - w * scale) / 2),
+        Math.abs(at.f - top - (height - h * scale) / 2),
+      );
+    });
+    assert.ok(off < 1, "the drawings are " + off + "px off the picture");
     console.log(
-      "Walls snap to the grid, rooms fill, and a GM-only mark never reaches the player's board",
+      "Walls snap to the grid, rooms fill, and a GM-only mark never reaches the player's board or Home",
     );
     if (shot) await page.screenshot({ path: shot, fullPage: true });
 
