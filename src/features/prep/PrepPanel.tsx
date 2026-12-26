@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/Button";
 import { Empty, PageLink, Section, type Open } from "@/components/PageSection";
+import { WaitingCaptures } from "@/features/capture/WaitingCaptures";
 import {
   formatIsoDate,
   readJournal,
@@ -18,6 +19,7 @@ import {
 } from "@/features/sessions/session-model";
 import type { ElementSummary } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
+import { useWaitingCaptures } from "@/stores/capture-store";
 
 import { CarryButton } from "./CarryButton";
 import { PageMarkdown } from "./PageMarkdown";
@@ -52,15 +54,19 @@ export function PrepPanel({
   choice,
   onChoose,
   onClose,
+  onCaptures,
 }: {
   choice: PrepChoice;
   onChoose: (choice: PrepChoice) => void;
   onClose: () => void;
+  /** Opens the view that sorts captured lines. */
+  onCaptures?: () => void;
 }) {
   const elements = useCampaignStore((s) => s.elements);
   const navigate = useCampaignStore((s) => s.navigate);
   const holdMain = useCampaignStore((s) => s.holdMain);
   const [showAll, setShowAll] = useState(false);
+  const waiting = useWaitingCaptures();
   const { offline, busy, notice, carry, addSession } = useCarry();
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -188,6 +194,21 @@ export function PrepPanel({
               After you play one, open it and switch Planned to Played.
             </Empty>
           )}
+
+          <Section
+            title="Waiting captures"
+            count={waiting.length}
+            action={
+              waiting.length > 0 &&
+              onCaptures && (
+                <Button size="sm" variant="ghost" onClick={onCaptures}>
+                  Sort them
+                </Button>
+              )
+            }
+          >
+            <WaitingCaptures />
+          </Section>
 
           <Section title="Unfinished beats" count={unfinished.length}>
             {last && unfinished.length > 0 ? (

@@ -1,4 +1,5 @@
 use super::*;
+mod captures;
 mod chat_plugin;
 mod clocks;
 mod loose_ends;
