@@ -741,3 +741,39 @@ fn every_page_kind_in_the_app_has_an_entry() {
     }
     assert!(kind("quest").unwrap().fields.is_empty());
 }
+
+/// Whoever adds a field has to say whether players get it: name it in
+/// `share.rs`, or here.
+#[test]
+fn every_field_is_either_sent_to_players_or_named_as_the_gms() {
+    use crate::table::share::{COMBATANT_FIELDS, player_fields};
+    let gms = [("session", "beats"), ("encounter", "battle")];
+    let gms_rows = [
+        "screenName",
+        "hidden",
+        "initiativeBonus",
+        "hp",
+        "hpMax",
+        "ac",
+        "notes",
+    ];
+    for kind in KINDS {
+        for (key, shape) in kind.fields {
+            assert_ne!(
+                player_fields(kind.id).contains(key),
+                gms.contains(&(kind.id, *key)),
+                "{} {key}",
+                kind.id
+            );
+            if let ("combatants", List(Shape::Map(row))) = (*key, shape) {
+                for (key, _) in *row {
+                    assert_ne!(
+                        COMBATANT_FIELDS.contains(key),
+                        gms_rows.contains(key),
+                        "combatant {key}"
+                    );
+                }
+            }
+        }
+    }
+}

@@ -67,7 +67,7 @@ Extend the [display fixture](../tests/fixtures/display-output.json) and [browser
 
 ### Keeping new private data private
 
-Player pages keep every frontmatter key except those the host knows to be private, and a host that has already been released can't learn a new one. Before a feature stores something private in a page's frontmatter, add its key to [share.rs](../src-tauri/src/table/share.rs) and let that guard ship for a full release. Private data that isn't part of a page is safer in its own file outside `elements/`, as the [party stash](../src-tauri/src/storage/stash.rs) does. Ordinary sharing never reads it, and [one module](../src-tauri/src/table/share/stash.rs) decides what players get.
+A player's copy of a page carries only the frontmatter keys that `player_fields` in [share.rs](../src-tauri/src/table/share.rs) names for its kind, so a new key is private until you add it there. The value goes whole for a sheet or stat block, so a new field inside one of those does reach players. A test compares that list with the fields in [fields.rs](../src-tauri/src/storage/import/fields.rs) and fails until a new one is named as the players' or the GM's. Hosts before 0.8.0 send every key they don't know to be private. Until few people run those, don't store something private in a page's frontmatter without a release in between. Private data that isn't part of a page is safer in its own file outside `elements/`, as the [party stash](../src-tauri/src/storage/stash.rs) does. Ordinary sharing never reads it, and [one module](../src-tauri/src/table/share/stash.rs) decides what players get.
 
 A player's response must also hide that a private edit happened. Its version and time come only from what that player can see.
 
