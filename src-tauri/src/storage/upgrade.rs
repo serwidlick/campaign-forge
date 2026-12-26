@@ -459,7 +459,7 @@ impl Plan {
 }
 
 #[cfg(windows)]
-fn free_space(path: &Path) -> io::Result<u64> {
+pub(super) fn free_space(path: &Path) -> io::Result<u64> {
     use std::os::windows::ffi::OsStrExt;
     let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
     let mut free = 0;
@@ -480,7 +480,7 @@ fn free_space(path: &Path) -> io::Result<u64> {
 }
 
 #[cfg(unix)]
-fn free_space(path: &Path) -> io::Result<u64> {
+pub(super) fn free_space(path: &Path) -> io::Result<u64> {
     use std::os::unix::ffi::OsStrExt;
     let c = std::ffi::CString::new(path.as_os_str().as_bytes())?;
     let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();

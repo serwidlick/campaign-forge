@@ -42,6 +42,10 @@ import type {
   PlayerRecord,
   ImportedDocument,
   ImportedImage,
+  ImportedProperties,
+  ImportHistory,
+  ImportProgress,
+  ImportReport,
   NoteInput,
   PdfSlice,
   PdfText,
@@ -59,6 +63,10 @@ import type {
   TableCommand,
   TableSession,
   TrashedElement,
+  VaultChoices,
+  VaultPreview,
+  VaultReview,
+  VaultScan,
 } from "./types";
 import { deviceLabel, web } from "./web-table";
 
@@ -272,13 +280,14 @@ async function mediaTask<T, Update = number>(
   args: Record<string, unknown>,
   signal: AbortSignal,
   onProgress: (update: Update) => void,
+  cancelCommand = "cancel_scene_import",
 ) {
   requireMediaHost();
   signal.throwIfAborted();
   const job = crypto.randomUUID();
   const progress = new Channel<Update>();
   const cancel = () => {
-    void ipc("cancel_scene_import", { job }).catch(() => undefined);
+    void ipc(cancelCommand, { job }).catch(() => undefined);
   };
   // Cancel can reach the host before the async import registers its job.
   // Progress confirms registration, so retry once if cancellation raced it.
@@ -297,6 +306,75 @@ async function mediaTask<T, Update = number>(
     signal.removeEventListener("abort", cancel);
   }
 }
+
+function importTask<T>(
+  command: string,
+  args: Record<string, unknown>,
+  signal: AbortSignal,
+  onProgress: (progress: ImportProgress) => void,
+) {
+  return mediaTask<T, ImportProgress>(
+    command,
+    args,
+    signal,
+    onProgress,
+    "cancel_import",
+  );
+}
+
+/**
+ * Imports from an Obsidian vault or a folder of Markdown. They run only on
+ * the computer that holds the campaign. The host opens the folder picker
+ * itself, so no path on this disk ever passes through the window.
+ */
+export const vaultImport = {
+  /** Null when the GM closes the folder picker. */
+  pick(signal: AbortSignal, onProgress: (progress: ImportProgress) => void) {
+    return importTask<VaultScan | null>("pick_vault", {}, signal, onProgress);
+  },
+  /** `earlier` is the import to continue, or null to treat it as new. */
+  review(
+    token: string,
+    earlier: string | null,
+    signal: AbortSignal,
+    onProgress: (progress: ImportProgress) => void,
+  ) {
+    return importTask<VaultReview>(
+      "review_vault",
+      { token, earlier },
+      signal,
+      onProgress,
+    );
+  },
+  preview(token: string, key: string, choices: VaultChoices) {
+    return ipc<VaultPreview>("preview_vault_note", { token, key, choices });
+  },
+  run(
+    token: string,
+    choices: VaultChoices,
+    signal: AbortSignal,
+    onProgress: (progress: ImportProgress) => void,
+  ) {
+    return importTask<ImportReport>(
+      "import_vault",
+      { token, choices },
+      signal,
+      onProgress,
+    );
+  },
+  discard(token: string) {
+    return ipc<void>("discard_vault", { token });
+  },
+  history() {
+    return ipc<ImportHistory>("import_history");
+  },
+  report(id: string) {
+    return ipc<ImportReport>("import_report", { id });
+  },
+  properties(id: string) {
+    return ipc<ImportedProperties | null>("imported_properties", { id });
+  },
+};
 
 export function importSceneMedia(
   campaignId: string,

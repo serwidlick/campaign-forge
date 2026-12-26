@@ -262,12 +262,10 @@ pub(super) fn write_fields(
 ) -> Result<String, StorageError> {
     use std::io::Write;
     let mut meta = page.meta.clone();
-    meta.path.clear();
     meta.updated_at = now_rfc3339();
     meta.extra = extra;
     meta.player_updated_at = last_public_change(page, &meta, &page.body, public);
-    let yaml = serde_yaml_ng::to_string(&meta)?;
-    let doc = format!("---\n{}\n---\n{}", yaml.trim_end_matches('\n'), page.body);
+    let doc = exact_document(&meta, &page.body)?;
     let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(root))
         .map_err(|e| StorageError::io(path, e))?;
     temp.write_all(doc.as_bytes())
@@ -371,6 +369,14 @@ pub(super) fn document(meta: &ElementMeta, body: &str) -> Result<String, Storage
     persisted.path = String::new();
     let yaml = serde_yaml_ng::to_string(&persisted)?;
     Ok(frontmatter::join(&yaml, body))
+}
+
+/// Like [`document`], but keeps the body byte for byte.
+pub(super) fn exact_document(meta: &ElementMeta, body: &str) -> Result<String, StorageError> {
+    let mut persisted = meta.clone();
+    persisted.path = String::new();
+    let yaml = serde_yaml_ng::to_string(&persisted)?;
+    Ok(format!("---\n{}\n---\n{body}", yaml.trim_end_matches('\n')))
 }
 
 pub(super) fn unique_path(dir: &Path, slug: &str) -> PathBuf {

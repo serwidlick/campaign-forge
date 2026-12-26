@@ -113,6 +113,105 @@ export interface SaveElementInput {
   baseVersion?: string;
 }
 
+// ---- Batch imports. Mirrors storage/import. ----
+
+export interface ImportProgress {
+  phase: "scanning" | "comparing" | "copying" | "writing" | "saving";
+  done: number;
+  /** Zero while the size of the job is still unknown. */
+  total: number;
+}
+
+export interface VaultScan {
+  token: string;
+  name: string;
+  notes: number;
+  /** Earlier imports of a folder with this name. */
+  earlier: { id: string; importedAt: string; pages: number }[];
+}
+
+export type VaultState =
+  "new" | "renamed" | "unchanged" | "changed" | "edited" | "deleted";
+
+export type VaultAction =
+  "import" | "separate" | "skip" | "update" | "replace" | "relink";
+
+export interface VaultNote {
+  /** Path within the vault. */
+  key: string;
+  folder: string;
+  name: string;
+  kind: string;
+  /** Why that kind was suggested; null for the fallback. */
+  reason: string | null;
+  tags: string[];
+  warnings: string[];
+  missing: string[];
+  ambiguous: {
+    target: string;
+    matches: string[];
+    nearest: string | null;
+    chosen: string | null;
+  }[];
+  /** Pictures and PDFs an import of this note would copy. */
+  files: string[];
+  state: VaultState;
+  pageId: string | null;
+  renamedFrom: string | null;
+  shared: boolean;
+  pageChanges: boolean;
+}
+
+export interface VaultReview {
+  name: string;
+  notes: VaultNote[];
+  skipped: { key: string; reason: string }[];
+  missing: string[];
+}
+
+export interface VaultChoices {
+  notes: { key: string; kind: string; action: VaultAction }[];
+  links: { note: string; target: string; key: string | null }[];
+  firstPictureIsPortrait: boolean;
+}
+
+export interface VaultPreview {
+  original: string;
+  converted: string;
+  cut: boolean;
+}
+
+export interface ImportReport {
+  id: string;
+  name: string;
+  importedAt: string;
+  created: string[];
+  updated: string[];
+  skipped: { key: string; reason: string }[];
+  unconverted: { key: string; text: string; reason: string }[];
+  /** Entries beyond what the record keeps. */
+  unlisted: number;
+  missing: string[];
+}
+
+export interface ImportHistory {
+  imports: {
+    id: string;
+    name: string;
+    importedAt: string;
+    updatedAt: string | null;
+    pages: number;
+  }[];
+  /** Imports that stopped partway and could not be finished safely. */
+  interrupted: { folder: string; files: string[] }[];
+}
+
+export interface ImportedProperties {
+  source: string;
+  key: string;
+  properties: string;
+}
+
 /** Payload of the `campaign-files-changed` event: edits made outside this
  *  window (a sync client, another program, a player at the table). */
 export interface DiskChanges {
