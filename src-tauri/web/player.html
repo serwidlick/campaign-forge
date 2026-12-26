@@ -692,6 +692,7 @@
         box-shadow: 0 0 0 2px rgba(var(--ember-rgb), 0.45);
         cursor: pointer;
       }
+      .map .drawings,
       .map .grid {
         position: absolute;
         inset: 0;
@@ -5503,10 +5504,69 @@
             width: b.width,
             height: b.height,
             pins: [],
+            drawings: b.drawings,
             grid: g,
             tokens: tokens,
             encounter: el.id,
           };
+        }
+
+        // What the GM drew on the map: a see-through fill under a round-ended
+        // line, as the app draws it (drawing-model.ts). The host leaves
+        // out what is hidden, and paints the rest into a fogged picture.
+        function drawingsOf(el) {
+          var rows = Array.isArray(el.drawings) ? el.drawings : [];
+          if (!rows.length) return null;
+          var ns = "http://www.w3.org/2000/svg";
+          var svg = document.createElementNS(ns, "svg");
+          svg.setAttribute("class", "drawings");
+          svg.setAttribute("viewBox", "0 0 " + el.width + " " + el.height);
+          svg.setAttribute("preserveAspectRatio", "none");
+          rows.forEach(function (row) {
+            if (!row || typeof row.points !== "string") return;
+            var points = row.points
+              .trim()
+              .split(/\s+/)
+              .map(function (pair) {
+                return pair.split(",").map(Number);
+              });
+            var usable = points.every(function (p) {
+              return p.length === 2 && isFinite(p[0]) && isFinite(p[1]);
+            });
+            if (!usable || points.length < 2) return;
+            var a = points[0];
+            var b = points[1];
+            var line = "M" + points.join("L");
+            var closed = true;
+            if (row.kind === "wall" || row.kind === "stroke") closed = false;
+            else if (row.kind === "area") line += "Z";
+            else if (row.kind === "rect")
+              line = "M" + a + "H" + b[0] + "V" + b[1] + "H" + a[0] + "Z";
+            else if (row.kind === "ellipse") {
+              var rx = Math.abs(b[0] - a[0]) / 2;
+              var ry = Math.abs(b[1] - a[1]) / 2;
+              var left = Math.min(a[0], b[0]);
+              var middle = (a[1] + b[1]) / 2;
+              var half = "A" + rx + " " + ry + " 0 1 0 ";
+              line = "M" + left + " " + middle;
+              line += half + (left + 2 * rx) + " " + middle;
+              line += half + left + " " + middle + "Z";
+            } else return;
+            var color = /^#[0-9a-f]{6}$/i.test(row.color || "")
+              ? row.color
+              : "#2b2b2b";
+            var path = document.createElementNS(ns, "path");
+            path.setAttribute("d", line);
+            path.setAttribute("fill", closed && row.fill ? color : "none");
+            path.setAttribute("fill-opacity", "0.35");
+            path.setAttribute("fill-rule", "evenodd");
+            path.setAttribute("stroke", color);
+            path.setAttribute("stroke-width", row.width > 0 ? row.width : 4);
+            path.setAttribute("stroke-linecap", "round");
+            path.setAttribute("stroke-linejoin", "round");
+            svg.appendChild(path);
+          });
+          return svg;
         }
 
         function renderMap(el, reader) {
@@ -5542,6 +5602,7 @@
               if (wrap.isConnected) wrap.textContent = "Map unavailable.";
             });
           inner.appendChild(img);
+          var drawn = drawingsOf(el);
           var zoom = document.createElement("div");
           zoom.className = "zoom";
           var minus = document.createElement("button");
@@ -5659,6 +5720,11 @@
             if (!ready) return;
             img.style.width = el.width * scale + "px";
             img.style.height = el.height * scale + "px";
+            if (drawn) {
+              if (!drawn.parentNode) img.after(drawn);
+              drawn.style.width = el.width * scale + "px";
+              drawn.style.height = el.height * scale + "px";
+            }
             inner
               .querySelectorAll(".pin, .pin-label, .grid, .token")
               .forEach(function (n) {
