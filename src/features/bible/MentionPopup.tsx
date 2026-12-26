@@ -8,6 +8,9 @@ import type { MentionKeyHandler, MentionState } from "./element-mention";
 interface Props {
   state: MentionState;
   keyHandlerRef: { current: MentionKeyHandler | null };
+  /** For a search box that names the list and its highlighted option. */
+  listId?: string;
+  onActive?: (optionId: string | undefined) => void;
 }
 
 const GAP = 6;
@@ -17,7 +20,12 @@ const GAP = 6;
  * `state` from the ElementMention extension, and steered with the keyboard
  * through `keyHandlerRef`.
  */
-export function MentionPopup({ state, keyHandlerRef }: Props) {
+export function MentionPopup({
+  state,
+  keyHandlerRef,
+  listId,
+  onActive,
+}: Props) {
   const { items, rect, command } = state;
 
   const listRef = useRef<HTMLUListElement>(null);
@@ -57,6 +65,10 @@ export function MentionPopup({ state, keyHandlerRef }: Props) {
     };
   }, [items, activeIndex, command, keyHandlerRef]);
 
+  const activeId =
+    listId && items.length ? `${listId}-${activeIndex}` : undefined;
+  useEffect(() => onActive?.(activeId), [onActive, activeId]);
+
   // Flip above the caret when there is no room below. Measured after layout
   // and applied straight to the element so it never lags a frame.
   useLayoutEffect(() => {
@@ -74,6 +86,7 @@ export function MentionPopup({ state, keyHandlerRef }: Props) {
   return createPortal(
     <ul
       ref={listRef}
+      id={listId}
       role="listbox"
       className="fixed z-50 max-h-72 w-72 overflow-y-auto rounded-md border border-ink-700 bg-ink-900 py-1 shadow-xl shadow-black/40"
     >
@@ -83,6 +96,7 @@ export function MentionPopup({ state, keyHandlerRef }: Props) {
         items.map((item, i) => (
           <li
             key={item.id}
+            id={listId && `${listId}-${i}`}
             role="option"
             aria-selected={i === activeIndex}
             onMouseDown={(e) => {

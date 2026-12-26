@@ -69,6 +69,14 @@ const GENERIC: Record<string, ElementTemplate> = {
     body: body("Premise", "Stakes", "Key players", "How it could end"),
     extra: {},
   },
+  "random-table": {
+    body:
+      "| d6  | Result |\n| --- | ------ |\n" +
+      [1, 2, 3, 4, 5, 6].map((n) => `| ${n}   |        |\n`).join("") +
+      "\n" +
+      body("Notes", PLAYERS),
+    extra: {},
+  },
   encounter: {
     body: body("Setup", "Tactics", "Terrain and complications", "Aftermath"),
     extra: {},

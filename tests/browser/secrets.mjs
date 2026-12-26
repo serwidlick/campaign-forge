@@ -144,6 +144,7 @@ async function tv() {
   const tab = await open({ width: 1280, height: 720 });
   await mount(tab, "tests/browser/read-marks-fixture.jsx", {
     "@/lib/table-games.css?url": 'export default ""',
+    "@/lib/table-safety.css?url": 'export default ""',
   });
   await tab.goto(origin + "/?tv");
   await tab.waitForFunction(() => window.share);

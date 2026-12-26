@@ -4,16 +4,16 @@ Everything in a campaign is an **element**: one Markdown file with a name, tags,
 
 ## Kinds
 
-| Family   | Kinds                                        |
-| -------- | -------------------------------------------- |
-| Play     | Arc, Session, Journal entry, Encounter, Note |
-| People   | Character, Creature                          |
-| Factions | Faction                                      |
-| Places   | Location, Map                                |
-| Things   | Item, Document                               |
-| Story    | Quest, Event, Lore, Secret                   |
+| Family   | Kinds                                                      |
+| -------- | ---------------------------------------------------------- |
+| Play     | Arc, Session, Journal entry, Encounter, Note, Random table |
+| People   | Character, Creature                                        |
+| Factions | Faction                                                    |
+| Places   | Location, Map                                              |
+| Things   | Item, Document                                             |
+| Story    | Quest, Event, Lore, Secret                                 |
 
-Most kinds are just a body. Sessions, arcs, encounters, maps, events, journal entries and documents add a panel of fields above the body; those are covered on their own pages. A **note** is the plainest kind of all: a title and a body, for anything that does not belong anywhere else. Players at the table can write notes too; those land in your folder like any other element, marked with who wrote them (see [Playing at the table](playing-at-the-table.md#notes)).
+Most kinds are just a body. A [random table](#random-tables) adds a **Roll** panel. Sessions, arcs, encounters, maps, events, journal entries and documents add a panel of fields above the body; those are covered on their own pages. A **note** is the plainest kind of all: a title and a body, for anything that does not belong anywhere else. Players at the table can write notes too; those land in your folder like any other element, marked with who wrote them (see [Playing at the table](playing-at-the-table.md#notes)).
 
 ## Creating, naming, tagging, deleting
 
@@ -29,9 +29,11 @@ Everything saves itself a moment after you stop typing. The small word next to t
 
 The body is a rich-text editor that reads and writes Markdown. Headings, lists, bold, italics, quotes, code and links all round-trip to the file, so you can also edit the file in any text editor and the app picks the change up.
 
-Pages containing Markdown tables, images, task lists, reference definitions or HTML open as **Markdown source**. Links with spaces in the destination and code blocks containing nested fences also use this mode. Edit the text directly to keep those parts intact.
+Pages containing Markdown tables, images, task lists, reference definitions or HTML open as **Markdown source**, and so does every random table. Links with spaces in the destination and code blocks containing nested fences also use this mode. Edit the text directly to keep those parts intact.
 
 Source mode also preserves escapes such as `\- combat` and `\## Players know`, character references such as `&#35;` and `&num;`, and indented, tab-separated or underlined headings. This keeps a literal example from turning into a sharing heading when you edit another paragraph.
+
+To link a page in source mode, put the caret where the link should go and press **Insert page link** above the text. Type part of the name, pick the page with the arrow keys and press Enter. Ctrl+Z takes the link out again. If a link at the caret would break a heading, a table or a code block, it goes to the nearest place that keeps the page intact. A link added from the GM’s part never lands in the players’ section.
 
 The following shortcuts apply to the rich editor.
 
@@ -46,6 +48,47 @@ A recognised `## Players know` heading limits how much of the **body** goes to p
 ## Templates
 
 A new element starts from a template for its kind: a body skeleton of headings such as Appearance, Personality and Backstory for a character, or Hook, Objectives, Complications and Rewards for a quest. If the template includes a **Players know** section, put the text for the party there. Removing that heading can expose the rest of the body when you share.
+
+## Random tables
+
+Use a **Random table**, under Play, for rumours, encounters, names or loot. Write a Markdown table on the page and press **Roll** above it. The panel shows what came up, marks the row and keeps your last ten results until you leave the page. **Copy** puts the latest result on the clipboard as Markdown, ready to paste into your notes. Rolling uses the text on screen, never changes the page and needs no network.
+
+```markdown
+| d6  | Rumour                                                       |
+| --- | ------------------------------------------------------------ |
+| 1-3 | Boats come back with `2d6` fewer crates than they left with. |
+| 4-5 | The harbourmaster is paying for silence.                     |
+| 6   | [Dockside encounters](cf://element/<id>)                     |
+```
+
+The heading of the first column says how to roll.
+
+| First heading       | First column                   | How a row is chosen                  |
+| ------------------- | ------------------------------ | ------------------------------------ |
+| Dice: `d6`, `2d6+1` | A number or range: `4`, `4-5`  | The row covering the total           |
+| `Weight`            | A whole number from 0 to 1,000 | In proportion to weight, never for 0 |
+| Anything else       | Part of the result             | Every row is equally likely          |
+
+- Roll 1 to 20 dice with 2 to 1,000 sides, plus or minus a number. On a `d100`, `00` means 100. `d66` tables are not supported yet.
+- The other columns are the result. Dice between backticks, such as `2d6` in the example, are rolled too.
+- A link to another random table always rolls on that table as well, and the panel shows both steps. Links to other kinds of page are just links. One press stops after five levels or 20 rolls, so a table can safely lead back to itself.
+- Only the first table on the page is rolled. Tables inside lists and quotes do not count.
+- **Check this table** lists rows that cannot be read, numbers no row covers and rows that overlap. If a number without a row comes up, the panel says so. Write `\|` for a vertical line inside a cell.
+
+A new random table has an empty **Players know** section, so sharing the page shows players its name and tags but none of its rows. Players have no **Roll** button.
+
+## Improvising an NPC
+
+When the players talk to someone you never planned, press **Improvise NPC** beside **Preview**. A small panel rolls a name, a want and a quirk over whatever page is open. It needs no network and no assistant, and players never see it.
+
+- Reroll or edit any line on its own. **New NPC** rolls all three again, and **Previous** steps back through the last ten.
+- Nothing is saved until you press **Keep**, which writes an ordinary private NPC page with the want and quirk under **At a glance**. The page you were on stays open. Use **Open** or **Open beside** to go to the new one.
+- **Add to session** puts a link to the kept NPC at the end of the session’s **Notes**. It suggests the session on screen, or else the one with the highest number, and you can pick another.
+- Closing the panel keeps its NPCs until you close the campaign. Ones you did not keep are then gone.
+
+If saving is interrupted, the panel keeps the text and offers **Retry saving**, which finishes the same page. Do this before closing the campaign.
+
+The words come from short lists built into the app. To use your own, open **Choose tables…** and pick a [random table](#random-tables) for each line, or press **Copy the starter lists into this campaign** to get three tables you can edit. For a first and family name, make a table whose row links to two others. If a chosen table is missing or has nothing to roll, the panel says so and uses the built-in list until the table is back.
 
 ## Creating a character
 

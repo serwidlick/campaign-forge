@@ -1,0 +1,127 @@
+/**
+ * The lists behind Improvise NPC in a campaign that has none of its own.
+ * Written for this project: invented names and setting-neutral wants and
+ * quirks, taken from no published game. They are random tables like any the
+ * GM writes, so they pass through the same parser and can be copied into a
+ * campaign as they are.
+ */
+export interface StarterTable {
+  /** The page name when it is copied into a campaign. */
+  name: string;
+  /** A body holding only the table. */
+  table: string;
+}
+
+function list(name: string, header: string, rows: string[]): StarterTable {
+  const lines = [header, "---", ...rows].map((cell) => `| ${cell} |\n`);
+  return { name, table: lines.join("") };
+}
+
+export const STARTER_NPC = {
+  name: list("Improvised names", "Name", [
+    "Ambry Rusk",
+    "Bettick Tallow",
+    "Cassom Reddle",
+    "Dovrin Marl",
+    "Ebbet Sloe",
+    "Fennock Dray",
+    "Garrow Pell",
+    "Hessom Crook",
+    "Ilvery Stope",
+    "Jorrin Wick",
+    "Kestry Loam",
+    "Lorrimy Fetch",
+    "Mabbin Cray",
+    "Nettam Brake",
+    "Odrey Plinth",
+    "Pembry Gorse",
+    "Quennet Tarn",
+    "Rissick Vole",
+    "Sorrel Haft",
+    "Tamsel Ketch",
+    "Umbry Lathe",
+    "Vessin Coil",
+    "Wendle Sark",
+    "Yarrel Mott",
+    "Zinnet Burr",
+    "Addery Skein",
+    "Brindle Oakum",
+    "Cressom Fallow",
+    "Dunnery Pike",
+    "Ellick Strand",
+    "Farrily Knapp",
+    "Gossam Reel",
+    "Hobbin Sedge",
+    "Jenkery Flint",
+    "Lindle Cope",
+    "Mossin Tiller",
+    "Nolly Grist",
+    "Posset Wren",
+    "Ruddock Slate",
+    "Tibbet Lorn",
+  ]),
+  want: list("Improvised wants", "Want", [
+    "Get a relative out of debt.",
+    "Leave town before the week is out.",
+    "Win back an old friend.",
+    "Find out who has been reading their letters.",
+    "Prove they did not start the fire.",
+    "Buy the building they work in.",
+    "Keep a promise made to someone who has died.",
+    "Be taken seriously by their employer.",
+    "Sell something without saying where it came from.",
+    "Learn what really happened to their predecessor.",
+    "Finish a job somebody else abandoned.",
+    "Stay out of an argument between two neighbours.",
+    "Get a message to someone who refuses to see them.",
+    "Replace a borrowed tool before its owner notices.",
+    "Hear news from the place they grew up.",
+    "Find a safe home for an animal they cannot keep.",
+    "Settle a bet about a local story.",
+    "Get one good night of sleep.",
+    "Return a stolen thing without being seen.",
+    "Persuade someone younger not to follow their path.",
+    "Find a buyer who will not ask questions.",
+    "Have their name taken off a list.",
+    "Collect a payment that is months late.",
+    "Meet the person who has been leaving them gifts.",
+    "Keep a rival from getting the credit.",
+    "Undo a bad bargain.",
+    "Host a celebration that nobody will forget.",
+    "Get a stubborn machine working again.",
+    "Find a witness who will back up their account.",
+    "Hand over their duties and be done with them.",
+  ]),
+  quirk: list("Improvised quirks", "Quirk", [
+    "Counts coins aloud.",
+    "Answers questions with a question.",
+    "Never sits with their back to a door.",
+    "Hums when they are about to disagree.",
+    "Keeps offering food.",
+    "Repeats the last word anyone says.",
+    "Straightens whatever is on the table.",
+    "Gives everyone a nickname at once.",
+    "Speaks to animals as if they were colleagues.",
+    "Talks faster the less they know.",
+    "Carries far too many keys.",
+    "Quotes a relative for every occasion.",
+    "Writes everything down.",
+    "Laughs a moment too late.",
+    "Haggles over things that are free.",
+    "Apologises to the furniture.",
+    "Points with whatever they are holding.",
+    "Whispers ordinary facts.",
+    "Remembers what everyone was wearing.",
+    "Chews on a stalk of grass.",
+    "Tells the end of a story first.",
+    "Claims to have met everyone once.",
+    "Folds scraps of paper into shapes.",
+    "Checks the weather in every pause.",
+    "Praises people for the wrong thing.",
+    "Always has one glove on.",
+    "Refuses to say one particular name.",
+    "Draws maps in the dust while talking.",
+    "Knocks twice on wood before agreeing.",
+    "Starts to leave, then thinks of one more thing.",
+  ]),
+} satisfies Record<string, StarterTable>;

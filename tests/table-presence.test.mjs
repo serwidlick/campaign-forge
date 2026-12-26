@@ -11,6 +11,7 @@ import {
   clampToArea,
   nearestSide,
   placeOnEdge,
+  roomTaken,
   snapToEdge,
 } from "../src/lib/presence/dock.js";
 import {
@@ -38,6 +39,17 @@ const area = {
 };
 const column = { width: 50, height: 200 };
 const row = { width: 200, height: 50 };
+
+test("the page is told how much of the docked edge the bubbles take", () => {
+  const window = { width: 420, height: 830 };
+  const taken = (side, size) =>
+    roomTaken(side, placeOnEdge(area, { side, t: 0.3 }, size), size, window);
+  const none = { left: 0, top: 0, right: 0, bottom: 0 };
+  assert.deepEqual(taken("left", column), { ...none, left: 60 });
+  assert.deepEqual(taken("right", column), { ...none, right: 60 });
+  assert.deepEqual(taken("top", row), { ...none, top: 70 });
+  assert.deepEqual(taken("bottom", row), { ...none, bottom: 60 });
+});
 
 test("character shortcuts use paired IDs and a legacy assignment only for the viewer", () => {
   const summaries = [

@@ -8,7 +8,7 @@ export async function checkEncounter(page, modules) {
     ...modules,
     "@/lib/tauri": `${modules["@/lib/tauri"]};
       table.onRoster=async()=>()=>{};
-      export const notifyFilesChanged=()=>{}, setRemoteGm=()=>{};`,
+      export const notifyFilesChanged=()=>{}, safety={onChange:async()=>()=>{}}, setRemoteGm=()=>{};`,
     "@/lib/platform": `${modules["@/lib/platform"]};
       export const openExternal=()=>{};`,
   });
