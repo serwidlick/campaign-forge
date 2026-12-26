@@ -56,6 +56,8 @@ Every page arrives private. Nothing in an imported scene can appear on a screen 
 
 Check a page before you share it. Without a **Players know** heading, sharing sends its whole text.
 
+PDFs arrive exactly as they are in the pack. The app cleans them when it makes a pack, but one put together another way can still hold a PDF with hidden details, such as its author's name.
+
 Pictures on websites become ordinary links, because loading one would tell its owner that you opened the page. HTML in a page stays as text and never runs.
 
 If a scene was made with a newer version of the app, it is skipped and the rest is imported.

@@ -40,7 +40,7 @@ When something comes up at the table, press **Ctrl+J** (Cmd+J on a Mac), type on
 
 A line can hold 2,000 characters. Pasted text becomes one line. The box says **Saved** once the line is in the campaign's [captures folder](your-files.md#captures).
 
-If a line cannot be saved, it is listed in the box under **Not saved yet**, and the number stays next to the button. Those lines exist only in that window. **Retry** tries again and **Copy all** puts them on the clipboard. The app asks before you close the window or the campaign while any are left, but a crash loses them. A GM [working from a second machine](playing-at-the-table.md#running-the-table-from-a-second-machine) can keep capturing while the host is out of reach; the lines are sent when it is back.
+If a line cannot be saved, it is listed in the box under **Not saved yet**, and the number stays next to the button. Those lines exist only in that window. **Retry** tries again and **Copy all** puts them on the clipboard. The app asks before you close the window or the campaign, or install an update, while any are left, but a crash loses them. A GM [working from a second machine](playing-at-the-table.md#running-the-table-from-a-second-machine) can keep capturing while the host is out of reach; the lines are sent when it is back.
 
 Players never see captures. The box is not there in the player preview, on players' devices, on a TV or in the Android app.
 

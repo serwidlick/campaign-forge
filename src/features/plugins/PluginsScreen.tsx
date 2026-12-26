@@ -126,22 +126,22 @@ export function PluginsScreen({ onClose }: { onClose: () => void }) {
                     aria-label={`Who has ${plugin.name}`}
                     aria-busy={saving === plugin.id}
                     onKeyDown={(e) => {
-                      // One tab stop; the arrows move and choose, as in any
-                      // radio group.
-                      const at = AUDIENCES.findIndex(
-                        (a) => a.id === plugin.audience,
+                      // One tab stop. The arrows only move, and Space or
+                      // Enter chooses: a choice reaches the table at once,
+                      // so passing Everyone must not switch it on.
+                      const radios = [
+                        ...e.currentTarget.querySelectorAll<HTMLElement>(
+                          '[role="radio"]',
+                        ),
+                      ];
+                      const to = radioTarget(
+                        e.key,
+                        radios.indexOf(e.target as HTMLElement),
+                        radios.length,
                       );
-                      const to = radioTarget(e.key, at, AUDIENCES.length);
-                      const next = to === null ? undefined : AUDIENCES[to];
-                      if (!next) return;
+                      if (to === null) return;
                       e.preventDefault();
-                      // Mid-save the choice stays put, and so does focus.
-                      if (saving !== null) return;
-                      e.currentTarget
-                        .querySelectorAll<HTMLElement>('[role="radio"]')
-                        [to ?? 0]?.focus();
-                      if (next.id !== plugin.audience)
-                        void choose(plugin.id, next.id);
+                      radios[to]?.focus();
                     }}
                     className="flex overflow-hidden rounded-md border border-ink-700"
                   >

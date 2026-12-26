@@ -28,10 +28,14 @@ export async function launchScenes() {
     'export const inTauri=new URLSearchParams(location.search).has("media"),isMobile=false,isTv=false,pickFile=async()=>undefined;';
   const modules = {
     // Exercise the production host-only media wrappers with fake native plugins.
-    "@/lib/tauri": `export { canManageMedia, captures, isRemoteGm, pickSceneMedia, sceneImportSize, importSceneMedia, removeSceneClip, sceneClipUrl, sceneCutUrl, prepareSceneClip, approveSceneCut, removeSceneCut } from "@/lib/tauri.ts";
+    "@/lib/tauri": `export { canManageMedia, captures, isRemoteGm, notifyFilesChanged, setRemoteGm, pickSceneMedia, sceneImportSize, importSceneMedia, removeSceneClip, sceneClipUrl, sceneCutUrl, prepareSceneClip, approveSceneCut, removeSceneCut } from "@/lib/tauri.ts";
    export const table={
      watchScreen:(...args)=>window.watchScreen(...args),
-     watchAsset:(...args)=>window.watchAsset(...args)
+     watchAsset:(...args)=>window.watchAsset(...args),
+     onRoster:async()=>()=>{}
+   }, safety={
+     resume:id=>window.resumeTable(id),
+     onChange:async()=>()=>{}
    }, sceneCommand=input=>window.project(input),
    checkSceneLayers=(campaignId,scene)=>sceneCommand({action:"checkScene",campaignId,scene}),
    errorMessage=e=>e.message||String(e),storage={

@@ -90,6 +90,13 @@ Object.assign(storage, {
     };
   },
 });
+window.elsewhere = (id, change) => {
+  Object.assign(
+    world.campaign.clocks.find((c) => c.id === id),
+    change,
+  );
+  useCampaignStore.setState({ campaign: copy(world.campaign) });
+};
 useCampaignStore.setState({
   campaign: copy(world.campaign),
   elements: copy(world.elements),

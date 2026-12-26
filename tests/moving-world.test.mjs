@@ -280,6 +280,20 @@ test("unreadable, repeated and other kinds of clock are kept and counted", () =>
   );
   assert.throws(() => model.withNewClock({ broken: 1 }, {}), /campaign\.json/);
   assert.deepEqual(model.readClocks({}).unreadable, 1);
+  // A form saves what was changed in it, and keeps what others changed.
+  const [seen] = list.clocks;
+  const was = model.fieldsOf(seen);
+  const typed = { ...was, name: "Mine" };
+  assert.deepEqual(model.mergeFields(was, typed, { ...was, size: 8 }), {
+    fields: { ...was, name: "Mine", size: 8 },
+    clash: null,
+  });
+  assert.equal(model.mergeFields(was, typed, typed).clash, null);
+  const theirs = { ...was, name: "Theirs", every: null };
+  assert.equal(
+    model.mergeFields(was, { ...typed, every: 3 }, theirs).clash,
+    "the name “Theirs”, no interval",
+  );
   // Somebody else changed the clock the GM was looking at.
   assert.throws(
     () =>
@@ -585,6 +599,59 @@ test("an approval that fails altogether keeps its event id for the next try", as
   assert.equal(rowsNow().length, 1, "the row stays");
   await approve(rowsNow()[0], "Reworded");
   assert.equal(ids[0], ids[1]);
+});
+
+test("a clock corrected or reset after its event can be ticked again", async (t) => {
+  const world = await host(t, { campaign: DUE });
+  const events = () => world.elements.filter((e) => e.type === "event").length;
+  const ticking = () => rowsNow().find((row) => row.clock);
+  await approve(ticking());
+  // Back to exactly what it was: the same tick is a new decision.
+  const back = () => actions.editClocks(() => [clock()]);
+  await back();
+  let done = await approve(ticking(), "Bought again");
+  assert.deepEqual([done.repeated, events()], [false, 2]);
+  assert.equal(world.campaign.clocks[0].value, 3);
+
+  // The event was a mistake, deleted, and the review has forgotten it.
+  const { id } = world.elements.pop();
+  delete world.campaign.worldReview.seen;
+  await back();
+  store.setState({
+    campaign: plain(world.campaign),
+    elements: plain(world.elements),
+    trash: [page("event", id)],
+  });
+  const real = storage.resolveClock;
+  storage.resolveClock = async (input) => {
+    assert.notEqual(input.event.event, id, "a deleted event is not reused");
+    return real(input);
+  };
+  done = await approve(ticking(), "Bought a third time");
+  assert.deepEqual([done.repeated, world.campaign.clocks[0].value], [false, 3]);
+});
+
+test("a full clock is recorded again after a reset", async (t) => {
+  const full = { size: 6, value: 6, completed: d(1, 2, 8) };
+  const world = await host(t, {
+    campaign: { ...DUE, clocks: [clock(full)] },
+  });
+  const record = () => {
+    const { campaign } = store.getState();
+    return actions.recordClock(
+      model.readClocks(campaign.clocks).clocks[0],
+      campaign.calendar,
+      0,
+      { name: "The watch is bought", when: d(1, 2, 8), text: "" },
+    );
+  };
+  await record();
+  await actions.editClocks(() => [clock({ value: 0 })]);
+  await actions.editClocks(() => [clock(full)]);
+  const done = await record();
+  assert.equal(done.repeated, false);
+  assert.equal(world.elements.filter((e) => e.type === "event").length, 2);
+  assert.equal(world.campaign.clocks[0].event, done.event);
 });
 
 test("two GMs on one row: the second is told and nothing is added", async (t) => {

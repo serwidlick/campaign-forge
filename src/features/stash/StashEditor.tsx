@@ -18,10 +18,12 @@ import { NEW_ENTRY, unitsIn } from "./stash-model";
 import { AREA, FIELD, LABEL } from "./styles";
 
 /** Runs one change. Resolves to whether it was made; the reason it was not
- *  is on screen. `sheets` saves the GM's open pages first. */
+ *  is on screen. `sheets` saves the GM's open pages first. `made` finds the
+ *  change in the stash when only its answer was lost. */
 export type RunChange = (
   change: () => Promise<StashView>,
   sheets?: boolean,
+  made?: (view: StashView) => boolean,
 ) => Promise<boolean>;
 
 /** The GM's side of the party stash, in the Plugins screen. */
@@ -51,7 +53,7 @@ export function StashEditor() {
       </p>
     );
 
-  const run: RunChange = async (change, sheets = false) => {
+  const run: RunChange = async (change, sheets = false, made) => {
     if (busy) return false;
     setBusy(true);
     setError(null);
@@ -64,8 +66,11 @@ export function StashEditor() {
     } catch (err) {
       setError(errorMessage(err));
       // What changed elsewhere is the likely reason, so show it.
-      void useStashStore.getState().load();
-      return false;
+      await useStashStore.getState().load();
+      const now = useStashStore.getState();
+      if (now.error || !now.view || !made?.(now.view)) return false;
+      setError(null);
+      return true;
     } finally {
       setBusy(false);
     }

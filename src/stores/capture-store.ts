@@ -4,11 +4,11 @@ import { create } from "zustand";
 import {
   CAPTURE_LIMIT,
   failureOf,
+  leaveText,
   lengthOf,
   localStamp,
   oneLine,
   plainError,
-  plural,
   unsentCount,
   type UnsentQueue,
 } from "@/features/capture/capture-model";
@@ -382,12 +382,7 @@ export async function flushCaptures(): Promise<boolean> {
 export async function leaveCaptures(): Promise<boolean> {
   await flushCaptures();
   const { link, queues } = useCaptureStore.getState();
-  const count = link ? unsentCount(queues[link.key]) : 0;
-  if (!link || !count) return true;
-  return window.confirm(
-    `${plural(count, "captured line is", "captured lines are")} not saved. ` +
-      `This window keeps ${count === 1 ? "it" : "them"} until it closes, and saves ` +
-      `${count === 1 ? "it" : "them"} only if you ` +
-      `${link.remote ? "rejoin this campaign as a GM" : "open this campaign again"}. Leave now?`,
-  );
+  const queue = link && queues[link.key];
+  if (!queue || !unsentCount(queue)) return true;
+  return window.confirm(leaveText(queue, link.remote));
 }

@@ -6,7 +6,7 @@ A campaign is a folder. You can open it in any editor, put it in a cloud drive, 
 
 ```text
 my-campaign/
-  campaign.json              name, system, calendar, travel paces, clocks, dismissed loose ends
+  campaign.json              name, system, calendar, travel paces, plugins, clocks, dismissed loose ends
   elements/
     character/
       harbourmaster-ivel.md
@@ -84,26 +84,27 @@ Cheap ale, good gossip, never ask about the cellar.
 
 The part between the `---` lines is YAML frontmatter. Keys the app knows:
 
-| Key                                                                                | On        | Meaning                                                                                              |
-| ---------------------------------------------------------------------------------- | --------- | ---------------------------------------------------------------------------------------------------- |
-| `id`, `type`, `name`                                                               | all       | Identity. Never edit `id`.                                                                           |
-| `tags`                                                                             | all       | List of strings.                                                                                     |
-| `shared`                                                                           | all       | `true` shares an ordinary element. Maps with fog keep this false and use `fog.published`.            |
-| `audience`                                                                         | all       | Paired player IDs. An empty or missing list means everyone when shared. Invalid lists block sharing. |
-| `relations`                                                                        | all       | How this page relates to others. See [Relations](#relations).                                        |
-| `playerUpdatedAt`                                                                  | all       | Kept by the app after a private edit. See below.                                                     |
-| `portrait`                                                                         | all       | Path of the picture under `assets/images/`.                                                          |
-| `role`, `sheet`                                                                    | character | PC or NPC role and the D&D 5e character sheet.                                                       |
-| `statblock`                                                                        | creature  | [D&D 5e creature stats, traits and actions](world-bible.md#creature-stat-blocks).                    |
-| `arc`, `number`, `date`, `status`, `beats`, `worldDate`                            | session   | See [sessions](sessions-and-journals.md).                                                            |
-| `status`                                                                           | arc       | `active` or `complete`.                                                                              |
-| `status`, `round`, `turn`, `combatants`                                            | encounter | See [encounters](encounters.md). Each combatant keeps its own hp, ac and conditions.                 |
-| `when`, `until`                                                                    | event     | In-world dates `{ year, month, day }`.                                                               |
-| `date`, `worldDate`, `scope`                                                       | journal   | Real date, in-world date, and `{ type, id }` where type is campaign, arc or session.                 |
-| `image`, `width`, `height`, `fit`, `scale`, `pins`, `routes`, `territories`, `fog` | map       | See [maps](maps.md). Pins, routes and territories each carry `shared`.                               |
-| `file`, `fileName`, `fileBytes`                                                    | document  | The PDF under `assets/docs/`.                                                                        |
+| Key                                                                                                    | On        | Meaning                                                                                                 |
+| ------------------------------------------------------------------------------------------------------ | --------- | ------------------------------------------------------------------------------------------------------- |
+| `id`, `type`, `name`                                                                                   | all       | Identity. Never edit `id`.                                                                              |
+| `tags`                                                                                                 | all       | List of strings.                                                                                        |
+| `shared`                                                                                               | all       | `true` shares an ordinary element. Maps with fog keep this false and use `fog.published`.               |
+| `audience`                                                                                             | all       | Paired player IDs. An empty or missing list means everyone when shared. Invalid lists block sharing.    |
+| `playerUpdatedAt`                                                                                      | all       | Kept by the app after a private edit. See below.                                                        |
+| `portrait`                                                                                             | all       | Path of the picture under `assets/images/`.                                                             |
+| `role`, `sheet`                                                                                        | character | PC or NPC role and the D&D 5e character sheet.                                                          |
+| `statblock`                                                                                            | creature  | [D&D 5e creature stats, traits and actions](world-bible.md#creature-stat-blocks).                       |
+| `arc`, `number`, `date`, `status`, `beats`, `worldDate`                                                | session   | See [sessions](sessions-and-journals.md).                                                               |
+| `status`                                                                                               | arc       | `active` or `complete`.                                                                                 |
+| `status`, `round`, `turn`, `combatants`                                                                | encounter | See [encounters](encounters.md). Each combatant keeps its own hp, ac and conditions.                    |
+| `when`, `until`                                                                                        | event     | In-world dates `{ year, month, day }`.                                                                  |
+| `date`, `worldDate`, `scope`                                                                           | journal   | Real date, in-world date, and `{ type, id }` where type is campaign, arc or session.                    |
+| `image`, `width`, `height`, `fit`, `scale`, `grid`, `pins`, `routes`, `territories`, `drawings`, `fog` | map       | See [maps](maps.md). Pins, routes and territories each carry `shared`.                                  |
+| `file`, `fileName`, `fileBytes`                                                                        | document  | The PDF under `assets/docs/`.                                                                           |
+| `author`, `authorName`                                                                                 | note      | The player who wrote it: their player ID, or their table name before pairing, and the name to show.     |
+| `relations`                                                                                            | all       | How this page relates to others. Players get only the relations you share. See [Relations](#relations). |
 
-Unknown keys are preserved, so other tools can add their own. If you share the page, players' devices receive most keys the app does not recognise, so keep private details out of them. Players receive [`relations`](#relations) only as described below, and never `secret` or `theory`, or a `status` on anything but an arc, session or encounter. The app reserves `secret`, `theory` and those `status` keys for future features. A page with a `secret` or `theory` key, or with either as its `type`, cannot be shared. The author of a note can still read it.
+Unknown keys are preserved, so other tools can add their own. They stay with you: when you share a page, players' devices receive only keys from this table, and only on the kinds listed. Players never receive a session's `beats`, an encounter's `battle`, a map's `fog`, or any page's `secret` or `theory`. They receive [`relations`](#relations) only as described below. In the turn order they get each combatant's name, initiative, conditions and place, and no other numbers or notes. App versions before 0.8.0 do send unknown keys on a shared page. The app reserves `secret` and `theory` for future features. A page with a `secret` or `theory` key, or with either as its `type`, cannot be shared. The author of a note can still read it.
 
 `playerUpdatedAt` appears when your latest edits changed nothing players can see. It holds two times separated by `/`: when players last saw the page change, and the `updatedAt` it was saved with. Players get the first as the page's date, so a private edit does not show. If the second no longer matches `updatedAt`, the app ignores the key. You never need to edit it, and it is safe to delete.
 
@@ -138,9 +139,11 @@ A [random table](world-bible.md#random-tables) has `type: random-table` and no k
 
 ## Campaign settings
 
-`campaign.json` holds the campaign's name, system, creation dates and settings: `rules` (`dnd5e` or `generic`), the `calendar` (months, weekdays, eras, today), `travel` (hours per day and the list of paces), `improvise` (the ids of the random tables chosen for [improvised NPCs](world-bible.md#improvising-an-npc)), `solo` and `looseEnds`.
+`campaign.json` holds the campaign's name, system, creation dates and settings: `rules` (`dnd5e` or `generic`), the `calendar` (months, weekdays, eras, today), `travel` (hours per day and the list of paces), `improvise` (the ids of the random tables chosen for [improvised NPCs](world-bible.md#improvising-an-npc)), `solo`, `plugins` and `looseEnds`.
 
 `solo` holds the [solo play](sessions-and-journals.md#playing-solo) choices: `enabled`, `oracles` (the ids of the tables for `unlikely`, `even` and `likely`) and `prompt` (the ids of the action and theme tables, in that order). A missing or `null` id means the built-in table. The app reads anything but `enabled: true` as off. Oracle answers you add to an entry are ordinary quotes in its text. The app never reads them back, and they have no frontmatter keys.
+
+`plugins` holds who has each [plugin](playing-at-the-table.md#plugins), such as `{ "chat": "everyone", "party-stash": "gm" }`. The words are `off`, `everyone`, `gm` and `players`. The app reads a missing entry or any other word as off, and keeps entries for plugins it doesn't know.
 
 `tableSafety` holds the [safety settings](playing-at-the-table.md#safety):
 

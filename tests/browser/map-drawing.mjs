@@ -5,7 +5,7 @@ import { mount } from "./harness.mjs";
 
 const stubs = {
   "@/stores/table-store":
-    "import {create} from 'zustand';export const useTableStore=create(()=>({}));",
+    "import {create} from 'zustand';export const useTableStore=create(()=>({})),useTableRoster=()=>[];",
   "@/lib/tauri": `export const table={},captures={},isRemoteGm=()=>false,sceneCommand=async()=>({}),errorMessage=e=>e.message||String(e);
     export const storage={
       async readAsset(){return window.picture();},
@@ -171,8 +171,30 @@ export async function checkMapDrawing(browser, shot) {
         ).length === 2,
     );
     assert.deepEqual(await shapes(player), ["polyline", "rect"]);
+    // The map's card on a player's Home crops the picture to fill its box.
+    // The drawings have to be cropped with it.
+    const home = page
+      .getByTestId("home")
+      .getByRole("button", { name: "Open the map Cellar" })
+      .locator("svg");
+    await home.waitFor({ state: "attached" });
+    assert.deepEqual(await shapes(home), ["polyline", "rect"]);
+    const off = await home.evaluate((svg) => {
+      const picture = svg.parentElement.querySelector("img");
+      const { left, top, width, height } = picture.getBoundingClientRect();
+      const { naturalWidth: w, naturalHeight: h } = picture;
+      const scale = Math.max(width / w, height / h);
+      const at = svg.querySelector("rect").getScreenCTM();
+      return Math.max(
+        Math.abs(at.a - scale) * w,
+        Math.abs(at.d - scale) * h,
+        Math.abs(at.e - left - (width - w * scale) / 2),
+        Math.abs(at.f - top - (height - h * scale) / 2),
+      );
+    });
+    assert.ok(off < 1, "the drawings are " + off + "px off the picture");
     console.log(
-      "Walls snap to the grid, rooms fill, and a GM-only mark never reaches the player's board",
+      "Walls snap to the grid, rooms fill, and a GM-only mark never reaches the player's board or Home",
     );
     if (shot) await page.screenshot({ path: shot, fullPage: true });
 
@@ -219,6 +241,41 @@ export async function checkMapDrawing(browser, shot) {
     assert.equal(rows[3].kind, "ellipse");
     assert.equal(rows[3].points, "400,200 500,250");
     assert.equal(rows[3].hidden, undefined);
+
+    // ---- Letting go while still moving keeps the whole shape ----
+    // Every event in one go, before the screen has been drawn again.
+    const flick = (from, via, to) =>
+      Promise.all([from, via, to].map((p) => at(...p))).then((path) =>
+        page.evaluate((path) => {
+          const map = document.querySelector(".leaflet-container");
+          const send = (type, [clientX, clientY]) =>
+            map.dispatchEvent(
+              new PointerEvent(type, {
+                pointerType: "mouse",
+                pointerId: 1,
+                isPrimary: true,
+                bubbles: true,
+                cancelable: true,
+                clientX,
+                clientY,
+              }),
+            );
+          send("pointerdown", path[0]);
+          send("pointermove", path[1]);
+          send("pointerup", path[2]);
+        }, path),
+      );
+    await flick([50, 200], [70, 210], [150, 300]);
+    assert.equal((await drawn(5))[4].points, "50,200 150,300");
+    await button("Freehand: drag to draw").click();
+    await flick([300, 20], [340, 60], [380, 20]);
+    assert.equal((await drawn(6))[5].points, "300,20 340,60 380,20");
+    // A press that goes nowhere is not a line.
+    await flick([300, 20], [300, 20], [300, 20]);
+    for (const left of [5, 4]) {
+      await button("Undo").click();
+      await drawn(left);
+    }
 
     // ---- Undo takes back this sitting's work, an erase included ----
     const kinds = () => saved().then((map) => map.drawings.map((r) => r.kind));

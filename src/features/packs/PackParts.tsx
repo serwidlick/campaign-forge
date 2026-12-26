@@ -5,16 +5,23 @@ import { Button } from "@/components/Button";
 import { formatBytes } from "@/features/documents/document-model";
 import { adventurePack, errorMessage } from "@/lib/tauri";
 import type { ImportProgress, PackView } from "@/lib/types";
-import { usePackStore, type PackWork } from "@/stores/pack-store";
+import {
+  SIDE,
+  usePackStore,
+  type PackSide,
+  type PackWork,
+} from "@/stores/pack-store";
 
 /** The frame both pack panels share: title, error line and content. */
 export function PackFrame({
+  side,
   icon,
   title,
   restart,
   onClose,
   children,
 }: {
+  side: PackSide;
   icon: ReactNode;
   title: string;
   /** What the button that starts again says, when there is one. */
@@ -59,7 +66,17 @@ export function PackFrame({
       )}
       <div className="flex-1 overflow-y-auto px-6 py-5">
         <div className="mx-auto max-w-4xl">
-          {work ? <Working work={work} /> : children}
+          {!work ? (
+            children
+          ) : SIDE[work] === side ? (
+            <Working work={work} />
+          ) : (
+            <p role="status" className="py-12 text-center text-sm text-ink-300">
+              {side === "export"
+                ? "A pack is being imported. You can make yours when it is done."
+                : "A pack is being made. You can import one when it is done."}
+            </p>
+          )}
         </div>
       </div>
     </div>

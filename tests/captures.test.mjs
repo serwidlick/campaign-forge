@@ -20,6 +20,7 @@ const {
   storage,
   table,
   handleWindowClose,
+  useUpdateStore,
   registerEditorFlush,
   useCampaignStore: campaigns,
   useCaptureStore: store,
@@ -351,6 +352,55 @@ test("closing the window tries once more, then asks, and counts typed text", asy
   assert.deepEqual([cancelled, prompts.length], [1, 1]);
 });
 
+test("an update waits for unsaved lines, and asks before it drops any", async () => {
+  open(HARBOUR);
+  const steps = [];
+  const update = {
+    version: "9.9.9",
+    download: async () => {
+      steps.push("download");
+      // Typed while the package was on its way.
+      if (steps.length === 1) type("one");
+    },
+    install: async () => {
+      steps.push("install");
+      throw new Error("no installer here");
+    },
+  };
+  const install = async () => {
+    await useUpdateStore.getState().install();
+    return useUpdateStore.getState().phase;
+  };
+  useUpdateStore.setState({ update, phase: "available" });
+  host.before = () => {
+    throw new Error("disk full");
+  };
+  assert.equal(await install(), "available", "the GM can go on");
+  assert.deepEqual(steps, ["download"]);
+  assert.match(prompts[0], /1 captured line is not saved/);
+  assert.equal(unsentCaptures(), 1);
+
+  // Saved in the meantime: nothing to ask, and no second download.
+  host.before = null;
+  assert.equal(await install(), "error");
+  assert.deepEqual(steps, ["download", "install"]);
+  assert.deepEqual(texts(), ["one"]);
+  assert.equal(prompts.length, 1);
+
+  // Agreeing to lose what can't be saved installs it. A used package is
+  // fetched again.
+  host.before = () => {
+    throw new Error("disk full");
+  };
+  type("two");
+  await settle();
+  answer = true;
+  await install();
+  assert.deepEqual(steps.slice(2), ["download", "install"]);
+  assert.equal(prompts.length, 2);
+  useUpdateStore.setState({ update: null, phase: "idle" });
+});
+
 test("leaving the table with lines waiting asks first and keeps them", async () => {
   open(HARBOUR, true);
   let left = 0;
@@ -367,6 +417,51 @@ test("leaving the table with lines waiting asks first and keeps them", async () 
   assert.match(bar(), /from Harbour not saved/);
   assert.equal(await leaveCaptures(), true);
   assert.equal(prompts.length, 2);
+});
+
+test("a half-typed line is not promised to save itself", async () => {
+  open(HARBOUR);
+  store.getState().setDraft("half a thou");
+  assert.equal(await leaveCaptures(), false);
+  assert.match(prompts[0], /^The line you were typing is not saved\./);
+  assert.match(prompts[0], /back in the box if you open this campaign again/);
+  assert.doesNotMatch(prompts[0], /saves/);
+  host.before = () => {
+    throw new Error("disk full");
+  };
+  type("one");
+  await settle();
+  store.getState().setDraft("half a thou");
+  await leaveCaptures();
+  assert.match(
+    prompts[1],
+    /^1 captured line is not saved, and nor is the line you were typing\./,
+  );
+  assert.match(prompts[1], /saves the captured line and puts the other back/);
+
+  // The other campaign says the same about them.
+  open(DESERT);
+  assert.match(
+    bar(),
+    /1 captured line and one half-typed from Harbour not saved\. Open that campaign as a GM to save it and finish the other\./,
+  );
+  store.setState((s) => ({
+    queues: { k: { ...Object.values(s.queues)[0], lines: [] } },
+  }));
+  assert.match(
+    bar(),
+    /A half-typed line from Harbour is not saved\. Open that campaign as a GM to finish it\./,
+  );
+  // Opening it again leaves the line in the box, and sends nothing.
+  host.calls = [];
+  store.setState({ queues: {} });
+  open(HARBOUR);
+  store.getState().setDraft("half a thou");
+  open(DESERT);
+  open(HARBOUR);
+  await settle();
+  assert.deepEqual(host.calls, []);
+  assert.equal(Object.values(store.getState().queues)[0].draft, "half a thou");
 });
 
 test("the player preview, and a player's own screen, show nothing of captures", async () => {

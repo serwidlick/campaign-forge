@@ -3,7 +3,9 @@
 //!
 //! The words travel in the request body and are never logged.
 
+use super::rate::Rate;
 use super::*;
+use std::collections::HashSet;
 use std::sync::PoisonError;
 
 /// Room for the longest query with every character escaped.
@@ -20,23 +22,19 @@ const BUSY: &str = "SEARCH_BUSY";
 /// One search at a time for each person, a limited number in a row, and a
 /// few at once for the whole table, so no phone can keep the host busy.
 pub(super) struct SearchGate {
-    people: Mutex<HashMap<String, Recent>>,
+    busy: Mutex<HashSet<String>>,
+    rate: Rate,
     running: Arc<tokio::sync::Semaphore>,
 }
 
 impl Default for SearchGate {
     fn default() -> Self {
         Self {
-            people: Mutex::default(),
+            busy: Mutex::default(),
+            rate: Rate::new(PER_WINDOW, WINDOW),
             running: Arc::new(tokio::sync::Semaphore::new(RUNNING)),
         }
     }
-}
-
-struct Recent {
-    busy: bool,
-    since: Instant,
-    started: u32,
 }
 
 /// Held for as long as a search runs, also when its device stops waiting.
@@ -47,25 +45,11 @@ struct Pass {
 
 impl SearchGate {
     fn enter(self: &Arc<Self>, person: &str, now: Instant) -> Option<Pass> {
-        let mut people = self.people.lock().unwrap_or_else(PoisonError::into_inner);
-        people.retain(|_, r| r.busy || now.duration_since(r.since) < WINDOW);
-        let recent = people.entry(person.to_owned()).or_insert(Recent {
-            busy: false,
-            since: now,
-            started: 0,
-        });
-        if recent.busy {
+        let mut busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+        if busy.contains(person) || !self.rate.allow(person, now) {
             return None;
         }
-        if now.duration_since(recent.since) >= WINDOW {
-            recent.since = now;
-            recent.started = 0;
-        }
-        if recent.started >= PER_WINDOW {
-            return None;
-        }
-        recent.busy = true;
-        recent.started += 1;
+        busy.insert(person.to_owned());
         Some(Pass {
             gate: self.clone(),
             person: person.to_owned(),
@@ -75,10 +59,8 @@ impl SearchGate {
 
 impl Drop for Pass {
     fn drop(&mut self) {
-        let mut people = (self.gate.people.lock()).unwrap_or_else(PoisonError::into_inner);
-        if let Some(recent) = people.get_mut(&self.person) {
-            recent.busy = false;
-        }
+        let mut busy = (self.gate.busy.lock()).unwrap_or_else(PoisonError::into_inner);
+        busy.remove(&self.person);
     }
 }
 
@@ -145,7 +127,6 @@ mod tests {
         }
         assert!(gate.enter("tam", now).is_none());
         assert!(gate.enter("tam", now + WINDOW).is_some());
-        // People who left are forgotten.
-        assert_eq!(gate.people.lock().unwrap().len(), 1);
+        assert!(gate.busy.lock().unwrap().is_empty());
     }
 }

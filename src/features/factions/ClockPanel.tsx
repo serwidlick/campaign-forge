@@ -21,6 +21,8 @@ import {
   countedThrough,
   draftEvent,
   draftProblem,
+  fieldsOf,
+  mergeFields,
   readClocks,
   todayOf,
   withClock,
@@ -390,17 +392,37 @@ function ClockForm({
   );
   const [every, setEvery] = useState(clock?.every ? String(clock.every) : "");
   const [outcome, setOutcome] = useState(clock?.outcome ?? "");
+  // As it was when the form opened. `clock` follows the campaign, which
+  // another GM can change in the meantime.
+  const [opened, setOpened] = useState(clock);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function save(e: FormEvent) {
     e.preventDefault();
-    const fields: ClockFields = {
+    const typed: ClockFields = {
       name: name.trim(),
       size: Number(size),
       every: every.trim() ? Number(every) : null,
       outcome: outcome.trim(),
     };
+    const { fields, clash } =
+      clock && opened
+        ? mergeFields(fieldsOf(opened), typed, fieldsOf(clock))
+        : { fields: typed, clash: null };
+    if (clash) {
+      // Show what saving would write, and let the GM decide.
+      setOpened(clock);
+      setName(fields.name);
+      setSize(String(fields.size));
+      setCustom(!CLOCK_SIZES.includes(fields.size));
+      setEvery(fields.every === null ? "" : String(fields.every));
+      setOutcome(fields.outcome);
+      setProblem(
+        `Someone else changed this clock while you had it open. It now has ${clash}. Save again to use yours instead.`,
+      );
+      return;
+    }
     const issue = clockProblem(fields, clock?.value ?? 0, todayOf(calendar));
     setProblem(issue);
     if (issue) return;

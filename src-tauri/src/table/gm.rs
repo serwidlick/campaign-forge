@@ -553,8 +553,8 @@ fn table_error(e: String) -> ApiError {
 
 /// Imports bytes the GM's device read from its own disk: `map` or `image`
 /// need the element `id` they belong to; `document` takes the file's `name`.
-pub fn upload(
-    app: &AppHandle,
+pub fn upload<R: tauri::Runtime>(
+    app: &AppHandle<R>,
     kind: &str,
     id: Option<&str>,
     name: Option<&str>,

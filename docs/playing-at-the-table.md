@@ -227,7 +227,7 @@ If an older file arrives later through sync, pause sync, close the campaign and 
 
 1. Stop hosting, pause sync and close other copies. Preserve the whole private recovery folder, including the upgraded campaign, `inventory.json` and `original.zip`. Keep the upgraded folder in its original location inside that folder for the comparison.
 2. In the current desktop app, use **Open campaign folder** to choose the **Campaign Forge recovery-…** folder itself. Choose **Prepare review**. Allow room for another copy. The app checks the archive and creates a separate **Rollback review-…** folder. Nothing is opened or hosted.
-3. Read `changes.json`. The **files** folder includes the latest session notes and elements, including map visibility. Deleted files stay deleted. Check **withheld** against your upgraded copy. Reconcile changed scenes, templates, media records, playback indexes and other withheld files manually in the earlier format. Keep the upgraded versions for reference.
+3. Read `changes.json`. The **files** folder includes the latest session notes, captured lines, party stash and elements, including map visibility. Deleted files stay deleted. Check **withheld** against your upgraded copy. Reconcile changed scenes, templates, media records, playback indexes and other withheld files manually in the earlier format. Keep the upgraded versions for reference.
 4. The app clears paired devices and GM grants from `campaign.review.json`. Check current audiences, map visibility and media approvals. Leave anything uncertain private. When ready, copy that file into **files** as `campaign.json`. Open **files** with the earlier app, inspect Media and rehearse privately before hosting. Pair trusted devices again and grant GM access individually. Keep sync off until you have decided which single copy to keep using.
 
 #### Track settings
@@ -605,7 +605,7 @@ Anyone at the table can ask everyone to stop, without saying why and without the
 
 Every player sees “The table is paused. Someone asked for a pause.” So does the GM, over whatever they were doing. The person who pressed sees the same message as everyone else. Choose **Keep reading** to fold it into a strip. Nothing is locked: notes, sheets, chat and games keep what you were writing.
 
-As the GM, stop the scene and check in with everyone. Don’t ask who it was. The notice has **Blank all screens** and **Stop all audio** for [paired TVs and projectors](#controlling-tvs-and-projectors), which never show the pause or change by themselves. A blanked screen stays blank until you show something. **Resume** ends the pause. Only a GM can press it. A GM can start a pause too, with **Table → Safety → Pause the table**, and it looks the same.
+As the GM, stop the scene and check in with everyone. Don’t ask who it was. The notice has **Blank all screens** and **Stop all audio** for [paired TVs and projectors](#controlling-tvs-and-projectors), which never show the pause or change by themselves. A blanked screen stays blank until you show something. **Keep working** folds the notice into a strip at the edge of the window, and **Now playing** has **Resume table** at the top while the pause lasts. **Resume** ends the pause. Only a GM can press it. A GM can start a pause too, with **Table → Safety → Pause the table**, and it looks the same.
 
 If your device isn’t connected, **Pause** tells you to say it out loud. If you press it and no pause shows within three seconds, you see “We can’t tell whether the pause went through. Say it out loud.” The app never sends it again by itself. A locked phone shows a pause only once you open it.
 
@@ -646,7 +646,25 @@ The limits of Pause apply here too, and wording can give someone away. With one 
 
 Open your own bubble and choose a name under **Characters** to go straight to one of your assigned sheets. The card lists the characters you can already open at the table. Press another player's bubble to find their shared characters. The app opens the read-only sheet, and the phone browser opens the character summary. In the GM workspace, a character shortcut opens the sheet in the World Bible.
 
+### Plugins
+
+Plugins are extras built into the app. Each one starts **Off** in every campaign. Press **Plugins** on the left edge of the window and choose who has it:
+
+- **Everyone**: you and every player at the table.
+- **GM only**: you and anyone seated as a GM.
+- **Players only**: the players, and no GM.
+
+| Plugin      | What it does                                                                        | Where players find it                                                      |
+| ----------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Dice tray   | Dice to roll on your own device. Nobody else sees the result, and nothing is saved. | A button in the banner of the app. The phone browser page doesn't have it. |
+| Chat        | [Messages](#messages) for everyone and in private.                                  | The bubbles.                                                               |
+| Party stash | [Loot and coins](#party-stash) you offer and players take.                          | A button in the banner of the app and at the top of the phone page.        |
+
+Your choice is saved with the campaign and reaches players at once. A player who has a plugin open when you switch it off sees it close.
+
 ### Messages
+
+**Chat is off until you switch it on.** Before version 0.8.0 every table had it. To bring it back in a campaign, open [**Plugins**](#plugins) and set **Chat** to **Everyone**. While it is off, nobody can send or read messages and the **Table** bubble is hidden. With **GM only** or **Players only**, that side can write to each other and the other side can't.
 
 Press someone's bubble and their card opens beside it: their name, role and how they are, and a conversation with them. Type in the box at the bottom and press Enter (Shift+Enter for a new line). Anyone can message the GM, and the GM can message anyone; players can message each other unless the GM switches that off in the host panel.
 
@@ -681,7 +699,7 @@ Games are made to be dropped: **Back to the table** keeps everything where it wa
 
 ### Party stash
 
-The party stash holds what the group has found but nobody carries yet. Players take things from it, and what they take lands on their character sheet. Switch it on in **Plugins** at the edge of the window, then press **Open Party stash** there.
+The party stash holds what the group has found but nobody carries yet. Players take things from it, and what they take lands on their character sheet. Switch it on in [**Plugins**](#plugins), then press **Open Party stash** there.
 
 - **Everyone** and **Players only** show players what you offer. Guests see it too. You keep the editor in both.
 - **GM only** lets you prepare in private. Players see nothing, not even that there is a stash.
@@ -758,7 +776,7 @@ The same works from a phone or tablet joined through the web page, with no app i
 
 ## Phones and tablets
 
-The Android app can join as a [display](#controlling-tvs-and-projectors) or as a player. To play, use **Join your GM’s table** on the welcome page. You’ll see your character, maps, shared pages and roll requests. Once the GM pairs your device, you can join with your name alone. Opening a campaign folder, hosting and running the assistant require a computer.
+The Android app can join as a [display](#controlling-tvs-and-projectors) or as a player. To play, use **Join your GM’s table** on the welcome page. You’ll see your character, maps, shared pages and roll requests. Once the GM pairs your device, you can join with your name alone. Opening a campaign folder, hosting and running the assistant require a computer. Android's Back goes one step at a time, from a page to its list and then to Home. On Home it leaves the app.
 
 To install the app, open the [download page](https://serwidlick.github.io/campaign-forge/), download the arm64 APK and open it on a compatible device. Allow installation from that source and local network access when Android asks. To update, install the new APK over the existing app.
 

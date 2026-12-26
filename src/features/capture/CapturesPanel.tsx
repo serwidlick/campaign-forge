@@ -184,7 +184,6 @@ export function CapturesPanel({ onClose }: { onClose: () => void }) {
               </div>
               {form?.on === "" && (
                 <SortForm
-                  key={selected.map(lineKey).join()}
                   task="journal"
                   lines={selected}
                   disabled={off}
@@ -487,9 +486,10 @@ function SortForm({
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState("character");
   const [name, setName] = useState("");
-  const [session, setSession] = useState(
-    () => sessionOn(elements, date)?.id ?? "",
-  );
+  const today = sessionOn(elements, date);
+  /** Null follows the day of the first line, which can still change. */
+  const [picked, setPicked] = useState<string | null>(null);
+  const session = picked ?? today?.id ?? "";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** Chosen, or already made: a retry must not make a second page. */
@@ -498,7 +498,6 @@ function SortForm({
   );
   const [readers, setReaders] = useState<CaptureReaders | null>(null);
   const off = disabled || busy;
-  const today = sessionOn(elements, date);
 
   async function sort(
     find: () => Promise<{ id: string; name: string }>,
@@ -654,7 +653,7 @@ function SortForm({
               A new entry for
               <select
                 value={session}
-                onChange={(e) => setSession(e.target.value)}
+                onChange={(e) => setPicked(e.target.value)}
                 className={`${FIELD} min-w-0 flex-1`}
               >
                 <option value="">the campaign</option>
