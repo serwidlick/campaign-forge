@@ -8,13 +8,21 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use serde::{Deserialize, Serialize};
+use std::time::{Duration, Instant};
 use tauri::Manager;
 
-use super::{ApiError, JS, Router, Served, authed, served, share};
+use super::rate::Rate;
+use super::{ApiError, FromSeat, JS, Router, Served, Who, authed, served, share};
 use crate::storage::stash::{ClaimState, PlayerClaim};
 use crate::storage::{AppState, StashError, StorageError};
 use share::Viewer;
 use share::stash::SharedStash;
+
+/// How often one person may take something or put it back: more than anyone
+/// taps, so only a device stuck in a loop is held up. Each one writes files.
+pub(super) fn rate() -> Rate {
+    Rate::new(30, Duration::from_secs(10))
+}
 
 pub(super) fn routes<R: tauri::Runtime>() -> Router<Served<R>> {
     Router::new()
@@ -73,10 +81,15 @@ fn answer(result: Result<ClaimState, StashError>) -> Result<Json<ClaimAnswer>, A
 /// Runs a change off the async threads: it waits for the disk.
 async fn run<R: tauri::Runtime>(
     s: &Served<R>,
-    headers: &HeaderMap,
+    who: Who,
     change: impl FnOnce(&AppState, &Viewer<'_>) -> Result<ClaimState, StashError> + Send + 'static,
 ) -> Result<Json<ClaimAnswer>, ApiError> {
-    let who = authed(s, headers)?;
+    if !s.claims.allow(&who.roster_key, Instant::now()) {
+        return Err(ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "That was a lot at once. Try again in a few seconds.".into(),
+        ));
+    }
     let app = s.app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         change(&app.state::<AppState>(), &who.viewer())
@@ -93,10 +106,9 @@ async fn run<R: tauri::Runtime>(
 
 async fn claim<R: tauri::Runtime>(
     State(s): State<Served<R>>,
-    headers: HeaderMap,
-    Json(input): Json<PlayerClaim>,
+    FromSeat(who, Json(input)): FromSeat<Json<PlayerClaim>>,
 ) -> Result<Json<ClaimAnswer>, ApiError> {
-    run(&s, &headers, move |state, viewer| {
+    run(&s, who, move |state, viewer| {
         state.claim_stash(viewer, input)
     })
     .await
@@ -107,7 +119,8 @@ async fn give_back<R: tauri::Runtime>(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<ClaimAnswer>, ApiError> {
-    run(&s, &headers, move |state, viewer| {
+    let who = authed(&s, &headers)?;
+    run(&s, who, move |state, viewer| {
         state.return_stash(viewer, &id)
     })
     .await

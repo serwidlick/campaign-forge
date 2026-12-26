@@ -2,6 +2,7 @@ use super::*;
 mod captures;
 mod chat_plugin;
 mod clocks;
+mod limits;
 mod loose_ends;
 mod safety;
 mod screens;
@@ -204,15 +205,10 @@ async fn exercise_table(secure: bool) {
         easy: Arc::default(),
         easy_joins: Arc::default(),
         searches: Arc::default(),
+        claims: crate::table::server::stash::rate(),
     });
     tokio::spawn(roster::run(served.clone()));
-    let router = Router::new()
-        .merge(screen::routes())
-        .route("/api/join", post(join))
-        .route("/api/live/ticket", post(issue_ticket))
-        .route("/api/live", get(upgrade))
-        .route("/api/elements/{id}/sheet", put(update_sheet))
-        .with_state(served.clone());
+    let router = routes().with_state(served.clone());
     let service = router.into_make_service_with_connect_info::<SocketAddr>();
     let task = match tls {
         Some(config) => tokio::spawn(
@@ -506,22 +502,10 @@ async fn plain_table_with_code(code: &str) -> Table {
         easy: Arc::default(),
         easy_joins: Arc::default(),
         searches: Arc::default(),
+        claims: crate::table::server::stash::rate(),
     });
     tokio::spawn(roster::run(served.clone()));
-    let router = Router::new()
-        .merge(screen::routes())
-        .merge(player_routes())
-        .merge(crate::table::server::search::routes())
-        .route("/api/gm/call", post(gm_call))
-        .route("/api/elements", get(elements))
-        .route("/api/elements/{id}", get(element))
-        .route("/api/encounters/{id}/tokens/{combatant}", put(move_token))
-        .route("/api/assets/{*path}", get(asset))
-        .route("/api/join", post(join))
-        .route("/api/live/ticket", post(issue_ticket))
-        .route("/api/live", get(upgrade))
-        .route("/api/presence", post(report_presence))
-        .with_state(served.clone());
+    let router = routes().with_state(served.clone());
     let service = router.into_make_service_with_connect_info::<SocketAddr>();
     let task = tokio::spawn(axum_server::from_tcp(listener).unwrap().serve(service));
     Table {
