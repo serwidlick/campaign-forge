@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
 
-import { sheetPatch } from "../src/lib/sheet-edits.js";
+import { rebaseDraft, sheetPatch } from "../src/lib/sheet-edits.js";
 import { characterCards } from "../src/lib/presence/card-sections.js";
 
 const page = readFileSync(
@@ -26,7 +26,7 @@ function reader(host = { version: "a1", sheet: { hp: { current: 6 } } }) {
     scriptBetween("function listsOf(sh)", "/** The data-key"),
     scriptBetween("function renderSheet(el)", "function h(tag, cls, text)"),
     scriptBetween(
-      "function flushDraft(target, keepalive)",
+      "function rebaseSheet(target, latest, sent)",
       "// Switching apps",
     ),
   ].join("\n");
@@ -64,6 +64,7 @@ function reader(host = { version: "a1", sheet: { hp: { current: 6 } } }) {
       document: { createElement: () => ({}) },
       clone: structuredClone,
       sheetPatch,
+      rebaseDraft,
       json: async () => host,
       newId: () => "01020304",
       isObj: (v) => !!v && typeof v === "object" && !Array.isArray(v),

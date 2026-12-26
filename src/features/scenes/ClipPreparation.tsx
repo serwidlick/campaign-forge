@@ -315,7 +315,7 @@ export function ClipPreparation({
         <h4 id={heading} className="text-[13px] font-semibold text-ink-100">
           Playback copies
         </h4>
-        {clip.status === "ready" && !!cuts.length && (
+        {clip.status === "ready" && !!cuts.length && !clip.standalone && (
           <button
             type="button"
             aria-expanded={formOpen}
@@ -327,16 +327,24 @@ export function ClipPreparation({
           </button>
         )}
       </div>
-      {clip.status === "ready" && (formOpen || !cuts.length) && (
-        <div className="space-y-2 rounded-[9px] border border-ink-700 bg-ink-900 p-3">
-          {!cuts.length && (
-            <p className="text-ink-200">
-              No playback copies yet. Prepare one to use this file in scenes.
-            </p>
-          )}
-          {options}
-        </div>
+      {clip.standalone && (
+        <p className="text-ink-300">
+          This came from an adventure pack as a finished copy. To trim it
+          differently, import the original recording.
+        </p>
       )}
+      {clip.status === "ready" &&
+        !clip.standalone &&
+        (formOpen || !cuts.length) && (
+          <div className="space-y-2 rounded-[9px] border border-ink-700 bg-ink-900 p-3">
+            {!cuts.length && (
+              <p className="text-ink-200">
+                No playback copies yet. Prepare one to use this file in scenes.
+              </p>
+            )}
+            {options}
+          </div>
+        )}
       {!cuts.length && clip.status !== "ready" && (
         <p className="text-ink-300">
           No playback copies. Relink the original to prepare one.

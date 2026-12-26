@@ -787,6 +787,9 @@ function Done() {
 }
 
 export function Report({ report }: { report: ImportReport }) {
+  const links = report.unconverted.filter((item) => item.text);
+  // Adventure packs leave remarks about whole pages.
+  const remarks = report.unconverted.filter((item) => !item.text);
   return (
     <div className="space-y-4">
       <div className="space-y-1">
@@ -806,9 +809,9 @@ export function Report({ report }: { report: ImportReport }) {
       <Listing title="Updated" total={report.updated.length}>
         <Pages ids={report.updated} />
       </Listing>
-      <Listing title="Links left as written" total={report.unconverted.length}>
+      <Listing title="Links left as written" total={links.length}>
         <ul className="space-y-1">
-          {report.unconverted.slice(0, LISTED).map((item, n) => (
+          {links.slice(0, LISTED).map((item, n) => (
             <li key={n}>
               <span className="text-ink-200">{item.key}</span>{" "}
               <code className="break-all">{item.text}</code> {item.reason}
@@ -816,10 +819,16 @@ export function Report({ report }: { report: ImportReport }) {
           ))}
         </ul>
       </Listing>
+      <Listing title="Worth knowing" total={remarks.length}>
+        <Reasons items={remarks} />
+      </Listing>
       <Listing title="Left out" total={report.skipped.length}>
         <Reasons items={report.skipped} />
       </Listing>
-      <Listing title="No longer in the vault" total={report.missing.length}>
+      <Listing
+        title="No longer in what was imported"
+        total={report.missing.length}
+      >
         <p className="mb-2">Their campaign pages were kept.</p>
         <ul>
           {report.missing.slice(0, LISTED).map((key) => (

@@ -103,6 +103,33 @@ A beat is not carried over if it has been ticked off or deleted in the meantime,
 
 Beats are never sent to players. Carrying one over to a shared session shows them nothing new, and the session is not marked as changed for them.
 
+## Loose ends
+
+**Loose ends** lists pages that play may have left behind: quests nobody has touched lately, NPCs who turned up once, and pages nothing points to. Open it from the top of the **Everything** view. It follows fixed rules over your own files, does not use the assistant, and never changes or deletes a page.
+
+Only links count. A page is mentioned in a session when it is linked with **@**, in either direction, with something that records that session:
+
+- the session's own page
+- a journal entry that belongs to the session
+- a campaign or arc journal entry with a date, which goes to the latest session played on or before that date
+- an encounter on one of its beats, once the beat is ticked off or the fight is running or done. Everyone in that fight is mentioned too.
+
+A name typed as plain text is missed. So is a link in a session you have not marked **Played**.
+
+The page counts sessions, not days, so a group that meets monthly does not see everything go stale. The last 3 played sessions are recent. Choose any number from 1 to 10 at the top of the page.
+
+- **Quiet quests** are quests no recent session mentions. Quests marked complete or dropped in their file, and quests made on or after the date of the oldest recent session, are left out.
+- **Seen once** lists NPCs mentioned in exactly one session, before the recent ones. Player characters, factions and locations are not checked.
+- **Nothing links here** lists pages that no other page links to and that no arc, journal, beat, encounter, map pin, territory, [faction clock](timeline-and-calendar.md#moving-the-date), [scene](playing-at-the-table.md#prepare-and-switch-scenes) or [party stash](playing-at-the-table.md#party-stash) uses. The stash counts only while its plugin is on. Arcs, sessions, journal entries, notes, random tables, player characters and events with an in-world date are left out. If the page says scenes are not checked, the computer hosting your campaign needs a newer version of the app.
+
+The first two lists start once you have played as many sessions as you chose. Sessions are ordered by number. One without a number goes by its date, and one with neither is left out; the page tells you how many.
+
+Under a quiet quest or an NPC seen once, **Search notes for this name** finds pages that have the name in their text without a link. Open one and link the name to have it counted. The search does not read beats.
+
+**Dismiss** takes a result off its list, with **Undo** beside it. Everything you dismiss is kept under **Dismissed** at the bottom, where **Restore** brings it back. A quest or NPC also comes back by itself if a later session mentions it and it then meets the rule again. A page nothing links to stays dismissed until you restore it.
+
+Click a name to open the page in place of the list, or Ctrl+click to open it beside the list and keep both in view. Players never see this page or what you dismiss. Your choices are saved in [`campaign.json`](your-files.md#campaign-settings).
+
 ## Showing play on the timeline
 
 Sessions and journal entries with an in-world date, and events, all appear on the [timeline](timeline-and-calendar.md).

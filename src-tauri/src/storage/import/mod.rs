@@ -6,6 +6,11 @@
 //! campaign lock. `commit.json` lists every rename first, so an interrupted
 //! commit can be undone at once or finished when the campaign next opens.
 
+pub(super) mod archive;
+pub(super) mod clean;
+pub(super) mod fields;
+mod markdown;
+pub(crate) mod pack;
 mod record;
 pub(crate) mod vault;
 
@@ -167,18 +172,18 @@ impl AppState {
 }
 
 /// Whether `path` is an ordinary file or folder, not a link or junction.
-fn real(path: &Path, directory: bool) -> bool {
+pub(super) fn real(path: &Path, directory: bool) -> bool {
     fs::symlink_metadata(path).is_ok_and(|meta| {
         let kind = meta.file_type();
         !kind.is_symlink() && kind.is_dir() == directory && kind.is_file() != directory
     })
 }
 
-fn sha256(bytes: &[u8]) -> String {
+pub(super) fn sha256(bytes: &[u8]) -> String {
     hex(Sha256::digest(bytes).as_slice())
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -204,7 +209,7 @@ fn save_error(e: impl std::fmt::Display) -> String {
 
 /// A file name that is safe on every system. `slugify` already removes
 /// separators and dots, but not names Windows keeps for devices.
-fn file_stem(name: &str) -> String {
+pub(super) fn file_stem(name: &str) -> String {
     let mut slug = slugify(name);
     slug.truncate(100);
     let slug = slug.trim_end_matches('-');
@@ -337,6 +342,30 @@ impl Batch {
         Ok(())
     }
 
+    /// Stages a large file piece by piece. `fill` returns its SHA-256.
+    fn stage_with(
+        &mut self,
+        to: String,
+        fill: impl FnOnce(&mut fs::File) -> Result<String, String>,
+    ) -> Result<(), String> {
+        let from = format!("{}.new", self.moves.len());
+        let mut file = fs::File::create_new(self.dir.join(&from)).map_err(save_error)?;
+        let sha256 = fill(&mut file)?;
+        self.moves.push(Move {
+            from,
+            to,
+            sha256,
+            previous: None,
+        });
+        Ok(())
+    }
+
+    /// Where the file staged last is now, and its SHA-256.
+    fn last(&self) -> Option<(PathBuf, String)> {
+        let item = self.moves.last()?;
+        Some((self.dir.join(&item.from), item.sha256.clone()))
+    }
+
     /// Stages a file for `assets/<group>/` and returns the path it will have.
     fn asset(
         &mut self,
@@ -384,6 +413,16 @@ impl Batch {
             return Err(CHANGED.into());
         }
         self.document(meta, body, Some(&old))
+    }
+
+    /// Stages new contents for a file that is not a page. `reviewed` is the
+    /// SHA-256 of what the GM saw.
+    fn replace(&mut self, path: String, bytes: &[u8], reviewed: &str) -> Result<(), String> {
+        let old = fs::read(self.root.join(&path)).map_err(|_| CHANGED)?;
+        if sha256(&old) != reviewed {
+            return Err(CHANGED.into());
+        }
+        self.stage(path, bytes, Some(&old))
     }
 
     fn record(&mut self, record: &Record) -> Result<(), String> {
@@ -469,6 +508,15 @@ impl Batch {
         clear(&self.dir);
 
         let mut note = DiskChanges::list();
+        let under = |dirs: &[&str]| {
+            self.moves
+                .iter()
+                .any(|item| dirs.iter().any(|dir| item.to.starts_with(dir)))
+        };
+        let media = under(&["screen-media/", "assets/screen/"]);
+        note.scenes_changed = media || under(&["scenes/"]);
+        note.scene_files_only = note.scenes_changed && !media;
+        note.scene_layouts_only = note.scene_files_only;
         for page in self.pages.drain(..) {
             let path = self.root.join(&page.summary.meta.path);
             let id = page.summary.meta.id.clone();
@@ -592,8 +640,32 @@ fn allowed(item: &Move) -> bool {
     let target = match parts[..] {
         ["elements", kind, file] => plain(kind) && file.strip_suffix(".md").is_some_and(plain),
         ["assets", "images" | "docs", file] => file.split_once('.').is_some_and(|(stem, ext)| {
-            plain(stem) && matches!(ext, "png" | "jpg" | "webp" | "gif" | "pdf")
+            plain(stem)
+                && (matches!(ext, "png" | "jpg" | "webp" | "gif" | "pdf")
+                    || ext == "txt" && parts[1] == "docs")
         }),
+        // Adventure packs also bring map pictures and a PDF's own text.
+        ["assets", "maps", file] => file.split_once('.').is_some_and(|(stem, ext)| {
+            plain(stem) && matches!(ext, "png" | "jpg" | "webp" | "gif")
+        }),
+        // And scenes with their pictures.
+        ["scenes", file] => file.strip_suffix(".md").is_some_and(plain),
+        ["screen-media", file] => file.strip_suffix(".md").is_some_and(looks_like_uuid),
+        ["assets", "screen", file] => file.split_once('.').is_some_and(|(stem, ext)| {
+            looks_like_uuid(stem) && matches!(ext, "png" | "jpg" | "mp4")
+        }),
+        ["screen-media", "cuts", clip, file] => file.split_once('.').is_some_and(|(cut, ext)| {
+            looks_like_uuid(clip)
+                && looks_like_uuid(cut)
+                && matches!(ext, "md" | "video.json" | "audio.json")
+        }),
+        ["assets", "screen", "prepared", clip, file] => {
+            file.split_once('.').is_some_and(|(cut, ext)| {
+                looks_like_uuid(clip)
+                    && looks_like_uuid(cut)
+                    && matches!(ext, "video.mp4" | "audio.mp4" | "poster.jpg")
+            })
+        }
         [DIR, file] => file.strip_suffix(".json").is_some_and(looks_like_uuid),
         _ => false,
     };

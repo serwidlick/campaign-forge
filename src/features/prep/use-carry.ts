@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 
 import { beatKey } from "@/features/sessions/carry-beat";
+import { sessionTag } from "@/features/sessions/play-record";
 import {
   newSession,
   readSession,
@@ -10,8 +11,6 @@ import { errorMessage } from "@/lib/tauri";
 import type { ElementSummary } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
 import { useTableStore } from "@/stores/table-store";
-
-import { sessionTag } from "./prep-model";
 
 export interface CarryNotice {
   failed: boolean;

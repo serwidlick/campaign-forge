@@ -1,10 +1,12 @@
-import { Plus } from "lucide-react";
+import { BookUp, Plus } from "lucide-react";
 import { useMemo } from "react";
 
 import { Button } from "@/components/Button";
 import type { Element } from "@/lib/types";
 import { JournalSection } from "@/features/journal/JournalSection";
+import { canManageMedia } from "@/lib/tauri";
 import { useCampaignStore } from "@/stores/campaign-store";
+import { usePackStore } from "@/stores/pack-store";
 
 import {
   newSession,
@@ -61,6 +63,16 @@ export function ArcPanel({ element }: { element: Element }) {
           >
             {arc.status === "complete" ? "Complete" : "Active"}
           </button>
+          {canManageMedia() && (
+            <Button
+              size="sm"
+              variant="ghost"
+              title="Make an adventure pack from this arc"
+              onClick={() => usePackStore.getState().begin([element.id])}
+            >
+              <BookUp size={14} /> Export
+            </Button>
+          )}
           <Button size="sm" onClick={() => void handleNewSession()}>
             <Plus size={14} /> New session
           </Button>

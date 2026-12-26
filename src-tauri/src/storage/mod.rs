@@ -9,8 +9,10 @@
 //!                              YAML frontmatter + body
 //!   conversations/<id>.json    saved assistant conversations (GM-only)
 //!   captures/<date>.md         lines jotted down mid-session (GM-only)
-//!   imports/<id>.json          what each vault import brought in (GM-only)
+//!   imports/<id>.json          what each vault or pack brought in (GM-only)
+//!   adventure-packs/<id>.json  what each exported pack was made of (GM-only)
 //!   scenes/<slug>.md           prepared layouts and notes (GM-only)
+//!   stash/party.md             the party stash: loot, coins and claims
 //!   screen-media/<id>.md       picture approvals and private clip metadata
 //!   assets/screen/<id>.*       private picture, audio and video originals
 //!   .trash/<kind>/<slug>.md    recently deleted elements, kept for 30 days
@@ -35,12 +37,15 @@ mod frontmatter;
 pub(crate) mod import;
 mod links;
 mod model;
+#[cfg(desktop)]
+pub(crate) mod pack_export;
 pub mod plugins;
 pub mod safety;
 pub(crate) mod scenes;
 mod search;
 mod sheets;
 mod slug;
+pub(crate) mod stash;
 mod trash;
 #[cfg(desktop)]
 pub(crate) mod upgrade;
@@ -67,6 +72,7 @@ pub use model::{
 pub use search::SearchHit;
 pub(crate) use search::excerpt_around;
 pub(crate) use sheets::CharacterCommit;
+pub use stash::{StashError, StashView};
 pub use trash::TrashedElement;
 
 /// Whether `path` still holds a campaign (its `campaign.json` is present).
@@ -180,6 +186,9 @@ pub struct DiskChanges {
     /// Captured lines changed. Only GM windows receive this hint.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub captures_changed: bool,
+    /// The party stash changed. Only GM windows receive this hint.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stash_changed: bool,
     /// Every scene change in this batch is covered by saved scene revisions
     /// or library records. Missing hints from older hosts stay conservative.
     pub scene_files_only: bool,
@@ -199,6 +208,7 @@ impl DiskChanges {
             && !self.scenes_changed
             && !self.effects_changed
             && !self.captures_changed
+            && !self.stash_changed
     }
 
     pub fn element(id: &str, version: &str) -> Self {
@@ -267,6 +277,7 @@ impl DiskChanges {
             scenes_changed: true,
             effects_changed: true,
             captures_changed: true,
+            stash_changed: true,
             ..Default::default()
         }
     }
@@ -284,6 +295,7 @@ impl DiskChanges {
         self.campaign_changed |= other.campaign_changed;
         self.effects_changed |= other.effects_changed;
         self.captures_changed |= other.captures_changed;
+        self.stash_changed |= other.stash_changed;
         if other.scenes_changed {
             self.scene_files_only =
                 other.scene_files_only && (!self.scenes_changed || self.scene_files_only);
@@ -355,7 +367,7 @@ impl AppState {
             *v += 1;
             // scene_files_only describes just the scene part of a watcher batch.
             // Match the whole note so mixed and unclassified writes still evict.
-            let keep_pixels = (note.effects_changed || note.scenes_changed)
+            let keep_pixels = (note.effects_changed || note.scenes_changed || note.stash_changed)
                 && (!note.scenes_changed || note.scene_files_only)
                 && !note.list_changed
                 && !note.campaign_changed
@@ -426,6 +438,7 @@ impl AppState {
         #[cfg(desktop)]
         import::recover(&root);
         self.set_open(root, meta.clone())?;
+        self.recover_stash();
         Ok(meta)
     }
 
@@ -1049,6 +1062,10 @@ impl AppState {
             }
             if let Some(changed) = captures::file_changed(open, path) {
                 captured |= changed;
+                continue;
+            }
+            if let Some(note) = stash::file_changes(&open.root, path) {
+                changes.merge(&note);
                 continue;
             }
             if path == &open.root.join(campaign::CAMPAIGN_FILE) {
@@ -1837,8 +1854,9 @@ mod tests {
             )
         };
         patch(
-            json!({"calendar":null, "custom":null, "gmName":null}),
-            json!({"calendar":{"days":30}, "custom":42, "gmName":"Mira"}),
+            json!({"calendar":null, "custom":null, "gmName":null, "looseEnds":null}),
+            json!({"calendar":{"days":30}, "custom":42, "gmName":"Mira",
+                "looseEnds":{"future":true, "dismissed":{"new-rule":{"x":1}}}}),
         )
         .unwrap();
         let device = |fingerprint: &str| PlayerDevice {
@@ -1863,6 +1881,11 @@ mod tests {
         assert_eq!(reopened.extra["calendar"]["days"], 30);
         assert_eq!(reopened.extra["travel"]["pace"], 4);
         assert_eq!(reopened.extra["custom"], 42);
+        // The app that does not know a setting still keeps every key in it.
+        assert_eq!(
+            reopened.extra["looseEnds"],
+            json!({"future":true, "dismissed":{"new-rule":{"x":1}}})
+        );
         assert!(!reopened.extra.contains_key("gmName"));
         for fingerprint in ["A", "B"] {
             assert_eq!(

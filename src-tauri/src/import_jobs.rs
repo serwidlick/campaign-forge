@@ -42,7 +42,7 @@ pub(crate) struct Scanned {
     summary: VaultSummary,
 }
 
-fn locked<T>(slot: &Mutex<T>) -> Result<MutexGuard<'_, T>, String> {
+pub(crate) fn locked<T>(slot: &Mutex<T>) -> Result<MutexGuard<'_, T>, String> {
     slot.lock().map_err(|_| UNAVAILABLE.to_owned())
 }
 
@@ -73,7 +73,7 @@ impl ImportJobs {
     }
 }
 
-async fn worker<T: Send + 'static>(
+pub(crate) async fn worker<T: Send + 'static>(
     app: AppHandle,
     run: impl FnOnce(&AppHandle) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
@@ -83,7 +83,7 @@ async fn worker<T: Send + 'static>(
 }
 
 /// Runs one import task at a time, with progress and cancellation.
-fn run<T>(
+pub(crate) fn run<T>(
     app: &AppHandle,
     job: String,
     progress: &Channel<Progress>,

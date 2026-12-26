@@ -48,6 +48,7 @@ pub use messages::MessageHub;
 mod roster;
 pub(super) mod screen;
 mod search;
+mod stash;
 use roster::ROSTER_GRACE;
 pub use roster::RosterHub;
 pub mod safety;
@@ -94,6 +95,9 @@ pub struct TableInfo {
     pub playback_revision: Option<u32>,
     #[serde(default)]
     pub map_fog_v1: bool,
+    /// This host answers the stash commands of a second GM.
+    #[serde(default)]
+    pub party_stash_v1: bool,
     /// The host answers `POST /api/search`.
     #[serde(default)]
     pub search_v1: bool,
@@ -625,6 +629,11 @@ pub struct TableChange {
     /// reads the settings themselves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugins: Option<Vec<share::plugins::SharedPlugin>>,
+    /// The party stash as this player may see it, on a socket's first frame
+    /// and whenever it changes. Once more, closed and empty, when it is
+    /// switched off for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stash: Option<share::stash::SharedStash>,
     /// The pause, whether the button is on and the agreed list: on a
     /// socket's first frame and whenever it changes. Never who paused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1095,6 +1104,7 @@ fn player_routes<R: tauri::Runtime>() -> Router<Served<R>> {
             "/api/elements/{id}/sheet",
             put(update_sheet).patch(update_sheet),
         )
+        .merge(stash::routes())
 }
 
 async fn sheet_model() -> Response {
@@ -1400,6 +1410,7 @@ fn info_of<R: tauri::Runtime>(s: &Served<R>) -> Result<TableInfo, ApiError> {
     Ok(TableInfo {
         playback_revision: Some(super::PLAYBACK_REVISION),
         map_fog_v1: true,
+        party_stash_v1: true,
         search_v1: true,
         live_protocol: Some(LIVE_PROTOCOL.to_owned()),
         name: meta.name,

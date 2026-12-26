@@ -280,6 +280,7 @@ async fn live<R: tauri::Runtime>(
     let mut previous_spot = None;
     // The plugins this socket was last told are on for its player.
     let mut previous_plugins = None;
+    let mut stash_view = super::stash::StashFrames::default();
     let mut heartbeat = tokio::time::interval(Duration::from_secs(15));
     heartbeat.tick().await;
     let mut last_pong = Instant::now();
@@ -358,6 +359,11 @@ async fn live<R: tauri::Runtime>(
             previous_plugins = Some(now);
             told
         };
+        let stash = if !who.gm && (reset || changed) {
+            stash_view.next(&state, &who.viewer(), reset, |id| view.0.contains_key(id))
+        } else {
+            None
+        };
         // The whole safety frame, first on every socket and whenever it
         // changes, so whoever arrives during a pause sees it.
         let (pause, can_pause) = safety_changes.current();
@@ -387,6 +393,7 @@ async fn live<R: tauri::Runtime>(
             || round_frame.is_some()
             || !answer_acks.is_empty()
             || delta.is_some()
+            || stash.is_some()
             || (who.gm && changed)
             || captured
             || spotlight_changed
@@ -428,6 +435,7 @@ async fn live<R: tauri::Runtime>(
                 message_rules: chat.rules,
                 games: games_frame,
                 plugins,
+                stash,
                 game_acks: (!game_acks.is_empty()).then(|| std::mem::take(&mut game_acks)),
                 safety: safety_frame,
                 safety_round: round_frame,

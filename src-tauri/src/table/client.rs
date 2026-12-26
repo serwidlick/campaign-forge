@@ -386,6 +386,43 @@ impl Session {
         .await
     }
 
+    /// Takes something from the party stash.
+    pub async fn claim_stash(
+        &self,
+        claim: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        self.post_stash("api/stash/claims", Some(claim)).await
+    }
+
+    /// Puts back what this player took, or withdraws their request.
+    pub async fn return_stash(&self, claim: &str) -> Result<serde_json::Value, String> {
+        // Only an ID goes into the address.
+        if !crate::storage::looks_like_uuid(claim) {
+            return Err("That isn't in the party stash any more.".into());
+        }
+        self.post_stash(&format!("api/stash/claims/{claim}/return"), None)
+            .await
+    }
+
+    async fn post_stash(
+        &self,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<serde_json::Value, String> {
+        let mut req = self
+            .http
+            .post(format!("{}/{path}", self.base))
+            .bearer_auth(&self.token);
+        if let Some(body) = body {
+            req = req.json(body);
+        }
+        let resp = req.send().await.map_err(connection_error)?;
+        if !resp.status().is_success() {
+            return Err(describe(resp).await);
+        }
+        resp.json().await.map_err(|e| e.to_string())
+    }
+
     /// Deletes a note this player wrote.
     pub async fn delete_note(&self, id: &str) -> Result<(), String> {
         let resp = self
@@ -683,6 +720,7 @@ mod tests {
             info: TableInfo {
                 playback_revision: Some(super::super::PLAYBACK_REVISION),
                 map_fog_v1: false,
+                party_stash_v1: false,
                 search_v1: false,
                 live_protocol: None,
                 name: "Echo".into(),
