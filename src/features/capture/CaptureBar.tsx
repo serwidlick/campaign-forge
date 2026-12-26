@@ -18,6 +18,7 @@ import {
 
 import {
   CAPTURE_LIMIT,
+  leftoverText,
   lengthOf,
   oneLine,
   plural,
@@ -329,10 +330,7 @@ function Leftover({ id }: { id: string }) {
   const text = unsentText(queue);
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2 text-amber-200">
-      <span role="status">
-        {plural(count, "captured line")} from {queue.campaignName} not saved.
-        Open that campaign as a GM to save {count === 1 ? "it" : "them"}.
-      </span>
+      <span role="status">{leftoverText(queue)}</span>
       <Button
         size="sm"
         variant="ghost"

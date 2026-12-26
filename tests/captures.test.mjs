@@ -419,6 +419,51 @@ test("leaving the table with lines waiting asks first and keeps them", async () 
   assert.equal(prompts.length, 2);
 });
 
+test("a half-typed line is not promised to save itself", async () => {
+  open(HARBOUR);
+  store.getState().setDraft("half a thou");
+  assert.equal(await leaveCaptures(), false);
+  assert.match(prompts[0], /^The line you were typing is not saved\./);
+  assert.match(prompts[0], /back in the box if you open this campaign again/);
+  assert.doesNotMatch(prompts[0], /saves/);
+  host.before = () => {
+    throw new Error("disk full");
+  };
+  type("one");
+  await settle();
+  store.getState().setDraft("half a thou");
+  await leaveCaptures();
+  assert.match(
+    prompts[1],
+    /^1 captured line is not saved, and nor is the line you were typing\./,
+  );
+  assert.match(prompts[1], /saves the captured line and puts the other back/);
+
+  // The other campaign says the same about them.
+  open(DESERT);
+  assert.match(
+    bar(),
+    /1 captured line and one half-typed from Harbour not saved\. Open that campaign as a GM to save it and finish the other\./,
+  );
+  store.setState((s) => ({
+    queues: { k: { ...Object.values(s.queues)[0], lines: [] } },
+  }));
+  assert.match(
+    bar(),
+    /A half-typed line from Harbour is not saved\. Open that campaign as a GM to finish it\./,
+  );
+  // Opening it again leaves the line in the box, and sends nothing.
+  host.calls = [];
+  store.setState({ queues: {} });
+  open(HARBOUR);
+  store.getState().setDraft("half a thou");
+  open(DESERT);
+  open(HARBOUR);
+  await settle();
+  assert.deepEqual(host.calls, []);
+  assert.equal(Object.values(store.getState().queues)[0].draft, "half a thou");
+});
+
 test("the player preview, and a player's own screen, show nothing of captures", async () => {
   assert.equal(bar(), "");
   open(HARBOUR);
