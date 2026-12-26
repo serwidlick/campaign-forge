@@ -19,6 +19,7 @@ const [
   { WHEEL },
   { needsMarkdownSource },
   { playerSectionStatus },
+  { TableViewContext, useTableViewState },
 ] = await loadModule([
   "/src/lib/dice.js",
   "/src/features/tables/table-model.ts",
@@ -31,7 +32,18 @@ const [
   "/src/features/bible/wheel.ts",
   "/src/features/bible/markdown-source.ts",
   "/src/features/player/player-model.ts",
+  "/src/features/tables/table-view.ts",
 ]);
+
+/** The state the page editor puts around the panel and the grid. */
+function View({ children }) {
+  return createElement(
+    TableViewContext,
+    { value: useTableViewState() },
+    children,
+  );
+}
+const inView = (child) => createElement(View, null, child);
 
 const id = (n) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`;
 const link = (label, n) => `[${label}](cf://element/${id(n)})`;
@@ -566,9 +578,14 @@ async function panel(t, body, elements = []) {
   storage.saveElement = async (input) => writes.push(input);
   t.after(() => (storage.saveElement = real));
   let view;
-  const render = await mount(t, (props) => {
-    view = RandomTablePanel({ element, body: props.body ?? body });
-  });
+  const render = await mount(
+    t,
+    (props) => {
+      view = RandomTablePanel({ element, body: props.body ?? body });
+    },
+    undefined,
+    inView,
+  );
   const button = (label) =>
     find(
       view,
