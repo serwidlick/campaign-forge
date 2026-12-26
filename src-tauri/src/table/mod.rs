@@ -8,6 +8,7 @@
 //! whole campaign instead ([`gm`]): the GM's own second machine at the table.
 
 mod client;
+mod clocks;
 mod discovery;
 mod gm;
 pub mod players;

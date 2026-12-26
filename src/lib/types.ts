@@ -331,6 +331,28 @@ export interface DiskChanges {
   versions?: Record<string, string>;
 }
 
+/** One decision in a world review; see `src-tauri/src/storage/clocks.rs`. */
+export interface ClockDecision {
+  campaignId: string;
+  clock: string;
+  /** The stored clock and calendar the GM was looking at. */
+  expected: unknown;
+  calendar: unknown;
+  value: number;
+  through?: unknown;
+  completed?: unknown;
+  event?: { event: string; name: string; when?: unknown; body: string };
+}
+
+export interface ClockOutcome {
+  campaign: CampaignMeta;
+  event: Element | null;
+  /** Already saved by an earlier try; nothing was applied again. */
+  repeated: boolean;
+  /** The tick is saved, but its event is not, and why. */
+  pending: string | null;
+}
+
 /** Whether an error from a save is a version conflict. */
 export function isConflictError(message: string): boolean {
   return message.startsWith("conflict:");

@@ -69,6 +69,7 @@ import { playersOf } from "@/features/table/players-model";
 import { calendarOf } from "@/features/timeline/calendar-model";
 import { CalendarSettings } from "@/features/timeline/CalendarSettings";
 import { TimelineList } from "@/features/timeline/TimelineList";
+import { WorldReview } from "@/features/timeline/WorldReview";
 import { sortForList } from "@/features/sessions/session-model";
 import { OraclePanel } from "@/features/solo/OraclePanel";
 import { readSolo } from "@/features/solo/solo-setting";
@@ -212,6 +213,7 @@ export function BibleScreen() {
   );
   const leaveTable = useTableStore((s) => s.leave);
   const [calendarOpen, updateCalendarOpen] = useState(false);
+  const [reviewOpen, updateReviewOpen] = useState(false);
   const cancelNavigation = useCampaignStore((s) => s.cancelNavigation);
   // Entering a panel is itself a navigation choice. A delayed page read
   // must not dismiss the panel and discard its local work.
@@ -221,8 +223,15 @@ export function BibleScreen() {
   }
   function setCalendarOpen(next: Parameters<typeof updateCalendarOpen>[0]) {
     cancelNavigation();
+    updateReviewOpen(false);
     updateCalendarOpen(next);
   }
+  function setReviewOpen(next: boolean) {
+    cancelNavigation();
+    updateCalendarOpen(false);
+    updateReviewOpen(next);
+  }
+
   // An arc's Export button opens the panel from inside the page.
   useEffect(
     () =>
@@ -231,6 +240,7 @@ export function BibleScreen() {
         cancelNavigation();
         updateView("export");
         updateCalendarOpen(false);
+        updateReviewOpen(false);
       }),
     [cancelNavigation],
   );
@@ -253,6 +263,7 @@ export function BibleScreen() {
             : v,
         );
         updateCalendarOpen(false);
+        updateReviewOpen(false);
       }),
     [],
   );
@@ -916,6 +927,8 @@ export function BibleScreen() {
                 selectedId={selectedId}
                 calendarOpen={calendarOpen}
                 onOpenCalendar={() => setCalendarOpen((v) => !v)}
+                reviewing={reviewOpen}
+                onReview={setReviewOpen}
               />
             ) : (
               <>
@@ -1212,6 +1225,8 @@ export function BibleScreen() {
                   />
                 ) : calendarOpen && view === "timeline" ? (
                   <CalendarSettings onClose={() => setCalendarOpen(false)} />
+                ) : reviewOpen && view === "timeline" ? (
+                  <WorldReview onClose={() => setReviewOpen(false)} />
                 ) : view === "elements" && filter === null && !selected ? (
                   <OverviewPanel onNew={startNew} />
                 ) : selected ? (

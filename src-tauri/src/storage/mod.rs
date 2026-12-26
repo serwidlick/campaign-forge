@@ -24,6 +24,7 @@ mod assets;
 #[cfg(desktop)]
 mod backup;
 mod campaign;
+mod clocks;
 mod conversations;
 mod elements;
 mod error;
@@ -53,6 +54,7 @@ use tokio::sync::watch;
 
 pub(crate) use assets::ImportKind;
 pub use assets::{ImportedDocument, ImportedImage, MAX_DOCUMENT_BYTES, MAX_IMAGE_BYTES};
+pub use clocks::{ClockDecision, ClockOutcome};
 pub use conversations::{Conversation, ConversationSummary};
 pub(crate) use elements::version_of;
 pub use error::StorageError;
