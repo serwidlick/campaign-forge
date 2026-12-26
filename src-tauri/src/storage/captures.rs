@@ -15,6 +15,7 @@
 //! players receive. GM devices hear of them on a counter of their own. Never
 //! put a line's text in an error or a log.
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::ops::Range;
@@ -400,7 +401,7 @@ fn read_all(root: &Path) -> Result<(Vec<DayFile>, Vec<String>), StorageError> {
 /// hiding one could lose it.
 fn merge(files: &[DayFile]) -> Vec<Capture> {
     let mut lines: Vec<Capture> = Vec::new();
-    let mut known = std::collections::HashMap::new();
+    let mut known = HashMap::new();
     for file in files {
         for entry in &file.entries {
             let outcome = entry.outcome.as_ref().map(|(outcome, _)| outcome.clone());
@@ -803,16 +804,33 @@ impl AppState {
             return Err(StorageError::Conflict(target.to_owned()));
         }
         // A line can be on the page while still waiting, if the app stopped
-        // between the two writes. Adding it again would double it.
+        // between the two writes. Adding it again would double it. Another
+        // line can read just the same, so those marked as sorted here account
+        // for their own copies first.
+        let unmarked = |item: &str| {
+            let on_page = page.body.lines().filter(|l| l.trim_end() == item);
+            let marked = lines.iter().filter(|l| {
+                l.settled
+                    && matches!(&l.outcome, Some(Outcome::Sorted { id, .. }) if id == target)
+                    && page_item(l) == item
+            });
+            on_page.count().saturating_sub(marked.count())
+        };
+        let mut left: HashMap<String, usize> = HashMap::new();
+        let mut seen = HashSet::new();
         let mut items: Vec<String> = Vec::new();
         for line in wanted {
             let found = find(&lines, line)?;
             if found.settled || found.text != line.text {
                 return Err(invalid(CHANGED));
             }
+            if !seen.insert((&line.date, &line.id)) {
+                continue;
+            }
             let item = page_item(found);
-            if !items.contains(&item) && !page.body.lines().any(|l| l.trim_end() == item) {
-                items.push(item);
+            match left.entry(item.clone()).or_insert_with(|| unmarked(&item)) {
+                0 => items.push(item),
+                n => *n -= 1,
             }
         }
         if items.is_empty() {
