@@ -18,6 +18,7 @@ import {
 
 import {
   CAPTURE_LIMIT,
+  leftoverText,
   lengthOf,
   oneLine,
   plural,
@@ -162,12 +163,26 @@ function CaptureBox({
   const { online, sending, problem, outdated, saved } = useCaptureStore();
   const { setDraft, setOpen, capture, retry, forget } =
     useCaptureStore.getState();
+  const box = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const restore = useRef<(() => boolean) | null>(null);
 
   useEffect(() => {
     restore.current ??= keepFocus();
     input.current?.focus();
+    // The box can stay open while the GM works somewhere else. A key or a
+    // press comes before the focus it moves, so the last one outside the box
+    // tells where they came from.
+    const remember = () => {
+      if (!box.current?.contains(document.activeElement))
+        restore.current = keepFocus();
+    };
+    window.addEventListener("keydown", remember, true);
+    window.addEventListener("pointerdown", remember, true);
+    return () => {
+      window.removeEventListener("keydown", remember, true);
+      window.removeEventListener("pointerdown", remember, true);
+    };
   }, []);
 
   const draft = queue?.draft ?? "";
@@ -219,6 +234,7 @@ function CaptureBox({
 
   return (
     <div
+      ref={box}
       role="group"
       aria-label="Capture a line"
       onKeyDown={onKeyDown}
@@ -314,10 +330,7 @@ function Leftover({ id }: { id: string }) {
   const text = unsentText(queue);
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2 text-amber-200">
-      <span role="status">
-        {plural(count, "captured line")} from {queue.campaignName} not saved.
-        Open that campaign as a GM to save {count === 1 ? "it" : "them"}.
-      </span>
+      <span role="status">{leftoverText(queue)}</span>
       <Button
         size="sm"
         variant="ghost"

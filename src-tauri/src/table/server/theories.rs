@@ -18,7 +18,7 @@ use crate::storage::theories::{Edit, Refusal};
 use share::theories::SharedBoard;
 
 /// One edit is at most a card's worth of text.
-const EDIT_LIMIT: usize = 8 * 1024;
+pub(super) const EDIT_LIMIT: usize = 8 * 1024;
 /// Edits a seat may make at once, and how many it gets back per second.
 const BURST: f64 = 40.0;
 const PER_SECOND: f64 = 4.0;
@@ -194,7 +194,8 @@ async fn start<R: tauri::Runtime>(
     State(s): State<Served<R>>,
     headers: HeaderMap,
 ) -> Result<Json<Answer>, ApiError> {
-    run(s, headers, |state, _| {
+    let who = authed(&s, &headers)?;
+    run(s, who, &headers, |state, _| {
         Ok(state.start_theories()?.map(|()| None))
     })
     .await
@@ -204,9 +205,9 @@ async fn edit<R: tauri::Runtime>(
     State(s): State<Served<R>>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Json(input): Json<Edit>,
+    FromSeat(who, Json(input)): FromSeat<Json<Edit>>,
 ) -> Result<Json<Answer>, ApiError> {
-    run(s, headers, move |state, who| {
+    run(s, who, &headers, move |state, who| {
         let viewer = who.viewer();
         let pages = share::theories::pages_of(state, &viewer, who.map_fog_v1)?;
         let by = share::theories::author(&viewer);
@@ -219,11 +220,11 @@ type Outcome = Result<Result<Option<String>, Refusal>, crate::storage::StorageEr
 
 async fn run<R: tauri::Runtime>(
     s: Served<R>,
-    headers: HeaderMap,
+    who: Who,
+    headers: &HeaderMap,
     change: impl FnOnce(&AppState, &Who) -> Outcome + Send + 'static,
 ) -> Result<Json<Answer>, ApiError> {
-    let who = authed(&s, &headers)?;
-    let token = bearer(&headers).to_owned();
+    let token = bearer(headers).to_owned();
     if !who.theories_v1 {
         return Err(refused(Refusal::Off));
     }

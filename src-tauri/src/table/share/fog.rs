@@ -155,18 +155,10 @@ fn cover_edges(coverage: &mut tiny_skia::Mask, ring: &[Point]) {
     }
 }
 
-pub(crate) fn pixels(
-    mask: &Mask,
-    size: [u32; 2],
-    bytes: &[u8],
-) -> Result<tiny_skia::Pixmap, String> {
-    render(mask, size, bytes, &[])
-}
-
 /// The picture with `shapes` drawn on it and everything unrevealed covered.
 /// The shapes go on first, so the matte covers them like the artwork: a
 /// wall shows as far as the reveal reaches and never over hidden ground.
-fn render(
+pub(super) fn pixels(
     mask: &Mask,
     size: [u32; 2],
     bytes: &[u8],
@@ -230,7 +222,7 @@ pub(crate) fn png(
     bytes: &[u8],
     map: &Extra,
 ) -> Result<Vec<u8>, String> {
-    super::scene::raster::encode(render(mask, size, bytes, &drawing::public(map))?)
+    super::scene::raster::encode(pixels(mask, size, bytes, &drawing::public(map))?)
 }
 
 pub(crate) fn asset(
@@ -476,14 +468,14 @@ mod tests {
             vec![vec![[0., 1.], [6., 6.], [1., 6.], [6., 1.]]],
         ] {
             let (mask, bytes) = sample(holes);
-            assert!(pixels(&mask, [12, 12], &bytes).is_err());
+            assert!(pixels(&mask, [12, 12], &bytes, &[]).is_err());
         }
     }
 
     #[test]
     fn fog_hides_touched_pixels_even_when_a_hole_falls_between_raster_samples() {
         let (mask, bytes) = sample(vec![square(5.01, 5.025)]);
-        let output = pixels(&mask, [12, 12], &bytes).unwrap();
+        let output = pixels(&mask, [12, 12], &bytes, &[]).unwrap();
         let pixel = |x: usize, y: usize| &output.data()[(12 * y + x) * 4..(12 * y + x + 1) * 4];
         assert_eq!(pixel(5, 5), [16, 18, 24, 255]);
         assert_eq!(pixel(4, 5), [255, 0, 0, 255]);

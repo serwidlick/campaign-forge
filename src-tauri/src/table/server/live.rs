@@ -773,7 +773,7 @@ fn handle_command<R: tauri::Runtime>(
             entries,
             ..
         } => Some(Ack::Answer(
-            s.safety_rounds.answer(&round, submission, &entries),
+            s.safety_rounds.answer(&key, &round, submission, &entries),
         )),
     }
 }

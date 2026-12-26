@@ -774,7 +774,9 @@ pub fn update_sheet(
     let Some(saved) = state.save_player_sheet(id, viewer, sheet, &base, patch)? else {
         return Ok(None);
     };
-    saved_copy(state, saved, viewer, capable).map(Some)
+    // `save_base` has just read every page, and the save updated this one.
+    let all = shared_versions(state, Some(viewer), capable)?;
+    Ok(Some(project_element(&all, saved, Some(viewer))))
 }
 
 /// Checks a player's token move and prepares the save that makes it. Only

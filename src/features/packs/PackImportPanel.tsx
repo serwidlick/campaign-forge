@@ -29,14 +29,18 @@ import {
 export function PackImportPanel({ onClose }: { onClose: () => void }) {
   const pack = usePackStore((s) => s.imported);
   const report = usePackStore((s) => s.report);
-  const reset = usePackStore((s) => s.reset);
+  const startOver = usePackStore((s) => s.startOver);
   return (
     <PackFrame
+      side="import"
       icon={<PackageOpen size={15} className="text-ember-400" />}
       title="Import an adventure pack"
       restart={
         pack || report
-          ? { label: report ? "Import another" : "Start over", onClick: reset }
+          ? {
+              label: report ? "Import another" : "Start over",
+              onClick: startOver,
+            }
           : undefined
       }
       onClose={onClose}

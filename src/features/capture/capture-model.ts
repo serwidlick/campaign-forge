@@ -103,6 +103,48 @@ export function plural(count: number, one: string, many = one + "s"): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
+/**
+ * Before leaving a campaign with something unsent. Lines are sent when it is
+ * open again. A line without its Enter only goes back into the box.
+ */
+export function leaveText(queue: UnsentQueue, remote: boolean): string {
+  const count = queue.lines.length;
+  const typing = !!queue.draft.trim();
+  const again = remote
+    ? "rejoin this campaign as a GM"
+    : "open this campaign again";
+  if (!count)
+    return (
+      "The line you were typing is not saved. This window keeps it until it " +
+      `closes, and it is back in the box if you ${again}. Leave now?`
+    );
+  const lines = plural(count, "captured line is", "captured lines are");
+  if (typing)
+    return (
+      `${lines} not saved, and nor is the line you were typing. This window ` +
+      `keeps them until it closes. If you ${again}, it saves the captured ` +
+      `${count === 1 ? "line" : "lines"} and puts the other back in the box. Leave now?`
+    );
+  const them = count === 1 ? "it" : "them";
+  return (
+    `${lines} not saved. This window keeps ${them} until it closes, and saves ` +
+    `${them} only if you ${again}. Leave now?`
+  );
+}
+
+/** What a window still holds for a campaign that is no longer open in it. */
+export function leftoverText(queue: UnsentQueue): string {
+  const count = queue.lines.length;
+  const typing = !!queue.draft.trim();
+  const from = queue.campaignName;
+  if (!count)
+    return `A half-typed line from ${from} is not saved. Open that campaign as a GM to finish it.`;
+  return (
+    `${plural(count, "captured line")}${typing ? " and one half-typed" : ""} from ${from} not saved. ` +
+    `Open that campaign as a GM to save ${count === 1 ? "it" : "them"}${typing ? " and finish the other" : ""}.`
+  );
+}
+
 export function lineKey(line: { date: string; id: string }): string {
   return `${line.date}/${line.id}`;
 }

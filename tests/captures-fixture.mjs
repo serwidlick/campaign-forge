@@ -5,6 +5,7 @@ export { CaptureBar } from "@/features/capture/CaptureBar";
 export { CapturesPanel } from "@/features/capture/CapturesPanel";
 export { PrepPanel } from "@/features/prep/PrepPanel";
 export { captures, setRemoteGm, storage, table } from "@/lib/tauri";
+export { useUpdateStore } from "@/features/updates/updater";
 export { handleWindowClose } from "@/lib/window-close";
 export { registerEditorFlush, useCampaignStore } from "@/stores/campaign-store";
 export {

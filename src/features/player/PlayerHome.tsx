@@ -1,10 +1,11 @@
 import { Eye, Lightbulb, Search } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/Button";
 import { Portrait } from "@/features/images/Portrait";
 import { portraitOf, usePortraitUrl } from "@/features/images/portrait-model";
 import { formatIsoDate } from "@/features/journal/journal-model";
+import { MapDrawings } from "@/features/map/MapDrawings";
 import { readMap } from "@/features/map/map-model";
 import {
   displayName,
@@ -488,7 +489,7 @@ function MapCard({
   load: PlayerSource["readAsset"];
   onOpen: (id: string) => void;
 }) {
-  const data = map ? readMap(map) : null;
+  const data = useMemo(() => (map ? readMap(map) : null), [map]);
   const url = usePortraitUrl(data?.image, "player", load);
   return (
     <section className={CARD}>
@@ -512,10 +513,13 @@ function MapCard({
             type="button"
             onClick={() => onOpen(map.id)}
             aria-label={`Open the map ${map.name}`}
-            className="flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-lg bg-ink-800 text-xs text-ink-500"
+            className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-lg bg-ink-800 text-xs text-ink-500"
           >
-            {url ? (
-              <img src={url} alt="" className="h-full w-full object-cover" />
+            {url && data ? (
+              <>
+                <img src={url} alt="" className="h-full w-full object-cover" />
+                <MapDrawings map={data} />
+              </>
             ) : (
               "No picture"
             )}

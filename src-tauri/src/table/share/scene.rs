@@ -7,6 +7,7 @@ use base64::prelude::*;
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tiny_skia::Transform;
 
 use crate::storage::{
     AppState, Element, ElementMeta, Extra,
@@ -16,7 +17,7 @@ use crate::storage::{
 };
 
 use super::{
-    ScreenHandout, Viewer, can_see, fog, handout,
+    ScreenHandout, Viewer, can_see, drawing, fog, handout,
     map::{self, Kind},
     project_handout,
 };
@@ -1238,6 +1239,9 @@ struct Picture<'a> {
     bytes: Arc<Vec<u8>>,
     digest: [u8; 32],
     annotations: Result<Annotations<'a>, String>,
+    /// What the GM drew on a map, as part of its picture. A battle layer has
+    /// none here: its board draws them over the grid.
+    drawings: Vec<drawing::Shape>,
 }
 
 impl Picture<'_> {
@@ -1267,18 +1271,22 @@ impl Picture<'_> {
         })?;
         if let Some((_, mask, size)) = &self.mask {
             let mut proof = Sha256::new();
-            bind(&mut proof, &(mask, size))?;
+            bind(&mut proof, &(mask, size, &self.drawings))?;
             return state.scene_pixels.get(
                 sources.epoch,
                 self.owner,
                 proof.finalize().into(),
-                || fog::pixels(mask, *size, &self.bytes),
+                || fog::pixels(mask, *size, &self.bytes, &self.drawings),
             );
         }
+        let mut proof = Sha256::new();
+        bind(&mut proof, &(self.digest, &self.drawings))?;
         state
             .scene_pixels
-            .get(sources.epoch, self.owner, self.digest, || {
-                raster::premultiply(scenes::decode(&self.bytes)?)
+            .get(sources.epoch, self.owner, proof.finalize().into(), || {
+                let mut picture = raster::premultiply(scenes::decode(&self.bytes)?)?;
+                drawing::paint(&mut picture, &self.drawings, Transform::identity(), None);
+                Ok(picture)
             })
     }
 }
@@ -1291,14 +1299,12 @@ impl Sources {
         hash: &mut Sha256,
         reads: &mut FrameReads,
     ) -> Result<Picture<'a>, String> {
-        self.artwork(
-            state,
-            &item.kind,
-            item.source_id.as_deref().ok_or(PRIVATE)?,
-            item.annotations,
-            hash,
-            reads,
-        )
+        let id = item.source_id.as_deref().ok_or(PRIVATE)?;
+        let mut picture = self.artwork(state, &item.kind, id, item.annotations, hash, reads)?;
+        if item.kind == "map" {
+            picture.drawings = drawing::public(&self.scene_page(id)?.meta.extra);
+        }
+        Ok(picture)
     }
 
     // Visual cards and scene layers use the same approval and alias policy.
@@ -1374,6 +1380,7 @@ impl Sources {
                 bytes,
                 digest,
                 annotations,
+                drawings: Vec::new(),
             })
         };
         read().inspect_err(|_| state.scene_pixels.evict(owner))
@@ -1480,13 +1487,13 @@ pub(crate) fn inspect_layer(
                 picture.annotations?;
                 json!({"wholeBody":false})
             } else {
-                let masked = picture.mask.is_some();
-                let mime = if masked || picture.bytes.starts_with(b"\x89PNG") {
+                let painted = picture.mask.is_some() || !picture.drawings.is_empty();
+                let mime = if painted || picture.bytes.starts_with(b"\x89PNG") {
                     "image/png"
                 } else {
                     "image/jpeg"
                 };
-                let data = if masked {
+                let data = if painted {
                     BASE64_STANDARD.encode(raster::encode(source.as_ref().clone())?)
                 } else {
                     BASE64_STANDARD.encode(picture.bytes.as_slice())

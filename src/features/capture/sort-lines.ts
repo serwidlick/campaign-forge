@@ -28,8 +28,8 @@ export async function sortLines(
       .settle(refs, { type: "sorted", id: pageId });
   } catch (err) {
     throw new Error(
-      `The text is on the page, but the line could not be marked as sorted: ${plainError(errorMessage(err))} ` +
-        "Adding it to the same page again will not repeat it.",
+      `The text is on the page, but ${lines.length === 1 ? "the line" : "some lines"} could not be marked as sorted. ` +
+        `Adding to the same page again will not repeat anything. ${plainError(errorMessage(err))}`,
       { cause: err },
     );
   }

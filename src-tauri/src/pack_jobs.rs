@@ -3,6 +3,7 @@
 //! remote GM dispatcher. Rust opens the file dialogs, so the window never
 //! names a path on this disk. It holds a random token instead.
 
+use std::mem::discriminant;
 use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Manager, State, ipc::Channel, ipc::Response};
@@ -16,9 +17,10 @@ use crate::storage::pack_export::{self, Details, Export, ExportReview, PastPack,
 
 const GONE: &str = "That pack is no longer open. Start again.";
 
-/// At most one pack is open: being reviewed for saving, or for importing.
+/// At most one pack of each kind is open: one reviewed for saving, and one
+/// for importing. Starting on one leaves the other as it is.
 #[derive(Default)]
-pub(crate) struct PackJobs(Mutex<Option<Arc<Open>>>);
+pub(crate) struct PackJobs(Mutex<Vec<Arc<Open>>>);
 
 struct Open {
     token: String,
@@ -41,7 +43,9 @@ pub(crate) struct Opened<T> {
 impl PackJobs {
     fn hold(&self, campaign_id: String, pack: Held) -> Result<String, String> {
         let token = uuid::Uuid::new_v4().to_string();
-        *locked(&self.0)? = Some(Arc::new(Open {
+        let mut open = locked(&self.0)?;
+        open.retain(|p| discriminant(&p.pack) != discriminant(&pack));
+        open.push(Arc::new(Open {
             token: token.clone(),
             campaign_id,
             pack,
@@ -52,10 +56,15 @@ impl PackJobs {
     fn get(&self, token: &str, state: &AppState) -> Result<Arc<Open>, String> {
         let open = state.current_campaign().map(|c| c.id);
         locked(&self.0)?
-            .as_ref()
-            .filter(|p| p.token == token && Some(&p.campaign_id) == open.as_ref())
+            .iter()
+            .find(|p| p.token == token && Some(&p.campaign_id) == open.as_ref())
             .cloned()
             .ok_or_else(|| GONE.into())
+    }
+
+    fn close(&self, token: &str) -> Result<(), String> {
+        locked(&self.0)?.retain(|p| p.token != token);
+        Ok(())
     }
 }
 
@@ -141,7 +150,7 @@ pub(crate) async fn save_pack(
         run(app, job, &progress, |state, report| {
             pack_export::save(state, export, &path, rights, report)
         })?;
-        *locked(&app.state::<PackJobs>().0)? = None;
+        app.state::<PackJobs>().close(&token)?;
         Ok(path.file_name().map(|n| n.to_string_lossy().into_owned()))
     })
     .await
@@ -235,7 +244,7 @@ pub(crate) async fn import_pack(
             pack::import(state, &open.campaign_id, pack, comparison, &choices, report)
         })?;
         // Its IDs are used up: a second import needs a new review.
-        *locked(&app.state::<PackJobs>().0)? = None;
+        app.state::<PackJobs>().close(&token)?;
         Ok(report)
     })
     .await
@@ -244,9 +253,5 @@ pub(crate) async fn import_pack(
 /// Forgets a pack the GM closed.
 #[tauri::command]
 pub(crate) fn discard_pack(jobs: State<'_, PackJobs>, token: String) -> Result<(), String> {
-    let mut open = locked(&jobs.0)?;
-    if open.as_ref().is_some_and(|p| p.token == token) {
-        *open = None;
-    }
-    Ok(())
+    jobs.close(&token)
 }

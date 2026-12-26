@@ -2097,3 +2097,78 @@ fn a_battle_layer_draws_the_public_shapes_on_its_map_and_never_a_hidden_one() {
         .unwrap();
     assert_ne!(fingerprint(&state, &scene).unwrap(), before);
 }
+
+#[test]
+fn a_plain_map_layer_draws_the_public_shapes_under_its_details_and_its_fog() {
+    let (dir, state) = campaign();
+    let path = "assets/maps/cellar.png";
+    let art = bytes();
+    fs::write(dir.path().join(path), &art).unwrap();
+    let map = page(
+        &state,
+        "map",
+        json!({
+            "shared":true,"image":path,"width":100,"height":50,
+            "pins":[{"shared":true,"x":20,"y":37,"color":"#ffffff"}],
+            "drawings":[
+                {"id":"w","kind":"wall","points":"5,37 95,37","color":"#00ff00","width":6},
+                {"id":"s","kind":"wall","points":"5,12 95,12","color":"#00ff00","width":6,"hidden":true}
+            ]
+        }),
+    );
+    let mut plain = item("map", &map.meta.id);
+    plain.annotations = MapAnnotations::all(false);
+    let green = [0, 255, 0];
+    let shown = |item: &SceneItem| {
+        let png = render(&state, &layout(vec![item.clone()])).unwrap().png;
+        let screen = scenes::decode(&png).unwrap().into_rgb8();
+        let preview = layer(&state, item).unwrap();
+        let data = BASE64_STANDARD.decode(preview["data"].as_str().unwrap());
+        let editor = image::load_from_memory(&data.unwrap()).unwrap().to_rgb8();
+        assert_eq!(editor.dimensions(), (100, 50));
+        let (w, h) = screen.dimensions();
+        let scale = w as f32 / 100.0;
+        let top = (h as f32 - 50.0 * scale) / 2.0;
+        move |x: u32, y: u32| {
+            let at = |v: u32| (v as f32 + 0.5) * scale;
+            let on_screen = screen.get_pixel(at(x) as u32, (top + at(y)) as u32).0;
+            (on_screen, editor.get_pixel(x, y).0)
+        }
+    };
+    let at = shown(&plain);
+    assert_eq!(at(60, 37), (green, green), "a wall is part of the picture");
+    assert_eq!(
+        at(60, 12),
+        ([0, 0, 255], [0, 0, 255]),
+        "a hidden one is not"
+    );
+    let mut pinned = plain.clone();
+    pinned.annotations = MapAnnotations::all(true);
+    assert_ne!(shown(&pinned)(20, 37).0, green, "a pin lies over a wall");
+
+    // A layer that shows a part of the map shows that part of the wall.
+    let mut close = plain.clone();
+    close.view = Some(serde_json::from_value(json!({"center":[0.6, 0.74],"zoom":4.0})).unwrap());
+    let png = render(&state, &layout(vec![close])).unwrap().png;
+    let screen = scenes::decode(&png).unwrap().into_rgb8();
+    let (w, h) = screen.dimensions();
+    assert_eq!(screen.get_pixel(w / 2, h / 2).0, green);
+
+    // Fog covers a wall like the artwork below it.
+    let doc = dir.path().join(map.meta.path);
+    let original = fs::read_to_string(&doc).unwrap();
+    let mask = json!({
+        "version":1,"published":true,"imageDigest":format!("{:x}", Sha256::digest(&art)),
+        "revealed":[{"outer":[[50, 0], [100, 0], [100, 50], [50, 50]],"holes":[]}]
+    });
+    let fogged = original.replacen(
+        "\nshared: true",
+        &format!("\nshared: false\nfog: {mask}"),
+        1,
+    );
+    fs::write(&doc, fogged).unwrap();
+    assert!(fs::read_to_string(&doc).unwrap().contains("fog:"));
+    let at = shown(&plain);
+    assert_eq!(at(80, 37), (green, green));
+    assert_eq!(at(20, 37), ([16, 18, 24], [16, 18, 24]));
+}

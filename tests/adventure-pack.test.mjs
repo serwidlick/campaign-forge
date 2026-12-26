@@ -266,6 +266,53 @@ test("a refused save keeps the review, and another campaign drops everything", a
   assert.equal(get().report, null);
 });
 
+test("starting a pack leaves the one being imported alone", async (t) => {
+  t.after(() => get().reset());
+  open();
+  storage.listElements = async () => [];
+  let finish;
+  answer = (command) =>
+    command === "pick_pack"
+      ? { ...incoming, token: "in" }
+      : command === "review_pack"
+        ? { ...built, token: "out" }
+        : command === "import_pack"
+          ? new Promise((resolve) => (finish = resolve))
+          : null;
+  // Neither side puts the other's review away.
+  await get().pick();
+  get().begin(["arc"]);
+  assert.equal(get().imported.token, "in");
+  await get().review();
+  assert.equal(get().exported.token, "out");
+  get().startOver();
+  assert.deepEqual([get().imported, get().exported.token], [null, "out"]);
+  await get().pick();
+  assert.equal(get().exported.token, "out");
+
+  calls.length = 0;
+  const running = get().run();
+  await tick();
+  get().begin(["inn"]);
+  assert.deepEqual(get().selection.roots, ["inn"]);
+  assert.equal(get().work, "importing");
+  assert.equal(sent("cancel_import").length, 0);
+  finish(report);
+  await running;
+  assert.deepEqual([get().work, get().report], [null, report]);
+  get().begin([]);
+  assert.equal(get().report, report);
+
+  // A pack being made is dropped for the next one, as before.
+  answer = (command) =>
+    command === "review_pack" ? new Promise(() => {}) : null;
+  void get().review();
+  await tick();
+  get().begin([]);
+  assert.equal(get().work, null);
+  assert.equal(sent("cancel_import").length, 1);
+});
+
 test("an import goes from file to report", async (t) => {
   t.after(() => get().reset());
   open();
