@@ -1811,8 +1811,9 @@ mod tests {
             )
         };
         patch(
-            json!({"calendar":null, "custom":null, "gmName":null}),
-            json!({"calendar":{"days":30}, "custom":42, "gmName":"Mira"}),
+            json!({"calendar":null, "custom":null, "gmName":null, "looseEnds":null}),
+            json!({"calendar":{"days":30}, "custom":42, "gmName":"Mira",
+                "looseEnds":{"future":true, "dismissed":{"new-rule":{"x":1}}}}),
         )
         .unwrap();
         let device = |fingerprint: &str| PlayerDevice {
@@ -1837,6 +1838,11 @@ mod tests {
         assert_eq!(reopened.extra["calendar"]["days"], 30);
         assert_eq!(reopened.extra["travel"]["pace"], 4);
         assert_eq!(reopened.extra["custom"], 42);
+        // The app that does not know a setting still keeps every key in it.
+        assert_eq!(
+            reopened.extra["looseEnds"],
+            json!({"future":true, "dismissed":{"new-rule":{"x":1}}})
+        );
         assert!(!reopened.extra.contains_key("gmName"));
         for fingerprint in ["A", "B"] {
             assert_eq!(

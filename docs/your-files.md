@@ -6,7 +6,7 @@ A campaign is a folder. You can open it in any editor, put it in a cloud drive, 
 
 ```text
 my-campaign/
-  campaign.json              name, system, calendar, travel paces, clocks
+  campaign.json              name, system, calendar, travel paces, clocks, dismissed loose ends
   elements/
     character/
       harbourmaster-ivel.md
@@ -108,7 +108,7 @@ A [random table](world-bible.md#random-tables) has `type: random-table` and no k
 
 ## Campaign settings
 
-`campaign.json` holds the campaign's name, system, creation dates and settings: `rules` (`dnd5e` or `generic`), the `calendar` (months, weekdays, eras, today), `travel` (hours per day and the list of paces), `improvise` (the ids of the random tables chosen for [improvised NPCs](world-bible.md#improvising-an-npc)) and `solo`.
+`campaign.json` holds the campaign's name, system, creation dates and settings: `rules` (`dnd5e` or `generic`), the `calendar` (months, weekdays, eras, today), `travel` (hours per day and the list of paces), `improvise` (the ids of the random tables chosen for [improvised NPCs](world-bible.md#improvising-an-npc)), `solo` and `looseEnds`.
 
 `solo` holds the [solo play](sessions-and-journals.md#playing-solo) choices: `enabled`, `oracles` (the ids of the tables for `unlikely`, `even` and `likely`) and `prompt` (the ids of the action and theme tables, in that order). A missing or `null` id means the built-in table. The app reads anything but `enabled: true` as off. Oracle answers you add to an entry are ordinary quotes in its text. The app never reads them back, and they have no frontmatter keys.
 
@@ -123,6 +123,29 @@ A [random table](world-bible.md#random-tables) has `type: random-table` and no k
 ```
 
 The pause button is on unless `pause` is `false`. Each entry needs an `id` of its own, a UUID like the one above, and a `text` of up to 200 characters on one line. Campaign Forge ignores an entry it can’t read, tells the GM how many there are and leaves them in the file. If `tableSafety` isn’t an object, fix it by hand before changing anything in the app. The list is readable by anyone who has the folder or a [backup](#backups-and-cloud-drives) of it. Pauses, and answers to **Ask the table** that the GM hasn’t added to the list, are never written to disk.
+
+`looseEnds` holds what you chose on the [Loose ends](sessions-and-journals.md#loose-ends) page. The results themselves are worked out each time and never saved.
+
+```json
+"looseEnds": {
+  "sessions": 3,
+  "dismissed": {
+    "seen-once": {
+      "7f0c6a2e-1b1a-4f5c-9d2e-0e4f3a2b1c0d": {
+        "name": "Sister Oda",
+        "on": "2026-12-24",
+        "lastSession": "2d7a4c1e-88b0-4f8e-9a55-6f0c1b7e3d20"
+      }
+    }
+  }
+}
+```
+
+- `sessions` is how many played sessions count as recent, from 1 to 10. Anything else means 3.
+- `dismissed` has a group for each list: `quiet-quest`, `seen-once` and `unlinked`. Inside, the key is the page's `id`. `name` and `on` are there for you to read and are never matched.
+- `lastSession` is the last session that mentioned the page, or `null` if none had. The dismissal ends when a different session becomes the last one. `unlinked` does not use it.
+
+An entry the app cannot read is ignored, so the page is listed again. Delete `looseEnds` to start over. Players never receive any of it.
 
 Two more settings appear once you use [faction clocks and Move date](timeline-and-calendar.md#moving-the-date). Players never receive them.
 

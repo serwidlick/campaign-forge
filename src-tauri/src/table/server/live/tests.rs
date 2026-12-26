@@ -1,6 +1,7 @@
 use super::*;
 mod chat_plugin;
 mod clocks;
+mod loose_ends;
 mod safety;
 mod screens;
 mod search;

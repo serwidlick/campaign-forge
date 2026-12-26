@@ -7,6 +7,12 @@
 import { readEncounter } from "@/features/encounters/encounter-model";
 import { entriesFor } from "@/features/journal/journal-model";
 import {
+  byName,
+  sessionDate,
+  sessionTag,
+  withStatus,
+} from "@/features/sessions/play-record";
+import {
   latestPlayedSession,
   readSession,
   type Beat,
@@ -14,26 +20,13 @@ import {
 } from "@/features/sessions/session-model";
 import { characterRoleOf, type ElementSummary } from "@/lib/types";
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
-
-/** Ties always fall the same way, whatever order the list arrives in. */
-function byName(a: ElementSummary, b: ElementSummary): number {
-  return a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1);
-}
-
-/** A session's play date, or null when it is not a plain YYYY-MM-DD. */
-function dateOf(session: ElementSummary): string | null {
-  const { date } = readSession(session);
-  return date && ISO_DATE.test(date) ? date : null;
-}
-
 /** In play order: numbered first, then dated, then by name. */
 function byPlayOrder(a: ElementSummary, b: ElementSummary): number {
   const an = readSession(a).number ?? Infinity;
   const bn = readSession(b).number ?? Infinity;
   if (an !== bn) return an < bn ? -1 : 1;
-  const ad = dateOf(a) ?? "9999";
-  const bd = dateOf(b) ?? "9999";
+  const ad = sessionDate(a) ?? "9999";
+  const bd = sessionDate(b) ?? "9999";
   if (ad !== bd) return ad < bd ? -1 : 1;
   return byName(a, b);
 }
@@ -43,9 +36,7 @@ export function sessionsWithStatus(
   elements: ElementSummary[],
   status: SessionStatus,
 ): ElementSummary[] {
-  return elements
-    .filter((e) => e.type === "session" && readSession(e).status === status)
-    .sort(byPlayOrder);
+  return withStatus(elements, status).sort(byPlayOrder);
 }
 
 /**
@@ -69,9 +60,10 @@ export function nextPlannedSession(
   }
   return (
     planned
-      .filter((e) => (dateOf(e) ?? "") >= today)
+      .filter((e) => (sessionDate(e) ?? "") >= today)
       .sort(
-        (a, b) => dateOf(a)!.localeCompare(dateOf(b)!) || byPlayOrder(a, b),
+        (a, b) =>
+          sessionDate(a)!.localeCompare(sessionDate(b)!) || byPlayOrder(a, b),
       )[0] ?? null
   );
 }
@@ -96,12 +88,6 @@ export function prepSessions(
   const next =
     pick(choice.next, "planned") ?? nextPlannedSession(elements, last, today);
   return { last, next };
-}
-
-/** "#13", or the name of a session without a number. */
-export function sessionTag(session: ElementSummary): string {
-  const { number } = readSession(session);
-  return number === null ? `“${session.name}”` : `#${number}`;
 }
 
 export function unfinishedBeats(session: ElementSummary | null): Beat[] {

@@ -229,6 +229,12 @@ export function sceneCommand<T>(input: Record<string, unknown>): Promise<T> {
   });
 }
 
+/** The element ids saved scenes use, and how many scene files are damaged. */
+export interface ScenePages {
+  pages: string[];
+  unreadable: number;
+}
+
 /** Read-only GM projection. The host still rechecks any publication. */
 export function checkSceneLayers(campaignId: string, scene: Scene) {
   return sceneCommand<SceneCheckReport>({
@@ -841,6 +847,11 @@ export const storage = {
   /** Case-insensitive text search over names, tags and bodies. */
   searchElements(query: string, limit = 20) {
     return call<SearchHit[]>("search_elements", { query, limit });
+  },
+
+  /** Which pages saved scenes use. A host older than this refuses it. */
+  listScenePages(campaignId: string) {
+    return sceneCommand<ScenePages>({ action: "pageReferences", campaignId });
   },
 
   /** Raw bytes of an asset by campaign-relative path. */
