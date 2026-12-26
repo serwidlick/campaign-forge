@@ -1166,6 +1166,8 @@ export interface FoundTable {
 
 export interface TableInfo {
   mapFogV1?: boolean;
+  /** The host keeps private relations from players. Missing on older ones. */
+  relationsV1?: boolean;
   /** The host keeps a party stash that a GM's device can edit. */
   partyStashV1?: boolean;
   /** The host can search the text of the shared pages. */

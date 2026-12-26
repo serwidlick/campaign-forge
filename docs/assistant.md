@@ -33,6 +33,8 @@ The app checks every call against the switches before running it, and the assist
 
 To build a whole set of elements from a book at once, use [Importing a PDF](importing-a-pdf.md) instead of asking turn by turn.
 
+It can read the [relations](world-bible.md#relations) between pages, each marked private or shared, but it cannot add, change or share them. Add the ones it suggests under **Relations** yourself.
+
 It links elements it mentions, so you can click straight to them. When it changes an element that is open, the editor reloads to show the change.
 
 ## Cost
@@ -55,4 +57,4 @@ Conversations hold the campaign text the assistant read, so they are GM-only: th
 
 ## Player-facing text
 
-The assistant knows the `## Players know` convention. Ask it to write player-facing text and it puts it under that heading.
+The assistant knows the `## Players know` convention. Ask it to write player-facing text and it puts it under that heading. It is told to keep private relations out of that text; read the result before you share it.

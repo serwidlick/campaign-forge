@@ -39,6 +39,19 @@ The host ignores heading examples inside fenced code. If the only marker is insi
 
 Player backlinks come from the visible part of the body only.
 
+### Shared relations
+
+A [relation](world-bible.md#relations) reaches a player only when its **Players can see this** box is ticked and that player can open both pages. It then shows under **Relations** on both, above **Mentioned in**. Both wordings are sent, so check the two of them for spoilers.
+
+- Sharing a relation does not share either page, and sharing a page does not share its relations. New relations are private.
+- If one page is private, or its audience leaves a player out, that player is not told that a relation exists. The row tells you what is holding it back.
+- Making a page or a relation private removes it from players' devices straight away.
+- Maps with fog of war never send relations, from either end.
+- Relations are not drawn on TVs, projectors or in exports.
+- A player who writes a note cannot see relations you add to it unless you share them.
+
+Update every computer that hosts this campaign before you host again. Older versions can send private relations to players.
+
 ### Preview as a player
 
 The **Preview** tile (the eye) at the bottom of the sidebar switches the whole window to the player view, fed from your own files. Use it to check what a handout looks like before the session. Its search finds what that player's own would. **Back to GM view** returns.

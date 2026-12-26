@@ -323,6 +323,9 @@ test("a page is unlinked only when its last reference goes", () => {
     battle: page("encounter", "x", { battle: { map: upper } }),
     pin: page("map", "x", { pins: [{ element: upper }] }),
     territory: page("map", "x", { territories: [{ element: upper }] }),
+    relation: page("lore", "x", {
+      relations: [{ id: "r", element: upper, label: "near" }],
+    }),
   };
   const target = page("location", T);
   for (const [name, source] of Object.entries(sources)) {

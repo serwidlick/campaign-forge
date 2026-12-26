@@ -11,6 +11,14 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 
+import {
+  heldBack,
+  incomingRelations,
+  inverseSentence,
+  readRelations,
+  relationTarget,
+  sentence,
+} from "@/features/bible/relation-model";
 import { rulesOf } from "@/features/templates/rulesets";
 import { sheetPatch } from "@/lib/sheet-edits.js";
 import { storage } from "@/lib/tauri";
@@ -20,6 +28,7 @@ import {
   characterRoleOf,
   elementHref,
   extraOf,
+  type Element,
   type ElementSummary,
 } from "@/lib/types";
 import { flushOpenEditors, useCampaignStore } from "@/stores/campaign-store";
@@ -64,6 +73,39 @@ function summaryLine(e: ElementSummary): string {
   if (e.tags.length) extras.push(`tags: ${e.tags.join(", ")}`);
   const tail = extras.length ? ` (${extras.join(" · ")})` : "";
   return `- ${e.type} · ${e.name} · id ${e.id}${tail}`;
+}
+
+/** The key only the GM's Relations section writes. */
+const RELATIONS = "relations";
+const GM_RELATIONS =
+  "INVALID_INPUT: Only the GM can add, change or share relations. Suggest them in your reply and point to the Relations section under the page's text.";
+
+/** One page's relations in both directions, each marked private or shared. */
+function relationLines(page: Element, all: ElementSummary[]): string[] {
+  const { trash } = useCampaignStore.getState();
+  const byId = new Map(all.map((e) => [e.id, e]));
+  const access = (shared: boolean, held: string | null) =>
+    shared ? (held ?? "shared with players") : "private, GM only";
+  const { rows, unreadable } = readRelations(page);
+  const lines = rows.map((relation) => {
+    const target = relationTarget(relation, page.id, byId, trash);
+    const name =
+      target.state === "open"
+        ? `${target.page.name} (${elementHref(target.page.id)})`
+        : target.state === "deleted"
+          ? `${target.name} (recently deleted)`
+          : "a missing page";
+    return `- ${sentence(page.name, relation.label, name)} [${access(relation.shared, heldBack(relation, page, target))}]`;
+  });
+  for (const { source, relation } of incomingRelations(all, page.id)) {
+    const name = `${source.name} (${elementHref(source.id)})`;
+    const held = heldBack(relation, source, { state: "open", page }, "target");
+    lines.push(
+      `- ${inverseSentence(relation, name, page.name)} [${access(relation.shared, held)}]`,
+    );
+  }
+  if (unreadable) lines.push(`- ${unreadable} could not be read`);
+  return lines;
 }
 
 function nameOf(id: string): string {
@@ -166,7 +208,7 @@ const readElement: AgentTool = {
   definition: {
     name: "read_element",
     description:
-      "Read one element in full: its kind, name, tags, kind-specific fields (a session's beats, a map's pins, a session's arc...) and its Markdown body. Links inside the body look like [Name](cf://element/<id>).",
+      "Read one element in full: its kind, name, tags, kind-specific fields (a session's beats, a map's pins, a session's arc...), its relations to other pages, each marked private or shared, and its Markdown body. Links inside the body look like [Name](cf://element/<id>).",
     input_schema: {
       type: "object",
       properties: {
@@ -181,7 +223,9 @@ const readElement: AgentTool = {
     if (!parsed.success) return invalid(parsed.error);
     const e = await storage.readElement(parsed.data.id);
     const fields = kindFields(e);
+    delete fields[RELATIONS];
     const all = useCampaignStore.getState().elements;
+    const relations = relationLines(e, all);
     const linksTo = e.links
       .map((id) => all.find((x) => x.id === id))
       .filter((x): x is ElementSummary => Boolean(x))
@@ -201,6 +245,7 @@ const readElement: AgentTool = {
         : null,
       linksTo.length ? `links to: ${linksTo.join("; ")}` : null,
       linkedFrom.length ? `linked from: ${linkedFrom.join("; ")}` : null,
+      relations.length ? `relations:\n${relations.join("\n")}` : null,
       `updated: ${e.updatedAt}`,
     ]
       .filter(Boolean)
@@ -329,6 +374,7 @@ const createElement: AgentTool = {
     const parsed = CreateInput.safeParse(raw);
     if (!parsed.success) return invalid(parsed.error);
     const { kind, name, body, tags, fields } = parsed.data;
+    if (fields && Object.hasOwn(fields, RELATIONS)) return GM_RELATIONS;
     if (fields && Object.hasOwn(fields, "sheet")) return REVIEW_SHEET;
     if (kind === "character" && changesCharacterControls(fields))
       return GM_ONLY;
@@ -509,6 +555,7 @@ const updateElement: AgentTool = {
     const parsed = UpdateInput.safeParse(raw);
     if (!parsed.success) return invalid(parsed.error);
     const { id, name, tags, body, append, fields } = parsed.data;
+    if (fields && Object.hasOwn(fields, RELATIONS)) return GM_RELATIONS;
     if (fields && Object.hasOwn(fields, "sheet"))
       return updateSheet(parsed.data);
     const existing = await storage.readElement(id);
