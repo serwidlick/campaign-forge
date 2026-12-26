@@ -102,45 +102,51 @@ try {
   await playerButton.waitFor();
   assert.equal(await player.getByText("Back to the table").count(), 0);
 
-  // The switch is one tab stop, and the arrows move the choice. Focus
-  // stays on the group for the length of a slow save.
+  // The switch is one tab stop. The arrows only move the focus: what a
+  // choice does reaches the table at once, so passing one must not make it.
   const focused = () =>
     page.evaluate(() =>
       document.activeElement?.getAttribute("role") === "radio"
         ? document.activeElement.textContent
         : null,
     );
+  const chosen = (label) =>
+    dice
+      .locator('[role="radio"][aria-checked="true"]')
+      .getByText(label, { exact: true })
+      .waitFor();
   assert.equal(await dice.locator('[role="radio"][tabindex="0"]').count(), 1);
+  await audience("Off").click();
+  await chosen("Off");
+  await playerButton.waitFor({ state: "detached" });
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await focused(), "Everyone");
+  await page.waitForTimeout(100);
+  await chosen("Off");
+  assert.equal(await playerButton.count(), 0);
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await focused(), "GM only");
+  // Focus stays on the group for the length of a slow save, and a second
+  // choice during it changes nothing.
   await page.evaluate(() => {
     window.saveDelay = 400;
   });
-  await audience("Everyone").focus();
+  await page.keyboard.press("Space");
   await page.keyboard.press("ArrowRight");
-  assert.equal(await focused(), "GM only");
-  // A second key during the save changes nothing.
-  await page.keyboard.press("ArrowRight");
-  assert.equal(await focused(), "GM only");
-  await dice
-    .locator('[role="radio"][aria-checked="true"]')
-    .getByText("GM only")
-    .waitFor();
-  assert.equal(await focused(), "GM only");
-  await page.keyboard.press("ArrowLeft");
-  await dice
-    .locator('[role="radio"][aria-checked="true"]')
-    .getByText("Everyone")
-    .waitFor();
+  await page.keyboard.press("Enter");
+  assert.equal(await focused(), "Players only");
+  await chosen("GM only");
+  assert.equal(await focused(), "Players only");
+  await page.keyboard.press("Enter");
+  await chosen("Players only");
   await page.keyboard.press("Home");
-  await dice
-    .locator('[role="radio"][aria-checked="true"]')
-    .getByText("Off")
-    .waitFor();
   assert.equal(await focused(), "Off");
+  await page.keyboard.press("Enter");
+  await chosen("Off");
   await page.keyboard.press("ArrowLeft");
-  await dice
-    .locator('[role="radio"][aria-checked="true"]')
-    .getByText("Players only")
-    .waitFor();
+  assert.equal(await focused(), "Players only");
+  await page.keyboard.press("Space");
+  await chosen("Players only");
   assert.equal(await dice.locator('[role="radio"][tabindex="0"]').count(), 1);
   await page.evaluate(() => {
     window.saveDelay = 0;
