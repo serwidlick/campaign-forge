@@ -25,10 +25,10 @@ export async function openTvCopy(page, button) {
 
 export async function launchScenes() {
   const platform =
-    'export const inTauri=new URLSearchParams(location.search).has("media"),isMobile=false,pickFile=async()=>undefined;';
+    'export const inTauri=new URLSearchParams(location.search).has("media"),isMobile=false,isTv=false,pickFile=async()=>undefined;';
   const modules = {
     // Exercise the production host-only media wrappers with fake native plugins.
-    "@/lib/tauri": `export { canManageMedia, pickSceneMedia, sceneImportSize, importSceneMedia, removeSceneClip, sceneClipUrl, sceneCutUrl, prepareSceneClip, approveSceneCut, removeSceneCut } from "@/lib/tauri.ts";
+    "@/lib/tauri": `export { canManageMedia, captures, isRemoteGm, pickSceneMedia, sceneImportSize, importSceneMedia, removeSceneClip, sceneClipUrl, sceneCutUrl, prepareSceneClip, approveSceneCut, removeSceneCut } from "@/lib/tauri.ts";
    export const table={
      watchScreen:(...args)=>window.watchScreen(...args),
      watchAsset:(...args)=>window.watchAsset(...args)

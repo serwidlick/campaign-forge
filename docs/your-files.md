@@ -47,6 +47,8 @@ my-campaign/
     0d5e…c17.json             the choices behind a pack you made
   conversations/
     3f2b…e91.json             saved assistant conversations
+  captures/
+    2026-12-24.md             lines you captured that day
   .trash/
     location/old-mill.md      recently deleted elements, kept 30 days
 ```
@@ -225,6 +227,30 @@ A sync program can leave a second file here, such as `party (conflicted copy).md
 
 `conversations/` holds one JSON file per [assistant](assistant.md) conversation: its title and dates, the chat as you saw it, and the exact transcript sent to Anthropic, which the app replays when you reopen it. They are GM-only and never shown to players. Deleting a file removes that conversation from the list; the rest of the campaign does not depend on them. If you keep the campaign in git and do not want them tracked, add `conversations/` to your `.gitignore`.
 
+## Captures
+
+`captures/` holds the lines you [capture during play](sessions-and-journals.md#capture-a-line-during-play), one file for each day, by the date on the device you typed on:
+
+```markdown
+---
+id: 0d3c1f7a-52c5-4a43-9a55-6f0b0c1f2e77
+type: captures
+date: 2026-12-24
+---
+
+- [ ] 20:14:32+01:00 Ivel's sister is Maren, runs the ropewalk ^3f2a91bc
+- [x] 20:31:05+01:00 The ledger is in the lighthouse ^a07c44de
+  - Sorted to [The missing ledger](cf://element/5b1f...)
+- [x] 20:40:18+01:00 Check grapple rules ^19be02f7
+  - Discarded
+```
+
+`[ ]` is waiting and `[x]` is sorted. The time carries the device's offset from UTC, and the eight characters after `^` identify the line, so leave both in place if you edit the text. The app reads a line as a capture only when its box, time and identifier are all valid. It keeps everything else in the file exactly as it is, and **Captures** says how many such lines there are.
+
+The app reads every `.md` file in the folder. If a sync client leaves a conflict copy, a line that is in both files appears once, with a warning, and sorting it marks every copy.
+
+Captures are GM-only: they are never sent to players or paired screens, and search, the graph and the assistant do not read them. If you share the campaign folder with someone, leave `captures/` out.
+
 ## Import records
 
 `imports/` holds one JSON file for each [imported vault](importing-a-vault.md): the path of every note within the vault, the page it made, its original properties, the links that were changed and what was left out. It never holds the vault's location on your computer. Players and GMs on other devices cannot read it.
@@ -249,7 +275,7 @@ Deleting an element moves its Markdown file to `.trash/` without changing its co
 
 On the desktop that holds your campaign, press **Back up now** at the foot of the sidebar. Choose a new `.zip` file outside the campaign folder. The app saves pending edits first. If a save fails, resolve it and try again. Pause external edits and syncing until the sidebar confirms where the ZIP was saved.
 
-Keep this archive private. The ZIP is unencrypted and includes GM notes, maps, PDFs, saved assistant conversations and recently deleted files. Git metadata (`.git`) is excluded. Symbolic links and junctions stop the backup so you can resolve them before trying again.
+Keep this archive private. The ZIP is unencrypted and includes GM notes, maps, PDFs, captured lines, saved assistant conversations and recently deleted files. Git metadata (`.git`) is excluded. Symbolic links and junctions stop the backup so you can resolve them before trying again.
 
 Backups include the full private recordings, completed playback copies, indexes and approvals. Someone with the archive can access the entire original, including material outside a shared cut. Import records are included. Temporary import files are skipped. Let imports and conversion finish before backing up. Check the total size in **Scenes → Media** when planning space for large videos and repeated backups.
 

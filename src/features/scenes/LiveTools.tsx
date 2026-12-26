@@ -253,7 +253,8 @@ export function LiveTools({
       if (event.type === "cancel" && event.target !== dialog) return;
       if (
         event.target instanceof Element &&
-        event.target.closest("dialog") !== dialog
+        (event.target.closest("dialog") !== dialog ||
+          event.target.closest("[data-capture-spot]"))
       )
         return;
       const menu = group.querySelector<HTMLElement>("[popover]:popover-open");

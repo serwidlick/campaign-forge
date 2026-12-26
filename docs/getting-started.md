@@ -48,4 +48,5 @@ The choice is a preference of the app on this machine, not of the campaign: it i
 - **Ctrl+click** (Cmd+click on a Mac) any element reference, in a list, a link, a backlink, a map pin, to open it in a column beside the current one. Up to three side columns.
 - **Alt+click** a link inside the editor to open it in the main column.
 - Type **@** in any body to link to another element. Arrow keys or Tab move through the suggestions, Enter inserts.
+- **Ctrl+J** (Cmd+J on a Mac) opens a box to [capture one line](sessions-and-journals.md#capture-a-line-during-play) without leaving the page you are on.
 - **Escape** cancels a map tool. **Enter** finishes a route or territory you are drawing.

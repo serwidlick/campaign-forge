@@ -49,6 +49,8 @@ The [roadmap](ROADMAP.md) lists what is available and what comes next. The [plan
   adventure-packs/         the choices behind packs you made
   conversations/
     <id>.json              saved assistant conversations (GM-only)
+  captures/
+    <date>.md              lines captured during play (GM-only)
   .trash/                  recently deleted elements
 ```
 

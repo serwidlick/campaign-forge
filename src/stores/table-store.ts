@@ -28,6 +28,7 @@ import type {
   TableSession,
 } from "@/lib/types";
 import { flushCampaignSaves, useCampaignStore } from "@/stores/campaign-store";
+import { leaveCaptures, useCaptureStore } from "@/stores/capture-store";
 
 type Connection = "connected" | "reconnecting";
 
@@ -640,7 +641,9 @@ export const useTableStore = create<TableState>((set, get) => {
       // or revoke access while a save is still in flight.
       const generation = loopGeneration;
       const gm = get().session?.gm;
-      const saved = await (gm ? flushCampaignSaves() : flushPlayerEditors());
+      const saved = await (gm
+        ? flushCampaignSaves().then((done) => done && leaveCaptures())
+        : flushPlayerEditors());
       if (saved && generation === loopGeneration && gm === get().session?.gm)
         await detach(null);
     },
@@ -664,6 +667,13 @@ export const useTableStore = create<TableState>((set, get) => {
     },
   };
 });
+
+// Captured lines wait while a GM's device cannot reach the host.
+useTableStore.subscribe((s) =>
+  useCaptureStore
+    .getState()
+    .setOnline(!(s.session?.gm && s.connection === "reconnecting")),
+);
 
 /** Who is at the table this window is part of: the joined table's roster,
  *  or, on the hosting machine, the one it publishes. */

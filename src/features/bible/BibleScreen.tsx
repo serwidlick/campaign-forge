@@ -6,6 +6,7 @@ import {
   Dices,
   Eye,
   FileArchive,
+  Inbox,
   Library,
   PanelsTopLeft,
   Puzzle,
@@ -25,6 +26,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -93,6 +95,11 @@ import {
   type SearchHit,
 } from "@/lib/types";
 import { flushCampaignSaves, useCampaignStore } from "@/stores/campaign-store";
+import {
+  leaveCaptures,
+  useCaptureStore,
+  useWaitingCaptures,
+} from "@/stores/capture-store";
 import { usePackStore } from "@/stores/pack-store";
 import { useTableStore } from "@/stores/table-store";
 
@@ -116,6 +123,9 @@ const PlayerScreen = deferredPanel(
 );
 const ImportPdfPanel = deferredPanel(() =>
   import("@/features/import/ImportPdfPanel").then((m) => m.ImportPdfPanel),
+);
+const CapturesPanel = deferredPanel(() =>
+  import("@/features/capture/CapturesPanel").then((m) => m.CapturesPanel),
 );
 const LooseEndsPanel = deferredPanel(() =>
   import("@/features/loose-ends/LooseEndsPanel").then((m) => m.LooseEndsPanel),
@@ -186,6 +196,7 @@ export function BibleScreen() {
     | "pack"
     | "export"
     | "prep"
+    | "captures"
     | "loose-ends"
     | "trash"
   >(
@@ -266,7 +277,8 @@ export function BibleScreen() {
           v === "pack" ||
           v === "export" ||
           v === "prep" ||
-          v === "loose-ends"
+          v === "loose-ends" ||
+          v === "captures"
             ? "elements"
             : v,
         );
@@ -308,6 +320,12 @@ export function BibleScreen() {
     [cancelNavigation],
   );
   const [playerPreview, setPlayerPreview] = useState(false);
+  const capturesWaiting = useWaitingCaptures().length;
+  // The preview may be facing the players.
+  useLayoutEffect(() => {
+    useCaptureStore.getState().setHidden(playerPreview);
+    return () => useCaptureStore.getState().setHidden(false);
+  }, [playerPreview]);
   const [previewAs, setPreviewAs] = useState<string | null>(null);
   const openCharacter = useCallback(
     (id: string) => {
@@ -772,6 +790,14 @@ export function BibleScreen() {
             active={listKind === "encounter"}
             onClick={() => showList({ kind: "encounter" })}
           />
+          <RailButton
+            label="Captures"
+            icon={<Inbox size={18} />}
+            title={`Captures · ${capturesWaiting} waiting to be sorted`}
+            active={view === "captures"}
+            badge={capturesWaiting || undefined}
+            onClick={() => setView("captures")}
+          />
           <RailDivider />
           <RailButton
             label="Scenes"
@@ -842,7 +868,8 @@ export function BibleScreen() {
                   if (!(await stopMediaWorkForExit())) return;
                   if (
                     !(await leaveSceneEditor()) ||
-                    !(await flushCampaignSaves())
+                    !(await flushCampaignSaves()) ||
+                    !(await leaveCaptures())
                   )
                     return;
                   if (
@@ -1127,11 +1154,13 @@ export function BibleScreen() {
                                     ? "Prep next session"
                                     : view === "loose-ends"
                                       ? "Loose ends"
-                                      : view === "trash"
-                                        ? "Recently deleted"
-                                        : filter
-                                          ? filterNames(filter).plural
-                                          : "Everything"}
+                                      : view === "captures"
+                                        ? "Captures"
+                                        : view === "trash"
+                                          ? "Recently deleted"
+                                          : filter
+                                            ? filterNames(filter).plural
+                                            : "Everything"}
               </span>
               <span className="flex-1" />
               {view === "elements" &&
@@ -1249,7 +1278,10 @@ export function BibleScreen() {
                     choice={prepChoice}
                     onChoose={setPrepChoice}
                     onClose={() => setView("elements")}
+                    onCaptures={() => setView("captures")}
                   />
+                ) : view === "captures" ? (
+                  <CapturesPanel onClose={() => setView("elements")} />
                 ) : view === "loose-ends" ? (
                   <LooseEndsPanel
                     key={`${campaign.id}:${campaign.path}`}

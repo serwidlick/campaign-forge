@@ -34,6 +34,29 @@ Ways to write one:
 
 Entries are ordinary elements, so they take @-links, pictures and sharing like anything else. You can share an entry with the group as a recap. The [export plan](plans/campaign-and-handout-exports.md) covers proposed printable recaps and arc collections.
 
+## Capture a line during play
+
+When something comes up at the table, press **Ctrl+J** (Cmd+J on a Mac), type one line and press **Enter**. The box opens over whatever you are doing, so the map or page behind it stays as it was. It stays open for the next line. **Escape** closes it and puts you back where you were typing; a line you had not entered is there the next time. The **Capture** button at the bottom of the window does the same, and **Now playing** has one of its own. Use the button when the shortcut does nothing, for instance after clicking inside a PDF. Other dialogs have to be closed first.
+
+A line can hold 2,000 characters. Pasted text becomes one line. The box says **Saved** once the line is in the campaign's [captures folder](your-files.md#captures).
+
+If a line cannot be saved, it is listed in the box under **Not saved yet**, and the number stays next to the button. Those lines exist only in that window. **Retry** tries again and **Copy all** puts them on the clipboard. The app asks before you close the window or the campaign while any are left, but a crash loses them. A GM [working from a second machine](playing-at-the-table.md#running-the-table-from-a-second-machine) can keep capturing while the host is out of reach; the lines are sent when it is back.
+
+Players never see captures. The box is not there in the player preview, on players' devices, on a TV or in the Android app.
+
+### Sort captured lines
+
+**Captures** in the sidebar lists the lines still waiting, oldest first, with their number on the button. For each one:
+
+- **Add to page** puts it under a **Captured** heading on a page you pick. The session you played that day is suggested first.
+- **New page** makes a page of any kind and puts the line on it.
+- **Add to journal** starts a journal entry for that day's session, or for the campaign. Tick several lines to put them in one entry together.
+- **Edit** changes the text, **Discard** settles the line without putting it anywhere, and **Copy** copies it.
+
+A line goes above the page's **Players know** section, never into it. If a page has no such section and is shared, or is a player's own note, its readers would see the line. The app then names them and adds the line only if you agree. If it cannot tell where the player section begins, it asks you to edit the page yourself.
+
+Sorted lines move to the **Sorted** list at the bottom and stay in the file. **Put back** makes one wait again; the page it went to keeps its copy. While the hosting computer is out of reach you can read the list but not sort it.
+
 ## Playing solo
 
 If you play without a group, open **Journal** and turn on **Solo play** at the top of the list. The switch belongs to the campaign, which from then on opens on its journal with the newest entry in view. **Continue & host** still opens the table. If you have not written today, **Start today’s entry** makes the page; opening the campaign never does. Turn the switch off at any time. Your pages stay as they are.
@@ -58,6 +81,7 @@ To change the odds or the words, open **Choose oracle tables…** and pick a tab
 At the top are the two sessions it is about. The **last session** is the played one with the highest number, or the latest date if none has a number. The **next session** is the planned one with the lowest number above that, or else the earliest date from today onwards. Pick another in either menu; your choice lasts until you close the page.
 
 - **Last time** shows every journal entry that belongs to the last session, newest first and in full. Without one, it shows the session's own page. Pictures are marked, not shown; open the entry to see how it is written.
+- **Waiting captures** are the lines you [captured](#capture-a-line-during-play) and have not sorted yet, from any day.
 - **Unfinished beats** are the last session's beats you have not ticked off. [Carry them over](#carry-a-beat-over) from here.
 - **Quests in play** are the quests linked from either session, their journal entries or their arcs. The page does not know whether a quest is over.
 - **Characters likely** lists NPCs with the reasons they may appear: they are in an encounter on an unfinished beat of either session, or linked from the next session, the last session, its journal entries, a quest in play or the next session's arc.

@@ -9,6 +9,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { Button } from "@/components/Button";
+import { CaptureButton } from "@/features/capture/CaptureBar";
 import { EmergencyStop } from "@/features/scenes/EmergencyBlank";
 import { EmergencyWarnings } from "./EmergencyWarnings";
 import { SceneAlert } from "@/features/scenes/SceneAlert";
@@ -233,6 +234,7 @@ export function NowPlayingDialog({
       }
       emergency={
         <div className="ml-auto flex flex-wrap items-center gap-x-1.5 gap-y-1.5 sm:gap-x-4">
+          <CaptureButton spot="dialog" />
           <button
             type="button"
             className="shrink-0 rounded-[7px] border border-ink-700 px-3 py-[5px] text-ink-200 hover:bg-ink-800"
