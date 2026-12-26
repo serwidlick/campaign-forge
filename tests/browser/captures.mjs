@@ -56,11 +56,36 @@ try {
   });
   await tab.keyboard.press("Control+j");
   assert.equal(await box.inputValue(), "half a thought");
-  await notes.focus();
-  await tab.keyboard.press("Control+j");
-  assert.equal(await active(), "Captured line");
   await tab.keyboard.press("Escape");
   assert.equal(await tab.evaluate(() => String(getSelection())), "waits");
+
+  // The box stays open while the GM works elsewhere. Closing it goes back to
+  // where they were last, however they came to the box, and never types over
+  // what was selected before.
+  for (const back of ["shortcut", "click"]) {
+    await notes.fill("The harbour at dusk");
+    await notes.evaluate((el) => el.setSelectionRange(4, 11));
+    await tab.keyboard.press("Control+j");
+    const other = tab.getByLabel("Other");
+    await other.click();
+    await other.fill("Ivel says ");
+    if (back === "shortcut") await tab.keyboard.press("Control+j");
+    else await box.click();
+    assert.equal(await active(), "Captured line", back);
+    await tab.keyboard.press("Escape");
+    await tab.keyboard.type("hello");
+    assert.equal(await other.inputValue(), "Ivel says hello", back);
+    assert.equal(await notes.inputValue(), "The harbour at dusk", back);
+  }
+  // Nowhere in particular: the button that opened it, not an old field.
+  await tab.keyboard.press("Control+j");
+  await tab.evaluate(() => document.activeElement.blur());
+  await tab.keyboard.press("Control+j");
+  await tab.keyboard.press("Escape");
+  assert.match(
+    await tab.evaluate(() => document.activeElement.textContent),
+    /^\s*Capture/,
+  );
 
   // A paste of several lines is one line, and composing never sends.
   await tab.keyboard.press("Control+j");
