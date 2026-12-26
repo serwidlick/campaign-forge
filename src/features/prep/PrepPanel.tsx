@@ -1,20 +1,14 @@
 import { ClipboardList, Plus, X } from "lucide-react";
-import {
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type MouseEvent,
-  type ReactNode,
-} from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/Button";
+import { Empty, PageLink, Section, type Open } from "@/components/PageSection";
 import {
   formatIsoDate,
   readJournal,
   todayIso,
 } from "@/features/journal/journal-model";
+import { sessionTag } from "@/features/sessions/play-record";
 import { beatKey, isCarried } from "@/features/sessions/carry-beat";
 import {
   displayName,
@@ -33,7 +27,6 @@ import {
   likelyCharacters,
   prepSessions,
   questsInPlay,
-  sessionTag,
   sessionsWithStatus,
   unfinishedBeats,
   type PrepChoice,
@@ -49,8 +42,6 @@ const ROLE_LABELS: Record<BeatRole, string | null> = {
   encounter: "Main encounter",
   cliffhanger: "Cliffhanger",
 };
-
-type Open = (id: string, pane: boolean) => void;
 
 /**
  * "Prep next session": what happened last time and what it leaves open, on
@@ -409,54 +400,6 @@ function SessionMenu({
         })}
       </select>
     </label>
-  );
-}
-
-function Section({
-  title,
-  count,
-  action,
-  children,
-}: {
-  title: string;
-  count?: number;
-  action?: ReactNode;
-  children: ReactNode;
-}) {
-  const id = useId();
-  return (
-    <section aria-labelledby={id} className="space-y-3">
-      <div className="flex items-baseline justify-between gap-3 border-b border-ink-800 pb-2">
-        <h2
-          id={id}
-          className="shrink-0 text-[11px] font-semibold uppercase tracking-wider text-ink-300"
-        >
-          {title}
-          {count ? (
-            <span className="ml-2 font-normal text-ink-600">{count}</span>
-          ) : null}
-        </h2>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-function Empty({ children }: { children: ReactNode }) {
-  return <p className="text-sm text-ink-500">{children}</p>;
-}
-
-function PageLink({ page, onOpen }: { page: ElementSummary; onOpen: Open }) {
-  return (
-    <button
-      type="button"
-      onClick={(e: MouseEvent) => onOpen(page.id, e.ctrlKey || e.metaKey)}
-      title="Click to open · Ctrl+click to open beside"
-      className="min-w-0 max-w-full truncate text-left text-sm text-ember-300 hover:underline"
-    >
-      {displayName(page)}
-    </button>
   );
 }
 

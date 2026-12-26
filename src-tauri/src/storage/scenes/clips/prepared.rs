@@ -11,7 +11,7 @@ pub(super) const MAX_DURATION: u64 = 4 * 60 * 60 * 1000;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Fingerprint {
+pub(in crate::storage) struct Fingerprint {
     pub size: u64,
     pub modified_ns: u64,
     pub sha256: String,
@@ -84,7 +84,7 @@ impl Spec {
         self.source.sha256 == info.sha256
             && self.source.size == info.size
             && self.end_ms <= info.duration_ms
-            && self.video.is_some() == (extension == "mp4")
+            && self.video.is_some() == (extension == "mp4" && !info.sound_only())
             && self
                 .audio_track
                 .is_none_or(|track| track < info.audio_tracks)

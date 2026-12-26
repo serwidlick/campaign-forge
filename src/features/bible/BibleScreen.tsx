@@ -93,6 +93,7 @@ import {
   type SearchHit,
 } from "@/lib/types";
 import { flushCampaignSaves, useCampaignStore } from "@/stores/campaign-store";
+import { usePackStore } from "@/stores/pack-store";
 import { useTableStore } from "@/stores/table-store";
 
 import { ElementList, type NoteHit } from "./ElementList";
@@ -116,8 +117,17 @@ const PlayerScreen = deferredPanel(
 const ImportPdfPanel = deferredPanel(() =>
   import("@/features/import/ImportPdfPanel").then((m) => m.ImportPdfPanel),
 );
+const LooseEndsPanel = deferredPanel(() =>
+  import("@/features/loose-ends/LooseEndsPanel").then((m) => m.LooseEndsPanel),
+);
 const VaultImportPanel = deferredPanel(() =>
   import("@/features/import/VaultImportPanel").then((m) => m.VaultImportPanel),
+);
+const PackImportPanel = deferredPanel(() =>
+  import("@/features/packs/PackImportPanel").then((m) => m.PackImportPanel),
+);
+const PackExportPanel = deferredPanel(() =>
+  import("@/features/packs/PackExportPanel").then((m) => m.PackExportPanel),
 );
 const PrepPanel = deferredPanel(() =>
   import("@/features/prep/PrepPanel").then((m) => m.PrepPanel),
@@ -173,7 +183,10 @@ export function BibleScreen() {
     | "plugins"
     | "import"
     | "vault"
+    | "pack"
+    | "export"
     | "prep"
+    | "loose-ends"
     | "trash"
   >(
     () =>
@@ -225,6 +238,19 @@ export function BibleScreen() {
     updateCalendarOpen(false);
     updateReviewOpen(next);
   }
+
+  // An arc's Export button opens the panel from inside the page.
+  useEffect(
+    () =>
+      usePackStore.subscribe((next, previous) => {
+        if (next.begun === previous.begun) return;
+        cancelNavigation();
+        updateView("export");
+        updateCalendarOpen(false);
+        updateReviewOpen(false);
+      }),
+    [cancelNavigation],
+  );
   // A retry from the error banner has the same destination as the original
   // click. Keep the current panel in place until the page is actually open.
   useEffect(
@@ -237,7 +263,10 @@ export function BibleScreen() {
           v === "plugins" ||
           v === "import" ||
           v === "vault" ||
-          v === "prep"
+          v === "pack" ||
+          v === "export" ||
+          v === "prep" ||
+          v === "loose-ends"
             ? "elements"
             : v,
         );
@@ -691,7 +720,10 @@ export function BibleScreen() {
   const bibleActive =
     view === "import" ||
     view === "vault" ||
+    view === "pack" ||
+    view === "export" ||
     view === "prep" ||
+    view === "loose-ends" ||
     (view === "elements" && listKind !== "map" && listKind !== "encounter");
   const seated = hosting?.players.length ?? 0;
 
@@ -947,7 +979,14 @@ export function BibleScreen() {
                     <Plus size={14} /> New
                   </Button>
                   <ImportMenu
-                    active={view === "import" || view === "vault" ? view : null}
+                    active={
+                      view === "import" ||
+                      view === "vault" ||
+                      view === "pack" ||
+                      view === "export"
+                        ? view
+                        : null
+                    }
                     onOpen={(next) => setView(next)}
                     onClose={() => setView("elements")}
                   />
@@ -1080,13 +1119,19 @@ export function BibleScreen() {
                             ? "Import a PDF"
                             : view === "vault"
                               ? "Import a vault"
-                              : view === "prep"
-                                ? "Prep next session"
-                                : view === "trash"
-                                  ? "Recently deleted"
-                                  : filter
-                                    ? filterNames(filter).plural
-                                    : "Everything"}
+                              : view === "pack"
+                                ? "Import an adventure pack"
+                                : view === "export"
+                                  ? "Make an adventure pack"
+                                  : view === "prep"
+                                    ? "Prep next session"
+                                    : view === "loose-ends"
+                                      ? "Loose ends"
+                                      : view === "trash"
+                                        ? "Recently deleted"
+                                        : filter
+                                          ? filterNames(filter).plural
+                                          : "Everything"}
               </span>
               <span className="flex-1" />
               {view === "elements" &&
@@ -1194,6 +1239,10 @@ export function BibleScreen() {
                   <ImportPdfPanel onClose={() => setView("elements")} />
                 ) : view === "vault" ? (
                   <VaultImportPanel onClose={() => setView("elements")} />
+                ) : view === "pack" ? (
+                  <PackImportPanel onClose={() => setView("elements")} />
+                ) : view === "export" ? (
+                  <PackExportPanel onClose={() => setView("elements")} />
                 ) : view === "prep" ? (
                   <PrepPanel
                     key={`${campaign.id}:${campaign.path}:${prepVisit}`}
@@ -1201,12 +1250,20 @@ export function BibleScreen() {
                     onChoose={setPrepChoice}
                     onClose={() => setView("elements")}
                   />
+                ) : view === "loose-ends" ? (
+                  <LooseEndsPanel
+                    key={`${campaign.id}:${campaign.path}`}
+                    onClose={() => setView("elements")}
+                  />
                 ) : calendarOpen && view === "timeline" ? (
                   <CalendarSettings onClose={() => setCalendarOpen(false)} />
                 ) : reviewOpen && view === "timeline" ? (
                   <WorldReview onClose={() => setReviewOpen(false)} />
                 ) : view === "elements" && filter === null && !selected ? (
-                  <OverviewPanel onNew={startNew} />
+                  <OverviewPanel
+                    onNew={startNew}
+                    onLooseEnds={() => setView("loose-ends")}
+                  />
                 ) : selected ? (
                   <ElementEditorFor
                     key={`${selected.id}:${revisions[selected.id] ?? 0}`}

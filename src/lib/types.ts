@@ -207,6 +207,108 @@ export interface ImportHistory {
   interrupted: { folder: string; files: string[] }[];
 }
 
+// ---- Adventure packs. Mirrors storage/pack_export.rs and import/pack.rs. ----
+
+export interface PackSelection {
+  /** The pages the pack starts from. */
+  roots: string[];
+  /** Offered pages the GM ticked. */
+  include: string[];
+  /** Suggested pages the GM unticked. */
+  exclude: string[];
+  keepProgress: boolean;
+}
+
+export interface PackDetails {
+  title: string;
+  author: string;
+  terms: string;
+  description: string;
+  contentNotes: string[];
+}
+
+export interface PackRow {
+  id: string;
+  kind: string;
+  name: string;
+  group: "needed" | "linked" | "left";
+  why: string;
+  included: boolean;
+  playerCharacter: boolean;
+}
+
+export interface PastPack {
+  packId: string;
+  release: number;
+  savedAt: string;
+  details: PackDetails;
+  selection: PackSelection;
+}
+
+export interface PackPage {
+  id: string;
+  kind: string;
+  name: string;
+  playerCharacter: boolean;
+  /** Only a newer version of the app can import it. */
+  unsupported: boolean;
+  path: string;
+  notes: string[];
+}
+
+export interface PackView extends PackDetails {
+  token: string;
+  packId: string;
+  release: number;
+  rules: string;
+  createdAt: string;
+  root: string | null;
+  bytes: number;
+  pages: PackPage[];
+  files: {
+    path: string;
+    /** What the GM calls a picture for screens. */
+    name: string | null;
+    bytes: number;
+    size: [number, number] | null;
+  }[];
+}
+
+export interface PackExportReview extends PackView {
+  /** By path in the pack: what was changed or left out. */
+  changes: Record<string, string[]>;
+  /** Files that mention somebody who plays in this campaign. */
+  names: string[];
+  fileName: string;
+}
+
+export type PackPageState =
+  "new" | "unchanged" | "changed" | "edited" | "deleted";
+
+export interface PackImportReview extends PackView {
+  earlier: {
+    release: number;
+    importedAt: string;
+    state: "same" | "update" | "older";
+  } | null;
+  /** By the page's ID in the pack. Empty unless this is an update. */
+  states: Record<string, PackPageState>;
+  gone: string[];
+}
+
+export interface PackChoices {
+  skip: string[];
+  replace: string[];
+  copy: boolean;
+}
+
+export interface PackReport extends ImportReport {
+  /** The page to offer to open. */
+  root: string | null;
+  /** How many scenes were written. */
+  scenes: number;
+}
+
 export interface ImportedProperties {
   source: string;
   key: string;

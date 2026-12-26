@@ -8,7 +8,8 @@
 //!   elements/<kind>/<slug>.md  one Markdown file per world-bible element,
 //!                              YAML frontmatter + body
 //!   conversations/<id>.json    saved assistant conversations (GM-only)
-//!   imports/<id>.json          what each vault import brought in (GM-only)
+//!   imports/<id>.json          what each vault or pack brought in (GM-only)
+//!   adventure-packs/<id>.json  what each exported pack was made of (GM-only)
 //!   scenes/<slug>.md           prepared layouts and notes (GM-only)
 //!   stash/party.md             the party stash: loot, coins and claims
 //!   screen-media/<id>.md       picture approvals and private clip metadata
@@ -34,6 +35,8 @@ mod frontmatter;
 pub(crate) mod import;
 mod links;
 mod model;
+#[cfg(desktop)]
+pub(crate) mod pack_export;
 pub mod plugins;
 pub mod safety;
 pub(crate) mod scenes;
@@ -1822,8 +1825,9 @@ mod tests {
             )
         };
         patch(
-            json!({"calendar":null, "custom":null, "gmName":null}),
-            json!({"calendar":{"days":30}, "custom":42, "gmName":"Mira"}),
+            json!({"calendar":null, "custom":null, "gmName":null, "looseEnds":null}),
+            json!({"calendar":{"days":30}, "custom":42, "gmName":"Mira",
+                "looseEnds":{"future":true, "dismissed":{"new-rule":{"x":1}}}}),
         )
         .unwrap();
         let device = |fingerprint: &str| PlayerDevice {
@@ -1848,6 +1852,11 @@ mod tests {
         assert_eq!(reopened.extra["calendar"]["days"], 30);
         assert_eq!(reopened.extra["travel"]["pace"], 4);
         assert_eq!(reopened.extra["custom"], 42);
+        // The app that does not know a setting still keeps every key in it.
+        assert_eq!(
+            reopened.extra["looseEnds"],
+            json!({"future":true, "dismissed":{"new-rule":{"x":1}}})
+        );
         assert!(!reopened.extra.contains_key("gmName"));
         for fingerprint in ["A", "B"] {
             assert_eq!(

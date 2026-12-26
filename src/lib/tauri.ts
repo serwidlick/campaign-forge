@@ -66,6 +66,14 @@ import type {
   TableSession,
   TextMatch,
   TrashedElement,
+  PackChoices,
+  PackDetails,
+  PackExportReview,
+  PackImportReview,
+  PackReport,
+  PackRow,
+  PackSelection,
+  PastPack,
   VaultChoices,
   VaultPreview,
   VaultReview,
@@ -234,6 +242,12 @@ export function sceneCommand<T>(input: Record<string, unknown>): Promise<T> {
   });
 }
 
+/** The element ids saved scenes use, and how many scene files are damaged. */
+export interface ScenePages {
+  pages: string[];
+  unreadable: number;
+}
+
 /** Read-only GM projection. The host still rechecks any publication. */
 export function checkSceneLayers(campaignId: string, scene: Scene) {
   return sceneCommand<SceneCheckReport>({
@@ -391,6 +405,82 @@ export const vaultImport = {
   },
   properties(id: string) {
     return ipc<ImportedProperties | null>("imported_properties", { id });
+  },
+};
+
+/**
+ * Adventure packs, on the computer that holds the campaign. The host opens
+ * both file dialogs, so the window only ever holds a pack's token.
+ */
+export const adventurePack = {
+  contents(selection: PackSelection) {
+    return ipc<PackRow[]>("pack_contents", { selection });
+  },
+  past() {
+    return ipc<PastPack[]>("past_packs");
+  },
+  /** Builds the pack to read. `packId` makes the next release of it. */
+  review(
+    selection: PackSelection,
+    details: PackDetails,
+    packId: string | null,
+    signal: AbortSignal,
+    onProgress: (progress: ImportProgress) => void,
+  ) {
+    return importTask<PackExportReview>(
+      "review_pack",
+      { selection, details, packId },
+      signal,
+      onProgress,
+    );
+  },
+  /** The new file's name, or null when the GM closes the dialog. */
+  save(
+    token: string,
+    fileName: string,
+    rights: boolean,
+    signal: AbortSignal,
+    onProgress: (progress: ImportProgress) => void,
+  ) {
+    return importTask<string | null>(
+      "save_pack",
+      { token, fileName, rights },
+      signal,
+      onProgress,
+    );
+  },
+  /** Null when the GM closes the file picker. */
+  pick(signal: AbortSignal, onProgress: (progress: ImportProgress) => void) {
+    return importTask<PackImportReview | null>(
+      "pick_pack",
+      {},
+      signal,
+      onProgress,
+    );
+  },
+  /** One file of the open pack, byte for byte. */
+  file(token: string, path: string) {
+    return ipc<ArrayBuffer>("pack_file", { token, path });
+  },
+  /** One page as this campaign would get it. */
+  preview(token: string, id: string, choices: PackChoices) {
+    return ipc<string>("preview_pack_page", { token, id, choices });
+  },
+  run(
+    token: string,
+    choices: PackChoices,
+    signal: AbortSignal,
+    onProgress: (progress: ImportProgress) => void,
+  ) {
+    return importTask<PackReport>(
+      "import_pack",
+      { token, choices },
+      signal,
+      onProgress,
+    );
+  },
+  discard(token: string) {
+    return ipc<void>("discard_pack", { token });
   },
 };
 
@@ -770,6 +860,11 @@ export const storage = {
   /** Case-insensitive text search over names, tags and bodies. */
   searchElements(query: string, limit = 20) {
     return call<SearchHit[]>("search_elements", { query, limit });
+  },
+
+  /** Which pages saved scenes use. A host older than this refuses it. */
+  listScenePages(campaignId: string) {
+    return sceneCommand<ScenePages>({ action: "pageReferences", campaignId });
   },
 
   /** Raw bytes of an asset by campaign-relative path. */
