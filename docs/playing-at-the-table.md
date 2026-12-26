@@ -745,7 +745,7 @@ The same works from a phone or tablet joined through the web page, with no app i
 
 ## Phones and tablets
 
-The Android app can join as a [display](#controlling-tvs-and-projectors) or as a player. To play, use **Join your GM’s table** on the welcome page. You’ll see your character, maps, shared pages and roll requests. Once the GM pairs your device, you can join with your name alone. Opening a campaign folder, hosting and running the assistant require a computer.
+The Android app can join as a [display](#controlling-tvs-and-projectors) or as a player. To play, use **Join your GM’s table** on the welcome page. You’ll see your character, maps, shared pages and roll requests. Once the GM pairs your device, you can join with your name alone. Opening a campaign folder, hosting and running the assistant require a computer. Android's Back goes one step at a time, from a page to its list and then to Home. On Home it leaves the app.
 
 To install the app, open the [download page](https://serwidlick.github.io/campaign-forge/), download the arm64 APK and open it on a compatible device. Allow installation from that source and local network access when Android asks. To update, install the new APK over the existing app.
 
