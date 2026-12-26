@@ -83,6 +83,14 @@ pub fn load(state: &AppState) -> Vec<PlayerRecord> {
         .unwrap_or_default()
 }
 
+/// The players of a campaign already read from disk.
+pub(crate) fn of(meta: &crate::storage::CampaignMeta) -> Vec<PlayerRecord> {
+    meta.extra
+        .get("players")
+        .and_then(|value| Vec::<PlayerRecord>::deserialize(value).ok())
+        .unwrap_or_default()
+}
+
 /// Read and write the same registry under the storage lock. A join or
 /// pairing must never reinstate a GM role that was just revoked.
 fn edit<T>(

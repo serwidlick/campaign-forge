@@ -42,7 +42,7 @@ Player backlinks come from the visible part of the body only.
 
 ### Preview as a player
 
-The **Preview** tile (the eye) at the bottom of the sidebar switches the whole window to the player view, fed from your own files. Use it to check what a handout looks like before the session. **Back to GM view** returns.
+The **Preview** tile (the eye) at the bottom of the sidebar switches the whole window to the player view, fed from your own files. Use it to check what a handout looks like before the session. Its search finds what that player's own would. **Back to GM view** returns.
 
 ## Hosting a table
 
@@ -539,13 +539,25 @@ The player view then fills the window. **Home** gathers what matters now, and **
 
 If the GM's machine goes quiet, the banner says the connection was lost and the app keeps trying until you leave or the GM is back.
 
+### Searching
+
+The search box on Home and in **What do we know?** lists pages whose name or tags match as you type. After a short pause, **In the text** adds pages with those words in what you can read, each with the sentence around them. The phone browser page searches in the same way. Type 2 to 100 characters. At most 50 pages are listed.
+
+- The GM's machine does the searching, and only in the text you would get by opening each page. Private text, hidden names, other players' notes and pages you can't open are never found, and a search never says that something was left out.
+- Names and tags are searched, but details such as map pins, sheets and dates are not. Your own notes are searched whole.
+- If the GM withdraws or changes a page, its match disappears at once.
+- With an older version of the app on the GM's machine, the box searches names and tags only, and says so.
+
 ### What's new to you
 
 A page you have not opened yet has a dot beside it. **What do we know?** shows how many there are, and its **New** filter lists only those. In the app, the **New to you** card on Home lists them too; once you have read everything it becomes **Shared with you**. Opening a page clears its dot, and **Mark all as read** clears the rest. The phone browser page has the same dots, count and filter above its list.
 
+A page you have read is marked **Updated** when what you can see of it changes, and an **Updated** filter lists those pages until you have opened them. That includes a name that was **(hidden)** and can now be read, and a newly revealed part of a map. A GM's edit to private text, or sharing the page with someone else, marks nothing. Encounters and player characters change with every turn, so they are never marked as updated.
+
 - The first time you sit down, everything already shared counts as read. Pages that arrive after that are new, even if you leave before opening any. That holds once the GM has paired your device. As a guest, sitting down again counts as a first visit if you have read none of the pages now shared, because the same name can be used at more than one table. Reloading the phone browser page does not count as sitting down again.
 - Your own notes and your own character are never marked.
-- If the GM withdraws a page and shares it again, it comes back as you left it, read or new. A GM's edit to a page you have read does not mark it again.
+- If the GM withdraws a page and shares it again, it comes back as you left it, read or new, or updated if it changed meanwhile.
+- **Updated** needs a recent version of the app on the GM's machine. After either side updates the app, pages you have read may count as seen as they are then, so a change from just before can go unmarked.
 - Each device keeps its own marks, separately for each player who uses it. When the GM pairs a guest, their marks carry over, also when it happens while they are away: join under the same name as before. If this device already has marks for that player from an earlier visit, those are kept instead. The GM can't see what you have opened, and nothing about it is written to the campaign folder.
 
 Clearing the browser's data, changing device or reaching the table at a different address starts again with nothing marked. A browser that blocks site storage, as some private windows do, shows no marks at all. The GM's **Preview** never shows them either.
@@ -659,6 +671,38 @@ To ask someone to your game while your room waits for players, press **Invite** 
 
 Games are made to be dropped: **Back to the table** keeps everything where it was, and the GM showing you something brings you back and opens it. Leaving a game under way ends it for everyone in it, and leaving the table does the same. If the person who opened a room leaves before it starts, the room passes to whoever has been seated longest, and it closes once the last person leaves. You can be in one game at a time, and watch any. Rooms that go quiet close on their own after a while, finished ones within a couple of minutes, and the GM can close any room from the host panel or switch the games off, which closes them all. Nothing about a game is written to the campaign folder.
 
+### Party stash
+
+The party stash holds what the group has found but nobody carries yet. Players take things from it, and what they take lands on their character sheet. Switch it on in **Plugins** at the edge of the window, then press **Open Party stash** there.
+
+- **Everyone** and **Players only** show players what you offer. Guests see it too. You keep the editor in both.
+- **GM only** lets you prepare in private. Players see nothing, not even that there is a stash.
+- **Off** hides it. The file stays where it is.
+
+Press **Add something** and choose an item or coins. An item can point at one of your Item pages, or just have a name. Under **Name for the players**, the editor shows what players will read: the name you type, or the page's title if that page is shared with everyone, or else **Unidentified item**. A private page's title never reaches players. **Your notes** are never shown to them either.
+
+What you add is **Prepared**, which means only you see it. **Offer** opens it to the players and **Withdraw** takes it back. You can't lower an amount below what has been claimed already.
+
+**Give to…** puts all or part of an entry on a player character's sheet yourself. For coins, **Split evenly** gives each character you tick the same amount. Whatever doesn't divide stays in the stash.
+
+**Claimed** lists who took what. **Undo** takes it off the sheet and puts it back. If the row or the coins on the sheet have changed since, Undo stops and says why. Fix the sheet by hand, then press **Return to stash only**, which leaves the sheet alone.
+
+Turn on **Ask me first** to decide each claim yourself. Requests appear under **Waiting for you**, with **Approve** and **Refuse**. A request sets nothing aside, so whoever you approve first gets it.
+
+If the app or the computer stops halfway through a claim, the stash sorts it out the next time you open the campaign. When it can't tell whether the sheet has the item, the claim appears under **Interrupted** and stays set aside. Look at the sheet, then press **Finish** if the character has it or **Put back** if not.
+
+#### Taking something
+
+Players open the stash with **Party stash**, in the banner of the app or at the top of the phone page. Choose how much, and which character if you have more than one, then press **Take it**. The button reads **Claiming…** until the GM's machine has saved both the stash and your sheet. An item becomes a new row in your inventory, and coins are added to what you have. **Put back** returns something you took. If the connection drops, press the button again: the same claim never counts twice.
+
+You need a character the GM has assigned to you. Without one you can look but not take. Unsaved changes on your sheet are saved first. If they can't be, nothing is claimed and your changes stay open. Everyone sees which player took something, but not for which character.
+
+If an item has a page that you can open, **Open page** shows it, and so does **Open item page** on its row of your sheet.
+
+#### Campaigns without D&D sheets
+
+In a campaign with generic rules nothing is written to a character. The stash itself keeps who holds what, and players need a paired device to take things. Name your own coins under **Coins, separated by commas**, such as crowns or credits. If you switch the campaign to D&D 5e later, those coins stay in the stash, but a sheet has no place for them until you enter them again as pp, gp, ep, sp or cp.
+
 ## Players and devices
 
 Players need no account. Every copy of the app makes itself a key the first time it runs and keeps it in the operating system's credential store. When someone joins your table, from the app or from the phone page, their row in **At the table** shows their device and a **Pair as new player** button (or a dropdown to attach the device to a player you already have). Pairing writes the player, with their device, into `campaign.json`, so it travels with the folder.
@@ -688,7 +732,7 @@ On a phone or tablet, open your assigned character in the browser. Other charact
 - **Attacks and actions** shows each weapon’s listed bonus and damage. Saving throws tell you who rolls and which DC to use. **Roll healing** shows a local result for supported dice formulas. Adjust HP and mark any spent slot yourself.
 - **Spell slots used** lets you mark spent slots. You can also edit temporary HP, hit dice, death saves, inspiration, conditions, exhaustion, inventory and coins. Use the app for other sheet changes.
 
-Each edit saves to the GM’s character file after a short pause. Wait for **Saved** before closing the page. If your connection drops, keep this tab open and press **Retry** when you’re back online. If the host already received the edit, the phone confirms it on retry. If the values differ, open **Compare unsaved fields**. Copy any changes you need before choosing **Discard draft and reload**, then reapply them to the latest copy.
+Each edit saves to the GM’s character file after a short pause. Wait for **Saved** before closing the page. If your connection drops, keep this tab open and press **Retry** when you’re back online. If the host already received the edit, the phone confirms it on retry. If something else on the sheet changed meanwhile, such as an item from the [party stash](#party-stash), your edits are saved on top of it. Only when you and the GM changed the same value do you have to choose. Open **Compare unsaved fields** to see both. **Use the GM’s values there, keep my other edits** settles just those, and **Discard draft and reload** drops all your unsaved changes.
 
 ## Notes
 

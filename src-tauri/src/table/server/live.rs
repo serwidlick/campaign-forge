@@ -34,6 +34,7 @@ impl PlayerView {
     fn update(&mut self, entries: Vec<share::Shared>, reset: bool) -> PlayerDelta {
         let mut next = HashMap::with_capacity(entries.len());
         let mut upserts = Vec::new();
+        let mut versions = HashMap::new();
         let visible = share::shared_ids(&entries);
         for shared in entries {
             // A link or map pin can change visibility without its own file changing.
@@ -49,12 +50,14 @@ impl PlayerView {
                     let page = shared.player_version(&visible);
                     if !reset && !(same && before.is_some_and(|b| b.page == page)) {
                         upserts.push(shared.summary.clone());
+                        versions.insert(id.clone(), page.clone());
                     }
                     page
                 }
             };
             if reset {
                 upserts.push(shared.summary);
+                versions.insert(id.clone(), page.clone());
             }
             next.insert(
                 id,
@@ -72,6 +75,8 @@ impl PlayerView {
             reset,
             upserts,
             removed,
+            versions,
+            scheme: Some(share::VERSION_SCHEME),
         }
     }
 }
@@ -273,6 +278,7 @@ async fn live<R: tauri::Runtime>(
     let mut previous_spot = None;
     // The plugins this socket was last told are on for its player.
     let mut previous_plugins = None;
+    let mut stash_view = super::stash::StashFrames::default();
     let mut heartbeat = tokio::time::interval(Duration::from_secs(15));
     heartbeat.tick().await;
     let mut last_pong = Instant::now();
@@ -348,6 +354,11 @@ async fn live<R: tauri::Runtime>(
             previous_plugins = Some(now);
             told
         };
+        let stash = if !who.gm && (reset || changed) {
+            stash_view.next(&state, &who.viewer(), reset, |id| view.0.contains_key(id))
+        } else {
+            None
+        };
         // The whole safety frame, first on every socket and whenever it
         // changes, so whoever arrives during a pause sees it.
         let (pause, can_pause) = safety_changes.current();
@@ -377,6 +388,7 @@ async fn live<R: tauri::Runtime>(
             || round_frame.is_some()
             || !answer_acks.is_empty()
             || delta.is_some()
+            || stash.is_some()
             || (who.gm && changed)
             || spotlight_changed
             || send_roster
@@ -418,6 +430,7 @@ async fn live<R: tauri::Runtime>(
                 message_rules: chat.rules,
                 games: games_frame,
                 plugins,
+                stash,
                 game_acks: (!game_acks.is_empty()).then(|| std::mem::take(&mut game_acks)),
                 safety: safety_frame,
                 safety_round: round_frame,

@@ -6,7 +6,6 @@ import {
   Dices,
   Eye,
   FileArchive,
-  FileUp,
   KeyRound,
   Library,
   PanelsTopLeft,
@@ -40,10 +39,14 @@ import { ErrorBanner } from "@/components/ErrorBanner";
 import { Rail, RailButton, RailDivider, RailSpacer } from "@/components/Rail";
 import { ThemePicker } from "@/components/ThemePicker";
 import { deferredPanel } from "@/components/deferred-panel";
+import { ImportMenu } from "@/features/import/ImportMenu";
 import { ImproviseNpc } from "@/features/improvise/ImproviseNpc";
 import { JournalList } from "@/features/journal/JournalList";
 import { isShared, localPreviewSource } from "@/features/player/player-model";
 import { PluginsScreen } from "@/features/plugins/PluginsScreen";
+import { StashLinks } from "@/features/stash/stash-links";
+import { useStashPreview } from "@/features/stash/use-stash-preview";
+import { StashSync } from "@/features/stash/StashSync";
 import { portraitOf } from "@/features/images/portrait-model";
 import { OpenPrep } from "@/features/prep/open-prep";
 import { AUTO_PREP, type PrepChoice } from "@/features/prep/prep-model";
@@ -71,6 +74,7 @@ import { playersOf } from "@/features/table/players-model";
 import { calendarOf } from "@/features/timeline/calendar-model";
 import { CalendarSettings } from "@/features/timeline/CalendarSettings";
 import { TimelineList } from "@/features/timeline/TimelineList";
+import { WorldReview } from "@/features/timeline/WorldReview";
 import { sortForList } from "@/features/sessions/session-model";
 import { OraclePanel } from "@/features/solo/OraclePanel";
 import { readSolo } from "@/features/solo/solo-setting";
@@ -91,6 +95,7 @@ import {
   type SearchHit,
 } from "@/lib/types";
 import { flushCampaignSaves, useCampaignStore } from "@/stores/campaign-store";
+import { usePackStore } from "@/stores/pack-store";
 import { useTableStore } from "@/stores/table-store";
 
 import { ElementList, type NoteHit } from "./ElementList";
@@ -113,6 +118,18 @@ const PlayerScreen = deferredPanel(
 );
 const ImportPdfPanel = deferredPanel(() =>
   import("@/features/import/ImportPdfPanel").then((m) => m.ImportPdfPanel),
+);
+const LooseEndsPanel = deferredPanel(() =>
+  import("@/features/loose-ends/LooseEndsPanel").then((m) => m.LooseEndsPanel),
+);
+const VaultImportPanel = deferredPanel(() =>
+  import("@/features/import/VaultImportPanel").then((m) => m.VaultImportPanel),
+);
+const PackImportPanel = deferredPanel(() =>
+  import("@/features/packs/PackImportPanel").then((m) => m.PackImportPanel),
+);
+const PackExportPanel = deferredPanel(() =>
+  import("@/features/packs/PackExportPanel").then((m) => m.PackExportPanel),
 );
 const PrepPanel = deferredPanel(() =>
   import("@/features/prep/PrepPanel").then((m) => m.PrepPanel),
@@ -170,8 +187,12 @@ export function BibleScreen() {
     | "table"
     | "plugins"
     | "import"
+    | "vault"
+    | "pack"
+    | "export"
     | "prep"
     | "secrets"
+    | "loose-ends"
     | "trash"
   >(
     () =>
@@ -206,6 +227,7 @@ export function BibleScreen() {
   );
   const leaveTable = useTableStore((s) => s.leave);
   const [calendarOpen, updateCalendarOpen] = useState(false);
+  const [reviewOpen, updateReviewOpen] = useState(false);
   const cancelNavigation = useCampaignStore((s) => s.cancelNavigation);
   // Entering a panel is itself a navigation choice. A delayed page read
   // must not dismiss the panel and discard its local work.
@@ -215,8 +237,27 @@ export function BibleScreen() {
   }
   function setCalendarOpen(next: Parameters<typeof updateCalendarOpen>[0]) {
     cancelNavigation();
+    updateReviewOpen(false);
     updateCalendarOpen(next);
   }
+  function setReviewOpen(next: boolean) {
+    cancelNavigation();
+    updateCalendarOpen(false);
+    updateReviewOpen(next);
+  }
+
+  // An arc's Export button opens the panel from inside the page.
+  useEffect(
+    () =>
+      usePackStore.subscribe((next, previous) => {
+        if (next.begun === previous.begun) return;
+        cancelNavigation();
+        updateView("export");
+        updateCalendarOpen(false);
+        updateReviewOpen(false);
+      }),
+    [cancelNavigation],
+  );
   // A retry from the error banner has the same destination as the original
   // click. Keep the current panel in place until the page is actually open.
   useEffect(
@@ -228,12 +269,17 @@ export function BibleScreen() {
           v === "table" ||
           v === "plugins" ||
           v === "import" ||
+          v === "vault" ||
+          v === "pack" ||
+          v === "export" ||
           v === "prep" ||
+          v === "loose-ends" ||
           v === "secrets"
             ? "elements"
             : v,
         );
         updateCalendarOpen(false);
+        updateReviewOpen(false);
       }),
     [],
   );
@@ -319,6 +365,10 @@ export function BibleScreen() {
       clearInterval(interval);
     };
   }, [playerPreview, elements, previewPlayer?.id, offline]);
+  // At another machine's table, its app answers the preview's searches.
+  const canSearch = useTableStore(
+    (s) => !s.session || s.session.info.searchV1 === true,
+  );
   // Never hold the previous audience's image while its replacement loads.
   const previewSource = useMemo(
     () =>
@@ -330,8 +380,14 @@ export function BibleScreen() {
           : [],
         previewPlayer,
         registry,
+        canSearch,
       ),
-    [publicPages, offline, elements, previewPlayer, registry],
+    [publicPages, offline, elements, previewPlayer, registry, canSearch],
+  );
+  const stashPreview = useStashPreview(
+    playerPreview,
+    previewPlayer,
+    previewSource.elements,
   );
   // While hosting, the preview follows Show to players as a seated player
   // would: the spotlight meant for everyone, or for the player previewed
@@ -630,36 +686,46 @@ export function BibleScreen() {
       <div className="flex h-full flex-col">
         <ErrorBanner />
         {screenControls}
-        <PlayerScreen
-          source={previewSource}
-          calendar={calendar}
-          title={campaign.name}
-          subtitle={campaign.system ?? undefined}
-          banner="Previewing as a player: only shared elements, and only what is shared on them."
-          exitLabel="Back to GM view"
-          onExit={() => {
-            setPlayerPreview(false);
-            setPublicPages(undefined);
-          }}
-          focus={previewFocus}
-          bannerExtra={
-            <label className="flex items-center gap-1.5 text-xs">
-              Previewing as
-              <select
-                value={previewAs ?? ""}
-                onChange={(e) => setPreviewAs(e.target.value || null)}
-                className="rounded-md border border-ink-700 bg-ink-900 px-1.5 py-0.5 text-xs text-ink-100 outline-none"
-              >
-                <option value="">anyone</option>
-                {registry.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          }
-        />
+        <StashSync />
+        <StashLinks.Provider value={stashPreview.links}>
+          <div className="relative min-h-0 flex-1">
+            <PlayerScreen
+              page={stashPreview.page}
+              source={previewSource}
+              calendar={calendar}
+              title={campaign.name}
+              subtitle={campaign.system ?? undefined}
+              banner="Previewing as a player: only shared elements, and only what is shared on them."
+              exitLabel="Back to GM view"
+              onExit={() => {
+                setPlayerPreview(false);
+                setPublicPages(undefined);
+              }}
+              focus={previewFocus}
+              bannerExtra={
+                <>
+                  {stashPreview.button}
+                  <label className="flex items-center gap-1.5 text-xs">
+                    Previewing as
+                    <select
+                      value={previewAs ?? ""}
+                      onChange={(e) => setPreviewAs(e.target.value || null)}
+                      className="rounded-md border border-ink-700 bg-ink-900 px-1.5 py-0.5 text-xs text-ink-100 outline-none"
+                    >
+                      <option value="">anyone</option>
+                      {registry.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              }
+            />
+            {stashPreview.panel}
+          </div>
+        </StashLinks.Provider>
       </div>
     );
   }
@@ -669,12 +735,17 @@ export function BibleScreen() {
   const listKind = view === "elements" ? filter?.kind : undefined;
   const bibleActive =
     view === "import" ||
+    view === "vault" ||
+    view === "pack" ||
+    view === "export" ||
     view === "prep" ||
+    view === "loose-ends" ||
     (view === "elements" && listKind !== "map" && listKind !== "encounter");
   const seated = hosting?.players.length ?? 0;
 
   const workspaceView = (
     <div className="flex h-full flex-col">
+      <StashSync />
       <ErrorBanner />
       {screenControls}
       <div className="flex min-h-0 flex-1">
@@ -904,6 +975,8 @@ export function BibleScreen() {
                 selectedId={selectedId}
                 calendarOpen={calendarOpen}
                 onOpenCalendar={() => setCalendarOpen((v) => !v)}
+                reviewing={reviewOpen}
+                onReview={setReviewOpen}
               />
             ) : (
               <>
@@ -928,22 +1001,18 @@ export function BibleScreen() {
                   >
                     <Plus size={14} /> New
                   </Button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setView((v) => (v === "import" ? "elements" : "import"))
+                  <ImportMenu
+                    active={
+                      view === "import" ||
+                      view === "vault" ||
+                      view === "pack" ||
+                      view === "export"
+                        ? view
+                        : null
                     }
-                    title="Import a PDF and build elements from it"
-                    aria-label="Import a PDF"
-                    aria-pressed={view === "import"}
-                    className={`rounded-md p-1.5 transition-colors ${
-                      view === "import"
-                        ? "bg-ember-500/25 text-ember-200"
-                        : "text-ink-400 hover:bg-ink-800 hover:text-ink-200"
-                    }`}
-                  >
-                    <FileUp size={14} />
-                  </button>
+                    onOpen={(next) => setView(next)}
+                    onClose={() => setView("elements")}
+                  />
                 </div>
 
                 {newName !== null && (
@@ -1073,15 +1142,23 @@ export function BibleScreen() {
                           ? "Journal"
                           : view === "import"
                             ? "Import a PDF"
-                            : view === "prep"
-                              ? "Prep next session"
-                              : view === "secrets"
-                                ? "Secrets"
-                                : view === "trash"
-                                  ? "Recently deleted"
-                                  : filter
-                                    ? filterNames(filter).plural
-                                    : "Everything"}
+                            : view === "vault"
+                              ? "Import a vault"
+                              : view === "pack"
+                                ? "Import an adventure pack"
+                                : view === "export"
+                                  ? "Make an adventure pack"
+                                  : view === "prep"
+                                    ? "Prep next session"
+                                    : view === "loose-ends"
+                                      ? "Loose ends"
+                                      : view === "secrets"
+                                        ? "Secrets"
+                                        : view === "trash"
+                                          ? "Recently deleted"
+                                          : filter
+                                            ? filterNames(filter).plural
+                                            : "Everything"}
               </span>
               <span className="flex-1" />
               {view === "elements" &&
@@ -1187,6 +1264,12 @@ export function BibleScreen() {
                   <GraphPanel />
                 ) : view === "import" ? (
                   <ImportPdfPanel onClose={() => setView("elements")} />
+                ) : view === "vault" ? (
+                  <VaultImportPanel onClose={() => setView("elements")} />
+                ) : view === "pack" ? (
+                  <PackImportPanel onClose={() => setView("elements")} />
+                ) : view === "export" ? (
+                  <PackExportPanel onClose={() => setView("elements")} />
                 ) : view === "prep" ? (
                   <PrepPanel
                     key={`${campaign.id}:${campaign.path}:${prepVisit}`}
@@ -1194,12 +1277,22 @@ export function BibleScreen() {
                     onChoose={setPrepChoice}
                     onClose={() => setView("elements")}
                   />
+                ) : view === "loose-ends" ? (
+                  <LooseEndsPanel
+                    key={`${campaign.id}:${campaign.path}`}
+                    onClose={() => setView("elements")}
+                  />
                 ) : view === "secrets" ? (
                   <SecretsView onClose={() => setView("elements")} />
                 ) : calendarOpen && view === "timeline" ? (
                   <CalendarSettings onClose={() => setCalendarOpen(false)} />
+                ) : reviewOpen && view === "timeline" ? (
+                  <WorldReview onClose={() => setReviewOpen(false)} />
                 ) : view === "elements" && filter === null && !selected ? (
-                  <OverviewPanel onNew={startNew} />
+                  <OverviewPanel
+                    onNew={startNew}
+                    onLooseEnds={() => setView("loose-ends")}
+                  />
                 ) : selected ? (
                   <ElementEditorFor
                     key={`${selected.id}:${revisions[selected.id] ?? 0}`}

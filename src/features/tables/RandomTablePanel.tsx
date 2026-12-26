@@ -1,46 +1,19 @@
 import { Copy, Dices } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import ReactMarkdown, {
-  defaultUrlTransform,
-  type Components,
-} from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 
 import { Button } from "@/components/Button";
-import { openExternal } from "@/lib/platform";
-import { storage } from "@/lib/tauri";
-import {
-  RANDOM_TABLE_KIND,
-  elementIdFromHref,
-  type Element,
-} from "@/lib/types";
-import { useCampaignStore } from "@/stores/campaign-store";
+import type { Element } from "@/lib/types";
 
-import {
-  chainText,
-  copyText,
-  diceText,
-  gapText,
-  plainResult,
-  rollTable,
-  type TablePage,
-  type TableRoll,
-} from "./roll-table";
+import { RollResult } from "./RollResult";
+import { chainText, plainResult } from "./roll-table";
 import { parseRandomTable, type RandomTable } from "./table-model";
-
-const KEPT = 10;
+import { TableViewContext, markedRow } from "./table-view";
+import { useTableRoll } from "./use-table-roll";
 
 const EXAMPLE = `| d6  | Rumour                         |
 | --- | ------------------------------ |
 | 1-3 | The boats come back half empty |
 | 4-6 | Someone is paying for silence  |`;
-
-interface Entry {
-  key: number;
-  roll: TableRoll;
-  /** The text that was rolled, to know whether the row is still the same. */
-  body: string;
-}
 
 /**
  * Rolls the first table in the body. `body` is the text as it stands in the
@@ -55,57 +28,15 @@ export function RandomTablePanel({
   body: string;
 }) {
   const table = useMemo(() => parseRandomTable(body), [body]);
-  const [history, setHistory] = useState<Entry[]>([]);
-  const [rolling, setRolling] = useState(false);
-  const [copied, setCopied] = useState("");
-  const press = useRef(0);
+  const { history, rolling, notice, roll, copy } = useTableRoll();
   const latest = history[0];
+  const { grid, rolled, setRolled } = useContext(TableViewContext);
 
-  // A reply that arrives after the page closed belongs to nobody.
-  useEffect(
-    () => () => {
-      press.current++;
-    },
-    [],
-  );
-
-  async function roll() {
-    const mine = ++press.current;
-    const campaign = useCampaignStore.getState().campaign?.path;
-    const current = () =>
-      mine === press.current &&
-      useCampaignStore.getState().campaign?.path === campaign;
-    setRolling(true);
-    setCopied("");
-    try {
-      const result = await rollTable(
-        { id: element.id, type: element.type, name: element.name, body },
-        // Stop reading once nobody waits for the rest of the chain.
-        (id) =>
-          current()
-            ? readPage(id)
-            : Promise.reject(new Error("This roll was replaced.")),
-      );
-      if (current())
-        setHistory((before) =>
-          [
-            { key: (before[0]?.key ?? 0) + 1, roll: result, body },
-            ...before,
-          ].slice(0, KEPT),
-        );
-    } finally {
-      if (mine === press.current) setRolling(false);
-    }
-  }
-
-  async function copy(result: TableRoll) {
-    try {
-      await navigator.clipboard.writeText(copyText(result));
-      setCopied("Copied");
-    } catch {
-      setCopied("Could not copy. Select the result and copy it by hand.");
-    }
-  }
+  useLayoutEffect(() => {
+    if (!latest) return;
+    setRolled({ row: latest.roll.row, body: latest.body });
+    return () => setRolled(null);
+  }, [latest, setRolled]);
 
   return (
     <section
@@ -116,7 +47,14 @@ export function RandomTablePanel({
         <Button
           disabled={!table.ready}
           aria-busy={rolling}
-          onClick={() => void roll()}
+          onClick={() =>
+            void roll(() => ({
+              id: element.id,
+              type: element.type,
+              name: element.name,
+              body,
+            }))
+          }
         >
           <Dices size={15} /> {latest ? "Roll again" : "Roll"}
         </Button>
@@ -129,12 +67,12 @@ export function RandomTablePanel({
           <span className="text-xs text-ink-400">{methodText(table)}</span>
         )}
         <span role="status" className="text-xs text-ink-400">
-          {copied}
+          {notice}
         </span>
       </div>
 
       <div aria-live="polite" aria-atomic="true">
-        {latest && <Result key={latest.key} roll={latest.roll} chain />}
+        {latest && <RollResult key={latest.key} roll={latest.roll} chain />}
       </div>
 
       {table.problems.length > 0 && (
@@ -149,10 +87,11 @@ export function RandomTablePanel({
       )}
       {!table.ready && <FormatHelp />}
 
-      {table.rows.length > 0 && (
+      {/* The grid shows the same rows, so one of the two is enough. */}
+      {!grid && table.rows.length > 0 && (
         <Rows
           table={table}
-          chosen={latest?.body === body ? latest.roll.row : null}
+          chosen={markedRow(rolled, body)}
           roll={latest?.key}
         />
       )}
@@ -176,140 +115,11 @@ export function RandomTablePanel({
   );
 }
 
-/** Links to pages of a known other kind need no read: they are just links. */
-async function readPage(id: string): Promise<TablePage> {
-  const known = useCampaignStore.getState().elements.find((e) => e.id === id);
-  if (known && known.type !== RANDOM_TABLE_KIND)
-    return { id, type: known.type, name: known.name, body: "" };
-  return storage.readElement(id);
-}
-
 function methodText({ method }: RandomTable): string {
   if (method.kind === "dice") return `Rolls ${method.dice.text}`;
   return method.kind === "weight"
     ? "Rows come up by weight"
     : "Every row is equally likely";
-}
-
-function Result({ roll, chain }: { roll: TableRoll; chain?: boolean }) {
-  const rolledOn = roll.next.some((n) => "roll" in n);
-  return (
-    <div className="space-y-1.5">
-      {chain && rolledOn && (
-        <p className="text-xs text-ink-400">{chainText(roll)}</p>
-      )}
-      <div className="flex items-baseline gap-3">
-        <span className="shrink-0 font-serif text-3xl font-semibold text-ember-200">
-          {roll.came}
-        </span>
-        <div className="min-w-0 space-y-1 text-[15px] text-ink-100">
-          <p className="text-xs text-ink-500">
-            {roll.name}
-            {roll.row !== null &&
-              roll.came !== `row ${roll.row}` &&
-              ` · row ${roll.row}`}
-          </p>
-          {roll.row === null && <p>{gapText(roll)}</p>}
-          {roll.cells.map((cell, i) => (
-            <div key={i} className="chat-md break-words">
-              {roll.cells.length > 1 && cell.header && (
-                <span className="text-xs text-ink-500">{cell.header}: </span>
-              )}
-              <InlineMarkdown>{cell.markdown}</InlineMarkdown>
-            </div>
-          ))}
-          {roll.dice.length > 0 && (
-            <p className="text-xs text-ink-500">
-              {roll.dice.map(diceText).join(" · ")}
-            </p>
-          )}
-        </div>
-      </div>
-      {roll.next.length > 0 && (
-        <ul className="ml-2 space-y-2 border-l border-ink-700 pl-4">
-          {roll.next.map((n, i) => (
-            <li key={i}>
-              {"roll" in n ? (
-                <Result roll={n.roll} />
-              ) : (
-                <p className="text-xs text-amber-100">
-                  {n.label}: {n.stopped}
-                </p>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-const Unwrapped = ({ children }: { children?: React.ReactNode }) => (
-  <>{children}</>
-);
-
-const INLINE: Components = {
-  table: Unwrapped,
-  thead: () => null,
-  tbody: Unwrapped,
-  tr: Unwrapped,
-  td: Unwrapped,
-  a: PageLink,
-  // A picture could be fetched from anywhere. Its description is enough.
-  img: ({ alt }) => <span>{alt || "picture"}</span>,
-};
-
-/**
- * Renders one cell. It stays inside a table while it is parsed, so a result
- * such as `1. A knock` is not mistaken for a list or a heading.
- */
-function InlineMarkdown({ children }: { children: string }) {
-  return (
-    <ReactMarkdown
-      remarkPlugins={[remarkGfm]}
-      skipHtml
-      // The default drops links between pages along with unsafe schemes.
-      urlTransform={(url) =>
-        elementIdFromHref(url) ? url : defaultUrlTransform(url)
-      }
-      components={INLINE}
-    >
-      {`| |\n| --- |\n| ${children.replace(/\|/g, "\\|")} |`}
-    </ReactMarkdown>
-  );
-}
-
-function PageLink({
-  href,
-  children,
-}: {
-  href?: string;
-  children?: React.ReactNode;
-}) {
-  const navigate = useCampaignStore((s) => s.navigate);
-  const id = elementIdFromHref(href);
-  if (id)
-    return (
-      <button
-        type="button"
-        onClick={(e) => void navigate(id, { pane: e.ctrlKey || e.metaKey })}
-        title="Click to open here · Ctrl+click to open beside"
-        className="element-chip"
-      >
-        {children}
-      </button>
-    );
-  return (
-    <a
-      href={href}
-      onClick={(e) => {
-        e.preventDefault();
-        if (href) openExternal(href);
-      }}
-    >
-      {children}
-    </a>
-  );
 }
 
 /** The table as the app reads it, numbered to match the problems. */

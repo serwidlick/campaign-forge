@@ -20,6 +20,38 @@ fn scan(
     Ok(())
 }
 
+/// The pages used by saved scenes: layers, cues and links in the GM's notes.
+/// Hidden layers count and deleted scenes do not. A damaged file is counted
+/// instead of failing the read, since nothing is removed on this evidence.
+pub(super) fn pages(root: &Path) -> Result<Value, String> {
+    let mut pages = std::collections::BTreeSet::new();
+    let mut unreadable = 0;
+    for path in files(root, SCENES)? {
+        let Ok(Some(Layout { scene, .. })) = layout(path, None) else {
+            unreadable += 1;
+            continue;
+        };
+        let layers = scene
+            .items
+            .into_iter()
+            .filter(|item| item.kind != "image")
+            .filter_map(|item| item.source_id);
+        let cues = scene
+            .visual_cues
+            .into_iter()
+            .filter(|cue| cue.kind != "image" && !cue.has_artwork())
+            .filter_map(|cue| cue.source_id);
+        pages.extend(
+            layers
+                .chain(cues)
+                .filter(|id| !id.is_empty())
+                .map(|id| id.to_ascii_lowercase()),
+        );
+        pages.extend(super::super::links::extract_links(&scene.notes));
+    }
+    Ok(json!({"pages": pages, "unreadable": unreadable}))
+}
+
 pub(super) fn check_picture_references(
     root: &Path,
     id: &str,

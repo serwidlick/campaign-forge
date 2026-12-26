@@ -123,7 +123,7 @@ function landmarks(text: string): string {
 }
 
 /** Where the text under each player heading starts and ends. */
-function publicParts(text: string): [number, number][] {
+export function publicParts(text: string): [number, number][] {
   const parts: [number, number][] = [];
   let offset = 0;
   let level = 0;
@@ -144,7 +144,7 @@ function publicParts(text: string): [number, number][] {
   return parts;
 }
 
-function isPublic(text: string, offset: number): boolean {
+export function isPublic(text: string, offset: number): boolean {
   return publicParts(text).some(([from, to]) => from <= offset && offset < to);
 }
 

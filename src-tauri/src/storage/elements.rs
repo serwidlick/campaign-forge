@@ -170,6 +170,20 @@ pub fn create(
     name: &str,
     extra: Option<Extra>,
 ) -> Result<Element, StorageError> {
+    let body = format!("# {}\n", name.trim());
+    create_as(root, &new_id(), kind, name, &body, extra)
+}
+
+/// Creates a page with an id and body chosen beforehand, for a write that
+/// must be repeatable. The caller has checked that the id is free.
+pub(super) fn create_as(
+    root: &Path,
+    id: &str,
+    kind: &str,
+    name: &str,
+    body: &str,
+    extra: Option<Extra>,
+) -> Result<Element, StorageError> {
     let name = name.trim();
     if name.is_empty() {
         return Err(StorageError::InvalidInput("element name is empty".into()));
@@ -181,7 +195,7 @@ pub fn create(
     let path = unique_path(&dir, &slugify(name));
     let now = now_rfc3339();
     let meta = ElementMeta {
-        id: new_id(),
+        id: id.to_owned(),
         kind: kind_slug,
         name: name.to_owned(),
         tags: Vec::new(),
@@ -191,12 +205,11 @@ pub fn create(
         path: relative(root, &path),
         extra: sanitize_extra(extra.unwrap_or_default()),
     };
-    let body = format!("# {name}\n");
-    let version = write(&path, &meta, &body)?;
+    let version = write(&path, &meta, body)?;
     Ok(Element {
         meta,
-        links: Vec::new(),
-        body,
+        links: extract_links(body),
+        body: body.to_owned(),
         version,
     })
 }
@@ -261,24 +274,82 @@ pub(super) fn write_fields(
     extra: Extra,
     public: &HashSet<String>,
 ) -> Result<String, StorageError> {
-    use std::io::Write;
+    let (doc, version) = prepare_fields(page, extra, public)?;
+    commit_fields(root, path, page, &doc, false).map_err(|failed| failed.error)?;
+    Ok(version)
+}
+
+/// The whole file a field edit would write, and the version it would have.
+pub(super) fn prepare_fields(
+    page: &Element,
+    extra: Extra,
+    public: &HashSet<String>,
+) -> Result<(String, String), StorageError> {
     let mut meta = page.meta.clone();
-    meta.path.clear();
     meta.updated_at = now_rfc3339();
     meta.extra = extra;
     meta.player_updated_at = last_public_change(page, &meta, &page.body, public);
-    let yaml = serde_yaml_ng::to_string(&meta)?;
-    let doc = format!("---\n{}\n---\n{}", yaml.trim_end_matches('\n'), page.body);
-    let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(root))
-        .map_err(|e| StorageError::io(path, e))?;
+    let doc = exact_document(&meta, &page.body)?;
+    let version = version_of(&doc);
+    Ok((doc, version))
+}
+
+/// A field edit that was not saved.
+pub(super) struct NotSaved {
+    pub error: StorageError,
+    /// It failed while replacing the file. On a network drive that can also
+    /// mean the file was replaced and only the answer got lost.
+    pub replacing: bool,
+}
+
+/// Replaces the file `page` was read from with `doc`, unless it changed
+/// since. With `flush`, the new file is on disk before this returns.
+pub(super) fn commit_fields(
+    root: &Path,
+    path: &Path,
+    page: &Element,
+    doc: &str,
+    flush: bool,
+) -> Result<(), NotSaved> {
+    use std::io::Write;
+    let refused = |error| NotSaved {
+        error,
+        replacing: false,
+    };
+    let dir = path.parent().unwrap_or(root);
+    let mut temp =
+        tempfile::NamedTempFile::new_in(dir).map_err(|e| refused(StorageError::io(path, e)))?;
     temp.write_all(doc.as_bytes())
-        .map_err(|e| StorageError::io(path, e))?;
-    if read(root, path)?.version != page.version {
-        return Err(StorageError::Conflict(meta.id));
+        .and_then(|()| {
+            if flush {
+                temp.as_file().sync_all()
+            } else {
+                Ok(())
+            }
+        })
+        .map_err(|e| refused(StorageError::io(path, e)))?;
+    if read(root, path).map_err(refused)?.version != page.version {
+        return Err(refused(StorageError::Conflict(page.meta.id.clone())));
     }
-    temp.persist(path)
-        .map_err(|e| StorageError::io(path, e.error))?;
-    Ok(version_of(&doc))
+    temp.persist(path).map_err(|e| NotSaved {
+        error: StorageError::io(path, e.error),
+        replacing: true,
+    })?;
+    if flush {
+        sync_dir(dir);
+    }
+    Ok(())
+}
+
+/// Puts a rename in `dir` on disk where the system needs telling. Not every
+/// file system can, and the file's own contents are safe either way.
+pub(super) fn sync_dir(dir: &Path) {
+    #[cfg(unix)]
+    if let Ok(dir) = fs::File::open(dir) {
+        let _ = dir.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
 }
 
 /// Makes the element at `path` a `kind`: rewrites `type` and moves the file
@@ -373,6 +444,14 @@ pub(super) fn document(meta: &ElementMeta, body: &str) -> Result<String, Storage
     persisted.path = String::new();
     let yaml = serde_yaml_ng::to_string(&persisted)?;
     Ok(frontmatter::join(&yaml, body))
+}
+
+/// Like [`document`], but keeps the body byte for byte.
+pub(super) fn exact_document(meta: &ElementMeta, body: &str) -> Result<String, StorageError> {
+    let mut persisted = meta.clone();
+    persisted.path = String::new();
+    let yaml = serde_yaml_ng::to_string(&persisted)?;
+    Ok(format!("---\n{}\n---\n{body}", yaml.trim_end_matches('\n')))
 }
 
 pub(super) fn unique_path(dir: &Path, slug: &str) -> PathBuf {

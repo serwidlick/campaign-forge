@@ -533,6 +533,31 @@
         margin: 8px 14px 6px;
         width: calc(100% - 28px);
       }
+      .updated {
+        flex: 0 0 auto;
+        margin-left: auto;
+        font-size: 12px;
+        color: var(--ember-300);
+      }
+      /* Pages with the searched words in their text, below the names. */
+      #list {
+        padding-bottom: 0;
+      }
+      #text-status {
+        margin: 0;
+        padding: 14px 14px 4px;
+        font-size: 12px;
+        color: var(--ink-400);
+      }
+      #text-list .row-text .kind {
+        color: var(--ink-400);
+        overflow-wrap: anywhere;
+      }
+      #text-list mark {
+        border-radius: 2px;
+        background: rgba(var(--ember-rgb), 0.25);
+        color: var(--ink-100);
+      }
       ul.list {
         list-style: none;
         margin: 0;
@@ -826,6 +851,94 @@
         padding: 6px 10px;
         font-size: 13px;
         cursor: pointer;
+      }
+      /* The party stash: what the GM offers the group. */
+      #stash-host {
+        padding: 12px 14px;
+      }
+      #stash-host p {
+        margin: 0 0 10px;
+      }
+      #stash-host .row-note {
+        color: var(--ink-400);
+        font-size: 13px;
+      }
+      .stash-list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .stash-entry {
+        display: grid;
+        gap: 6px;
+        padding: 12px 0;
+        border-top: 1px solid var(--ink-800);
+        overflow-wrap: anywhere;
+      }
+      .stash-head,
+      .stash-mine {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .stash-left {
+        flex: 0 0 auto;
+        max-width: 50%;
+        color: var(--ink-400);
+        font-size: 13px;
+      }
+      #stash-host .stash-notes {
+        margin: 0;
+        white-space: pre-wrap;
+      }
+      .stash-actions,
+      .stash-amounts {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+      .stash-mine {
+        align-items: center;
+        color: var(--ember-300);
+        font-size: 14px;
+      }
+      #stash-host label {
+        color: var(--ink-400);
+        font-size: 13px;
+      }
+      #stash-host input {
+        width: 76px;
+        margin: 0 0 0 6px;
+        padding: 8px;
+      }
+      #stash-host select {
+        max-width: 100%;
+        padding: 8px;
+        border: 1px solid var(--ink-700);
+        border-radius: 8px;
+        background: var(--ink-900);
+        color: var(--ink-100);
+        font-size: 16px;
+      }
+      #stash-host button,
+      .rows button.item-page {
+        padding: 9px 14px;
+        border: 1px solid var(--ink-700);
+        border-radius: 999px;
+        background: var(--ink-900);
+        color: var(--ink-200);
+        font-size: 14px;
+        cursor: pointer;
+      }
+      .rows button.item-page {
+        margin-top: 4px;
+        padding: 4px 10px;
+        font-size: 12px;
+      }
+      #stash-host button:disabled {
+        opacity: 0.6;
       }
       .theme-menu {
         position: fixed;
@@ -1541,6 +1654,9 @@
         <button id="games-btn" type="button" class="games-btn" hidden>
           Games<span id="games-badge" class="badge" hidden></span>
         </button>
+        <button id="stash-btn" type="button" class="games-btn" hidden>
+          Party stash
+        </button>
         <button id="leave" type="button">Leave</button>
         <!-- Safety and Pause (src/lib/table-safety.js) go here, on their own
              row, once the host has sent a safety frame. -->
@@ -1553,7 +1669,12 @@
           <button id="mark-read" type="button" hidden>Mark all as read</button>
         </div>
         <div class="filters" id="filters"></div>
-        <input id="search" type="search" placeholder="Search" />
+        <input
+          id="search"
+          type="search"
+          placeholder="Search names and tags"
+          aria-label="Search names and tags"
+        />
         <div class="new-note" id="new-note">
           <button id="new-note-btn" type="button" class="mini">＋ Note</button>
           <form id="new-note-form" hidden>
@@ -1574,6 +1695,8 @@
           <div id="new-note-error" class="error" hidden></div>
         </div>
         <ul class="list" id="list"></ul>
+        <p id="text-status" role="status" hidden></p>
+        <ul id="text-list" class="list" aria-label="Matches in the text"></ul>
       </div>
       <article id="reader" hidden></article>
       <div id="games-view" hidden>
@@ -1583,6 +1706,13 @@
           <span class="hint">Drop a game whenever the GM is ready.</span>
         </div>
         <div id="games-host"></div>
+      </div>
+      <div id="stash-view" hidden>
+        <div class="games-bar">
+          <button id="stash-back" type="button">‹ Table</button>
+          <span>Party stash</span>
+        </div>
+        <div id="stash-host"></div>
       </div>
     </section>
 
@@ -1650,6 +1780,10 @@
           /** A whole list has come since this page loaded. */
           listed: false,
           newPages: null,
+          updatedPages: null,
+          /** Asks the host for words in the text of the pages
+           *  (src/lib/text-search.js); null when it cannot search. */
+          search: null,
         };
 
         var $ = function (id) {
@@ -2119,9 +2253,11 @@
           state.you = null;
           state.offline = false;
           state.marks = null;
+          stopSearch();
           stopWatchingIdle();
           stopChat();
           stopGames();
+          feedStash({ delta: { reset: true } });
           stopSafety();
           renderRoster();
           try {
@@ -2311,6 +2447,7 @@
         }
         function openGames() {
           if (!games) return;
+          closeStash();
           gamesOpen = true;
           flushNote(activeNote);
           $("list-view").hidden = true;
@@ -2343,6 +2480,100 @@
         }
         $("games-btn").addEventListener("click", openGames);
         $("games-back").addEventListener("click", closeGames);
+
+        // ---- Party stash ----------------------------------------------------
+        // What the GM offers the group. The host decides who may take what; a
+        // host without the feature never sends it and the button stays hidden.
+        var stash = null;
+        var stashView = null;
+        var stashOpen = false;
+        var stashLoading = null;
+        function feedStash(v) {
+          const linked = JSON.stringify(stash?.links);
+          if (v.stash) stash = v.stash.open ? v.stash : null;
+          else if (v.delta && v.delta.reset) stash = null;
+          else {
+            // Which characters are ours can change with any page or pairing.
+            if (stashOpen && (v.delta || v.playerId !== undefined))
+              stashView.paint();
+            return;
+          }
+          $("stash-btn").hidden = !stash;
+          if (!stash) closeStash();
+          if (stashView) stashView.update(stash);
+          else if (stash) loadStash();
+          if (linked !== JSON.stringify(stash?.links)) repaintItemLinks();
+        }
+        /** One load at a time; a tap meanwhile waits for the same one. */
+        function loadStash() {
+          stashLoading ??= mountStash().finally(function () {
+            stashLoading = null;
+          });
+          return stashLoading;
+        }
+        async function mountStash() {
+          try {
+            const module = await import("/party-stash-page.js");
+            stashView = module.mountStash($("stash-host"), {
+              characters: () =>
+                state.elements
+                  .filter(ownsSheet)
+                  .map(({ id, name }) => ({ id, name })),
+              playerId: () => state.playerId,
+              saved: sheetSaved,
+              send: (path, body) =>
+                json(path, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify(body || {}),
+                  signal: AbortSignal.timeout(15000),
+                }),
+              open: (id) => openElement(id),
+            });
+            stashView.update(stash);
+            repaintItemLinks();
+          } catch {
+            // The next frame, or a tap on the button, tries again.
+          }
+        }
+        /** The sheet in view offers its rows' Item pages, as far as known. */
+        function repaintItemLinks() {
+          if (draft && draft.sheet && $("sheet")) paintSheet();
+        }
+        /** Whether a sheet has no unsaved edits left, after sending them. */
+        async function sheetSaved(id) {
+          const until = Date.now() + 15000;
+          for (;;) {
+            const target = sheetDrafts.get(id);
+            if (!target || (!target.dirty && !target.saving)) return true;
+            if (target.failed && !target.saving) return false;
+            if (Date.now() > until) return false;
+            flushDraft(target);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+        }
+        async function openStash() {
+          if (!stash) return;
+          if (!stashView) await loadStash();
+          if (!stash || !stashView) {
+            setNotice("Could not open the party stash. Try again.");
+            return;
+          }
+          closeGames();
+          stashOpen = true;
+          clearReader();
+          $("stash-view").hidden = false;
+          stashView.paint();
+          window.scrollTo(0, 0);
+        }
+        function closeStash() {
+          if (!stashOpen) return;
+          stashOpen = false;
+          $("stash-view").hidden = true;
+          if (!state.openId) $("list-view").hidden = gamesOpen;
+        }
+        $("stash-btn").addEventListener("click", openStash);
+        $("stash-back").addEventListener("click", closeStash);
 
         // The bar grows a row for Safety and Pause, and wraps on a narrow phone.
         // It has no height while the join screen is up.
@@ -2493,7 +2724,7 @@
           state.openId = null;
           $("reader").replaceChildren();
           $("reader").hidden = true;
-          $("list-view").hidden = gamesOpen;
+          $("list-view").hidden = gamesOpen || stashOpen;
           $("back").hidden = true;
         }
 
@@ -2512,6 +2743,7 @@
             const module = await import("/read-marks.js");
             if (token !== state.token || state.marks) return;
             state.newPages = module.newPages;
+            state.updatedPages = module.updatedPages;
             state.marks = new module.ReadMarks();
             // Seated as joined, so a pairing in the first frame is seen as one.
             state.marks.seat(
@@ -2524,6 +2756,41 @@
               renderList();
             });
           } catch (e) {}
+        }
+
+        // Older hosts have neither the route nor the module.
+        async function startSearch(token) {
+          if (!state.info?.searchV1) return;
+          try {
+            const module = await import("/text-search.js");
+            if (token !== state.token || state.search) return;
+            state.search = new module.TextSearch(function (query) {
+              return json("/api/search", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ query: query }),
+              });
+            });
+            state.search.onChange(renderTextMatches);
+            state.search.list(state.elements);
+            state.search.type(state.query);
+            labelSearch();
+          } catch (e) {}
+        }
+
+        function stopSearch() {
+          state.search?.stop();
+          state.search = null;
+          labelSearch();
+          renderTextMatches();
+        }
+
+        function labelSearch() {
+          const label = state.search
+            ? "Search names and text"
+            : "Search names and tags";
+          $("search").placeholder = label;
+          $("search").setAttribute("aria-label", label);
         }
 
         // A guest's record holds nothing yet when nothing was shared. Keep
@@ -2548,6 +2815,7 @@
             var socket;
             try {
               if (!state.marks) await startMarks(token);
+              if (!state.search) await startSearch(token);
               var module = await import("/table-live.js");
               var auth = await json("/api/live/ticket", {
                 method: "POST",
@@ -2612,6 +2880,8 @@
                     }
                   }
                   state.elements = module.applyDelta(state.elements, v.delta);
+                  state.marks?.sent(v.delta);
+                  state.search?.list(state.elements);
                   // Every socket and every change of person starts with a
                   // reset: the whole list, never part of one.
                   if (v.delta.reset && state.marks) listMarks(token);
@@ -2626,6 +2896,7 @@
                     openElement(state.openId, true);
                   }
                 }
+                feedStash(v);
                 // Frames arrive in order and each socket starts with the
                 // roster, so the latest one always replaces ours.
                 if (v.roster) {
@@ -2673,6 +2944,7 @@
                 state.elements = state.elements.filter(
                   (item) => item.type !== "map",
                 );
+                state.search?.list(state.elements);
                 releaseAssets();
                 renderFilters();
                 renderList();
@@ -2741,22 +3013,42 @@
           });
         }
 
+        /** Those that changed since it did. */
+        function changedPages() {
+          var updated = state.marks && state.marks.updated;
+          if (!updated) return [];
+          return state.updatedPages(state.elements, updated, function (e) {
+            return ownsNote(e) || ownsSheet(e);
+          });
+        }
+
         $("mark-read").addEventListener("click", function () {
-          var ids = (unreadPages() || []).map(function (e) {
+          var marked = (unreadPages() || []).concat(changedPages());
+          var ids = marked.map(function (e) {
             return e.id;
           });
           if (state.marks) state.marks.open(ids);
           // The button goes with the marks; keep a keyboard in place.
-          var filter = $("filters").querySelector('[data-filter="new"]');
+          var filter = $("filters").querySelector(
+            '[data-filter="' +
+              (state.filter === "updated" ? "updated" : "new") +
+              '"]',
+          );
           if (filter) filter.focus();
         });
 
         function renderFilters() {
           var unread = unreadPages();
-          if (!unread && state.filter === "new") state.filter = null;
-          $("new-count").textContent =
-            unread && unread.length ? unread.length + " new" : "";
-          $("mark-read").hidden = !unread || !unread.length;
+          var changed = changedPages();
+          if (!unread && (state.filter === "new" || state.filter === "updated"))
+            state.filter = null;
+          $("new-count").textContent = [
+            unread && unread.length && unread.length + " new",
+            changed.length && changed.length + " updated",
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          $("mark-read").hidden = !$("new-count").textContent;
           var counts = {};
           state.elements.forEach(function (e) {
             counts[e.type] = (counts[e.type] || 0) + 1;
@@ -2784,6 +3076,8 @@
           }
           add(null, "All " + state.elements.length);
           if (unread) add("new", "New " + unread.length);
+          if (changed.length || state.filter === "updated")
+            add("updated", "Updated " + changed.length);
           KINDS.forEach(function (k) {
             if (counts[k[0]]) add(k[0], k[2] + " " + counts[k[0]]);
           });
@@ -2791,6 +3085,7 @@
 
         $("search").addEventListener("input", function (e) {
           state.query = e.target.value.toLowerCase();
+          state.search?.type(e.target.value);
           renderList();
         });
 
@@ -2820,12 +3115,17 @@
           var ul = $("list");
           ul.innerHTML = "";
           var unread = new Set(unreadPages() || []);
+          var changed = new Set(changedPages());
           var onlyNew = state.filter === "new";
-          var items = state.elements.filter(function (e) {
-            if (
-              onlyNew ? !unread.has(e) : state.filter && e.type !== state.filter
-            )
-              return false;
+          var onlyUpdated = state.filter === "updated";
+          var picked = state.elements.filter(function (e) {
+            return onlyNew
+              ? unread.has(e)
+              : onlyUpdated
+                ? changed.has(e)
+                : !state.filter || e.type === state.filter;
+          });
+          var items = picked.filter(function (e) {
             if (!state.query) return true;
             return (
               e.name.toLowerCase().indexOf(state.query) >= 0 ||
@@ -2837,6 +3137,10 @@
           items.sort(function (a, b) {
             return a.name.localeCompare(b.name);
           });
+          textPages = picked.filter(function (e) {
+            return !items.includes(e);
+          });
+          renderTextMatches();
           if (items.length === 0) {
             var li0 = document.createElement("li");
             li0.className = "status";
@@ -2844,7 +3148,11 @@
               ? "The GM has not shared anything yet."
               : onlyNew && !unread.size
                 ? "Nothing new. You have opened everything here."
-                : "No matches.";
+                : onlyUpdated && !changed.size
+                  ? "Nothing has changed since you read it."
+                  : state.search && state.search.state.status !== "idle"
+                    ? "No names or tags match."
+                    : "No matches.";
             ul.appendChild(li0);
             return;
           }
@@ -2871,6 +3179,11 @@
               word.textContent = "New";
               dot.appendChild(word);
               b.appendChild(dot);
+            } else if (changed.has(e)) {
+              var mark = document.createElement("span");
+              mark.className = "updated";
+              mark.textContent = "Updated";
+              b.appendChild(mark);
             }
             b.onclick = function () {
               openElement(e.id);
@@ -2932,6 +3245,66 @@
           });
         }
 
+        /** Listed pages the filter lets through and the names above do not
+         *  show: the only ones a match in the text may add. */
+        var textPages = [];
+        function renderTextMatches() {
+          const { matches, status } = state.search
+            ? state.search.state
+            : { matches: [], status: "idle" };
+          const rows = matches.flatMap(function (m) {
+            const page = textPages.find((e) => e.id === m.id);
+            return page ? [textRow(page, m.excerpt)] : [];
+          });
+          $("text-list").replaceChildren(...rows);
+          const said = {
+            idle: "",
+            searching: "Searching the text…",
+            failed: "Could not search the text of the pages.",
+            done: rows.length ? "In the text" : "Nothing more in the text.",
+          }[status];
+          // Say it once, not again with every redraw.
+          if ($("text-status").textContent !== said)
+            $("text-status").textContent = said;
+          $("text-status").hidden = !said;
+        }
+
+        function textRow(e, excerpt) {
+          const part = function (className, text) {
+            const node = document.createElement("div");
+            node.className = className;
+            node.textContent = text;
+            return node;
+          };
+          const text = part("row-text", "");
+          const words = part("kind", excerpt);
+          const query = state.query.trim().replace(/\s+/g, " ");
+          const at = excerpt.toLowerCase().indexOf(query);
+          if (at >= 0) {
+            const mark = document.createElement("mark");
+            mark.textContent = excerpt.slice(at, at + query.length);
+            words.replaceChildren(
+              excerpt.slice(0, at),
+              mark,
+              excerpt.slice(at + query.length),
+            );
+          }
+          text.append(
+            part("name", e.name),
+            part("kind", kindLabel[e.type] || e.type),
+            words,
+          );
+          const button = document.createElement("button");
+          button.type = "button";
+          button.append(tile(e), text);
+          button.onclick = function () {
+            openElement(e.id);
+          };
+          const row = document.createElement("li");
+          row.appendChild(button);
+          return row;
+        }
+
         // ---- Assets -----------------------------------------------------------
         function assetUrl(path) {
           const cached = state.urls.get(path);
@@ -2967,6 +3340,7 @@
 
         var sheet5e;
         var sheetPatch;
+        var rebaseDraft;
         var readGeneration = 0;
         function openElement(id, silent, focusReader) {
           var token = state.token;
@@ -2992,6 +3366,7 @@
                 ]);
                 sheet5e = model;
                 sheetPatch = edits.sheetPatch;
+                rebaseDraft = edits.rebaseDraft;
               }
               if (!current()) return;
               // A save can settle after this GET started. Never paint the
@@ -3020,10 +3395,11 @@
                 return;
               }
               closeGames();
+              closeStash();
               $("reader").hidden = false;
               renderElement(el);
               // Read once its body is on screen, not when it is picked.
-              state.marks?.open([el.id]);
+              state.marks?.open([el.id], el.version);
               $("list-view").hidden = true;
               $("back").hidden = false;
               if (!silent) window.scrollTo(0, 0);
@@ -4369,6 +4745,15 @@
             };
             name.appendChild(nameInput);
             if (item.notes) name.appendChild(h("div", "row-note", item.notes));
+            // The host works this out; the sheet itself never says.
+            const page = stashView?.itemOf(draft.id, item.id);
+            if (page) {
+              const open = button("item-page", "Open item page", () =>
+                openElement(page),
+              );
+              open.setAttribute("data-key", key + ".page");
+              name.appendChild(open);
+            }
             line.appendChild(name);
             line.appendChild(
               stepper(
@@ -4482,6 +4867,13 @@
               }
               el.appendChild(fields);
               el.appendChild(
+                button(
+                  null,
+                  "Use the GM’s values there, keep my other edits",
+                  () => yieldSheet(current),
+                ),
+              );
+              el.appendChild(
                 button(null, "Discard draft and reload", function () {
                   current.dirty = false;
                   current.conflict = false;
@@ -4511,6 +4903,43 @@
             flushDraft(current);
           }, SAVE_DELAY_MS);
           paintSaveState();
+        }
+
+        /** The host's copy with this draft's edits on top. `sent` is what the
+         *  host may already have saved without us hearing of it. */
+        function rebaseSheet(target, latest, sent) {
+          const host = sheetParts(clone(latest.sheet), sent);
+          const ours = rebaseDraft(target.base, sent, host);
+          const later = rebaseDraft(sent, target.sheet, ours.sheet);
+          return {
+            base: ours.base,
+            sheet: later.sheet,
+            conflicts: ours.conflicts.concat(later.conflicts),
+          };
+        }
+
+        /** Settles a conflict: the host's values where both sides changed one,
+         *  and this player's edits everywhere else. */
+        function yieldSheet(target) {
+          if (target.saving) return;
+          json("/api/elements/" + target.id)
+            .then(function (latest) {
+              if (sheetDrafts.get(target.id) !== target || target.saving)
+                return;
+              const rebased = rebaseSheet(target, latest, clone(target.sheet));
+              target.base = rebased.base;
+              target.sheet = rebased.sheet;
+              target.version = latest.version;
+              target.hostSheet = null;
+              target.conflict = target.failed = false;
+              target.rebases = 0;
+              target.dirty = true;
+              if (target === draft) paintSheet();
+              flushDraft(target);
+            })
+            .catch(function () {
+              setNotice("Could not reach the GM. Try again.");
+            });
         }
 
         /** Sends the draft now, as the app does after its own short pause. */
@@ -4563,34 +4992,15 @@
                   target.hostSheet = latest.sheet;
                   if (!latest.version || !latest.sheet)
                     throw new Error("CONFLICT");
-                  const host = sheetParts(clone(latest.sheet), sent);
-                  const expected = clone(sent);
-                  // The host has committed the supplied legacy IDs. Only
-                  // ignore the marker when the actual IDs still match.
-                  const savedLists = listsOf(latest.sheet);
-                  listsOf(expected).forEach(function (rows, group) {
-                    if (!Array.isArray(rows)) return;
-                    rows.forEach(function (row, i) {
-                      if (row?.id && savedLists[group]?.[i]?.id === row.id)
-                        delete row._fromIndex;
-                    });
-                  });
-                  const different = sheetPatch(expected, host).changes;
-                  // Keep genuine conflicts for comparison. Do not rebase a
-                  // newer tap automatically if other host fields also moved.
-                  if (
-                    different.some(
-                      ({ path }) =>
-                        target.dirty ||
-                        patch.changes.some((change) =>
-                          path
-                            .slice(0, change.path.length)
-                            .every((k, i) => k === change.path[i]),
-                        ),
-                    )
-                  )
-                    throw new Error("CONFLICT");
-                  refreshed = host;
+                  // Something landed on the sheet in the meantime, such as
+                  // an item from the party stash. Only what both sides
+                  // changed is a conflict; the rest is sent again on top.
+                  const rebased = rebaseSheet(target, latest, sent);
+                  if (rebased.conflicts.length) throw new Error("CONFLICT");
+                  target.rebases = (target.rebases || 0) + 1;
+                  if (target.rebases > 5)
+                    throw new Error("the sheet keeps changing. Retry");
+                  refreshed = rebased;
                   return latest;
                 });
               }
@@ -4618,20 +5028,25 @@
               // adopted at the next repaint; swapping the draft here would
               // leave the painted fields reading a stale object.
               if (sheetDrafts.get(id) !== target) return;
-              acceptSheetIds(sent, target.sheet, saved.sheet);
-              target.base = refreshed ?? sent;
-              if (refreshed && !target.dirty) target.sheet = clone(refreshed);
+              if (refreshed) {
+                target.base = refreshed.base;
+                target.sheet = refreshed.sheet;
+                target.dirty =
+                  sheetPatch(target.base, target.sheet).changes.length > 0;
+              } else {
+                acceptSheetIds(sent, target.sheet, saved.sheet);
+                target.base = sent;
+                target.rebases = 0;
+              }
               target.hostSheet = null;
               target.saving = false;
               target.version = saved.version;
               target.savedAt = Date.now();
+              if (refreshed && target === draft) paintSheet();
               if (target.dirty) flushDraft(target);
               else {
                 forgetInactiveSheet(target);
-                if (target === draft) {
-                  if (refreshed) paintSheet();
-                  else paintSaveState();
-                }
+                if (target === draft) paintSaveState();
               }
             })
             .catch(function (e) {

@@ -1,20 +1,15 @@
-import { ClipboardList, X } from "lucide-react";
-import {
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type MouseEvent,
-  type ReactNode,
-} from "react";
+import { ClipboardList, Plus, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/Button";
+import { Empty, PageLink, Section, type Open } from "@/components/PageSection";
 import {
   formatIsoDate,
   readJournal,
   todayIso,
 } from "@/features/journal/journal-model";
+import { sessionTag } from "@/features/sessions/play-record";
+import { beatKey, isCarried } from "@/features/sessions/carry-beat";
 import {
   displayName,
   readSession,
@@ -24,6 +19,7 @@ import {
 import type { ElementSummary } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
 
+import { CarryButton } from "./CarryButton";
 import { PageMarkdown } from "./PageMarkdown";
 import {
   encounterOf,
@@ -31,11 +27,11 @@ import {
   likelyCharacters,
   prepSessions,
   questsInPlay,
-  sessionTag,
   sessionsWithStatus,
   unfinishedBeats,
   type PrepChoice,
 } from "./prep-model";
+import { useCarry } from "./use-carry";
 import { usePageBody } from "./use-page-body";
 
 /** Characters shown before "Show all". */
@@ -47,11 +43,10 @@ const ROLE_LABELS: Record<BeatRole, string | null> = {
   cliffhanger: "Cliffhanger",
 };
 
-type Open = (id: string, pane: boolean) => void;
-
 /**
  * "Prep next session": what happened last time and what it leaves open, on
- * one page. It only reads; the rules are in `prep-model.ts`.
+ * one page. The rules are in `prep-model.ts`; `use-carry.ts` does all it can
+ * write: copy a beat into the next session, or add that session.
  */
 export function PrepPanel({
   choice,
@@ -66,6 +61,7 @@ export function PrepPanel({
   const navigate = useCampaignStore((s) => s.navigate);
   const holdMain = useCampaignStore((s) => s.holdMain);
   const [showAll, setShowAll] = useState(false);
+  const { offline, busy, notice, carry, addSession } = useCarry();
   const heading = useRef<HTMLHeadingElement>(null);
 
   // Pages opened beside must not take this column, even with none open yet.
@@ -118,8 +114,8 @@ export function PrepPanel({
               session
             </h1>
             <p className="mt-1 text-xs text-ink-400">
-              Gathered from your own pages by fixed rules. Nothing here changes
-              them.
+              Gathered from your own pages by fixed rules. They only change when
+              you carry a beat over.
             </p>
           </div>
           <Button
@@ -195,7 +191,38 @@ export function PrepPanel({
 
           <Section title="Unfinished beats" count={unfinished.length}>
             {last && unfinished.length > 0 ? (
-              <BeatList beats={unfinished} elements={elements} onOpen={open} />
+              <>
+                {!next && (
+                  <Empty>
+                    {planned.length > 0
+                      ? "To carry a beat over, choose the next session at the top of the page."
+                      : "To carry a beat over, add the next session under Planned for next time."}
+                  </Empty>
+                )}
+                <BeatList
+                  beats={unfinished}
+                  elements={elements}
+                  onOpen={open}
+                  action={
+                    next &&
+                    ((beat) => (
+                      <CarryButton
+                        key={`${beatKey(last, beat)}:${next.id}`}
+                        title={beat.title}
+                        to={sessionTag(next)}
+                        carried={isCarried(
+                          beat,
+                          readSession(last).beats,
+                          plannedBeats,
+                        )}
+                        busy={busy.has(beatKey(last, beat))}
+                        disabled={offline}
+                        onCarry={() => void carry(last, beat, next)}
+                      />
+                    ))
+                  }
+                />
+              </>
             ) : (
               <Empty>
                 {!last
@@ -204,6 +231,20 @@ export function PrepPanel({
                     ? `${sessionTag(last)} has no beats.`
                     : `Every beat in ${sessionTag(last)} is ticked off.`}
               </Empty>
+            )}
+            {offline && (
+              <Empty>
+                The computer that holds the campaign can’t be reached. You can
+                carry beats over once it is back.
+              </Empty>
+            )}
+            <p role="status" className="text-sm text-ink-300">
+              {notice && !notice.failed && notice.text}
+            </p>
+            {notice?.failed && (
+              <p role="alert" className="break-words text-sm text-red-300">
+                {notice.text}
+              </p>
             )}
           </Section>
 
@@ -285,8 +326,17 @@ export function PrepPanel({
                   ? `${sessionTag(next)} has no beats yet. Open it to add some.`
                   : planned.length > 0
                     ? `No planned session has ${nextRule(last)}a date from today onwards. Choose one at the top of the page.`
-                    : "No session is planned. Open an arc and choose New session, or add one from the Sessions list."}
+                    : "No session is planned."}
               </Empty>
+            )}
+            {planned.length === 0 && (
+              <Button
+                size="sm"
+                disabled={offline}
+                onClick={() => void addSession(last)}
+              >
+                <Plus size={14} /> New session
+              </Button>
             )}
           </Section>
         </div>
@@ -350,54 +400,6 @@ function SessionMenu({
         })}
       </select>
     </label>
-  );
-}
-
-function Section({
-  title,
-  count,
-  action,
-  children,
-}: {
-  title: string;
-  count?: number;
-  action?: ReactNode;
-  children: ReactNode;
-}) {
-  const id = useId();
-  return (
-    <section aria-labelledby={id} className="space-y-3">
-      <div className="flex items-baseline justify-between gap-3 border-b border-ink-800 pb-2">
-        <h2
-          id={id}
-          className="shrink-0 text-[11px] font-semibold uppercase tracking-wider text-ink-300"
-        >
-          {title}
-          {count ? (
-            <span className="ml-2 font-normal text-ink-600">{count}</span>
-          ) : null}
-        </h2>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-function Empty({ children }: { children: ReactNode }) {
-  return <p className="text-sm text-ink-500">{children}</p>;
-}
-
-function PageLink({ page, onOpen }: { page: ElementSummary; onOpen: Open }) {
-  return (
-    <button
-      type="button"
-      onClick={(e: MouseEvent) => onOpen(page.id, e.ctrlKey || e.metaKey)}
-      title="Click to open · Ctrl+click to open beside"
-      className="min-w-0 max-w-full truncate text-left text-sm text-ember-300 hover:underline"
-    >
-      {displayName(page)}
-    </button>
   );
 }
 
@@ -465,10 +467,12 @@ function BeatList({
   beats,
   elements,
   onOpen,
+  action,
 }: {
   beats: Beat[];
   elements: ElementSummary[];
   onOpen: Open;
+  action?: ((beat: Beat) => ReactNode) | null;
 }) {
   return (
     <ol className="space-y-2">
@@ -497,6 +501,7 @@ function BeatList({
                   </span>
                 )
               )}
+              {action && <span className="ml-auto">{action(beat)}</span>}
             </div>
             {beat.notes.trim() && (
               <p className="mt-1 whitespace-pre-wrap text-xs text-ink-400">

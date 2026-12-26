@@ -10,7 +10,10 @@ import { flushOpenEditors, useCampaignStore } from "@/stores/campaign-store";
 let page = window.initialPage;
 const writes = [];
 window.writes = writes;
+let failure = null;
+window.failSaves = (message) => (failure = message);
 storage.saveElement = async (input) => {
+  if (failure) throw Error(failure);
   writes.push(input);
   page = {
     ...page,

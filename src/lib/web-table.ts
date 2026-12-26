@@ -10,6 +10,7 @@
  */
 import nacl from "tweetnacl";
 
+import type { ClaimState, StashClaimInput } from "./stash-types";
 import { LIVE_PROTOCOL, tableSocket } from "./table-live.js";
 import { playbackRevision } from "../../src-tauri/web/playback-revision.js";
 import type {
@@ -19,6 +20,7 @@ import type {
   TableCommand,
   TableInfo,
   TableSession,
+  TextMatch,
 } from "./types";
 
 /** Shared with the phone page, so both are the same device to the GM. */
@@ -265,8 +267,23 @@ export const web = {
     return resp.json() as Promise<Element>;
   },
 
+  search(query: string): Promise<TextMatch[]> {
+    return json("/api/search", postJson({ query }));
+  },
+
   async fetchAsset(path: string): Promise<ArrayBuffer> {
     return (await request(`/api/assets/${path}`)).arrayBuffer();
+  },
+
+  claimStash(claim: StashClaimInput): Promise<{ state: ClaimState }> {
+    return json("/api/stash/claims", postJson(claim));
+  },
+
+  returnStash(claim: string): Promise<{ state: ClaimState }> {
+    return json(
+      `/api/stash/claims/${encodeURIComponent(claim)}/return`,
+      postJson({}),
+    );
   },
 
   async moveToken(
