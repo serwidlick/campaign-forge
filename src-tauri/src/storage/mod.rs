@@ -11,6 +11,7 @@
 //!   imports/<id>.json          what each vault or pack brought in (GM-only)
 //!   adventure-packs/<id>.json  what each exported pack was made of (GM-only)
 //!   scenes/<slug>.md           prepared layouts and notes (GM-only)
+//!   stash/party.md             the party stash: loot, coins and claims
 //!   screen-media/<id>.md       picture approvals and private clip metadata
 //!   assets/screen/<id>.*       private picture, audio and video originals
 //!   .trash/<kind>/<slug>.md    recently deleted elements, kept for 30 days
@@ -42,6 +43,7 @@ pub(crate) mod scenes;
 mod search;
 mod sheets;
 mod slug;
+pub(crate) mod stash;
 mod trash;
 #[cfg(desktop)]
 pub(crate) mod upgrade;
@@ -67,6 +69,7 @@ pub use model::{
 pub use search::SearchHit;
 pub(crate) use search::excerpt_around;
 pub(crate) use sheets::CharacterCommit;
+pub use stash::{StashError, StashView};
 pub use trash::TrashedElement;
 
 /// Whether `path` still holds a campaign (its `campaign.json` is present).
@@ -177,6 +180,9 @@ pub struct DiskChanges {
     /// On-demand GM library. A recipe is copied into a cue at authoring time.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub effects_changed: bool,
+    /// The party stash changed. Only GM windows receive this hint.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stash_changed: bool,
     /// Every scene change in this batch is covered by saved scene revisions
     /// or library records. Missing hints from older hosts stay conservative.
     pub scene_files_only: bool,
@@ -195,6 +201,7 @@ impl DiskChanges {
             && !self.campaign_changed
             && !self.scenes_changed
             && !self.effects_changed
+            && !self.stash_changed
     }
 
     pub fn element(id: &str, version: &str) -> Self {
@@ -255,6 +262,7 @@ impl DiskChanges {
             campaign_changed: true,
             scenes_changed: true,
             effects_changed: true,
+            stash_changed: true,
             ..Default::default()
         }
     }
@@ -271,6 +279,7 @@ impl DiskChanges {
         self.list_changed |= other.list_changed;
         self.campaign_changed |= other.campaign_changed;
         self.effects_changed |= other.effects_changed;
+        self.stash_changed |= other.stash_changed;
         if other.scenes_changed {
             self.scene_files_only =
                 other.scene_files_only && (!self.scenes_changed || self.scene_files_only);
@@ -338,7 +347,7 @@ impl AppState {
             *v += 1;
             // scene_files_only describes just the scene part of a watcher batch.
             // Match the whole note so mixed and unclassified writes still evict.
-            let keep_pixels = (note.effects_changed || note.scenes_changed)
+            let keep_pixels = (note.effects_changed || note.scenes_changed || note.stash_changed)
                 && (!note.scenes_changed || note.scene_files_only)
                 && !note.list_changed
                 && !note.campaign_changed
@@ -409,6 +418,7 @@ impl AppState {
         #[cfg(desktop)]
         import::recover(&root);
         self.set_open(root, meta.clone())?;
+        self.recover_stash();
         Ok(meta)
     }
 
@@ -1026,6 +1036,10 @@ impl AppState {
 
         for path in paths {
             if let Some(note) = scenes::file_changes(open, path) {
+                changes.merge(&note);
+                continue;
+            }
+            if let Some(note) = stash::file_changes(&open.root, path) {
                 changes.merge(&note);
                 continue;
             }

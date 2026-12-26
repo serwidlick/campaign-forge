@@ -7,6 +7,7 @@ import { formatIsoDate, todayIso } from "@/features/journal/journal-model";
 import { sessionTag } from "@/features/sessions/play-record";
 import { elementLabel } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
+import { useStashStore } from "@/stores/stash-store";
 import { useTableStore } from "@/stores/table-store";
 
 import {
@@ -42,6 +43,7 @@ export function LooseEndsPanel({ onClose }: { onClose: () => void }) {
   const campaignId = useCampaignStore((s) => s.campaign?.id);
   const saved = useCampaignStore((s) => s.campaign?.looseEnds);
   const clocks = useCampaignStore((s) => s.campaign?.clocks);
+  const stash = useStashStore((s) => s.view);
   const elements = useCampaignStore((s) => s.elements);
   const navigate = useCampaignStore((s) => s.navigate);
   const holdMain = useCampaignStore((s) => s.holdMain);
@@ -58,10 +60,16 @@ export function LooseEndsPanel({ onClose }: { onClose: () => void }) {
   useEffect(() => heading.current?.focus(), []);
 
   const settings = useMemo(() => readLooseEnds(saved), [saved]);
-  const scenePages = scenes.state === "checked" ? scenes.pages : undefined;
+  const inUse = useMemo(
+    () => [
+      ...(scenes.state === "checked" ? scenes.pages : []),
+      ...(stash?.entries ?? []).flatMap(({ item }) => item ?? []),
+    ],
+    [scenes, stash],
+  );
   const report = useMemo(
-    () => looseEnds(elements, settings, scenePages, clocks),
-    [elements, settings, scenePages, clocks],
+    () => looseEnds(elements, settings, inUse, clocks),
+    [elements, settings, inUse, clocks],
   );
   const { results, dismissed } = report;
 
@@ -211,9 +219,10 @@ export function LooseEndsPanel({ onClose }: { onClose: () => void }) {
           {section(
             "unlinked",
             <>
-              Pages that no other page, map, encounter or clock points to. Arcs,
-              sessions, journal entries, notes, random tables, player characters
-              and dated events are left out. {sceneNote(scenes)}
+              Pages that no other page, map, encounter, clock or party stash
+              points to. Arcs, sessions, journal entries, notes, random tables,
+              player characters and dated events are left out.{" "}
+              {sceneNote(scenes)}
             </>,
             scenes.state === "checking" ? <></> : undefined,
           )}

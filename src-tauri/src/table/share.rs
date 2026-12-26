@@ -52,6 +52,11 @@
 //!   is on for: everyone, the GMs among themselves, the players among
 //!   themselves, or nobody. The host checks it on every send and every
 //!   frame, and again when the GM changes the setting.
+//! - The party stash ([`stash`]) reaches a player only while its plugin is
+//!   on for them, and then only what the GM offers: a public name, amounts,
+//!   weight and public notes. Its Item page is named only to someone who can
+//!   open that page. Prepared entries, the GM's notes, whose character took
+//!   something and every other claim's ID stay with the GM.
 //! - A pause ([`safety`]) reaches every device in the same words, and never
 //!   says who asked for it: nothing here knows. The agreed list goes to
 //!   paired players and people who entered the join code, as text without
@@ -71,6 +76,7 @@ pub mod roster;
 pub mod safety;
 pub(crate) mod scene;
 pub mod search;
+pub mod stash;
 
 /// A display receives one verified prepared fragment, never an original,
 /// path or a disk offset selected by the receiver.
@@ -681,7 +687,7 @@ pub fn can_edit_sheet(e: &Element, viewer: &Viewer<'_>) -> bool {
     })
 }
 
-fn sheet_owner(extra: &Extra) -> Option<&str> {
+pub(crate) fn sheet_owner(extra: &Extra) -> Option<&str> {
     extra
         .get("sheet")
         .and_then(Value::as_object)

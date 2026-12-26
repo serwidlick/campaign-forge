@@ -6,6 +6,7 @@ mod safety;
 mod screens;
 mod search;
 mod sheets;
+mod stash;
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::{Message as Frame, client::IntoClientRequest};
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};

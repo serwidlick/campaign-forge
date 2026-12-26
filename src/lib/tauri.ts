@@ -79,6 +79,15 @@ import type {
   VaultReview,
   VaultScan,
 } from "./types";
+import type {
+  ClaimState,
+  SharedStash,
+  StashChange,
+  StashClaimInput,
+  StashGift,
+  StashSettlement,
+  StashView,
+} from "./stash-types";
 import { deviceLabel, web } from "./web-table";
 
 // ---- Where commands run ------------------------------------------------------
@@ -164,6 +173,10 @@ async function webCommand(
         args.combatant as string,
         args.cell as [number, number],
       );
+    case "table_claim_stash":
+      return web.claimStash(args.claim as StashClaimInput);
+    case "table_return_stash":
+      return web.returnStash(args.claim as string);
     case "table_create_note":
       return web.createNote(args.input as NoteInput);
     case "table_update_note":
@@ -931,6 +944,28 @@ export const plugins = {
   },
 };
 
+/** The GM's side of the party stash, `stash/party.md`. */
+export const stash = {
+  read() {
+    return call<StashView>("read_stash");
+  },
+  edit(campaignId: string, change: StashChange) {
+    return call<StashView>("edit_stash", { input: { campaignId, change } });
+  },
+  give(input: StashGift) {
+    return call<StashView>("give_stash", { input });
+  },
+  settle(campaignId: string, claim: string, action: StashSettlement) {
+    return call<StashView>("settle_stash", {
+      input: { campaignId, claim, action },
+    });
+  },
+  /** What a player would see of it, or anyone; null while it is closed. */
+  shared(playerId: string | null) {
+    return call<SharedStash | null>("shared_stash", { playerId });
+  },
+};
+
 export const table = {
   /** Starts hosting; `broadcast` lists the table on the network from the
    *  start (on unless said otherwise). */
@@ -1032,6 +1067,15 @@ export const table = {
   /** Player: move your own character's token on an encounter's battle map. */
   moveToken(encounter: string, combatant: string, cell: [number, number]) {
     return ipc<void>("table_move_token", { encounter, combatant, cell });
+  },
+  /** Player: take something from the party stash. Repeating a claim with the
+   *  same ID answers what became of the first one. */
+  claimStash(claim: StashClaimInput) {
+    return ipc<{ state: ClaimState }>("table_claim_stash", { claim });
+  },
+  /** Player: put back something you took, or withdraw a request. */
+  returnStash(claim: string) {
+    return ipc<{ state: ClaimState }>("table_return_stash", { claim });
   },
   /** Player: write a note into the GM's campaign folder, as yours. */
   createNote(input: NoteInput) {

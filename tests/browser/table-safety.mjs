@@ -523,6 +523,15 @@ async function appOnTv() {
   await tab.close();
 }
 
+const withStash = {
+  ...withPages,
+  plugins: [{ id: "party-stash", name: "Party stash" }],
+  stash: {
+    open: true,
+    entries: [{ id: "00000001", name: "Tarnished ring", qty: 1 }],
+  },
+};
+
 /** Back closes a dialog, and leaves the page where it was. */
 async function backCloses() {
   const tab = await app({ width: 375, height: 740 }, "");
@@ -545,6 +554,52 @@ async function backCloses() {
   await tab.evaluate(() => history.back());
   await dialog(tab).waitFor({ state: "hidden" });
   await tab.close();
+}
+
+/** The party stash fills the screen, and Pause stays above it. */
+async function pauseOverStash() {
+  const page = await openPhonePage();
+  await frame(page, withStash);
+  await button(page, "Party stash").click();
+  await page.getByText("Tarnished ring").waitFor();
+  await fits(page);
+  await twoTaps(page, "the phone page's stash");
+  await shot(page, "page-stash");
+  await page.getByText("Tarnished ring").waitFor();
+  await page.close();
+
+  for (const [width, query] of [
+    [375, ""],
+    [1280, "?tv"],
+  ]) {
+    const tab = await app({ width, height: 740 }, query);
+    await tab.evaluate(() => {
+      // Android hands Back to the page as a message while this is listening.
+      window.campaignForgeDisplay = { postMessage() {}, onmessage: null };
+    });
+    await frame(tab, withStash);
+    await button(tab, "Party stash").click();
+    const ring = tab.getByText("Tarnished ring");
+    await ring.waitFor();
+    await twoTaps(tab, "the stash");
+    await shot(tab, "app-stash-" + width);
+    for (const back of [
+      () => tab.keyboard.press("Escape"),
+      () => tab.evaluate(() => window.campaignForgeDisplay.onmessage()),
+    ]) {
+      await button(tab, "Pause").click();
+      await dialog(tab).waitFor();
+      await back();
+      await dialog(tab).waitFor({ state: "hidden" });
+      await tab.waitForTimeout(200);
+      assert.ok(await ring.isVisible(), "Back closed the stash as well");
+      await back();
+      await ring.waitFor({ state: "detached" });
+      await button(tab, "Party stash").click();
+      await ring.waitFor();
+    }
+    await tab.close();
+  }
 }
 
 async function gmWindow() {
@@ -636,6 +691,7 @@ try {
     appOnTv,
     backCloses,
     gmWindow,
+    pauseOverStash,
   ]) {
     await walk();
     process.stdout.write(walk.name + " passed\n");

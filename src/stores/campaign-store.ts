@@ -412,12 +412,30 @@ function editorFields(page: Element) {
   );
 }
 
+function bothChanged(path: string[]) {
+  return new Error(
+    "Both copies changed " +
+      path.join(".") +
+      ". Check your draft and reload the saved sheet before editing " +
+      (path[0] === "currency" ? "it." : "these rows."),
+  );
+}
+
 // A sheet list patch replaces membership but includes only the changed cells
 // of each existing row. Replay cell edits on the host's latest order by ID.
 // Never interpret an absent row as an insertion, or replay stale indexes.
 function rebaseSheet(base: unknown, next: Sheet5e, latest: unknown) {
   const patch = editSheet(base, next);
   for (const change of patch.changes) {
+    // Coins the party stash paid out since would be lost, not overwritten.
+    if (change.path[0] === "currency" && change.path[1] && "value" in change) {
+      const coin = (sheet: unknown) =>
+        (sheet as { currency?: Record<string, unknown> } | null)?.currency?.[
+          change.path[1]!
+        ] ?? 0;
+      if (coin(latest) !== coin(base) && coin(latest) !== change.value)
+        throw bothChanged(change.path);
+    }
     if (!("value" in change) || !Array.isArray(change.value)) continue;
     const rows = change.value;
     if (rows.some((row) => row?._fromIndex !== undefined))
@@ -437,11 +455,7 @@ function rebaseSheet(base: unknown, next: Sheet5e, latest: unknown) {
       Array.isArray(value) &&
       value.every((r) => typeof r?.id === "string" && r.id.trim()) &&
       new Set(value.map((r) => r.id)).size === value.length;
-    const conflict = new Error(
-      "Both copies changed " +
-        change.path.join(".") +
-        ". Check your draft and reload the saved sheet before editing these rows.",
-    );
+    const conflict = bothChanged(change.path);
     if (
       !identified(before) ||
       !identified(after) ||
@@ -452,6 +466,20 @@ function rebaseSheet(base: unknown, next: Sheet5e, latest: unknown) {
     const edits = new Map(
       rows.filter((r) => Object.keys(r).length > 1).map((r) => [r.id, r]),
     );
+    // An amount is a count like the coins: never replay one over another.
+    const amount = (row: object | undefined) =>
+      (row as { qty?: unknown } | undefined)?.qty ?? 1;
+    for (const row of change.path[0] === "inventory" ? after : []) {
+      const edited = edits.get(row.id);
+      const was = before.find(({ id }) => id === row.id);
+      if (
+        edited &&
+        Object.hasOwn(edited, "qty") &&
+        amount(row) !== amount(was) &&
+        amount(row) !== amount(edited)
+      )
+        throw conflict;
+    }
     change.value = after.map(({ id }) => {
       const row = edits.get(id);
       edits.delete(id);

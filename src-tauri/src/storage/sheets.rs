@@ -1,5 +1,6 @@
 //! Version-checked character edits. Keep the original page and its private
 //! metadata in storage, never reconstruct it from a player's projection.
+pub(super) mod carry;
 mod patch;
 #[cfg(test)]
 mod tests;

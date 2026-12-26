@@ -198,13 +198,13 @@ function standsAlone(page: ElementSummary): boolean {
 }
 
 /**
- * The whole report. `scenePages` are the ids saved scenes use, when they
- * could be read; `clocks` is the campaign's setting as stored.
+ * The whole report. `inUse` are the ids saved scenes and the party stash
+ * use, when they could be read; `clocks` is the campaign's setting as stored.
  */
 export function looseEnds(
   elements: ElementSummary[],
   settings: LooseEndsSettings,
-  scenePages: Iterable<string> = [],
+  inUse: Iterable<string> = [],
   clocks: unknown = undefined,
 ): LooseEndsReport {
   const { sessions, unplaced, mentionsOf } = playRecord(elements);
@@ -233,7 +233,7 @@ export function looseEnds(
   }
 
   const byId = new Map(elements.map((e) => [idKey(e.id), e]));
-  const referred = new Set(Array.from(scenePages, idKey));
+  const referred = new Set(Array.from(inUse, idKey));
   for (const { owner } of readClocks(clocks).clocks)
     referred.add(idKey(owner.id));
   for (const page of elements) {

@@ -1,6 +1,7 @@
 import { ArrowLeft } from "lucide-react";
 
 import { Button } from "@/components/Button";
+import { useRemoteBack } from "@/features/table/use-remote-back";
 import type { SharedPlugin } from "@/lib/types";
 
 import { surfaceOf } from "./surfaces";
@@ -48,9 +49,13 @@ export function PlayerPluginPanel({
   onClose: () => void;
 }) {
   const surface = surfaceOf(plugin.id);
+  useRemoteBack(onClose);
   if (!surface?.Surface) return null;
   return (
-    <div className="absolute inset-0 z-20 flex flex-col bg-ink-950">
+    <div
+      data-tv-scope
+      className="absolute inset-0 z-20 flex flex-col bg-ink-950"
+    >
       <div className="flex items-center gap-3 border-b border-ink-800 bg-ink-900 px-3 py-2">
         <Button variant="ghost" size="sm" onClick={onClose}>
           <ArrowLeft size={13} /> Back to the table

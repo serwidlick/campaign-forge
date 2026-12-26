@@ -109,6 +109,9 @@ interface Props {
   onExit: () => void;
   /** Something the GM wants on screen now; a new nonce opens it again. */
   focus?: { id: string; nonce: number };
+  /** A page the player asked for from outside this screen; a new nonce asks
+   *  again. */
+  page?: { id: string; nonce: number };
   /** Extra controls in the banner, e.g. a preview-as selector. */
   bannerExtra?: React.ReactNode;
   /** Only a joined player may open a sheet from the table roster. */
@@ -137,6 +140,7 @@ export function PlayerScreen({
   exitLabel,
   onExit,
   focus,
+  page,
   bannerExtra,
   tableCharacterShortcuts = false,
 }: Props) {
@@ -352,6 +356,13 @@ export function PlayerScreen({
       ? opened?.element
       : undefined
     : null;
+  const openRef = useRef(open);
+  useEffect(() => {
+    openRef.current = open;
+  });
+  useEffect(() => {
+    if (page) void openRef.current(page.id);
+  }, [page]);
   // Read once its body is on screen, however the player got there: not when
   // it is picked, nor when a load ends after they have gone elsewhere.
   const shownId = element?.id;

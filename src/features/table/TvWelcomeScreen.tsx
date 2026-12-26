@@ -1,50 +1,16 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { ArrowLeft, ArrowRight, Keyboard, Monitor, User } from "lucide-react";
-import {
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import appIcon from "@/assets/icon.png";
 import { useTableStore } from "@/stores/table-store";
 
 import { PlayerWelcomeScreen } from "./PlayerWelcomeScreen";
 import type { ScreenTable } from "./ScreenLobby";
+import { useRemoteBack } from "./use-remote-back";
 
 const ACTION =
   "inline-flex min-h-11 items-center gap-2 rounded-lg border border-ink-700 bg-ink-850 px-4 text-sm font-medium text-ink-100 disabled:opacity-50";
-
-/**
- * Back on the remote (Escape on a keyboard) while a screen below the TV's
- * first one is open. Without a listener, Android's Back leaves the app,
- * which is right for the first screen only.
- */
-function useRemoteBack(onBack: () => void) {
-  const back = useEffectEvent(onBack);
-  useEffect(() => {
-    const display = window.campaignForgeDisplay;
-    function key(event: KeyboardEvent) {
-      if (event.key !== "Escape" && event.key !== "BrowserBack") return;
-      event.preventDefault();
-      back();
-    }
-    window.addEventListener("keydown", key);
-    if (display) {
-      display.onmessage = () => back();
-      display.postMessage("lobby");
-    }
-    return () => {
-      window.removeEventListener("keydown", key);
-      if (display) {
-        display.onmessage = null;
-        display.postMessage("exit");
-      }
-    };
-  }, []);
-}
 
 /**
  * The first screen on a TV. A TV at a game table is nearly always the

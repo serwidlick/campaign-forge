@@ -19,6 +19,7 @@ const [
   { OverviewPanel },
   { BibleScreen },
   { useTableStore },
+  { useStashStore },
   { storage, store },
 ] = await loadModule([
   "/src/features/loose-ends/loose-ends-model.ts",
@@ -30,6 +31,7 @@ const [
   "/src/features/bible/OverviewPanel.tsx",
   "/src/features/bible/BibleScreen.tsx",
   "/src/stores/table-store.ts",
+  "/src/stores/stash-store.ts",
   "/tests/store-fixture.mjs",
 ]);
 
@@ -629,6 +631,19 @@ async function panel(
       renderToStaticMarkup(createElement("div", null, section(title))),
   };
 }
+
+test("an item in the party stash is in use", async (t) => {
+  const ui = await panel(t, [page("item", "ring"), page("item", "spoon")]);
+  const listed = () => ui.rows("Nothing links here").ends.map((e) => e.page.id);
+  assert.deepEqual(listed(), ["ring", "spoon"]);
+  t.after(() => useStashStore.getState().clear());
+  await act(async () =>
+    useStashStore
+      .getState()
+      .show({ entries: [{ item: "ring" }, { item: null, name: "Rope" }] }),
+  );
+  assert.deepEqual(listed(), ["spoon"]);
+});
 
 test("the page dismisses, undoes and restores through campaign.json", async (t) => {
   const elements = [page("location", "mill"), page("location", "inn")];
