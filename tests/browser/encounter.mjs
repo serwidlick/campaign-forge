@@ -2,13 +2,10 @@ import assert from "node:assert/strict";
 import { mount } from "./harness.mjs";
 
 export async function checkEncounter(page, modules) {
-  // The panel lists the secrets its combatants can reveal, and with them
-  // comes the table store. The scene mocks have no table.
+  // The panel lists the secrets its combatants can reveal, and their pages
+  // can link out. The scene mocks open nothing.
   await mount(page, "tests/browser/encounter-fixture.jsx", {
     ...modules,
-    "@/lib/tauri": `${modules["@/lib/tauri"]};
-      table.onRoster=async()=>()=>{};
-      export const notifyFilesChanged=()=>{}, safety={onChange:async()=>()=>{}}, setRemoteGm=()=>{};`,
     "@/lib/platform": `${modules["@/lib/platform"]};
       export const openExternal=()=>{};`,
   });
