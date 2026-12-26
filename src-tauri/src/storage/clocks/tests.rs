@@ -126,6 +126,27 @@ impl World {
 }
 
 #[test]
+fn an_event_with_a_very_long_name_is_written_and_holds_nothing_up() {
+    let world = world();
+    let name = "The harbour watch changes sides ".repeat(9);
+    let mut long = approval(&world, EVENT);
+    long["event"]["name"] = json!(name);
+    let outcome = world.run(&long).unwrap();
+    assert_eq!(outcome.pending, None);
+    assert_eq!(outcome.event.unwrap().meta.name, name.trim());
+    world.assert_applied_once();
+
+    // The next event has the same start, and still gets a file of its own.
+    let mut next = approval(&world, OTHER);
+    next["expected"] = world.disk()["clocks"][1].clone();
+    next["value"] = json!(5);
+    next["through"] = date(2, 2);
+    next["event"]["name"] = json!(format!("{name} again"));
+    assert_eq!(world.run(&next).unwrap().pending, None);
+    assert_eq!(events(world.root()).len(), 2);
+}
+
+#[test]
 fn an_approval_ticks_once_writes_a_private_event_and_keeps_unknown_keys() {
     let world = world();
     let before = world.disk();

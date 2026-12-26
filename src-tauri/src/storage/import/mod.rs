@@ -26,7 +26,7 @@ use sha2::{Digest, Sha256};
 use super::elements;
 use super::links::looks_like_uuid;
 use super::model::ElementMeta;
-use super::slug::slugify;
+use super::slug::{file_stem, slugify};
 use super::{AppState, DiskChanges, TableEntry};
 use record::Record;
 
@@ -205,23 +205,6 @@ fn digest(path: &Path) -> Option<String> {
 
 fn save_error(e: impl std::fmt::Display) -> String {
     format!("Could not write to the campaign folder: {e}")
-}
-
-/// A file name that is safe on every system. `slugify` already removes
-/// separators and dots, but not names Windows keeps for devices.
-pub(super) fn file_stem(name: &str) -> String {
-    let mut slug = slugify(name);
-    slug.truncate(100);
-    let slug = slug.trim_end_matches('-');
-    let device = matches!(slug, "con" | "prn" | "aux" | "nul")
-        || (slug.len() == 4
-            && (slug.starts_with("com") || slug.starts_with("lpt"))
-            && slug.ends_with(|c: char| c.is_ascii_digit()));
-    if device {
-        format!("{slug}-page")
-    } else {
-        slug.to_owned()
-    }
 }
 
 /// Picks free campaign paths without testing every earlier number again.
