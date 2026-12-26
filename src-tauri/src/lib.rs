@@ -2,6 +2,8 @@ mod commands;
 mod identity;
 #[cfg(desktop)]
 mod import_jobs;
+#[cfg(desktop)]
+mod pack_jobs;
 mod pdf;
 #[cfg(desktop)]
 mod scene_media;
@@ -27,6 +29,7 @@ pub fn run() {
     let builder = builder
         .manage(scene_media::Imports::default())
         .manage(import_jobs::ImportJobs::default())
+        .manage(pack_jobs::PackJobs::default())
         .register_asynchronous_uri_scheme_protocol("sceneclip", scene_media::serve)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_http::init())
@@ -98,6 +101,24 @@ pub fn run() {
             import_jobs::import_report,
             #[cfg(desktop)]
             import_jobs::imported_properties,
+            #[cfg(desktop)]
+            pack_jobs::pack_contents,
+            #[cfg(desktop)]
+            pack_jobs::past_packs,
+            #[cfg(desktop)]
+            pack_jobs::review_pack,
+            #[cfg(desktop)]
+            pack_jobs::save_pack,
+            #[cfg(desktop)]
+            pack_jobs::pick_pack,
+            #[cfg(desktop)]
+            pack_jobs::pack_file,
+            #[cfg(desktop)]
+            pack_jobs::preview_pack_page,
+            #[cfg(desktop)]
+            pack_jobs::import_pack,
+            #[cfg(desktop)]
+            pack_jobs::discard_pack,
             commands::search_elements,
             commands::list_conversations,
             commands::read_conversation,

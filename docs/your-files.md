@@ -40,7 +40,9 @@ my-campaign/
     bookmarks/                saved camera positions
     .trash/                   deleted scene files
   imports/
-    b7f3…a20.json             what a vault import made, and its original properties
+    b7f3…a20.json             what a vault or pack import made
+  adventure-packs/
+    0d5e…c17.json             the choices behind a pack you made
   conversations/
     3f2b…e91.json             saved assistant conversations
   .trash/
@@ -154,9 +156,15 @@ Two more settings appear once you use [faction clocks and Move date](timeline-an
 
 `imports/` holds one JSON file for each [imported vault](importing-a-vault.md): the path of every note within the vault, the page it made, its original properties, the links that were changed and what was left out. It never holds the vault's location on your computer. Players and GMs on other devices cannot read it.
 
-Importing the vault again uses this file to recognise your pages. If you delete it, the pages keep working, but the imported properties are gone and the vault is treated as new.
+An imported [adventure pack](adventure-packs.md) leaves a record too. It holds the pack's ID and release, and which page, picture or recording each part became.
+
+Importing the vault again uses this file to recognise your pages. If you delete it, the pages keep working, but the imported properties are gone and the vault is treated as new. The same goes for a pack.
 
 A folder called `imports/.staging-…` holds an import that is still being written. The app removes it when the import ends. If one remains, see [If something goes wrong](importing-a-vault.md#if-something-goes-wrong).
+
+## Packs you made
+
+`adventure-packs/` holds one JSON file for each [adventure pack](adventure-packs.md) you saved: its title, release and the pages you ticked. A later release starts from these choices. The file is private and never goes into a pack. If you delete it, your next export is a new pack that GMs cannot use as an update.
 
 ## Recently deleted
 

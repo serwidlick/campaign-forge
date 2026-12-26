@@ -88,6 +88,7 @@ impl Entry {
             size,
             status: "ready",
             audio_tracks: 1,
+            standalone: false,
             cuts: vec![prepared::Cut {
                 id: sound.cut_id.into(),
                 revision: sound.revision.clone(),

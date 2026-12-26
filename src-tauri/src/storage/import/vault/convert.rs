@@ -66,7 +66,7 @@ fn is_external(target: &str) -> bool {
     })
 }
 
-pub(super) fn percent_decode(text: &str) -> String {
+pub(in crate::storage::import) fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let hex = |b: Option<&u8>| b.and_then(|b| (*b as char).to_digit(16));
     let mut out = Vec::with_capacity(bytes.len());
@@ -131,7 +131,11 @@ fn comments(body: &str, code: &[Range<usize>]) -> Vec<Range<usize>> {
 }
 
 /// The destination of an inline link, given where its label ends.
-fn destination(body: &str, label_end: usize, end: usize) -> Option<Range<usize>> {
+pub(in crate::storage::import) fn destination(
+    body: &str,
+    label_end: usize,
+    end: usize,
+) -> Option<Range<usize>> {
     let rest = body.get(label_end..end)?;
     let open = label_end + rest.find("](")? + 2;
     let start = open + body[open..end].len() - body[open..end].trim_start().len();
