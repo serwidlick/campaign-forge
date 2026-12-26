@@ -280,6 +280,20 @@ test("unreadable, repeated and other kinds of clock are kept and counted", () =>
   );
   assert.throws(() => model.withNewClock({ broken: 1 }, {}), /campaign\.json/);
   assert.deepEqual(model.readClocks({}).unreadable, 1);
+  // A form saves what was changed in it, and keeps what others changed.
+  const [seen] = list.clocks;
+  const was = model.fieldsOf(seen);
+  const typed = { ...was, name: "Mine" };
+  assert.deepEqual(model.mergeFields(was, typed, { ...was, size: 8 }), {
+    fields: { ...was, name: "Mine", size: 8 },
+    clash: null,
+  });
+  assert.equal(model.mergeFields(was, typed, typed).clash, null);
+  const theirs = { ...was, name: "Theirs", every: null };
+  assert.equal(
+    model.mergeFields(was, { ...typed, every: 3 }, theirs).clash,
+    "the name “Theirs”, no interval",
+  );
   // Somebody else changed the clock the GM was looking at.
   assert.throws(
     () =>

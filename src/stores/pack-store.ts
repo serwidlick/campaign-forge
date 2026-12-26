@@ -28,6 +28,13 @@ import { flushCampaignSaves, useCampaignStore } from "./campaign-store";
 
 export type ExportStep = "contents" | "clean" | "details" | "review" | "saved";
 export type PackWork = "building" | "saving" | "opening" | "importing";
+export type PackSide = "export" | "import";
+export const SIDE: Record<PackWork, PackSide> = {
+  building: "export",
+  saving: "export",
+  opening: "import",
+  importing: "import",
+};
 
 const NO_DETAILS: PackDetails = {
   title: "",
@@ -75,6 +82,8 @@ interface PackState {
   run: () => Promise<void>;
 
   cancel: () => void;
+  /** Puts the opened pack or the last report away. */
+  startOver: () => void;
   reset: () => void;
   clearError: () => void;
 }
@@ -132,10 +141,17 @@ export const usePackStore = create<PackState>((set, get) => {
   const forget = (token?: string) => {
     if (token) void adventurePack.discard(token).catch(() => {});
   };
-  const drop = () => {
-    const { exported, imported } = get();
-    forget(exported?.token);
-    forget(imported?.token);
+  /** Drops one side and stops its task. The other side carries on. */
+  const drop = (side: PackSide) => {
+    const { work, exported, imported } = get();
+    if (work && SIDE[work] === side) {
+      job?.abort();
+      job = null;
+      set({ work: null, progress: null });
+    }
+    if (side === "export") listing++;
+    forget((side === "export" ? exported : imported)?.token);
+    set({ error: null, ...(side === "export" ? EXPORT : IMPORT) });
   };
 
   async function list() {
@@ -157,7 +173,7 @@ export const usePackStore = create<PackState>((set, get) => {
     ...IMPORT,
 
     begin(roots) {
-      get().reset();
+      drop("export");
       set((s) => ({
         begun: s.begun + 1,
         selection: { ...NO_SELECTION, roots },
@@ -234,7 +250,7 @@ export const usePackStore = create<PackState>((set, get) => {
 
     async pick() {
       if (job) return;
-      get().reset();
+      drop("import");
       await task("opening", async (signal, onProgress, current) => {
         const imported = await adventurePack.pick(signal, onProgress);
         if (!imported) return;
@@ -262,6 +278,8 @@ export const usePackStore = create<PackState>((set, get) => {
         );
         if (!current()) return;
         set({ ...IMPORT, report });
+        // A pack being put together may name pages that just changed.
+        if (get().rows) void list();
         // The import is saved by now, whatever happens to this refresh.
         await useCampaignStore
           .getState()
@@ -280,12 +298,13 @@ export const usePackStore = create<PackState>((set, get) => {
       job?.abort();
     },
 
+    startOver() {
+      drop("import");
+    },
+
     reset() {
-      job?.abort();
-      job = null;
-      listing++;
-      drop();
-      set({ work: null, progress: null, error: null, ...EXPORT, ...IMPORT });
+      drop("export");
+      drop("import");
     },
 
     clearError() {

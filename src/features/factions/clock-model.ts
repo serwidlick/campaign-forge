@@ -206,6 +206,49 @@ export interface ClockFields {
   outcome: string;
 }
 
+export function fieldsOf(clock: Clock): ClockFields {
+  const { size, every } = clock;
+  return {
+    name: clock.name.trim(),
+    size,
+    every,
+    outcome: clock.outcome.trim(),
+  };
+}
+
+/**
+ * What a form saves when the clock changed while it was open: what the GM
+ * changed in it, and the rest as it is now. `clash` says what somebody else
+ * set to something different, or null.
+ */
+export function mergeFields(
+  opened: ClockFields,
+  typed: ClockFields,
+  now: ClockFields,
+): { fields: ClockFields; clash: string | null } {
+  const kept = <K extends keyof ClockFields>(key: K) =>
+    typed[key] === opened[key] ? now[key] : typed[key];
+  const said: Record<keyof ClockFields, string> = {
+    name: `the name “${now.name}”`,
+    size: `${now.size} segments`,
+    every: now.every === null ? "no interval" : `${now.every} days a segment`,
+    outcome: now.outcome ? `the outcome “${now.outcome}”` : "no outcome",
+  };
+  const fields = {
+    name: kept("name"),
+    size: kept("size"),
+    every: kept("every"),
+    outcome: kept("outcome"),
+  };
+  const both = (Object.keys(said) as (keyof ClockFields)[]).filter(
+    (key) => now[key] !== opened[key] && now[key] !== fields[key],
+  );
+  return {
+    fields,
+    clash: both.length ? both.map((key) => said[key]).join(", ") : null,
+  };
+}
+
 export function withFields(
   stored: Raw,
   fields: ClockFields,

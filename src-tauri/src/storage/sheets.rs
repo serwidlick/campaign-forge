@@ -177,7 +177,7 @@ impl OpenCampaign {
         }
         let dir = self.root.join(campaign::ELEMENTS_DIR).join("character");
         std::fs::create_dir_all(&dir).map_err(|e| StorageError::io(&dir, e))?;
-        let path = elements::unique_path(&dir, &slug::slugify(name));
+        let path = elements::unique_path(&dir, &slug::file_stem(name));
         let mut file =
             tempfile::NamedTempFile::new_in(&dir).map_err(|e| StorageError::io(&dir, e))?;
         file.write_all(doc.as_bytes())

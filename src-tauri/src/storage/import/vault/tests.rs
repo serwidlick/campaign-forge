@@ -595,6 +595,34 @@ fn a_failure_or_crash_at_any_move_leaves_all_or_nothing() {
 }
 
 #[test]
+fn an_interrupted_update_finishes_in_a_page_with_its_own_file_name() {
+    for name in [
+        "The Old Mill (ruined).md",
+        "Größe & Maß.md",
+        "v1.2 notes.md",
+    ] {
+        for at in 0..3 {
+            let table = table(&[("Mill.md", "one"), ("Other.md", "same")]);
+            table.import();
+            let dir = table.root().join("elements/note");
+            fs::rename(dir.join("mill.md"), dir.join(name)).unwrap();
+            table.reopen();
+            table.put("Mill.md", b"two");
+            let open = table.open();
+            FAULT.set(Some((at, Fault::Crash)));
+            table.write(&open, &open.defaults()).unwrap_err();
+            FAULT.set(None);
+            table.reopen();
+            assert_eq!(table.page("Mill").body, "two", "{name}, move {at}");
+            assert!(table.page("Mill").meta.path.ends_with(name));
+            assert_eq!(table.count(), 2);
+            assert!(table.interrupted().is_empty());
+            assert!(staging(&table.root()).is_empty());
+        }
+    }
+}
+
+#[test]
 fn recovery_never_touches_files_that_changed_or_paths_it_does_not_own() {
     let table = table(&[("A.md", "a"), ("B.md", "b")]);
     let open = table.open();
@@ -622,6 +650,26 @@ fn recovery_never_touches_files_that_changed_or_paths_it_does_not_own() {
     ] {
         fs::write(dir.join("0.new"), "x").unwrap();
         let list = json!({"version":1,"moves":[{"from":"0.new","to":to,"sha256":sha256(b"x")}]});
+        fs::write(dir.join("commit.json"), list.to_string()).unwrap();
+        table.reopen();
+        assert_eq!(table.interrupted()[0].files, ["commit.json"], "{to}");
+    }
+    // Nor does saying it replaces something open more than a page's own name.
+    for to in [
+        "../escape.md",
+        "campaign.json",
+        "elements/../campaign.md",
+        "elements/.. /x.md",
+        "elements/note/..\\..\\x.md",
+        "elements/note/deep/x.md",
+        "elements/note/x.exe",
+        "scenes/../x.md",
+        "stash/party.md",
+    ] {
+        let list = json!({"version":1,"moves":[{
+            "from":"0.new","to":to,"sha256":sha256(b"x"),
+            "previous":{"file":"0.old","sha256":sha256(b"y")},
+        }]});
         fs::write(dir.join("commit.json"), list.to_string()).unwrap();
         table.reopen();
         assert_eq!(table.interrupted()[0].files, ["commit.json"], "{to}");

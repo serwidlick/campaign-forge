@@ -129,6 +129,38 @@ try {
   });
   assert.equal(now.campaign.clocks[3].through.day, 19);
 
+  // Another GM changes a clock while its form is open here.
+  const elsewhere = (change) =>
+    tab.evaluate((change) => window.elsewhere("rumour", change), change);
+  const stored = async () =>
+    (await world()).campaign.clocks.find((c) => c.id === "rumour");
+  const row = tab.getByRole("listitem", { name: /rumour/ });
+  await row.getByRole("button", { name: "Edit" }).click();
+  await tab.getByLabel("When it fills (optional)").fill("Everyone knows");
+  await elsewhere({ name: "Spread the bad rumour", value: 3 });
+  await tab.getByRole("button", { name: "Save clock" }).click();
+  await tab.getByLabel("Clock name").waitFor({ state: "detached" });
+  let saved = await stored();
+  assert.deepEqual(
+    [saved.name, saved.value, saved.outcome],
+    ["Spread the bad rumour", 3, "Everyone knows"],
+  );
+  await row.getByRole("button", { name: "Edit" }).click();
+  await tab.getByLabel("Clock name").fill("Mine");
+  await elsewhere({ name: "Theirs", size: 8 });
+  await tab.getByRole("button", { name: "Save clock" }).click();
+  await tab.getByText(/It now has the name “Theirs”\./).waitFor();
+  assert.equal((await stored()).name, "Theirs");
+  assert.equal(
+    await tab.getByRole("combobox", { name: "Segments" }).inputValue(),
+    "8",
+  );
+  await shot("clash");
+  await tab.getByRole("button", { name: "Save clock" }).click();
+  await tab.getByLabel("Clock name").waitFor({ state: "detached" });
+  saved = await stored();
+  assert.deepEqual([saved.name, saved.size], ["Mine", 8]);
+
   await tab.evaluate(() => window.show("map"));
   await tab.getByRole("button", { name: "Add arrival event" }).click();
   await tab.getByLabel("Traveller").fill("The caravan");

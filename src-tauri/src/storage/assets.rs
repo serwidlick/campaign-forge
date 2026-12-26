@@ -14,7 +14,7 @@ use serde::Serialize;
 
 use super::elements::relative;
 use super::error::StorageError;
-use super::slug::slugify;
+use super::slug::{file_stem, slugify};
 
 pub const ASSETS_DIR: &str = "assets";
 
@@ -113,7 +113,7 @@ pub fn import_document_bytes(
     };
     let dir = root.join(ASSETS_DIR).join(slugify(group));
     fs::create_dir_all(&dir).map_err(|e| StorageError::io(&dir, e))?;
-    let target = unique_path(&dir, &slugify(&name), "pdf");
+    let target = unique_path(&dir, &file_stem(&name), "pdf");
     fs::write(&target, bytes).map_err(|e| StorageError::io(&target, e))?;
     Ok(ImportedDocument {
         path: relative(root, &target),
@@ -178,7 +178,7 @@ pub fn import_image_bytes(
 
     let dir = root.join(ASSETS_DIR).join(slugify(group));
     fs::create_dir_all(&dir).map_err(|e| StorageError::io(&dir, e))?;
-    let target = unique_path(&dir, &slugify(stem), ext);
+    let target = unique_path(&dir, &file_stem(stem), ext);
     fs::write(&target, bytes).map_err(|e| StorageError::io(&target, e))?;
 
     Ok(ImportedImage {
