@@ -23,6 +23,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { Button } from "@/components/Button";
+import { pageUrlTransform } from "@/lib/markdown-urls";
 import { elementIdFromHref, type ConversationSummary } from "@/lib/types";
 import {
   useAgentStore,
@@ -515,6 +516,7 @@ function MessageView({ message }: { message: UiMessage }) {
             <div key={i} className="chat-md">
               <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
+                urlTransform={pageUrlTransform}
                 components={{
                   a: ({ href, children }) => {
                     const id = elementIdFromHref(href);

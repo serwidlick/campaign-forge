@@ -17,7 +17,7 @@ A session is one evening at the table. Its panel holds:
 - **In-world date**: when it happens in your calendar, so it appears on the timeline.
 - **Beats**: the ordered plan for the evening. Add beats, reorder them, mark one as the **main encounter** and one as the **cliffhanger**, tick them off as they happen. Create an [encounter](encounters.md) first, then pick it in the beat’s **No linked encounter** menu. Choose **Open encounter** to run it, or Ctrl+click to open it beside the session. The link follows renames and is independent of the main encounter marker.
 
-The body is for anything else: the recap you read out, notes, loot, what changed.
+The body is for anything else: the recap you read out, notes, loot, what changed. After you keep an [improvised NPC](world-bible.md#improvising-an-npc), **Add to session** links them under **Notes** here.
 
 In [Scenes → Queue](playing-at-the-table.md#run-a-session), link a playlist cue to a session and an optional beat. If an older session needs permanent links, choose **Save missing beat IDs** before selecting a beat. A failed save leaves the cue unlinked. Deleting a linked beat leaves the cue available to repair.
 
@@ -33,6 +33,39 @@ Ways to write one:
 - Every arc and session ends with a Journal section and a **New entry** button that attaches the entry there.
 
 Entries are ordinary elements, so they take @-links, pictures and sharing like anything else. You can share an entry with the group as a recap. The [export plan](plans/campaign-and-handout-exports.md) covers proposed printable recaps and arc collections.
+
+## Playing solo
+
+If you play without a group, open **Journal** and turn on **Solo play** at the top of the list. The switch belongs to the campaign, which from then on opens on its journal with the newest entry in view. **Continue & host** still opens the table. If you have not written today, **Start today’s entry** makes the page; opening the campaign never does. Turn the switch off at any time. Your pages stay as they are.
+
+An **Oracle** panel sits beside the entry while the Journal is open. Hide or show it with **Oracle** beside **Improvise NPC**.
+
+- **Ask** answers yes or no. Type a question if you like, choose **Unlikely**, **Even** or **Likely**, and press Enter. With the built-in tables some kind of yes comes up 40%, 50% or 60% of the time.
+- **Prompt me** rolls two words, such as “Conceal · Debt”, for when a yes or no is not enough.
+- **Roll a table** rolls any [random table](world-bible.md#random-tables) in the campaign, with the ones you used last at the top.
+- **Improvise NPC** opens the [same panel](world-bible.md#improvising-an-npc) as elsewhere, under the Oracle so you can see both. Once you keep someone, the Oracle offers a link to their page.
+
+Nothing is written until you press **Add to entry**, so you decide which answers count. The panel remembers the last ten until you close the campaign; press one under **Earlier** to bring it back.
+
+**Add to entry** puts the answer in the entry on screen as a quote, below the paragraph your cursor was last in, or at the end. It counts as typing: it is saved along with your text, and one undo removes it. If the cursor is under **Players know**, the answer goes above that heading instead. If the app cannot tell which part of the entry players can read, it adds nothing, so use **Copy** and check the headings in Preview. An entry without a **Players know** section is shared whole, answers included; the panel says when the open entry is shared.
+
+To change the odds or the words, open **Choose oracle tables…** and pick a table for each part, or press **Copy the starter oracles into this campaign** to get five tables you can edit. If a chosen table is missing or has nothing to roll, the panel says so and uses the built-in one. The Oracle needs no network and no assistant.
+
+## Prep next session
+
+**Prep next session** gathers what you need for the next evening on one page. Open it from the top of the **Everything** view, or from a planned session's panel, which picks that session as the next one. The page follows fixed rules over your own files. It changes nothing and does not use the assistant.
+
+At the top are the two sessions it is about. The **last session** is the played one with the highest number, or the latest date if none has a number. The **next session** is the planned one with the lowest number above that, or else the earliest date from today onwards. Pick another in either menu; your choice lasts until you close the page.
+
+- **Last time** shows every journal entry that belongs to the last session, newest first and in full. Without one, it shows the session's own page. Pictures are marked, not shown; open the entry to see how it is written.
+- **Unfinished beats** are the last session's beats you have not ticked off.
+- **Quests in play** are the quests linked from either session, their journal entries or their arcs. The page does not know whether a quest is over.
+- **Characters likely** lists NPCs with the reasons they may appear: they are in an encounter on an unfinished beat of either session, or linked from the next session, the last session, its journal entries, a quest in play or the next session's arc.
+- **Planned for next time** shows the next session's beats.
+
+Only links and encounters count. A name typed into a beat finds nobody, so type **@** in the next session's notes to link the people you expect.
+
+Click the name of a session, journal entry, encounter, quest or character to open it in place of the page, or Ctrl+click to open it beside the page and keep both in view. Beats have no page of their own; open their session to change them. Players never see this page.
 
 ## Showing play on the timeline
 

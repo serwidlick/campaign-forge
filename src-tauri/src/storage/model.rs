@@ -52,6 +52,11 @@ pub struct ElementMeta {
     pub tags: Vec<String>,
     pub created_at: String,
     pub updated_at: String,
+    /// When players last saw this page change, a `/`, and the `updated_at`
+    /// that belongs to. Only stored while the edits since were private.
+    /// Players receive the first as `updated_at`; see `table/share.rs`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player_updated_at: Option<String>,
     /// Relative path from the campaign root, with forward slashes. Runtime-only;
     /// cleared before the frontmatter is written.
     #[serde(default, skip_serializing_if = "String::is_empty")]

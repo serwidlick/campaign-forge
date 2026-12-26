@@ -7,6 +7,8 @@ import {
   type TurnAction,
 } from "@/features/encounters/scene-turn";
 import type { FogWrite } from "@/features/map/fog-model";
+import { newestEntry } from "@/features/journal/journal-model";
+import { readSolo } from "@/features/solo/solo-setting";
 
 import { rulesOf, type RulesId } from "@/features/templates/rulesets";
 import { templateFor } from "@/features/templates/templates";
@@ -39,6 +41,31 @@ interface Layout {
   paneIds: string[];
 }
 
+/** A page to write in one go, without opening it. */
+export interface KeepPage {
+  kind: string;
+  name: string;
+  body: string;
+  extra?: Record<string, unknown>;
+}
+
+/** What a failed `keepElement` already did, so a retry finishes that page
+ *  instead of writing a second one. */
+export interface KeepAttempt {
+  /** Every page there was before the first try. */
+  known: string[];
+  /** The name the page was created with. */
+  name: string;
+  created?: Element;
+  /** The last text sent, which may have arrived although the reply did not. */
+  sent?: { name: string; body: string };
+  /** Somebody else changed the page, so it is no longer ours to fill in. */
+  changed?: boolean;
+}
+
+export type KeepResult =
+  { element: Element } | { error: string; attempt?: KeepAttempt };
+
 type NavigationResult = "main" | "pane" | "cancelled" | "failed";
 
 interface UnsavedSetting {
@@ -54,8 +81,12 @@ interface CampaignState {
   /** The element in the main column. */
   selectedId: string | null;
   selected: Element | null;
-  /** Successful explicit opens, including an already selected page behind another view. */
+  /** Successful explicit opens, including a page just created and one already
+   *  selected behind another view. */
   mainVisit: number;
+  /** A view that pages are read against holds the main column: opening beside
+   *  always uses a side column, even when no page is selected behind it. */
+  mainHeld: boolean;
   /** Elements open in side columns, left to right. */
   paneIds: string[];
   /** Full elements loaded for side columns, by id. */
@@ -111,6 +142,8 @@ interface CampaignState {
   refreshElements: () => Promise<void>;
   /** A different panel was explicitly chosen while a page was opening. */
   cancelNavigation: () => void;
+  /** Hold the main column for the caller's view; returns the release. */
+  holdMain: () => () => void;
   /** Show an element in the main column. */
   select: (id: string | null) => Promise<NavigationResult>;
   /** Open in a side column (`pane: true`) or the main column. */
@@ -128,6 +161,12 @@ interface CampaignState {
     name: string,
     extra?: Record<string, unknown>,
   ) => Promise<Element | null>;
+  /** Write a complete page and leave the selection, panes and drafts alone.
+   *  After a failure, pass the returned attempt back to finish the page. */
+  keepElement: (page: KeepPage, attempt?: KeepAttempt) => Promise<KeepResult>;
+  /** Change the text of any page, open or not, on top of whatever has been
+   *  typed there. Rejects with the reason when it could not be saved. */
+  changeBody: (id: string, change: (body: string) => string) => Promise<void>;
   /** Save a patch to any open element (main or side column). */
   saveElement: (id: string, patch: ElementPatch) => Promise<void>;
   /** Protected-map writes share the exact autosave queue, without an optimistic publication. */
@@ -237,6 +276,32 @@ export function registerEditorFlush(flush: () => void) {
   };
 }
 
+/** What an editor did with a block: `unclear` means it could not tell which
+ *  part of the page players can read. */
+export type InsertOutcome = "inserted" | "unclear" | "failed";
+type BlockInsert = (markdown: string) => InsertOutcome;
+
+const blockInserts = new Map<string, BlockInsert>();
+
+/** An open editor offers to put a block into its own draft. */
+export function registerBlockInsert(id: string, insert: BlockInsert) {
+  blockInserts.set(id, insert);
+  return () => {
+    if (blockInserts.get(id) === insert) blockInserts.delete(id);
+  };
+}
+
+/** Add a block to the page in the main column, through its editor. */
+export function insertBlock(
+  id: string,
+  markdown: string,
+): InsertOutcome | "closed" | "conflict" | "loading" {
+  const { selectedId, conflicts } = useCampaignStore.getState();
+  if (selectedId !== id) return "closed";
+  if (conflicts[id]) return "conflict";
+  return blockInserts.get(id)?.(markdown) ?? "loading";
+}
+
 export function flushOpenEditors() {
   return drainSaves(false);
 }
@@ -273,6 +338,19 @@ async function drainSaves(includeSettings: boolean): Promise<boolean> {
     [state.selected?.id, ...state.paneIds].every(
       (id) => !id || (!failedWrites.has(id) && !state.conflicts[id]),
     )
+  );
+}
+
+/** The writer adds a blank line after frontmatter and a final newline. */
+function sameText(
+  saved: Pick<Element, "name" | "body">,
+  sent: { name: string; body: string } | undefined,
+): boolean {
+  const content = (body: string) => body.replace(/^[\r\n]+|[\r\n]+$/g, "");
+  return (
+    !!sent &&
+    saved.name === sent.name.trim() &&
+    content(saved.body) === content(sent.body)
   );
 }
 
@@ -358,7 +436,9 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
   let pageReads = new Map<string, PageRead>();
   const layoutReads = new Map<string, PageRead>();
   let mainChoice = 0;
+  let layoutChanges = 0;
   const persistLayout = () => {
+    layoutChanges++;
     const { campaign, selectedId, paneIds } = get();
     writeLayout(campaign, { selectedId, paneIds });
   };
@@ -568,6 +648,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     beside: boolean,
   ): Promise<NavigationResult> => {
     const current = beginNavigation(id);
+    const held = get().mainHeld;
     if (!(await flushOpenEditors()) || !current()) return "cancelled";
     if (!id) {
       set({ selectedId: null, selected: null });
@@ -575,7 +656,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       return "main";
     }
     const { selectedId, paneIds, loaded } = get();
-    if (beside && selectedId === id) {
+    if (beside && selectedId === id && !held) {
       set((s) => ({ mainVisit: s.mainVisit + 1 }));
       return "main";
     }
@@ -591,14 +672,14 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       } catch (err) {
         if (!current()) return "cancelled";
         if (pageReads.get(id) === "changed") continue;
-        failedRead(id, beside && !!get().selectedId, err);
+        failedRead(id, beside && (held || !!get().selectedId), err);
         return "failed";
       }
       if (!current() || !(await flushOpenEditors()) || !current())
         return "cancelled";
       if (pageReads.get(id) !== "changed") break;
     }
-    const pane = beside && !!get().selectedId;
+    const pane = beside && (held || !!get().selectedId);
     const latest = shown(id);
     if (latest && latest !== before) page = latest;
     const currentPanes = get().paneIds;
@@ -609,7 +690,10 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     if (pane) pages[id] = page;
     set({
       ...(pane
-        ? {}
+        ? // The page waiting behind a held view moves; it never shows twice.
+          get().selectedId === id
+          ? { selectedId: null, selected: null }
+          : {}
         : { selectedId: id, selected: page, mainVisit: get().mainVisit + 1 }),
       paneIds: next,
       loaded: pages,
@@ -624,11 +708,16 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     const current = beginNavigation();
     const opening = session;
     const initialChoice = mainChoice;
+    const initialLayout = layoutChanges;
     const layout = readLayout(campaign);
+    // Read now: the workspace clears `landing` as soon as it appears.
+    const onJournal = readSolo(campaign).enabled && !get().landing;
     await Promise.all([get().refreshElements(), get().refreshTrash()]);
     if (opening !== session) return;
     const ids = new Set(get().elements.map((e) => e.id));
-    const main = layout.selectedId;
+    const main = onJournal
+      ? (newestEntry(get().elements)?.id ?? null)
+      : layout.selectedId;
     const sides = [...new Set(layout.paneIds)]
       .filter((id) => id !== main && ids.has(id))
       .slice(0, MAX_PANES);
@@ -652,30 +741,31 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       else loaded[id] = result.value;
     }
     layoutReads.clear();
-    if (initialChoice !== mainChoice) {
-      // A new choice supersedes the old main page, but unrelated saved
-      // columns can still finish loading. Keep the user's newer panes first
-      // in priority, including any edits made while restoration was pending.
-      const active = get();
-      const restored = sides.filter(
-        (id) =>
-          Object.hasOwn(loaded, id) &&
-          id !== active.selectedId &&
-          !active.paneIds.includes(id),
-      );
-      const paneIds = [...restored, ...active.paneIds].slice(-MAX_PANES);
-      const pages = { ...active.loaded };
-      for (const id of paneIds) pages[id] ??= loaded[id]!;
-      set({ paneIds, loaded: pages });
-      persistLayout();
-      return;
-    }
+    const active = get();
+    // A new choice supersedes the old main page. So does opening that page
+    // in a side column, beside a view that holds the main one.
+    if (initialChoice !== mainChoice) selected = active.selected;
+    else if (selected && active.paneIds.includes(selected.id)) selected = null;
+    // Unrelated saved columns can still finish loading. Keep the user's newer
+    // panes first in priority, including any edits made while restoration was
+    // pending.
+    const restored = sides.filter(
+      (id) =>
+        Object.hasOwn(loaded, id) &&
+        id !== selected?.id &&
+        !active.paneIds.includes(id),
+    );
+    const paneIds = [...restored, ...active.paneIds].slice(-MAX_PANES);
+    const pages: Record<string, Element> = {};
+    for (const id of paneIds) pages[id] = active.loaded[id] ?? loaded[id]!;
     set({
       selected,
       selectedId: selected?.id ?? null,
-      loaded,
-      paneIds: sides.filter((id) => Object.hasOwn(loaded, id)),
+      paneIds,
+      loaded: pages,
     });
+    // An untouched layout stays as saved, unreadable columns included.
+    if (initialLayout !== layoutChanges) persistLayout();
   };
 
   // A local workspace and a remote GM session both resolve assets through
@@ -713,6 +803,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     selectedId: null,
     selected: null,
     mainVisit: 0,
+    mainHeld: false,
     paneIds: [],
     loaded: {},
     revisions: {},
@@ -852,6 +943,10 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     cancelNavigation() {
       beginNavigation();
     },
+    holdMain() {
+      set({ mainHeld: true });
+      return () => set({ mainHeld: false });
+    },
     select: (id) => openPage(id, false),
     navigate: (id, opts) => openPage(id, opts?.pane ?? false),
     openInPane: (id) => openPage(id, true),
@@ -918,13 +1013,181 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
         }
         await get().refreshElements();
         if (current() && (await flushOpenEditors()) && current()) {
-          set({ selectedId: element.id, selected: element });
+          set((s) => ({
+            selectedId: element.id,
+            selected: element,
+            mainVisit: s.mainVisit + 1,
+          }));
           persistSelection();
         }
         return element;
       } catch (err) {
         set({ error: errorMessage(err) });
         return null;
+      }
+    },
+
+    async keepElement(page, earlier) {
+      const activeSession = session;
+      const closed = { error: "The campaign was closed." };
+      if (!get().campaign) return closed;
+      const { kind, name, body, extra } = page;
+      const attempt: KeepAttempt = earlier
+        ? { ...earlier }
+        : { known: get().elements.map((e) => e.id), name };
+      const fail = (err: unknown) =>
+        activeSession === session
+          ? { error: errorMessage(err), attempt }
+          : closed;
+
+      if (!attempt.created) {
+        try {
+          // The page may exist although the reply to creating it was lost.
+          if (earlier) {
+            const news = (await storage.listElements()).filter(
+              (e) =>
+                e.type === kind &&
+                e.name === attempt.name &&
+                !attempt.known.includes(e.id),
+            );
+            for (const { id } of news) {
+              const found = await storage.readElement(id);
+              if (/^(?:# .*)?$/.test(found.body.trim())) {
+                attempt.created = found;
+                break;
+              }
+            }
+          }
+          if (activeSession !== session) return closed;
+          if (!attempt.created) {
+            attempt.name = name;
+            attempt.created = await storage.createElement(kind, name, extra);
+          }
+        } catch (err) {
+          return fail(err);
+        }
+      }
+
+      const { id } = attempt.created;
+      let saved: Element | undefined;
+      let problem: unknown;
+      await queueWrite(id, async () => {
+        // A second pass is only for our own earlier text, saved unnoticed.
+        for (let pass = 0; pass < 2 && !saved; pass++) {
+          if (activeSession !== session) return;
+          const base = attempt.created!;
+          const before = attempt.sent;
+          attempt.sent = { name, body };
+          try {
+            saved = await storage.saveElement({
+              id,
+              name,
+              tags: base.tags,
+              body,
+              extra: extraOf(base),
+              baseVersion: base.version,
+            });
+            return;
+          } catch (err) {
+            problem = err;
+          }
+          try {
+            if (!isConflictError(errorMessage(problem))) {
+              const list = await storage.listElements();
+              if (list.some((e) => e.id === id)) return;
+              problem =
+                "The page was deleted. Keep it again to make a new one.";
+              delete attempt.created;
+              delete attempt.sent;
+              attempt.known = list.map((e) => e.id);
+              return;
+            }
+            const latest = await storage.readElement(id);
+            if (sameText(latest, attempt.sent)) saved = latest;
+            else if (sameText(latest, before)) attempt.created = latest;
+            else {
+              attempt.changed = true;
+              problem = "This page was changed somewhere else.";
+              return;
+            }
+          } catch {
+            // Still out of reach. Keep what an earlier try sent as well.
+            attempt.sent = before ?? attempt.sent;
+            return;
+          }
+        }
+      });
+      if (activeSession !== session) return closed;
+      if (!saved) return fail(problem);
+      // Also refreshes the page if it was opened while half written.
+      await get().applyDiskChanges({
+        elementIds: [id],
+        listChanged: false,
+        campaignChanged: false,
+      });
+      return { element: saved };
+    },
+
+    async changeBody(id, change) {
+      const activeSession = session;
+      // Hand over typed text, change it and remount the editor in one step,
+      // so no keystroke can fall between them.
+      for (const flush of editorFlushes) flush();
+      const open = shown(id);
+      if (open) {
+        if (get().conflicts[id])
+          throw new Error("Choose a version of that page first.");
+        const body = change(open.body);
+        if (body === open.body) return;
+        const saving = get().saveElement(id, { body });
+        set((s) => ({
+          revisions: { ...s.revisions, [id]: (s.revisions[id] ?? 0) + 1 },
+        }));
+        await saving;
+        if (
+          activeSession === session &&
+          (get().conflicts[id] || failedWrites.has(id))
+        )
+          throw new Error(
+            "The change is on the open page but is not saved yet. Finish saving it there.",
+          );
+        return;
+      }
+      let problem: unknown;
+      await queueWrite(id, async () => {
+        try {
+          const current = await storage.readElement(id);
+          if (activeSession !== session) return;
+          if (current.id !== id || !current.version)
+            throw new Error("Open the page and change it there.");
+          const body = change(current.body);
+          if (body === current.body) return;
+          await storage.saveElement({
+            id,
+            name: current.name,
+            tags: current.tags,
+            body,
+            extra: editorFields(current),
+            baseVersion: current.version,
+          });
+        } catch (err) {
+          problem = err;
+        }
+      });
+      if (activeSession !== session) return;
+      // If it was opened meanwhile, it must not keep showing the old text.
+      await get().applyDiskChanges({
+        elementIds: [id],
+        listChanged: false,
+        campaignChanged: false,
+      });
+      if (problem) {
+        const message = errorMessage(problem);
+        throw new Error(
+          isConflictError(message)
+            ? "That page was just changed somewhere else. Try again."
+            : message,
+        );
       }
     },
 

@@ -33,7 +33,7 @@ const [
   "/src/features/tables/row-edit.ts",
   "/src/features/tables/table-model.ts",
   "/src/lib/dice.js",
-  "/src/features/bible/insert-result.ts",
+  "/src/features/bible/insert-block.ts",
   "/src/features/tables/RollOnTable.tsx",
   "/src/features/tables/RandomTableBody.tsx",
   "/tests/store-fixture.mjs",
@@ -282,7 +282,7 @@ test("the rich editor takes a result whole or not at all", () => {
       });
       editor.commands.setTextSelection(at);
     }
-    const outcome = insertIntoEditor(editor, md, Boolean(caretText));
+    const outcome = insertIntoEditor(editor, md, Boolean(caretText), "caret");
     return [outcome, editor.getMarkdown().replaceAll("&amp;", "\\&").trim()];
   };
   const own = body.replace("## Players", () => `${block}\n\n## Players`);

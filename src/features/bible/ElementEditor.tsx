@@ -31,6 +31,7 @@ import {
   RANDOM_TABLE_KIND,
 } from "@/lib/types";
 import {
+  registerBlockInsert,
   registerEditorFlush,
   useCampaignStore,
   type ElementPatch,
@@ -58,9 +59,13 @@ import {
   matchesSharedDraft,
   shareDraft,
 } from "./player-section";
+import {
+  insertIntoEditor,
+  insertIntoSource,
+  type Placing,
+} from "./insert-block";
 import { MentionPopup } from "./MentionPopup";
 import { PageLinkPicker } from "./PageLinkPicker";
-import { insertIntoEditor, insertIntoSource } from "./insert-result";
 import { RollOnTable } from "@/features/tables/RollOnTable";
 
 const AUTOSAVE_MS = 600;
@@ -291,15 +296,6 @@ export function ElementEditor({ element, panel, BodyEditor }: Props) {
   const canRollOn =
     element.type !== RANDOM_TABLE_KIND &&
     elements.some((e) => e.type === RANDOM_TABLE_KIND);
-  function insertResult(markdown: string) {
-    if (source === null)
-      return editor
-        ? insertIntoEditor(editor, markdown, caretPlaced.current)
-        : "failed";
-    return sourceField.current
-      ? insertIntoSource(sourceField.current, markdown, caretPlaced.current)
-      : "failed";
-  }
   function updateSource(body: string) {
     setSource(body);
     queue({ body });
@@ -342,6 +338,34 @@ export function ElementEditor({ element, panel, BodyEditor }: Props) {
     },
     onUpdate: ({ editor }) => queue({ body: editor.getMarkdown() }),
   });
+
+  const inSource = source !== null;
+  const insertMarkdown = useCallback(
+    (block: string, placing: Placing) => {
+      // The page is on its way out, so nothing more would be saved.
+      if (deleting) return "failed";
+      const placed = caretPlaced.current;
+      if (!inSource)
+        return editor
+          ? insertIntoEditor(editor, block, placed, placing)
+          : "failed";
+      return sourceField.current
+        ? insertIntoSource(sourceField.current, block, placed, placing)
+        : "failed";
+    },
+    [editor, inSource, deleting],
+  );
+  // Blocks from outside the editor stay out of the players' part.
+  useEffect(
+    () =>
+      registerBlockInsert(element.id, (block) => {
+        const outcome = insertMarkdown(block, "private");
+        return outcome === "private" || outcome === "public"
+          ? "inserted"
+          : outcome;
+      }),
+    [element.id, insertMarkdown],
+  );
 
   const { linksTo, linkedFrom } = useMemo(() => {
     const byId = new Map(elements.map((e) => [e.id, e]));
@@ -666,7 +690,10 @@ export function ElementEditor({ element, panel, BodyEditor }: Props) {
       </div>
 
       {rollingOn && canRollOn && (
-        <RollOnTable insert={insertResult} close={() => setRollingOn(false)} />
+        <RollOnTable
+          insert={(block) => insertMarkdown(block, "caret")}
+          close={() => setRollingOn(false)}
+        />
       )}
 
       <footer className="flex items-center justify-between gap-3 border-t border-ink-800 px-6 py-1.5 text-[11px] text-ink-600">

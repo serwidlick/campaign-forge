@@ -358,14 +358,53 @@
       }
       /* Table */
       :root {
-        /* The floating roster bubbles stay below the sticky bar. */
+        /* The floating roster bubbles stay below the sticky bar. The script
+           keeps this to the bar's height, which Safety and Pause add to. */
         --table-presence-inset-top: 52px;
+        /* A field reached with the keyboard stops clear of them. */
+        scroll-padding: max(
+            var(--table-presence-inset-top),
+            var(--table-presence-top, 0px)
+          )
+          0 var(--table-presence-bottom, 0px);
+      }
+      /* The bubbles say how much of their edge they take: leave it free, so
+         they never sit on a button. The bar above them keeps its width. */
+      #table {
+        padding: 0 var(--table-presence-right, 0)
+          var(--table-presence-bottom, 0) var(--table-presence-left, 0);
+      }
+      /* Along the top or bottom, the page scrolls behind a strip of its own
+         colour rather than between the bubbles. */
+      #table::before,
+      #table::after {
+        content: "";
+        position: fixed;
+        left: 0;
+        right: 0;
+        z-index: 1;
+        background: var(--ink-900);
+      }
+      #table::before {
+        top: 0;
+        height: var(--table-presence-top, 0);
+      }
+      #table::after {
+        bottom: 0;
+        height: var(--table-presence-bottom, 0);
       }
       header.bar {
+        margin: 0 calc(0px - var(--table-presence-right, 0px))
+          max(
+            0px,
+            var(--table-presence-top, 0px) - var(--table-presence-inset-top)
+          )
+          calc(0px - var(--table-presence-left, 0px));
         position: sticky;
         top: 0;
         z-index: 2;
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: 10px;
         padding: 10px 14px;
@@ -440,6 +479,55 @@
         border-color: var(--ember-500);
         color: var(--ember-300);
         background: rgba(var(--ember-rgb), 0.12);
+      }
+      /* What do we know?: the area's name, how much is new, and a way to
+         clear it. */
+      .list-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 2px 10px;
+        min-height: 32px;
+        padding: 10px 14px 0;
+      }
+      .list-head h2 {
+        margin: 0;
+        font-family: Georgia, serif;
+        font-size: 18px;
+        color: var(--ink-100);
+      }
+      .list-head .count {
+        font-size: 13px;
+        color: var(--ember-300);
+      }
+      .list-head button {
+        margin-left: auto;
+        padding: 5px 12px;
+        border: 1px solid var(--ink-700);
+        border-radius: 999px;
+        background: var(--ink-900);
+        color: var(--ink-200);
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .list-head [hidden] {
+        display: none;
+      }
+      .new-dot {
+        flex: 0 0 auto;
+        width: 8px;
+        height: 8px;
+        margin-left: auto;
+        border-radius: 999px;
+        background: var(--ember-500);
+      }
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
       }
       #search {
         margin: 8px 14px 6px;
@@ -733,7 +821,7 @@
       }
       .theme-menu {
         position: fixed;
-        top: 54px;
+        top: calc(var(--table-presence-inset-top) + 2px);
         right: 10px;
         z-index: 5;
         width: min(280px, calc(100vw - 20px));
@@ -1446,9 +1534,16 @@
           Games<span id="games-badge" class="badge" hidden></span>
         </button>
         <button id="leave" type="button">Leave</button>
+        <!-- Safety and Pause (src/lib/table-safety.js) go here, on their own
+             row, once the host has sent a safety frame. -->
       </header>
       <div id="notice" class="notice" hidden></div>
       <div id="list-view">
+        <div class="list-head">
+          <h2>What do we know?</h2>
+          <span id="new-count" class="count" role="status"></span>
+          <button id="mark-read" type="button" hidden>Mark all as read</button>
+        </div>
         <div class="filters" id="filters"></div>
         <input id="search" type="search" placeholder="Search" />
         <div class="new-note" id="new-note">
@@ -1537,6 +1632,14 @@
           you: null,
           /** True while the host cannot be reached (between retries). */
           offline: false,
+          /** What this browser has opened, for the "New" marks
+           *  (src/lib/read-marks.js, served by the host). */
+          marks: null,
+          /** The name typed to join; the GM may call the player another. */
+          joinedAs: null,
+          /** A whole list has come since this page loaded. */
+          listed: false,
+          newPages: null,
         };
 
         var $ = function (id) {
@@ -1906,6 +2009,7 @@
               var body = {
                 name: name,
                 mapFogV1: true,
+                safetyV1: true,
                 liveProtocol: LIVE_PROTOCOL,
                 playbackRevision: 3,
               };
@@ -1929,6 +2033,7 @@
               var who = joined.name || name;
               state.token = joined.token;
               state.name = who;
+              state.joinedAs = name;
               state.playerId = joined.playerId || null;
               state.info = joined.info;
               try {
@@ -2003,9 +2108,11 @@
           state.roster = [];
           state.you = null;
           state.offline = false;
+          state.marks = null;
           stopWatchingIdle();
           stopChat();
           stopGames();
+          stopSafety();
           renderRoster();
           try {
             sessionStorage.removeItem("cf.token");
@@ -2227,6 +2334,70 @@
         $("games-btn").addEventListener("click", openGames);
         $("games-back").addEventListener("click", closeGames);
 
+        // The bar grows a row for Safety and Pause, and wraps on a narrow phone.
+        // It has no height while the join screen is up.
+        var bar = document.querySelector("header.bar");
+        function fitBar() {
+          var root = document.documentElement.style;
+          var name = "--table-presence-inset-top";
+          if (bar.offsetHeight) root.setProperty(name, bar.offsetHeight + "px");
+          else root.removeProperty(name);
+        }
+        if (window.ResizeObserver) new ResizeObserver(fitBar).observe(bar);
+
+        // ---- Safety ---------------------------------------------------------
+        // Pause, the agreed list and Ask the table: the app's own component
+        // (src/lib/table-safety.js), loaded with the first safety frame. A
+        // host that sends none knows no such command, so nothing is shown.
+        // Only the newest frame of each kind matters while it loads.
+        var safety = null;
+        var safetyNode = null;
+        var safetyLoading = false;
+        var safetyWaiting = null;
+        function feedSafety(v) {
+          if (safety) {
+            safety.receive(v);
+            return;
+          }
+          if (!v.safety && !v.safetyRound && v.epoch === undefined) return;
+          var waiting = (safetyWaiting = safetyWaiting || {});
+          if (v.epoch !== undefined) waiting.epoch = v.epoch;
+          if (v.safety) waiting.safety = v.safety;
+          if (v.safetyRound) waiting.safetyRound = v.safetyRound;
+          if (waiting.safety) loadSafety(state.token);
+        }
+        function loadSafety(token) {
+          if (safetyLoading) return;
+          safetyLoading = true;
+          import("/table-safety.js")
+            .then(function (module) {
+              if (safety || !safetyWaiting || state.token !== token) return;
+              safety = new module.TableSafety({
+                send: function (command) {
+                  return state.live ? state.live.send(command) : false;
+                },
+              });
+              safetyNode = module.mountTableSafety({
+                parent: document.querySelector("header.bar"),
+              });
+              safety.attach(safetyNode);
+              safety.connected(!state.offline);
+              safety.receive(safetyWaiting);
+              safetyWaiting = null;
+            })
+            .catch(function () {})
+            .finally(function () {
+              safetyLoading = false;
+            });
+        }
+        function stopSafety() {
+          if (safety) safety.dispose();
+          if (safetyNode) safetyNode.remove();
+          safety = null;
+          safetyNode = null;
+          safetyWaiting = null;
+        }
+
         function availableCharacters() {
           if (
             !state.token ||
@@ -2325,11 +2496,48 @@
           }
         }
 
+        // The page works without its marks, so a failed load only hides them.
+        async function startMarks(token) {
+          try {
+            const module = await import("/read-marks.js");
+            if (token !== state.token || state.marks) return;
+            state.newPages = module.newPages;
+            state.marks = new module.ReadMarks();
+            // Seated as joined, so a pairing in the first frame is seen as one.
+            state.marks.seat(
+              state.playerId,
+              state.name,
+              state.joinedAs || state.name,
+            );
+            state.marks.onChange(function () {
+              renderFilters();
+              renderList();
+            });
+          } catch (e) {}
+        }
+
+        // A guest's record holds nothing yet when nothing was shared. Keep
+        // that with the seat, so a reload does not take what came meanwhile
+        // for a first visit. The token is this seat at this table only.
+        function listMarks(token) {
+          var key = "cf.readSeat";
+          var resumed = false;
+          try {
+            // Only the first list after a load: a later one can be for
+            // someone else the GM has given this seat to.
+            resumed = !state.listed && sessionStorage.getItem(key) === token;
+            sessionStorage.setItem(key, token);
+          } catch (e) {}
+          state.listed = true;
+          state.marks.list(state.elements, resumed);
+        }
+
         async function runTable(token) {
           var failures = 0;
           while (state.token === token) {
             var socket;
             try {
+              if (!state.marks) await startMarks(token);
               var module = await import("/table-live.js");
               var auth = await json("/api/live/ticket", {
                 method: "POST",
@@ -2350,6 +2558,8 @@
                 feedChat(v);
                 if (games) games.connected(true);
                 feedGames(v);
+                if (safety) safety.connected(true);
+                feedSafety(v);
                 var playerId =
                   v.playerId === undefined ? state.playerId : v.playerId;
                 var playerName = module.livePlayerName(
@@ -2365,6 +2575,7 @@
                     ? " · " + playerName
                     : "";
                   deniedSheets.clear();
+                  state.marks?.seat(state.playerId, state.name);
                 }
                 if (v.delta) {
                   const opened = state.openId && byId(state.openId);
@@ -2391,6 +2602,9 @@
                     }
                   }
                   state.elements = module.applyDelta(state.elements, v.delta);
+                  // Every socket and every change of person starts with a
+                  // reset: the whole list, never part of one.
+                  if (v.delta.reset && state.marks) listMarks(token);
                   renderFilters();
                   renderList();
                   if (state.openId && !byId(state.openId)) clearReader();
@@ -2456,6 +2670,7 @@
               }
               if (chat) chat.connected(false);
               if (games) games.connected(false);
+              if (safety) safety.connected(false);
             } finally {
               if (socket) socket.close();
               if (state.live === socket) state.live = null;
@@ -2507,33 +2722,60 @@
         }
 
         // ---- List ----------------------------------------------------------
+        /** The pages this browser has not opened; null while marks are hidden. */
+        function unreadPages() {
+          var read = state.marks && state.marks.read;
+          if (!read) return null;
+          return state.newPages(state.elements, read, function (e) {
+            return ownsNote(e) || ownsSheet(e);
+          });
+        }
+
+        $("mark-read").addEventListener("click", function () {
+          var ids = (unreadPages() || []).map(function (e) {
+            return e.id;
+          });
+          if (state.marks) state.marks.open(ids);
+          // The button goes with the marks; keep a keyboard in place.
+          var filter = $("filters").querySelector('[data-filter="new"]');
+          if (filter) filter.focus();
+        });
+
         function renderFilters() {
+          var unread = unreadPages();
+          if (!unread && state.filter === "new") state.filter = null;
+          $("new-count").textContent =
+            unread && unread.length ? unread.length + " new" : "";
+          $("mark-read").hidden = !unread || !unread.length;
           var counts = {};
           state.elements.forEach(function (e) {
             counts[e.type] = (counts[e.type] || 0) + 1;
           });
           var f = $("filters");
+          // The strip is built again on every change; give the focus back.
+          var focused = f.contains(document.activeElement)
+            ? document.activeElement.dataset.filter
+            : null;
           f.innerHTML = "";
-          var all = document.createElement("button");
-          all.textContent = "All " + state.elements.length;
-          all.className = state.filter === null ? "active" : "";
-          all.onclick = function () {
-            state.filter = null;
-            renderFilters();
-            renderList();
-          };
-          f.appendChild(all);
-          KINDS.forEach(function (k) {
-            if (!counts[k[0]]) return;
+          function add(filter, text) {
             var b = document.createElement("button");
-            b.textContent = k[2] + " " + counts[k[0]];
-            b.className = state.filter === k[0] ? "active" : "";
+            b.type = "button";
+            b.dataset.filter = filter || "";
+            b.textContent = text;
+            b.className = state.filter === filter ? "active" : "";
+            b.setAttribute("aria-pressed", String(state.filter === filter));
             b.onclick = function () {
-              state.filter = k[0];
+              state.filter = filter;
               renderFilters();
               renderList();
             };
             f.appendChild(b);
+            if (focused === b.dataset.filter) b.focus({ preventScroll: true });
+          }
+          add(null, "All " + state.elements.length);
+          if (unread) add("new", "New " + unread.length);
+          KINDS.forEach(function (k) {
+            if (counts[k[0]]) add(k[0], k[2] + " " + counts[k[0]]);
           });
         }
 
@@ -2567,8 +2809,13 @@
         function renderList() {
           var ul = $("list");
           ul.innerHTML = "";
+          var unread = new Set(unreadPages() || []);
+          var onlyNew = state.filter === "new";
           var items = state.elements.filter(function (e) {
-            if (state.filter && e.type !== state.filter) return false;
+            if (
+              onlyNew ? !unread.has(e) : state.filter && e.type !== state.filter
+            )
+              return false;
             if (!state.query) return true;
             return (
               e.name.toLowerCase().indexOf(state.query) >= 0 ||
@@ -2583,9 +2830,11 @@
           if (items.length === 0) {
             var li0 = document.createElement("li");
             li0.className = "status";
-            li0.textContent = state.elements.length
-              ? "No matches."
-              : "The GM has not shared anything yet.";
+            li0.textContent = !state.elements.length
+              ? "The GM has not shared anything yet."
+              : onlyNew && !unread.size
+                ? "Nothing new. You have opened everything here."
+                : "No matches.";
             ul.appendChild(li0);
             return;
           }
@@ -2604,6 +2853,15 @@
             t.appendChild(nm);
             t.appendChild(kd);
             b.appendChild(t);
+            if (unread.has(e)) {
+              var dot = document.createElement("span");
+              dot.className = "new-dot";
+              var word = document.createElement("span");
+              word.className = "sr-only";
+              word.textContent = "New";
+              dot.appendChild(word);
+              b.appendChild(dot);
+            }
             b.onclick = function () {
               openElement(e.id);
             };
@@ -2702,6 +2960,8 @@
               closeGames();
               $("reader").hidden = false;
               renderElement(el);
+              // Read once its body is on screen, not when it is picked.
+              state.marks?.open([el.id]);
               $("list-view").hidden = true;
               $("back").hidden = false;
               if (!silent) window.scrollTo(0, 0);

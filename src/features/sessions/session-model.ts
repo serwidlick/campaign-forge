@@ -134,6 +134,25 @@ export function bySessionNumber(a: ElementSummary, b: ElementSummary): number {
   return an - bn;
 }
 
+/** The most recent played session: highest number, else latest date. */
+export function latestPlayedSession(
+  elements: ElementSummary[],
+): ElementSummary | null {
+  const played = elements.filter(
+    (e) => e.type === "session" && readSession(e).status === "played",
+  );
+  if (played.length === 0) return null;
+  const numbered = played.filter((e) => readSession(e).number !== null);
+  if (numbered.length > 0) {
+    return numbered.sort(bySessionNumber)[numbered.length - 1] ?? null;
+  }
+  return (
+    played.sort((a, b) =>
+      (readSession(b).date ?? "").localeCompare(readSession(a).date ?? ""),
+    )[0] ?? null
+  );
+}
+
 /** Name as shown in lists: sessions are prefixed with their number. */
 export function displayName(e: ElementSummary): string {
   if (e.type === "session") {

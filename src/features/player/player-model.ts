@@ -12,6 +12,7 @@
  */
 import { Lexer, walkTokens, type Token } from "marked";
 import { published } from "@/features/map/fog-model";
+import type { ReadMarks } from "@/lib/read-marks.js";
 import { storage, table } from "@/lib/tauri";
 import { audienceOf } from "@/features/table/players-model";
 import type {
@@ -34,6 +35,9 @@ export interface PlayerSource {
   playerId?: string | null;
   /** The campaign's paired players, for naming a sheet's owner. */
   players?: PlayerName[];
+  /** What this device has opened, for the "New" marks. Only at a joined
+   *  table: the GM's preview shows no marks and records nothing. */
+  readMarks?: ReadMarks;
   /** Saves the sheet of a character this player owns. */
   updateSheet?(
     id: string,
@@ -236,9 +240,11 @@ export function remoteSource(
   playerName: string,
   playerId: string | null = null,
   players: PlayerName[] = [],
+  readMarks?: ReadMarks,
 ): PlayerSource {
   return {
     elements,
+    readMarks,
     readElement: (id) => table.fetchElement(id),
     readAsset: (path) => table.fetchAsset(path),
     playerName,

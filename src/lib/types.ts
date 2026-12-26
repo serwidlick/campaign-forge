@@ -36,7 +36,8 @@ export interface ElementMeta {
   tags: string[];
   createdAt: string;
   updatedAt: string;
-  /** Path relative to the campaign root, forward slashes. */
+  /** Path relative to the campaign root, forward slashes. Missing on pages
+   *  a player receives. */
   path: string;
   /**
    * Kind-specific frontmatter fields, flattened onto the object by the Rust
@@ -187,6 +188,7 @@ export const RESERVED_ELEMENT_KEYS = new Set([
   "tags",
   "createdAt",
   "updatedAt",
+  "playerUpdatedAt",
   "path",
   "links",
   "body",
@@ -383,6 +385,9 @@ export interface TablePlayer {
   gm: boolean;
   /** At least one live socket is open for this seat right now. */
   online: boolean;
+  /** Its app has the pause button and shows pauses. Absent from hosts older
+   *  than the safety tools. */
+  safetyV1?: boolean;
 }
 
 /** Someone at the table, as everyone there sees them. Mirrors `RosterEntry`
@@ -868,6 +873,8 @@ export interface HostStatus {
   gameRules?: GameRules;
   gameCatalogue?: GameInfo[];
   gameRooms?: GameRoom[];
+  /** The pause and Ask the table. Absent from hosts older than them. */
+  safety?: HostSafety;
 }
 
 export interface FoundTable {
@@ -945,7 +952,75 @@ export interface TableChange {
   /** The plugins switched on for this player: on the first frame and
    *  whenever the GM changes the set. Players only. */
   plugins?: SharedPlugin[];
+  /** The pause, its button and the agreed list: on the first frame and on
+   *  every change. Hosts older than the safety tools never send it. */
+  safety?: SafetyFrame;
+  /** Ask the table's round; `review` only on a GM's device. */
+  safetyRound?: { open: string | null; review?: SafetyEntry[] };
+  /** Answers to this socket's `safetyAnswer` commands. */
+  safetyAcks?: { submission: string; error?: string }[];
 }
+
+// ---- Safety ------------------------------------------------------------------
+// Mirrors src-tauri/src/storage/safety.rs, table/share/safety.rs and
+// table/server/safety.rs. None of it ever names who asked for a pause.
+
+export interface SafetyFrame {
+  pauseEnabled: boolean;
+  pause: { id: string } | null;
+  /** People who could press the button right now. */
+  canPause: number;
+  /** Whether this device is given the agreed list. */
+  listed: boolean;
+  lines: string[];
+  veils: string[];
+}
+
+export interface SafetyEntry {
+  id: string;
+  text: string;
+}
+
+export type SafetyList = "lines" | "veils";
+
+/** The GM's settings, as the Safety panel edits them. */
+export interface SafetySettings {
+  pause: boolean;
+  lines: SafetyEntry[];
+  veils: SafetyEntry[];
+  /** Entries in `campaign.json` that cannot be read. */
+  unreadable: number;
+  /** The setting is not an object: edits are refused until it is repaired. */
+  broken: boolean;
+}
+
+export type SafetyEdit =
+  | { do: "pause"; on: boolean }
+  | { do: "add"; list: SafetyList; text: string }
+  | { do: "edit"; id: string; text: string }
+  | { do: "move"; id: string; to: SafetyList }
+  | { do: "remove"; id: string };
+
+/** What a GM's window knows of the pause and of Ask the table. */
+export interface HostSafety {
+  pause: { id: string } | null;
+  canPause: number;
+  /** The open round's id. */
+  round: string | null;
+  review: SafetyEntry[];
+}
+
+export type SafetyRoundAction =
+  | { do: "open" }
+  | { do: "close"; id: string }
+  | {
+      do: "accept";
+      campaignId: string;
+      id: string;
+      list: SafetyList;
+      text: string;
+    }
+  | { do: "discard"; id: string };
 
 // ---- Plugins ---------------------------------------------------------------
 // Mirrors src-tauri/src/storage/plugins.rs and src-tauri/src/table/share/plugins.rs.
@@ -1105,7 +1180,16 @@ export type TableCommand =
       room: string;
       move: unknown;
     }
-  | { t: "gameWatch"; epoch: number; room: string | null };
+  | { t: "gameWatch"; epoch: number; room: string | null }
+  | { t: "safetyPause"; epoch: number }
+  | { t: "safetyResume"; epoch: number; id: string }
+  | {
+      t: "safetyAnswer";
+      epoch: number;
+      round: string;
+      submission: string;
+      entries: string[];
+    };
 
 /**
  * What a player sends to write or change a note of their own at the table.

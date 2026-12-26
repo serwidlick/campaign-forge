@@ -149,6 +149,7 @@ impl OpenCampaign {
             extra: fields,
             created_at: now.clone(),
             updated_at: now,
+            player_updated_at: None,
         };
         let doc = elements::document(&meta, &body)?;
         elements::check_unique(&self.root, &id, self.index.get(&id).map(PathBuf::as_path))?;

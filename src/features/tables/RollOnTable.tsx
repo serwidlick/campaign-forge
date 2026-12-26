@@ -4,8 +4,8 @@ import { useId, useMemo, useState } from "react";
 import { Button } from "@/components/Button";
 import {
   insertNotice,
-  type InsertOutcome,
-} from "@/features/bible/insert-result";
+  type PlacedOutcome,
+} from "@/features/bible/insert-block";
 import { storage } from "@/lib/tauri";
 import { RANDOM_TABLE_KIND, type ElementSummary } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
@@ -30,7 +30,7 @@ export function RollOnTable({
   insert,
   close,
 }: {
-  insert: (markdown: string) => InsertOutcome;
+  insert: (markdown: string) => PlacedOutcome;
   close: () => void;
 }) {
   const elements = useCampaignStore((s) => s.elements);
