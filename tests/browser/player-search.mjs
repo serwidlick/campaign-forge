@@ -75,6 +75,7 @@ async function app(viewport, query) {
   const tab = await open(viewport);
   await mount(tab, "tests/browser/read-marks-fixture.jsx", {
     "@/lib/table-games.css?url": 'export default ""',
+    "@/lib/table-safety.css?url": 'export default ""',
   });
   await tab.goto(origin + "/" + query);
   await tab.waitForFunction(() => window.share);

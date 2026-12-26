@@ -342,3 +342,19 @@ fn how_long_a_thousand_pages_take() {
         println!("{query}: {found} in {:?}", start.elapsed());
     }
 }
+
+#[test]
+fn a_random_table_is_searched_as_players_receive_it() {
+    let (_folder, state) = campaign();
+    let table =
+        |extra: Value, name: &str, body: &str| page(&state, "random-table", name, extra, body);
+    let rows = "| d6 | Rumour |\n| --- | --- |\n| 1-6 | Smugglers land crates |\n";
+    table(json!({}), "Private", rows);
+    table(json!({"shared": true}), "Open", rows);
+    let sections = format!("{rows}\n## Players know\n\nPeople gossip here.\n");
+    table(json!({"shared": true}), "Partly", &sections);
+    for viewer in [None, Some(&MIRA)] {
+        assert_eq!(names(&state, "smugglers", viewer), ["Open"]);
+        assert_eq!(names(&state, "gossip", viewer), ["Partly"]);
+    }
+}
