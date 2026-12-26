@@ -9,29 +9,31 @@ import { flushCaptures, unsentCaptures } from "@/stores/capture-store";
 
 /** Tauri waits for this callback before destroying the desktop window. */
 export async function handleWindowClose(event: CloseRequestedEvent) {
+  if (!(await readyToClose())) event.preventDefault();
+}
+
+/**
+ * Saves what is still waiting, and asks about anything that can't be saved.
+ * Everything that ends the app has to come through here first.
+ */
+export async function readyToClose(): Promise<boolean> {
   if (useCampaignStore.getState().backingUp) {
-    event.preventDefault();
     useCampaignStore.setState({
       backupNotice: "Close the window after the backup finishes.",
     });
-    return;
+    return false;
   }
   // Cancellation may have to wait for a disk write. Keep the app usable
   // while it drains and check all edits (including new ones) afterwards.
   if (
     mediaBusy() &&
     (document.querySelector("dialog[open]") || !(await stopMediaWorkForExit()))
-  ) {
-    event.preventDefault();
-    return;
-  }
+  )
+    return false;
   // Fields such as tags and initiative commit their drafts on blur.
   const focused = document.activeElement;
   if (focused instanceof HTMLElement) focused.blur();
-  if (!(await leaveSceneEditor())) {
-    event.preventDefault();
-    return;
-  }
+  if (!(await leaveSceneEditor())) return false;
 
   // Player notes and owned sheets save directly to the host.
   const saves = await Promise.allSettled([
@@ -44,12 +46,11 @@ export async function handleWindowClose(event: CloseRequestedEvent) {
     (save) => save.status === "fulfilled" && save.value,
   );
   const lines = unsentCaptures();
-  if (
-    mediaBusy() ||
-    useCampaignStore.getState().backingUp ||
-    ((!edits || lines > 0) && !window.confirm(closeWarning(edits, lines)))
-  )
-    event.preventDefault();
+  return (
+    !mediaBusy() &&
+    !useCampaignStore.getState().backingUp &&
+    ((edits && !lines) || window.confirm(closeWarning(edits, lines)))
+  );
 }
 
 function closeWarning(edits: boolean, lines: number): string {

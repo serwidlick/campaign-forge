@@ -20,6 +20,7 @@ const {
   storage,
   table,
   handleWindowClose,
+  useUpdateStore,
   registerEditorFlush,
   useCampaignStore: campaigns,
   useCaptureStore: store,
@@ -349,6 +350,55 @@ test("closing the window tries once more, then asks, and counts typed text", asy
   await close();
   assert.deepEqual(texts(), ["one"]);
   assert.deepEqual([cancelled, prompts.length], [1, 1]);
+});
+
+test("an update waits for unsaved lines, and asks before it drops any", async () => {
+  open(HARBOUR);
+  const steps = [];
+  const update = {
+    version: "9.9.9",
+    download: async () => {
+      steps.push("download");
+      // Typed while the package was on its way.
+      if (steps.length === 1) type("one");
+    },
+    install: async () => {
+      steps.push("install");
+      throw new Error("no installer here");
+    },
+  };
+  const install = async () => {
+    await useUpdateStore.getState().install();
+    return useUpdateStore.getState().phase;
+  };
+  useUpdateStore.setState({ update, phase: "available" });
+  host.before = () => {
+    throw new Error("disk full");
+  };
+  assert.equal(await install(), "available", "the GM can go on");
+  assert.deepEqual(steps, ["download"]);
+  assert.match(prompts[0], /1 captured line is not saved/);
+  assert.equal(unsentCaptures(), 1);
+
+  // Saved in the meantime: nothing to ask, and no second download.
+  host.before = null;
+  assert.equal(await install(), "error");
+  assert.deepEqual(steps, ["download", "install"]);
+  assert.deepEqual(texts(), ["one"]);
+  assert.equal(prompts.length, 1);
+
+  // Agreeing to lose what can't be saved installs it. A used package is
+  // fetched again.
+  host.before = () => {
+    throw new Error("disk full");
+  };
+  type("two");
+  await settle();
+  answer = true;
+  await install();
+  assert.deepEqual(steps.slice(2), ["download", "install"]);
+  assert.equal(prompts.length, 2);
+  useUpdateStore.setState({ update: null, phase: "idle" });
 });
 
 test("leaving the table with lines waiting asks first and keeps them", async () => {
