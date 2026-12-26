@@ -1879,6 +1879,15 @@ mod tests {
         patch(json!({"gmName":"Mira"}), json!({"gmName":null})).unwrap();
         assert!(patch(json!({"players":stale}), json!({"players":[]})).is_err());
         assert!(patch(json!({"calendar":null}), json!({"calendar":null})).is_err());
+        // The app tries a small edit again when it recognises this refusal.
+        let types = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../src/lib/types.ts"));
+        let words = types
+            .split_once("const SETTING_CHANGED = \"")
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .unwrap()
+            .0;
+        let refusal = patch(json!({"travel":null}), json!({"travel":{}})).unwrap_err();
+        assert!(!words.is_empty() && refusal.to_string().contains(words));
         assert!(patch(json!({}), json!({"players":[]})).is_err());
         let fresh = AppState::default();
         let reopened = fresh.open_campaign(root.path()).unwrap();
