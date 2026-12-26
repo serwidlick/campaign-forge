@@ -60,6 +60,7 @@ pub use model::{
     CampaignMeta, CampaignPatch, Element, ElementMeta, ElementSummary, Extra, SaveElementInput,
 };
 pub use search::SearchHit;
+pub(crate) use search::excerpt_around;
 pub(crate) use sheets::CharacterCommit;
 pub use trash::TrashedElement;
 

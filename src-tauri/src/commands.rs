@@ -509,6 +509,19 @@ pub fn list_shared_elements(
     share::shared_summaries(&state, viewer.as_ref()).map_err(to_command_error)
 }
 
+/// The search of that preview, answered as the table server would.
+#[tauri::command]
+pub async fn search_shared_elements(
+    app: AppHandle,
+    query: String,
+    player_id: Option<String>,
+) -> CommandResult<Vec<share::search::TextMatch>> {
+    off_main_thread(app, move |state| {
+        share::search::preview_search(state, &query, player_id.as_deref())
+    })
+    .await
+}
+
 #[tauri::command]
 pub fn read_shared_element(
     state: State<'_, AppState>,

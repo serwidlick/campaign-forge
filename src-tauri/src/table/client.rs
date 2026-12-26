@@ -20,6 +20,7 @@ use crate::identity::{DeviceKey, device_label};
 
 use super::server::{Challenge, JoinResponse, TableChange, TableInfo};
 use super::share::NoteInput;
+use super::share::search::TextMatch;
 
 /// Error text the frontend recognises as "the table closed".
 pub const CLOSED_ERROR: &str = "TABLE_CLOSED";
@@ -259,6 +260,23 @@ impl Session {
             return Err(describe(resp).await);
         }
         resp.json().await.map(Some).map_err(|e| e.to_string())
+    }
+
+    /// Shared pages with these words in their text. Only for a host whose
+    /// `TableInfo` says it can.
+    pub async fn search(&self, query: &str) -> Result<Vec<TextMatch>, String> {
+        let resp = self
+            .http
+            .post(format!("{}/api/search", self.base))
+            .bearer_auth(&self.token)
+            .json(&serde_json::json!({ "query": query }))
+            .send()
+            .await
+            .map_err(connection_error)?;
+        if !resp.status().is_success() {
+            return Err(describe(resp).await);
+        }
+        resp.json().await.map_err(|e| e.to_string())
     }
 
     pub async fn asset(&self, path: &str) -> Result<Vec<u8>, String> {
@@ -665,6 +683,7 @@ mod tests {
             info: TableInfo {
                 playback_revision: Some(super::super::PLAYBACK_REVISION),
                 map_fog_v1: false,
+                search_v1: false,
                 live_protocol: None,
                 name: "Echo".into(),
                 system: None,

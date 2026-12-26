@@ -34,6 +34,7 @@ impl PlayerView {
     fn update(&mut self, entries: Vec<share::Shared>, reset: bool) -> PlayerDelta {
         let mut next = HashMap::with_capacity(entries.len());
         let mut upserts = Vec::new();
+        let mut versions = HashMap::new();
         let visible = share::shared_ids(&entries);
         for shared in entries {
             // A link or map pin can change visibility without its own file changing.
@@ -49,12 +50,14 @@ impl PlayerView {
                     let page = shared.player_version(&visible);
                     if !reset && !(same && before.is_some_and(|b| b.page == page)) {
                         upserts.push(shared.summary.clone());
+                        versions.insert(id.clone(), page.clone());
                     }
                     page
                 }
             };
             if reset {
                 upserts.push(shared.summary);
+                versions.insert(id.clone(), page.clone());
             }
             next.insert(
                 id,
@@ -72,6 +75,8 @@ impl PlayerView {
             reset,
             upserts,
             removed,
+            versions,
+            scheme: Some(share::VERSION_SCHEME),
         }
     }
 }
