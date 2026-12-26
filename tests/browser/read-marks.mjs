@@ -57,6 +57,7 @@ async function app(viewport, query = "") {
   await mount(tab, "tests/browser/read-marks-fixture.jsx", {
     // The harness serves one stylesheet, the app's own.
     "@/lib/table-games.css?url": 'export default ""',
+    "@/lib/table-safety.css?url": 'export default ""',
   });
   await tab.addInitScript((read) => {
     if (!localStorage.getItem("cf.read.player:tam"))

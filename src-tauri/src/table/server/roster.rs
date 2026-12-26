@@ -204,6 +204,12 @@ fn publish<R: tauri::Runtime>(s: &Served<R>) -> Option<Instant> {
     // no longer lists, and take them out of their games.
     s.messages.set_present(&roster);
     s.games.set_present(&roster, Instant::now(), unix_ms());
+    // Counted here rather than from the roster, which does not say whether
+    // any of a person's devices has the pause button.
+    s.safety.set_can_pause(safety::people_who_can_pause(
+        seats_guard.values(),
+        &registry,
+    ));
     drop(seats_guard);
     let changed = s.roster.tx.send_if_modified(|current| {
         if *current == roster {

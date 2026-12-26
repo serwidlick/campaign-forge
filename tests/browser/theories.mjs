@@ -28,6 +28,7 @@ async function open(viewport, query = "", options = {}) {
   tab.on("pageerror", (error) => failures.push(error.message));
   await mount(tab, "tests/browser/theories-fixture.jsx", {
     "@/lib/table-games.css?url": 'export default ""',
+    "@/lib/table-safety.css?url": 'export default ""',
     // Only an Android build can be a TV.
     ...(query === "?tv" && {
       "@/lib/platform": `export * from ${JSON.stringify(path.resolve("src/lib/platform.ts"))}; export const isTv = true;`,
@@ -434,6 +435,7 @@ async function androidBack() {
   });
   await mount(tab, "tests/browser/theories-fixture.jsx", {
     "@/lib/table-games.css?url": 'export default ""',
+    "@/lib/table-safety.css?url": 'export default ""',
   });
   await tab.goto(origin + "/");
   const back = () =>

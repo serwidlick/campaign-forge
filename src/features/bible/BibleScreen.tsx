@@ -3,6 +3,7 @@ import {
   BookOpen,
   CalendarDays,
   ChevronLeft,
+  Dices,
   Eye,
   FileArchive,
   FileUp,
@@ -19,6 +20,7 @@ import {
   Sparkles,
   Swords,
   Trash2,
+  UserPlus,
   X,
 } from "lucide-react";
 import {
@@ -26,6 +28,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
@@ -37,6 +40,7 @@ import { ErrorBanner } from "@/components/ErrorBanner";
 import { Rail, RailButton, RailDivider, RailSpacer } from "@/components/Rail";
 import { ThemePicker } from "@/components/ThemePicker";
 import { deferredPanel } from "@/components/deferred-panel";
+import { ImproviseNpc } from "@/features/improvise/ImproviseNpc";
 import { JournalList } from "@/features/journal/JournalList";
 import { isShared, localPreviewSource } from "@/features/player/player-model";
 import { PluginsScreen } from "@/features/plugins/PluginsScreen";
@@ -70,6 +74,9 @@ import { calendarOf } from "@/features/timeline/calendar-model";
 import { CalendarSettings } from "@/features/timeline/CalendarSettings";
 import { TimelineList } from "@/features/timeline/TimelineList";
 import { sortForList } from "@/features/sessions/session-model";
+import { OraclePanel } from "@/features/solo/OraclePanel";
+import { readSolo } from "@/features/solo/solo-setting";
+import { useSoloStore } from "@/features/solo/solo-store";
 import { inTauri, isMobile } from "@/lib/platform";
 import { storage } from "@/lib/tauri";
 import {
@@ -154,7 +161,7 @@ export function BibleScreen() {
   const rules = rulesOf(campaign);
   // Opens on the table panel when the welcome screen asked for it
   // ("Continue and host"); the request is consumed here so a later campaign
-  // opens on its elements as usual.
+  // opens on its elements as usual, or on its journal for solo play.
   const [view, updateView] = useState<
     | "elements"
     | "timeline"
@@ -166,7 +173,11 @@ export function BibleScreen() {
     | "import"
     | "prep"
     | "trash"
-  >(() => useCampaignStore.getState().landing ?? "elements");
+  >(
+    () =>
+      useCampaignStore.getState().landing ??
+      (readSolo(campaign).enabled ? "journal" : "elements"),
+  );
   const setLanding = useCampaignStore((s) => s.setLanding);
   useEffect(() => setLanding(null), [setLanding]);
   const hosting = useTableStore((s) => s.hosting);
@@ -224,6 +235,25 @@ export function BibleScreen() {
         updateCalendarOpen(false);
       }),
     [],
+  );
+  const [improvising, setImprovising] = useState(false);
+  const improviseButton = useRef<HTMLButtonElement>(null);
+  /** Where the keyboard returns to when the NPC panel closes. */
+  const improviseOpener = useRef<HTMLElement | null>(null);
+  const oracleButton = useRef<HTMLButtonElement>(null);
+  const oracleOpen = useSoloStore((s) => s.open);
+  const setOracleOpen = useSoloStore((s) => s.setOpen);
+  const withOracle = view === "journal" && readSolo(campaign).enabled;
+  const oracleShown = withOracle && oracleOpen;
+  const improvisePanel = improvising && (
+    <ImproviseNpc
+      docked={oracleShown}
+      onClose={() => {
+        setImprovising(false);
+        const opener = improviseOpener.current;
+        (opener?.isConnected ? opener : improviseButton.current)?.focus();
+      }}
+    />
   );
   /** Prep's sessions, kept here so a look at the player preview does not
    *  forget them. Each opening is a fresh page. */
@@ -1030,7 +1060,7 @@ export function BibleScreen() {
           <Panel minSize={420} className="flex flex-col bg-ink-950">
             {/* The table bar: where the table stands, and the player preview,
               always in reach while running a session. */}
-            <div className="flex items-center gap-2 border-b border-ink-800 bg-ink-900/60 px-3 py-1 text-xs">
+            <div className="flex flex-wrap items-center gap-2 border-b border-ink-800 bg-ink-900/60 px-3 py-1 text-xs">
               <span className="truncate text-ink-400">
                 {view === "table"
                   ? "Table"
@@ -1101,6 +1131,31 @@ export function BibleScreen() {
                   Host a table
                 </button>
               )}
+              {withOracle && (
+                <button
+                  ref={oracleButton}
+                  type="button"
+                  aria-expanded={oracleOpen}
+                  onClick={() => setOracleOpen(!oracleOpen)}
+                  title="Ask a question, take a prompt or roll a table"
+                  className="flex items-center gap-1 whitespace-nowrap rounded-md border border-ink-700 px-2 py-0.5 text-[11px] text-ink-200 transition-colors hover:bg-ink-800"
+                >
+                  <Dices size={12} /> Oracle
+                </button>
+              )}
+              <button
+                ref={improviseButton}
+                type="button"
+                aria-expanded={improvising}
+                onClick={(e) => {
+                  improviseOpener.current = e.currentTarget;
+                  setImprovising((open) => !open);
+                }}
+                title="Roll a name, a want and a quirk"
+                className="flex items-center gap-1 whitespace-nowrap rounded-md border border-ink-700 px-2 py-0.5 text-[11px] text-ink-200 transition-colors hover:bg-ink-800"
+              >
+                <UserPlus size={12} /> Improvise NPC
+              </button>
               <button
                 type="button"
                 onClick={() => setPlayerPreview(true)}
@@ -1219,6 +1274,36 @@ export function BibleScreen() {
             </Group>
           </Panel>
 
+          {/* ---- Oracle, for solo play --------------------------------- */}
+          {oracleShown && (
+            <>
+              <Separator className={SEPARATOR_CLASS} />
+              <Panel defaultSize={300} minSize={250} maxSize={480}>
+                {/* An improvised NPC shares this column, so it covers
+                    neither the Oracle nor the entry. */}
+                <div className="flex h-full flex-col">
+                  <div className="min-h-0 flex-1">
+                    <OraclePanel
+                      onClose={() => {
+                        setOracleOpen(false);
+                        oracleButton.current?.focus();
+                      }}
+                      onImprovise={(opener) => {
+                        improviseOpener.current = opener;
+                        setImprovising(true);
+                      }}
+                    />
+                  </div>
+                  {improvisePanel && (
+                    <div className="h-1/2 border-t border-ink-700">
+                      {improvisePanel}
+                    </div>
+                  )}
+                </div>
+              </Panel>
+            </>
+          )}
+
           {/* ---- Assistant --------------------------------------------- */}
           {agentOpen && (
             <>
@@ -1230,6 +1315,7 @@ export function BibleScreen() {
           )}
         </Group>
       </div>
+      {!oracleShown && improvisePanel}
       {mancerName !== null && (
         <Charactermancer5e
           initialName={mancerName}
