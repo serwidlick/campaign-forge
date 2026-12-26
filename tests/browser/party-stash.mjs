@@ -84,6 +84,47 @@ try {
   );
   assert.notEqual(gifts[0].id, gifts[1].id);
 
+  // The first answer gets lost, and so does the stash. What is left can't be
+  // trusted then, so the same gift is sent again and nothing else.
+  const shareOut = async (gp) => {
+    await press(gm, "Add something");
+    await gm.getByRole("radio", { name: "Coins" }).check();
+    await gm.getByLabel("gp", { exact: true }).fill(String(gp));
+    await press(gm, "Add");
+    const row = gm.getByRole("listitem").filter({ hasText: `${gp} gp` });
+    await press(row, "Give to…");
+    await row.getByRole("checkbox", { name: "Split evenly" }).check();
+    return row;
+  };
+  const shares = () =>
+    page.evaluate(() => {
+      const { id } = window.file.entries.at(-1);
+      return window.file.claims
+        .filter((c) => c.entry === id)
+        .map((c) => [c.character, c.coins.gp]);
+    });
+  let pot = await shareOut(41);
+  await page.evaluate(() => (window.lost = window.unread = true));
+  await press(pot, "Split");
+  await pot.getByText("Ash may or may not have 20 gp.").waitFor();
+  assert.ok(await pot.getByRole("checkbox", { name: "Ash" }).isDisabled());
+  await shot("gm-unsure.png");
+  await page.evaluate(() => (window.unread = false));
+  await press(pot, "Try again");
+  await gm.getByText("20 gp, given to Birch").waitFor();
+  const both = (n) => [
+    ["ash", n],
+    ["birch", n],
+  ];
+  assert.deepEqual(await shares(), both(20));
+  // Only the answer gets lost: the stash itself says that it arrived.
+  pot = await shareOut(63);
+  await page.evaluate(() => (window.lost = true));
+  await press(pot, "Split");
+  await gm.getByText("31 gp, given to Birch").waitFor();
+  assert.deepEqual(await shares(), both(31));
+  assert.equal(await gm.getByRole("alert").count(), 0);
+
   // Ask me first.
   await gm.getByLabel(/Ask me first/).check();
   await player.getByText("The GM decides who gets what.").waitFor();

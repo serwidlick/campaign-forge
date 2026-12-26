@@ -101,7 +101,10 @@ function done(result) {
   window.changed?.({ elementIds: [], stashChanged: true });
   return result;
 }
-stash.read = async () => view();
+stash.read = async () => {
+  if (window.unread) throw "The table can’t be reached.";
+  return view();
+};
 stash.edit = async (_, change) => {
   window.log.push(change);
   if (window.failure) throw window.failure;
@@ -143,8 +146,13 @@ const claim = (input, extra) =>
 stash.give = async ({ campaignId: _, ...input }) => {
   window.log.push(input);
   const owner = pages.find((p) => p.id === input.character).sheet.owner;
-  claim(input, { given: true, state: "done", by: owner, byName: owner });
+  // The host carries out a repeated ID once.
+  if (!file.claims.some((c) => c.id === input.id))
+    claim(input, { given: true, state: "done", by: owner, byName: owner });
   publish();
+  const lost = window.lost;
+  window.lost = false;
+  if (lost) throw "The table can’t be reached.";
   return view();
 };
 stash.settle = async (_, id, action) => {
