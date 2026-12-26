@@ -4,10 +4,7 @@ This roadmap covers version 0.8.0. **Available** means present in that version. 
 
 ## What comes next
 
-Five features are in open pull requests:
-
-- [Quick capture](https://github.com/serwidlick/campaign-forge/pull/160) writes down one line during play and sorts it later.
-- [Quest status](https://github.com/serwidlick/campaign-forge/pull/156), [relationships between pages](https://github.com/serwidlick/campaign-forge/pull/158), [player theories](https://github.com/serwidlick/campaign-forge/pull/159) and [secrets](https://github.com/serwidlick/campaign-forge/pull/161) store private details in a page's frontmatter. Hosts on 0.7.4 or older can send those details to players. Version 0.8.0 is the first to hold them back, so these four wait until it has been out for a full release.
+Four features are in open pull requests: [quest status](https://github.com/serwidlick/campaign-forge/pull/156), [relationships between pages](https://github.com/serwidlick/campaign-forge/pull/158), [player theories](https://github.com/serwidlick/campaign-forge/pull/159) and [secrets](https://github.com/serwidlick/campaign-forge/pull/161) store private details in a page's frontmatter. Hosts on 0.7.4 or older can send those details to players. Version 0.8.0 is the first to hold them back, so these four wait until it has been out for a full release.
 
 The [project structure plan](docs/plans/project-structure.md) tracks playback consistency, library reads, scene editing, screen controls and media recovery. See the [architecture guide](docs/architecture.md) for the responsibilities of each module.
 
@@ -65,6 +62,7 @@ The [feature plans](docs/plans/README.md) give the delivery order, shared privac
 | 25. [Faction clocks and the world review](docs/timeline-and-calendar.md#moving-the-date)                                  | Available | Move the date and approve, edit or skip what comes due.                                                                                                                                                             |
 | 26. [Improvised NPCs](docs/world-bible.md#improvising-an-npc) and [solo play](docs/sessions-and-journals.md#playing-solo) | Available | Roll an NPC over any page, or play alone with an oracle.                                                                                                                                                            |
 | 27. [Drawn battle maps](docs/maps.md#drawing)                                                                             | Available | Draw walls, rooms and terrain on a blank sheet or imported artwork. Showing drawings on the phone browser page and on plain map layers in scenes, moving a finished drawing and walls that block sight remain open. |
+| 34. [Quick capture](docs/sessions-and-journals.md#capture-a-line-during-play)                                             | Available | Write down one line during play without leaving the page, and sort the lines later.                                                                                                                                 |
 
 ## At the table
 
