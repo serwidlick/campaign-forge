@@ -87,6 +87,8 @@ struct Host {
     roster: std::sync::Arc<server::RosterHub>,
     messages: std::sync::Arc<server::MessageHub>,
     games: std::sync::Arc<server::GamesHub>,
+    safety: std::sync::Arc<server::SafetyHub>,
+    safety_rounds: std::sync::Arc<server::RoundHub>,
     /// The hosting window's own seen reports (their rate limit).
     host_seen: Mutex<server::messages::ChatView>,
     /// Kept alive while hosting; dropping it unregisters the service.
@@ -127,6 +129,8 @@ pub struct HostStatus {
     pub game_rules: server::games::GameRules,
     pub game_catalogue: &'static [server::games::GameInfo],
     pub game_rooms: Vec<server::games::RoomView>,
+    /// The pause and Ask the table, with nothing about who.
+    pub safety: server::safety::HostSafety,
 }
 
 impl Host {
@@ -153,6 +157,7 @@ impl Host {
             game_rules: games.rules,
             game_catalogue: games.catalogue,
             game_rooms: games.rooms,
+            safety: server::safety::host_view(&self.safety, &self.safety_rounds),
         }
     }
 }
@@ -240,6 +245,8 @@ pub async fn table_start_hosting(
         roster: running.roster,
         messages: running.messages,
         games: running.games,
+        safety: running.safety,
+        safety_rounds: running.safety_rounds,
         host_seen: Mutex::default(),
         registration,
         announce_error,
@@ -383,9 +390,9 @@ impl TableState {
     /// Pairs a connected device with a player: an existing one (`player_id`)
     /// or a new one named `name`. From then on that device joins without a
     /// code and counts as that player for audiences and character ownership.
-    pub fn bind_device(
+    pub fn bind_device<R: tauri::Runtime>(
         &self,
-        app: &AppHandle,
+        app: &AppHandle<R>,
         connection_id: &str,
         player_id: Option<&str>,
         name: Option<&str>,
@@ -741,6 +748,91 @@ pub fn table_game_close(table: State<'_, TableState>, room: String) -> CommandRe
         .close(None, &room, std::time::Instant::now(), server::unix_ms())
         .map_err(|why| why.message())?;
     Ok(host.status())
+}
+
+// ---- Safety ------------------------------------------------------------------
+
+/// The hosting GM pauses the table: the same pause a player's button
+/// raises. Prints and returns nothing about it.
+#[tauri::command]
+pub fn table_safety_pause(app: AppHandle, table: State<'_, TableState>) -> CommandResult<()> {
+    let enabled = server::safety::enabled_now(&app.state::<AppState>());
+    let guard = hosting(&table)?;
+    let host = guard.as_ref().expect("checked");
+    host.safety.set_enabled(enabled);
+    host.safety.pause();
+    Ok(())
+}
+
+/// The hosting GM ends the pause `id`, and no newer one.
+#[tauri::command]
+pub fn table_safety_resume(table: State<'_, TableState>, id: String) -> CommandResult<()> {
+    let guard = hosting(&table)?;
+    guard.as_ref().expect("checked").safety.resume(&id);
+    Ok(())
+}
+
+/// What a GM does with a round of Ask the table.
+#[derive(Debug, serde::Deserialize)]
+#[serde(tag = "do", rename_all = "camelCase", deny_unknown_fields)]
+pub enum RoundAction {
+    Open,
+    Close {
+        id: String,
+    },
+    /// Saves a reviewed entry, reworded or not, in one of the lists.
+    #[serde(rename_all = "camelCase")]
+    Accept {
+        campaign_id: String,
+        id: String,
+        list: crate::storage::safety::List,
+        text: String,
+    },
+    Discard {
+        id: String,
+    },
+}
+
+impl TableState {
+    /// Runs one round action, for the hosting window or a joined GM.
+    pub fn safety_round(&self, state: &AppState, action: RoundAction) -> CommandResult<()> {
+        let rounds = {
+            let guard = hosting(self)?;
+            guard.as_ref().expect("checked").safety_rounds.clone()
+        };
+        let gone = || "Another GM has already gone through that entry.".to_owned();
+        match action {
+            RoundAction::Open => rounds.open(),
+            RoundAction::Close { id } => rounds.close(&id),
+            RoundAction::Discard { id } => {
+                rounds.take(&id).ok_or_else(gone)?;
+            }
+            RoundAction::Accept {
+                campaign_id,
+                id,
+                list,
+                text,
+            } => {
+                // Out of the review first, so two GMs can't both save it.
+                let entry = rounds.take(&id).ok_or_else(gone)?;
+                let add = crate::storage::safety::SafetyEdit::Add { list, text };
+                if let Err(e) = state.edit_table_safety(&campaign_id, &add) {
+                    rounds.put_back(entry);
+                    return Err(e.to_string());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[tauri::command]
+pub fn table_safety_round(
+    app: AppHandle,
+    table: State<'_, TableState>,
+    action: RoundAction,
+) -> CommandResult<()> {
+    table.safety_round(&app.state::<AppState>(), action)
 }
 
 /// Whether players may message each other (the GM always may, and may
