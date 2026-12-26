@@ -16,7 +16,10 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::pdf;
-use crate::storage::{AppState, Conversation, DiskChanges, Extra, MAX_IMAGE_BYTES};
+use crate::storage::{
+    AppState, CaptureRef, Conversation, DiskChanges, Extra, MAX_IMAGE_BYTES, NewCapture, Settle,
+    StashError, StorageError,
+};
 use crate::watcher::FILES_CHANGED_EVENT;
 
 use super::TableState;
@@ -157,6 +160,29 @@ struct SetAudience {
     audience: crate::storage::plugins::Audience,
 }
 
+fn stash_error(e: StashError) -> ApiError {
+    match e {
+        StashError::Storage(e) => storage_error(e),
+        StashError::Taken(_) => ApiError(StatusCode::CONFLICT, e.to_string()),
+        _ => bad_request(e.to_string()),
+    }
+}
+
+/// The stash as one player, or anyone, would see it: for the GM's preview.
+pub fn shared_stash(
+    state: &AppState,
+    player_id: Option<&str>,
+) -> Result<Option<share::stash::SharedStash>, StorageError> {
+    let registry = players::load(state);
+    let viewer = player_id
+        .and_then(|id| players::find_by_id(&registry, id))
+        .map(|p| share::Viewer {
+            name: &p.name,
+            player_id: Some(&p.id),
+        });
+    share::stash::preview(state, viewer.as_ref())
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct EditSafety {
@@ -187,6 +213,31 @@ pub async fn call<R: Runtime>(
             notify(app, DiskChanges::campaign());
             ok(plugins)
         }
+        "read_stash" => ok(state.read_stash().map_err(stash_error)?),
+        "edit_stash" | "give_stash" | "settle_stash" => {
+            #[derive(Deserialize)]
+            struct Input {
+                input: Value,
+            }
+            let a: Input = args(args_json)?;
+            let before = state.version();
+            let result = match command {
+                "edit_stash" => state.edit_stash(args(a.input)?),
+                "give_stash" => state.give_stash(args(a.input)?),
+                _ => state.settle_stash(args(a.input)?),
+            };
+            // Also after a failure: it may have got half way.
+            let note = state.changes_since(before);
+            if !note.is_empty() {
+                notify(app, note);
+            }
+            ok(result.map_err(stash_error)?)
+        }
+        "shared_stash" => {
+            let a: SharedList = args(args_json)?;
+            ok(shared_stash(&state, a.player_id.as_deref()).map_err(storage_error)?)
+        }
+
         "table_safety" => ok(state.table_safety().map_err(storage_error)?),
         "edit_table_safety" => {
             let a: EditSafety = args(args_json)?;
@@ -345,6 +396,11 @@ pub async fn call<R: Runtime>(
             state.delete_conversation(&a.id).map_err(storage_error)?;
             ok(())
         }
+        "list_captures"
+        | "append_capture"
+        | "edit_capture"
+        | "settle_capture"
+        | "prepare_capture_sort" => captures(app, command, args_json),
         "list_shared_elements" => {
             let a: SharedList = args(args_json)?;
             let registry = players::load(&state);
@@ -394,6 +450,91 @@ pub async fn call<R: Runtime>(
         "table_players" => ok(players::load(&state)),
         super::clocks::VERSION | super::clocks::RESOLVE | super::clocks::FINISH => {
             super::clocks::call(app, command, args_json)
+        }
+        other => Err(ApiError(
+            StatusCode::NOT_FOUND,
+            format!("no such command over the table: {other}"),
+        )),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListCaptures {
+    campaign_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AppendCapture {
+    campaign_id: String,
+    line: NewCapture,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EditCapture {
+    campaign_id: String,
+    line: CaptureRef,
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SettleCapture {
+    campaign_id: String,
+    lines: Vec<CaptureRef>,
+    outcome: Settle,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PrepareSort {
+    campaign_id: String,
+    target: String,
+    lines: Vec<CaptureRef>,
+    confirmed: Option<share::Readers>,
+}
+
+/// The captured-line commands. Every one names the campaign the GM was
+/// looking at, so a line kept back while the host was away can never land in
+/// another campaign opened since.
+pub(super) fn captures<R: Runtime>(
+    app: &AppHandle<R>,
+    command: &str,
+    args_json: Value,
+) -> Result<Value, ApiError> {
+    let state = app.state::<AppState>();
+    let changed = |result: Result<Value, crate::storage::StorageError>| {
+        // Also after a failure: some of the files may have been written.
+        notify(app, DiskChanges::captures());
+        result.map_err(storage_error)
+    };
+    match command {
+        "list_captures" => {
+            let a: ListCaptures = args(args_json)?;
+            ok(state.list_captures(&a.campaign_id).map_err(storage_error)?)
+        }
+        "prepare_capture_sort" => {
+            let a: PrepareSort = args(args_json)?;
+            ok(state
+                .prepare_capture_sort(&a.campaign_id, &a.target, &a.lines, a.confirmed.as_ref())
+                .map_err(storage_error)?)
+        }
+        "append_capture" => {
+            let a: AppendCapture = args(args_json)?;
+            let line = state.append_capture(&a.campaign_id, &a.line);
+            changed(line.and_then(|line| Ok(serde_json::to_value(line)?)))
+        }
+        "edit_capture" => {
+            let a: EditCapture = args(args_json)?;
+            let list = state.edit_capture(&a.campaign_id, &a.line, &a.text);
+            changed(list.and_then(|list| Ok(serde_json::to_value(list)?)))
+        }
+        "settle_capture" => {
+            let a: SettleCapture = args(args_json)?;
+            let list = state.settle_capture(&a.campaign_id, &a.lines, a.outcome);
+            changed(list.and_then(|list| Ok(serde_json::to_value(list)?)))
         }
         other => Err(ApiError(
             StatusCode::NOT_FOUND,

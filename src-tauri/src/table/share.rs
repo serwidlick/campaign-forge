@@ -53,6 +53,11 @@
 //!   is on for: everyone, the GMs among themselves, the players among
 //!   themselves, or nobody. The host checks it on every send and every
 //!   frame, and again when the GM changes the setting.
+//! - The party stash ([`stash`]) reaches a player only while its plugin is
+//!   on for them, and then only what the GM offers: a public name, amounts,
+//!   weight and public notes. Its Item page is named only to someone who can
+//!   open that page. Prepared entries, the GM's notes, whose character took
+//!   something and every other claim's ID stay with the GM.
 //! - A pause ([`safety`]) reaches every device in the same words, and never
 //!   says who asked for it: nothing here knows. The agreed list goes to
 //!   paired players and people who entered the join code, as text without
@@ -72,6 +77,7 @@ pub mod roster;
 pub mod safety;
 pub(crate) mod scene;
 pub mod search;
+pub mod stash;
 
 /// A display receives one verified prepared fragment, never an original,
 /// path or a disk offset selected by the receiver.
@@ -89,6 +95,7 @@ pub(crate) fn playback_segment(
     }
     Ok(bytes)
 }
+pub(crate) use markdown::place_captured;
 pub use roster::{RosterEntry, RosterHost, RosterSeat, build_roster};
 
 use serde::{Deserialize, Serialize};
@@ -184,6 +191,62 @@ fn audience_matches(extra: &Extra, viewer: Option<&Viewer<'_>>) -> bool {
         included |= id == player;
     }
     included
+}
+
+/// Who, besides the GM, reads the place on a page a captured line goes to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Readers {
+    /// Everyone at the table; `players` is empty then.
+    pub everyone: bool,
+    /// Their names, for the GM to confirm.
+    pub players: Vec<String>,
+}
+
+/// The players who would read a captured line put on this page outside its
+/// player section, or `None` when only the GM would. A page without that
+/// section is public in full once shared, and a note is always whole to the
+/// player who wrote it.
+pub(crate) fn readers_of_capture(
+    meta: &ElementMeta,
+    whole_body: bool,
+    players: &[super::players::PlayerRecord],
+) -> Option<Readers> {
+    let extra = &meta.extra;
+    let name = |id: &str| {
+        players
+            .iter()
+            .find(|p| p.id == id)
+            .map_or_else(|| id.to_owned(), |p| p.name.clone())
+    };
+    let mut names = Vec::new();
+    if meta.kind == NOTE_KIND
+        && let Some(author) = extra.get("author").and_then(Value::as_str)
+        && !author.trim().is_empty()
+    {
+        names.push(name(author.trim()));
+    }
+    let published = extra.get("fog").and_then(|fog| fog.get("published")) == Some(&json!(true));
+    if whole_body && !gm_only(&meta.kind, extra) && (is_shared(extra) || published) {
+        let ids = extra.get("audience").and_then(Value::as_array);
+        match ids {
+            // A broken list blocks sharing for now. Mending it would not ask
+            // about this line again, so ask as if it were open to all.
+            Some(ids) if !ids.is_empty() && ids.iter().all(Value::is_string) => {
+                names.extend(ids.iter().filter_map(Value::as_str).map(name));
+            }
+            _ => {
+                return Some(Readers {
+                    everyone: true,
+                    players: Vec::new(),
+                });
+            }
+        }
+    }
+    names.dedup();
+    (!names.is_empty()).then_some(Readers {
+        everyone: false,
+        players: names,
+    })
 }
 
 /// Whether `extra` names the viewer as its `author`: their player id since
@@ -682,7 +745,7 @@ pub fn can_edit_sheet(e: &Element, viewer: &Viewer<'_>) -> bool {
     })
 }
 
-fn sheet_owner(extra: &Extra) -> Option<&str> {
+pub(crate) fn sheet_owner(extra: &Extra) -> Option<&str> {
     extra
         .get("sheet")
         .and_then(Value::as_object)

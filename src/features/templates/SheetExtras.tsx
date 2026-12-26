@@ -1,4 +1,5 @@
 import { X } from "lucide-react";
+import { RowItemLink } from "@/features/stash/RowItemLink";
 import { SheetActions } from "./SheetActions";
 import { Proficiencies, Resources } from "./SheetResources";
 import {
@@ -50,9 +51,14 @@ const WIDE_CELL = "col-span-2 @2xl:col-span-1";
 export function SheetExtras({
   sheet,
   update,
+  character,
+  asGm,
 }: {
   sheet: Sheet5e;
   update: Update;
+  character: string;
+  /** The GM's own editor, not a player's view of the sheet. */
+  asGm: boolean;
 }) {
   return (
     <div className="space-y-3">
@@ -61,7 +67,12 @@ export function SheetExtras({
       <SheetActions sheet={sheet} update={update} />
       <Features sheet={sheet} update={update} />
       <Spellcasting sheet={sheet} update={update} />
-      <Inventory sheet={sheet} update={update} />
+      <Inventory
+        sheet={sheet}
+        update={update}
+        character={character}
+        asGm={asGm}
+      />
       <Personality sheet={sheet} update={update} />
       <Status sheet={sheet} update={update} />
     </div>
@@ -565,7 +576,17 @@ function Spellcasting({ sheet, update }: { sheet: Sheet5e; update: Update }) {
 
 const COINS = ["pp", "gp", "ep", "sp", "cp"] as const;
 
-function Inventory({ sheet, update }: { sheet: Sheet5e; update: Update }) {
+function Inventory({
+  sheet,
+  update,
+  character,
+  asGm,
+}: {
+  sheet: Sheet5e;
+  update: Update;
+  character: string;
+  asGm: boolean;
+}) {
   const set = (id: string, patch: Partial<Sheet5e["inventory"][number]>) =>
     update((s) => ({
       ...s,
@@ -660,6 +681,12 @@ function Inventory({ sheet, update }: { sheet: Sheet5e; update: Update }) {
           >
             <X size={13} />
           </button>
+          <RowItemLink
+            character={character}
+            row={i.id}
+            name={i.name}
+            asGm={asGm}
+          />
         </div>
       ))}
       <AddButton

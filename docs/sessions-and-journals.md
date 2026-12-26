@@ -34,6 +34,29 @@ Ways to write one:
 
 Entries are ordinary elements, so they take @-links, pictures and sharing like anything else. You can share an entry with the group as a recap. The [export plan](plans/campaign-and-handout-exports.md) covers proposed printable recaps and arc collections.
 
+## Capture a line during play
+
+When something comes up at the table, press **Ctrl+J** (Cmd+J on a Mac), type one line and press **Enter**. The box opens over whatever you are doing, so the map or page behind it stays as it was. It stays open for the next line. **Escape** closes it and puts you back where you were typing; a line you had not entered is there the next time. The **Capture** button at the bottom of the window does the same, and **Now playing** has one of its own. Use the button when the shortcut does nothing, for instance after clicking inside a PDF. Other dialogs have to be closed first.
+
+A line can hold 2,000 characters. Pasted text becomes one line. The box says **Saved** once the line is in the campaign's [captures folder](your-files.md#captures).
+
+If a line cannot be saved, it is listed in the box under **Not saved yet**, and the number stays next to the button. Those lines exist only in that window. **Retry** tries again and **Copy all** puts them on the clipboard. The app asks before you close the window or the campaign while any are left, but a crash loses them. A GM [working from a second machine](playing-at-the-table.md#running-the-table-from-a-second-machine) can keep capturing while the host is out of reach; the lines are sent when it is back.
+
+Players never see captures. The box is not there in the player preview, on players' devices, on a TV or in the Android app.
+
+### Sort captured lines
+
+**Captures** in the sidebar lists the lines still waiting, oldest first, with their number on the button. For each one:
+
+- **Add to page** puts it under a **Captured** heading on a page you pick. The session you played that day is suggested first.
+- **New page** makes a page of any kind and puts the line on it.
+- **Add to journal** starts a journal entry for that day's session, or for the campaign. Tick several lines to put them in one entry together.
+- **Edit** changes the text, **Discard** settles the line without putting it anywhere, and **Copy** copies it.
+
+A line goes above the page's **Players know** section, never into it. If a page has no such section and is shared, or is a player's own note, its readers would see the line. The app then names them and adds the line only if you agree. If it cannot tell where the player section begins, it asks you to edit the page yourself.
+
+Sorted lines move to the **Sorted** list at the bottom and stay in the file. **Put back** makes one wait again; the page it went to keeps its copy. While the hosting computer is out of reach you can read the list but not sort it.
+
 ## Playing solo
 
 If you play without a group, open **Journal** and turn on **Solo play** at the top of the list. The switch belongs to the campaign, which from then on opens on its journal with the newest entry in view. **Continue & host** still opens the table. If you have not written today, **Start today’s entry** makes the page; opening the campaign never does. Turn the switch off at any time. Your pages stay as they are.
@@ -58,6 +81,7 @@ To change the odds or the words, open **Choose oracle tables…** and pick a tab
 At the top are the two sessions it is about. The **last session** is the played one with the highest number, or the latest date if none has a number. The **next session** is the planned one with the lowest number above that, or else the earliest date from today onwards. Pick another in either menu; your choice lasts until you close the page.
 
 - **Last time** shows every journal entry that belongs to the last session, newest first and in full. Without one, it shows the session's own page. Pictures are marked, not shown; open the entry to see how it is written.
+- **Waiting captures** are the lines you [captured](#capture-a-line-during-play) and have not sorted yet, from any day.
 - **Unfinished beats** are the last session's beats you have not ticked off. [Carry them over](#carry-a-beat-over) from here.
 - **Open quests** are all quests that are not complete or dropped. Those linked from either session, their journal entries or their arcs come first, with the pages that link to them. [Set a quest's status](#quest-status) from here.
 - **Characters likely** lists NPCs with the reasons they may appear: they are in an encounter on an unfinished beat of either session, or linked from the next session, the last session, its journal entries, an open quest that recent play links to, or the next session's arc.
@@ -90,6 +114,33 @@ The rest of the quest is left as it is, including anything you are typing on its
 Players never receive the status, even when the quest is shared, and setting it does not mark the page as changed for them or alter a screen. An arc has its own public status with two of the same words: a quest marked active or complete that you turn into an arc shows players that word once the page is shared.
 
 **Update every computer that hosts this campaign before you host again. Older versions can send quest status to players.** The app says so the first time you set a status in a campaign. If you joined as a GM from another computer, the buttons appear only when the host is new enough to keep the status private, and work only while you are connected to it.
+
+## Loose ends
+
+**Loose ends** lists pages that play may have left behind: quests nobody has touched lately, NPCs who turned up once, and pages nothing points to. Open it from the top of the **Everything** view. It follows fixed rules over your own files, does not use the assistant, and never changes or deletes a page.
+
+Only links count. A page is mentioned in a session when it is linked with **@**, in either direction, with something that records that session:
+
+- the session's own page
+- a journal entry that belongs to the session
+- a campaign or arc journal entry with a date, which goes to the latest session played on or before that date
+- an encounter on one of its beats, once the beat is ticked off or the fight is running or done. Everyone in that fight is mentioned too.
+
+A name typed as plain text is missed. So is a link in a session you have not marked **Played**.
+
+The page counts sessions, not days, so a group that meets monthly does not see everything go stale. The last 3 played sessions are recent. Choose any number from 1 to 10 at the top of the page.
+
+- **Quiet quests** are quests no recent session mentions. Quests marked [complete or dropped](#quest-status), and quests made on or after the date of the oldest recent session, are left out.
+- **Seen once** lists NPCs mentioned in exactly one session, before the recent ones. Player characters, factions and locations are not checked.
+- **Nothing links here** lists pages that no other page links to and that no arc, journal, beat, encounter, map pin, territory, [faction clock](timeline-and-calendar.md#moving-the-date), [scene](playing-at-the-table.md#prepare-and-switch-scenes) or [party stash](playing-at-the-table.md#party-stash) uses. The stash counts only while its plugin is on. Arcs, sessions, journal entries, notes, random tables, player characters and events with an in-world date are left out. If the page says scenes are not checked, the computer hosting your campaign needs a newer version of the app.
+
+The first two lists start once you have played as many sessions as you chose. Sessions are ordered by number. One without a number goes by its date, and one with neither is left out; the page tells you how many.
+
+Under a quiet quest or an NPC seen once, **Search notes for this name** finds pages that have the name in their text without a link. Open one and link the name to have it counted. The search does not read beats.
+
+**Dismiss** takes a result off its list, with **Undo** beside it. Everything you dismiss is kept under **Dismissed** at the bottom, where **Restore** brings it back. A quest or NPC also comes back by itself if a later session mentions it and it then meets the rule again. A page nothing links to stays dismissed until you restore it.
+
+Click a name to open the page in place of the list, or Ctrl+click to open it beside the list and keep both in view. Players never see this page or what you dismiss. Your choices are saved in [`campaign.json`](your-files.md#campaign-settings).
 
 ## Showing play on the timeline
 

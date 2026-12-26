@@ -1,20 +1,15 @@
 import { ClipboardList, Plus, X } from "lucide-react";
-import {
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type MouseEvent,
-  type ReactNode,
-} from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/Button";
+import { Empty, PageLink, Section, type Open } from "@/components/PageSection";
+import { WaitingCaptures } from "@/features/capture/WaitingCaptures";
 import {
   formatIsoDate,
   readJournal,
   todayIso,
 } from "@/features/journal/journal-model";
+import { sessionTag } from "@/features/sessions/play-record";
 import { beatKey, isCarried } from "@/features/sessions/carry-beat";
 import {
   displayName,
@@ -24,6 +19,7 @@ import {
 } from "@/features/sessions/session-model";
 import type { ElementSummary } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
+import { useWaitingCaptures } from "@/stores/capture-store";
 
 import { CarryButton } from "./CarryButton";
 import { OpenQuests } from "./OpenQuests";
@@ -34,7 +30,6 @@ import {
   likelyCharacters,
   openQuests,
   prepSessions,
-  sessionTag,
   sessionsWithStatus,
   unfinishedBeats,
   type PrepChoice,
@@ -51,8 +46,6 @@ const ROLE_LABELS: Record<BeatRole, string | null> = {
   cliffhanger: "Cliffhanger",
 };
 
-type Open = (id: string, pane: boolean) => void;
-
 /**
  * "Prep next session": what happened last time and what it leaves open, on
  * one page. The rules are in `prep-model.ts`. It can write three things: a
@@ -62,15 +55,19 @@ export function PrepPanel({
   choice,
   onChoose,
   onClose,
+  onCaptures,
 }: {
   choice: PrepChoice;
   onChoose: (choice: PrepChoice) => void;
   onClose: () => void;
+  /** Opens the view that sorts captured lines. */
+  onCaptures?: () => void;
 }) {
   const elements = useCampaignStore((s) => s.elements);
   const navigate = useCampaignStore((s) => s.navigate);
   const holdMain = useCampaignStore((s) => s.holdMain);
   const [showAll, setShowAll] = useState(false);
+  const waiting = useWaitingCaptures();
   const { offline, busy, notice, carry, addSession } = useCarry();
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -198,6 +195,21 @@ export function PrepPanel({
               After you play one, open it and switch Planned to Played.
             </Empty>
           )}
+
+          <Section
+            title="Waiting captures"
+            count={waiting.length}
+            action={
+              waiting.length > 0 &&
+              onCaptures && (
+                <Button size="sm" variant="ghost" onClick={onCaptures}>
+                  Sort them
+                </Button>
+              )
+            }
+          >
+            <WaitingCaptures />
+          </Section>
 
           <Section title="Unfinished beats" count={unfinished.length}>
             {last && unfinished.length > 0 ? (
@@ -414,54 +426,6 @@ function SessionMenu({
         })}
       </select>
     </label>
-  );
-}
-
-function Section({
-  title,
-  count,
-  action,
-  children,
-}: {
-  title: string;
-  count?: number;
-  action?: ReactNode;
-  children: ReactNode;
-}) {
-  const id = useId();
-  return (
-    <section aria-labelledby={id} className="space-y-3">
-      <div className="flex items-baseline justify-between gap-3 border-b border-ink-800 pb-2">
-        <h2
-          id={id}
-          className="shrink-0 text-[11px] font-semibold uppercase tracking-wider text-ink-300"
-        >
-          {title}
-          {count ? (
-            <span className="ml-2 font-normal text-ink-600">{count}</span>
-          ) : null}
-        </h2>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-function Empty({ children }: { children: ReactNode }) {
-  return <p className="text-sm text-ink-500">{children}</p>;
-}
-
-function PageLink({ page, onOpen }: { page: ElementSummary; onOpen: Open }) {
-  return (
-    <button
-      type="button"
-      onClick={(e: MouseEvent) => onOpen(page.id, e.ctrlKey || e.metaKey)}
-      title="Click to open · Ctrl+click to open beside"
-      className="min-w-0 max-w-full truncate text-left text-sm text-ember-300 hover:underline"
-    >
-      {displayName(page)}
-    </button>
   );
 }
 

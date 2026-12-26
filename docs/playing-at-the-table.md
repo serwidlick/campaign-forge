@@ -666,6 +666,38 @@ To ask someone to your game while your room waits for players, press **Invite** 
 
 Games are made to be dropped: **Back to the table** keeps everything where it was, and the GM showing you something brings you back and opens it. Leaving a game under way ends it for everyone in it, and leaving the table does the same. If the person who opened a room leaves before it starts, the room passes to whoever has been seated longest, and it closes once the last person leaves. You can be in one game at a time, and watch any. Rooms that go quiet close on their own after a while, finished ones within a couple of minutes, and the GM can close any room from the host panel or switch the games off, which closes them all. Nothing about a game is written to the campaign folder.
 
+### Party stash
+
+The party stash holds what the group has found but nobody carries yet. Players take things from it, and what they take lands on their character sheet. Switch it on in **Plugins** at the edge of the window, then press **Open Party stash** there.
+
+- **Everyone** and **Players only** show players what you offer. Guests see it too. You keep the editor in both.
+- **GM only** lets you prepare in private. Players see nothing, not even that there is a stash.
+- **Off** hides it. The file stays where it is.
+
+Press **Add something** and choose an item or coins. An item can point at one of your Item pages, or just have a name. Under **Name for the players**, the editor shows what players will read: the name you type, or the page's title if that page is shared with everyone, or else **Unidentified item**. A private page's title never reaches players. **Your notes** are never shown to them either.
+
+What you add is **Prepared**, which means only you see it. **Offer** opens it to the players and **Withdraw** takes it back. You can't lower an amount below what has been claimed already.
+
+**Give to…** puts all or part of an entry on a player character's sheet yourself. For coins, **Split evenly** gives each character you tick the same amount. Whatever doesn't divide stays in the stash.
+
+**Claimed** lists who took what. **Undo** takes it off the sheet and puts it back. If the row or the coins on the sheet have changed since, Undo stops and says why. Fix the sheet by hand, then press **Return to stash only**, which leaves the sheet alone.
+
+Turn on **Ask me first** to decide each claim yourself. Requests appear under **Waiting for you**, with **Approve** and **Refuse**. A request sets nothing aside, so whoever you approve first gets it.
+
+If the app or the computer stops halfway through a claim, the stash sorts it out the next time you open the campaign. When it can't tell whether the sheet has the item, the claim appears under **Interrupted** and stays set aside. Look at the sheet, then press **Finish** if the character has it or **Put back** if not.
+
+#### Taking something
+
+Players open the stash with **Party stash**, in the banner of the app or at the top of the phone page. Choose how much, and which character if you have more than one, then press **Take it**. The button reads **Claiming…** until the GM's machine has saved both the stash and your sheet. An item becomes a new row in your inventory, and coins are added to what you have. **Put back** returns something you took. If the connection drops, press the button again: the same claim never counts twice.
+
+You need a character the GM has assigned to you. Without one you can look but not take. Unsaved changes on your sheet are saved first. If they can't be, nothing is claimed and your changes stay open. Everyone sees which player took something, but not for which character.
+
+If an item has a page that you can open, **Open page** shows it, and so does **Open item page** on its row of your sheet.
+
+#### Campaigns without D&D sheets
+
+In a campaign with generic rules nothing is written to a character. The stash itself keeps who holds what, and players need a paired device to take things. Name your own coins under **Coins, separated by commas**, such as crowns or credits. If you switch the campaign to D&D 5e later, those coins stay in the stash, but a sheet has no place for them until you enter them again as pp, gp, ep, sp or cp.
+
 ## Players and devices
 
 Players need no account. Every copy of the app makes itself a key the first time it runs and keeps it in the operating system's credential store. When someone joins your table, from the app or from the phone page, their row in **At the table** shows their device and a **Pair as new player** button (or a dropdown to attach the device to a player you already have). Pairing writes the player, with their device, into `campaign.json`, so it travels with the folder.
@@ -695,7 +727,7 @@ On a phone or tablet, open your assigned character in the browser. Other charact
 - **Attacks and actions** shows each weapon’s listed bonus and damage. Saving throws tell you who rolls and which DC to use. **Roll healing** shows a local result for supported dice formulas. Adjust HP and mark any spent slot yourself.
 - **Spell slots used** lets you mark spent slots. You can also edit temporary HP, hit dice, death saves, inspiration, conditions, exhaustion, inventory and coins. Use the app for other sheet changes.
 
-Each edit saves to the GM’s character file after a short pause. Wait for **Saved** before closing the page. If your connection drops, keep this tab open and press **Retry** when you’re back online. If the host already received the edit, the phone confirms it on retry. If the values differ, open **Compare unsaved fields**. Copy any changes you need before choosing **Discard draft and reload**, then reapply them to the latest copy.
+Each edit saves to the GM’s character file after a short pause. Wait for **Saved** before closing the page. If your connection drops, keep this tab open and press **Retry** when you’re back online. If the host already received the edit, the phone confirms it on retry. If something else on the sheet changed meanwhile, such as an item from the [party stash](#party-stash), your edits are saved on top of it. Only when you and the GM changed the same value do you have to choose. Open **Compare unsaved fields** to see both. **Use the GM’s values there, keep my other edits** settles just those, and **Discard draft and reload** drops all your unsaved changes.
 
 ## Notes
 
@@ -731,6 +763,8 @@ The files can live on one machine while you run the session from another: a desk
 The laptop switches to the GM view on the spot, with a strip across the top naming the hosting machine. From then on it joins straight into the GM view with no code. Everything works as it does on the host: editing, creating and deleting elements, sharing and audiences, Show to players, pairing devices, the assistant with its saved conversations, importing pictures and PDFs from the laptop's own disk, the player preview. Opening or creating a campaign, starting and stopping the table and making a [ZIP backup](your-files.md#backups-and-cloud-drives) stay on the hosting machine. **Leave table** at the top of the sidebar takes the laptop back to its own campaigns.
 
 **Revoke GM** drops the laptop back to the player view immediately, connected or not. If the hosting machine stops hosting or goes to sleep, the laptop's strip says the connection was lost and edits wait until it is back; the usual version check keeps a late save from overwriting a newer one.
+
+[Captured lines](sessions-and-journals.md#capture-a-line-during-play) wait too, in the laptop's memory: the **Capture** button shows how many are **waiting for the host**, and they are sent in order when it is back. If the table closes or your GM access ends first, they stay at the bottom of the window with **Copy all**, and are sent only if you rejoin the same campaign as a GM. If the hosting computer runs an older version, the app asks you to update it.
 
 ### From a browser, with nothing installed
 

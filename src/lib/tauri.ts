@@ -26,6 +26,12 @@ import type { Cut, Scene } from "@/features/scenes/model";
 import { inTauri, isMobile, type PickedFile } from "./platform";
 import type {
   CampaignMeta,
+  Capture,
+  CaptureList,
+  CaptureOutcome,
+  CaptureReaders,
+  CaptureRef,
+  PreparedSort,
   PluginAudience,
   PluginSetting,
   ChatAck,
@@ -66,11 +72,28 @@ import type {
   TableSession,
   TextMatch,
   TrashedElement,
+  PackChoices,
+  PackDetails,
+  PackExportReview,
+  PackImportReview,
+  PackReport,
+  PackRow,
+  PackSelection,
+  PastPack,
   VaultChoices,
   VaultPreview,
   VaultReview,
   VaultScan,
 } from "./types";
+import type {
+  ClaimState,
+  SharedStash,
+  StashChange,
+  StashClaimInput,
+  StashGift,
+  StashSettlement,
+  StashView,
+} from "./stash-types";
 import { deviceLabel, web } from "./web-table";
 
 // ---- Where commands run ------------------------------------------------------
@@ -83,6 +106,11 @@ let remoteGm = false;
  */
 export function setRemoteGm(on: boolean): void {
   remoteGm = on;
+}
+
+/** Whether the campaign's commands go to another machine right now. */
+export function isRemoteGm(): boolean {
+  return remoteGm;
 }
 
 /** Commands about this machine, never sent over the table. */
@@ -156,6 +184,10 @@ async function webCommand(
         args.combatant as string,
         args.cell as [number, number],
       );
+    case "table_claim_stash":
+      return web.claimStash(args.claim as StashClaimInput);
+    case "table_return_stash":
+      return web.returnStash(args.claim as string);
     case "table_create_note":
       return web.createNote(args.input as NoteInput);
     case "table_update_note":
@@ -219,6 +251,12 @@ export function sceneCommand<T>(input: Record<string, unknown>): Promise<T> {
   return call<T>("scene_command", {
     input: { ...input, ...sceneCapabilities },
   });
+}
+
+/** The element ids saved scenes use, and how many scene files are damaged. */
+export interface ScenePages {
+  pages: string[];
+  unreadable: number;
 }
 
 /** Read-only GM projection. The host still rechecks any publication. */
@@ -378,6 +416,82 @@ export const vaultImport = {
   },
   properties(id: string) {
     return ipc<ImportedProperties | null>("imported_properties", { id });
+  },
+};
+
+/**
+ * Adventure packs, on the computer that holds the campaign. The host opens
+ * both file dialogs, so the window only ever holds a pack's token.
+ */
+export const adventurePack = {
+  contents(selection: PackSelection) {
+    return ipc<PackRow[]>("pack_contents", { selection });
+  },
+  past() {
+    return ipc<PastPack[]>("past_packs");
+  },
+  /** Builds the pack to read. `packId` makes the next release of it. */
+  review(
+    selection: PackSelection,
+    details: PackDetails,
+    packId: string | null,
+    signal: AbortSignal,
+    onProgress: (progress: ImportProgress) => void,
+  ) {
+    return importTask<PackExportReview>(
+      "review_pack",
+      { selection, details, packId },
+      signal,
+      onProgress,
+    );
+  },
+  /** The new file's name, or null when the GM closes the dialog. */
+  save(
+    token: string,
+    fileName: string,
+    rights: boolean,
+    signal: AbortSignal,
+    onProgress: (progress: ImportProgress) => void,
+  ) {
+    return importTask<string | null>(
+      "save_pack",
+      { token, fileName, rights },
+      signal,
+      onProgress,
+    );
+  },
+  /** Null when the GM closes the file picker. */
+  pick(signal: AbortSignal, onProgress: (progress: ImportProgress) => void) {
+    return importTask<PackImportReview | null>(
+      "pick_pack",
+      {},
+      signal,
+      onProgress,
+    );
+  },
+  /** One file of the open pack, byte for byte. */
+  file(token: string, path: string) {
+    return ipc<ArrayBuffer>("pack_file", { token, path });
+  },
+  /** One page as this campaign would get it. */
+  preview(token: string, id: string, choices: PackChoices) {
+    return ipc<string>("preview_pack_page", { token, id, choices });
+  },
+  run(
+    token: string,
+    choices: PackChoices,
+    signal: AbortSignal,
+    onProgress: (progress: ImportProgress) => void,
+  ) {
+    return importTask<PackReport>(
+      "import_pack",
+      { token, choices },
+      signal,
+      onProgress,
+    );
+  },
+  discard(token: string) {
+    return ipc<void>("discard_pack", { token });
   },
 };
 
@@ -759,6 +873,11 @@ export const storage = {
     return call<SearchHit[]>("search_elements", { query, limit });
   },
 
+  /** Which pages saved scenes use. A host older than this refuses it. */
+  listScenePages(campaignId: string) {
+    return sceneCommand<ScenePages>({ action: "pageReferences", campaignId });
+  },
+
   /** Raw bytes of an asset by campaign-relative path. */
   readAsset(path: string) {
     return remoteGm
@@ -833,6 +952,28 @@ export const plugins = {
       id,
       audience,
     });
+  },
+};
+
+/** The GM's side of the party stash, `stash/party.md`. */
+export const stash = {
+  read() {
+    return call<StashView>("read_stash");
+  },
+  edit(campaignId: string, change: StashChange) {
+    return call<StashView>("edit_stash", { input: { campaignId, change } });
+  },
+  give(input: StashGift) {
+    return call<StashView>("give_stash", { input });
+  },
+  settle(campaignId: string, claim: string, action: StashSettlement) {
+    return call<StashView>("settle_stash", {
+      input: { campaignId, claim, action },
+    });
+  },
+  /** What a player would see of it, or anyone; null while it is closed. */
+  shared(playerId: string | null) {
+    return call<SharedStash | null>("shared_stash", { playerId });
   },
 };
 
@@ -937,6 +1078,15 @@ export const table = {
   /** Player: move your own character's token on an encounter's battle map. */
   moveToken(encounter: string, combatant: string, cell: [number, number]) {
     return ipc<void>("table_move_token", { encounter, combatant, cell });
+  },
+  /** Player: take something from the party stash. Repeating a claim with the
+   *  same ID answers what became of the first one. */
+  claimStash(claim: StashClaimInput) {
+    return ipc<{ state: ClaimState }>("table_claim_stash", { claim });
+  },
+  /** Player: put back something you took, or withdraw a request. */
+  returnStash(claim: string) {
+    return ipc<{ state: ClaimState }>("table_return_stash", { claim });
   },
   /** Player: write a note into the GM's campaign folder, as yours. */
   createNote(input: NoteInput) {
@@ -1080,6 +1230,58 @@ export const conversations = {
   },
   delete(id: string) {
     return call<void>("delete_conversation", { id });
+  },
+};
+
+/** How long a captured line waits for an answer before it counts as unsent. */
+const CAPTURE_TIMEOUT_MS = 10_000;
+
+/** Lines the GM captured mid-session, in the campaign's `captures/`. Every
+ *  call names the campaign, and the host refuses it for any other. */
+export const captures = {
+  list(campaignId: string) {
+    return call<CaptureList>("list_captures", { campaignId });
+  },
+  /** Safe to repeat: the same line sent twice is saved once. */
+  async append(
+    campaignId: string,
+    line: { id: string; time: string; text: string },
+  ): Promise<Capture> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error("There was no answer in ten seconds.")),
+        CAPTURE_TIMEOUT_MS,
+      );
+    });
+    try {
+      return await Promise.race([
+        call<Capture>("append_capture", { campaignId, line }),
+        late,
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  },
+  edit(campaignId: string, line: CaptureRef, text: string) {
+    return call<CaptureList>("edit_capture", { campaignId, line, text });
+  },
+  settle(campaignId: string, lines: CaptureRef[], outcome: CaptureOutcome) {
+    return call<CaptureList>("settle_capture", { campaignId, lines, outcome });
+  },
+  /** Works out a page's text with the lines added. Writes nothing. */
+  prepareSort(
+    campaignId: string,
+    target: string,
+    lines: CaptureRef[],
+    confirmed?: CaptureReaders,
+  ) {
+    return call<PreparedSort>("prepare_capture_sort", {
+      campaignId,
+      target,
+      lines,
+      confirmed: confirmed ?? null,
+    });
   },
 };
 

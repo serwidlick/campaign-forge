@@ -6,7 +6,7 @@ A campaign is a folder. You can open it in any editor, put it in a cloud drive, 
 
 ```text
 my-campaign/
-  campaign.json              name, system, calendar, travel paces, clocks
+  campaign.json              name, system, calendar, travel paces, clocks, dismissed loose ends
   elements/
     character/
       harbourmaster-ivel.md
@@ -39,10 +39,16 @@ my-campaign/
     playlists/                ordered cues and private notes
     bookmarks/                saved camera positions
     .trash/                   deleted scene files
+  stash/
+    party.md                  the party stash and who took what
   imports/
-    b7f3…a20.json             what a vault import made, and its original properties
+    b7f3…a20.json             what a vault or pack import made
+  adventure-packs/
+    0d5e…c17.json             the choices behind a pack you made
   conversations/
     3f2b…e91.json             saved assistant conversations
+  captures/
+    2026-12-24.md             lines you captured that day
   .trash/
     location/old-mill.md      recently deleted elements, kept 30 days
 ```
@@ -103,11 +109,11 @@ Unknown keys are preserved, so other tools can add their own. If you share the p
 
 Links in bodies look like `[Name](cf://element/<id>)`. The id is the target's `id`. The text is just the label that was current when the link was made.
 
-A [random table](world-bible.md#random-tables) has `type: random-table` and no keys of its own. The app rolls the first Markdown table in the body, and the heading of its first column says how: dice, `Weight` or equal chances. Results are never written to the file.
+A [random table](world-bible.md#random-tables) has `type: random-table` and no keys of its own. The app rolls the first Markdown table in the body, and the heading of its first column says how: dice, `Weight` or equal chances. Rolling never writes to the file. Editing rows in the app rewrites only the lines of those rows.
 
 ## Campaign settings
 
-`campaign.json` holds the campaign's name, system, creation dates and settings: `rules` (`dnd5e` or `generic`), the `calendar` (months, weekdays, eras, today), `travel` (hours per day and the list of paces), `improvise` (the ids of the random tables chosen for [improvised NPCs](world-bible.md#improvising-an-npc)) and `solo`.
+`campaign.json` holds the campaign's name, system, creation dates and settings: `rules` (`dnd5e` or `generic`), the `calendar` (months, weekdays, eras, today), `travel` (hours per day and the list of paces), `improvise` (the ids of the random tables chosen for [improvised NPCs](world-bible.md#improvising-an-npc)), `solo` and `looseEnds`.
 
 `solo` holds the [solo play](sessions-and-journals.md#playing-solo) choices: `enabled`, `oracles` (the ids of the tables for `unlikely`, `even` and `likely`) and `prompt` (the ids of the action and theme tables, in that order). A missing or `null` id means the built-in table. The app reads anything but `enabled: true` as off. Oracle answers you add to an entry are ordinary quotes in its text. The app never reads them back, and they have no frontmatter keys.
 
@@ -122,6 +128,29 @@ A [random table](world-bible.md#random-tables) has `type: random-table` and no k
 ```
 
 The pause button is on unless `pause` is `false`. Each entry needs an `id` of its own, a UUID like the one above, and a `text` of up to 200 characters on one line. Campaign Forge ignores an entry it can’t read, tells the GM how many there are and leaves them in the file. If `tableSafety` isn’t an object, fix it by hand before changing anything in the app. The list is readable by anyone who has the folder or a [backup](#backups-and-cloud-drives) of it. Pauses, and answers to **Ask the table** that the GM hasn’t added to the list, are never written to disk.
+
+`looseEnds` holds what you chose on the [Loose ends](sessions-and-journals.md#loose-ends) page. The results themselves are worked out each time and never saved.
+
+```json
+"looseEnds": {
+  "sessions": 3,
+  "dismissed": {
+    "seen-once": {
+      "7f0c6a2e-1b1a-4f5c-9d2e-0e4f3a2b1c0d": {
+        "name": "Sister Oda",
+        "on": "2026-12-24",
+        "lastSession": "2d7a4c1e-88b0-4f8e-9a55-6f0c1b7e3d20"
+      }
+    }
+  }
+}
+```
+
+- `sessions` is how many played sessions count as recent, from 1 to 10. Anything else means 3.
+- `dismissed` has a group for each list: `quiet-quest`, `seen-once` and `unlinked`. Inside, the key is the page's `id`. `name` and `on` are there for you to read and are never matched.
+- `lastSession` is the last session that mentioned the page, or `null` if none had. The dismissal ends when a different session becomes the last one. `unlinked` does not use it.
+
+An entry the app cannot read is ignored, so the page is listed again. Delete `looseEnds` to start over. Players never receive any of it.
 
 Two more settings appear once you use [faction clocks and Move date](timeline-and-calendar.md#moving-the-date). Players never receive them.
 
@@ -147,17 +176,93 @@ Two more settings appear once you use [faction clocks and Move date](timeline-an
 - **`clocks`** lists every clock with the page it belongs to. `every` is the interval in days and `through` the date it has been counted through. Both are absent on a clock ticked by hand. A full clock can also have `completed`, the date it filled, and `event`, the event that recorded it. Entries the app cannot read, and clocks on other kinds of page, are kept.
 - **`worldReview`** holds how far events have been reviewed. `seen` lists events already decided in an unfinished review, with `when` if you kept one on that date, and events a clock wrote. `recording` appears only while an approved event is being written. Leave it there: the app uses it to finish.
 
+## The party stash
+
+`stash/party.md` holds the [party stash](playing-at-the-table.md#party-stash). It is private: players only get a filtered view of the entries you offer, and only while the plugin is on for them. It appears once you first add something.
+
+```markdown
+---
+id: 5b0c…
+type: party-stash
+version: 1
+approval: false
+units: [pp, gp, ep, sp, cp]
+entries:
+  - id: 1a2b3c4d
+    state: offered
+    item: 9f31…
+    name: Tarnished ring
+    qty: 1
+    gmNotes: Attunes at the next full moon
+  - id: 5e6f7a8b
+    state: prepared
+    coins: { gp: 120, sp: 35 }
+claims:
+  - id: 0d9e…
+    entry: 1a2b3c4d
+    character: 77ab…
+    by: 3c5d…
+    byName: Mira
+    qty: 1
+    row: c0ffee12
+    state: done
+    at: 2026-12-24T19:30:00Z
+---
+
+Your own notes about the stash.
+```
+
+- `entries` is what you put in. `state` is `prepared` or `offered`, `item` is the ID of an Item page, and an entry has either `qty` or `coins`. The amount is what you put in, not what is left: the app works that out from the claims.
+- `claims` is who took what. `row` is the row it became on the character's sheet. `state` is `asked`, `done`, `returned` or `refused`. `writing` and `returning` mark a claim that was interrupted, with fingerprints of the sheet in `before` and `after`. Let the app finish those.
+- `approval: true` is **Ask me first**, and `units` are the names of the coins.
+
+You can edit the file by hand. Keep the IDs, and close the campaign first or wait until nobody is claiming anything. Players don't see entries the app can't read, and the editor says what is wrong with them. The app keeps keys it doesn't know.
+
+The sheet doesn't record which page an item came from, since a page's ID would tell the player that it exists.
+
+A sync program can leave a second file here, such as `party (conflicted copy).md`. The app only uses `party.md` and warns you about the other. Compare the two, move over what is missing, then delete the copy.
+
 ## Assistant conversations
 
 `conversations/` holds one JSON file per [assistant](assistant.md) conversation: its title and dates, the chat as you saw it, and the exact transcript sent to Anthropic, which the app replays when you reopen it. They are GM-only and never shown to players. Deleting a file removes that conversation from the list; the rest of the campaign does not depend on them. If you keep the campaign in git and do not want them tracked, add `conversations/` to your `.gitignore`.
+
+## Captures
+
+`captures/` holds the lines you [capture during play](sessions-and-journals.md#capture-a-line-during-play), one file for each day, by the date on the device you typed on:
+
+```markdown
+---
+id: 0d3c1f7a-52c5-4a43-9a55-6f0b0c1f2e77
+type: captures
+date: 2026-12-24
+---
+
+- [ ] 20:14:32+01:00 Ivel's sister is Maren, runs the ropewalk ^3f2a91bc
+- [x] 20:31:05+01:00 The ledger is in the lighthouse ^a07c44de
+  - Sorted to [The missing ledger](cf://element/5b1f...)
+- [x] 20:40:18+01:00 Check grapple rules ^19be02f7
+  - Discarded
+```
+
+`[ ]` is waiting and `[x]` is sorted. The time carries the device's offset from UTC, and the eight characters after `^` identify the line, so leave both in place if you edit the text. The app reads a line as a capture only when its box, time and identifier are all valid. It keeps everything else in the file exactly as it is, and **Captures** says how many such lines there are.
+
+The app reads every `.md` file in the folder. If a sync client leaves a conflict copy, a line that is in both files appears once, with a warning, and sorting it marks every copy.
+
+Captures are GM-only: they are never sent to players or paired screens, and search, the graph and the assistant do not read them. If you share the campaign folder with someone, leave `captures/` out.
 
 ## Import records
 
 `imports/` holds one JSON file for each [imported vault](importing-a-vault.md): the path of every note within the vault, the page it made, its original properties, the links that were changed and what was left out. It never holds the vault's location on your computer. Players and GMs on other devices cannot read it.
 
-Importing the vault again uses this file to recognise your pages. If you delete it, the pages keep working, but the imported properties are gone and the vault is treated as new.
+An imported [adventure pack](adventure-packs.md) leaves a record too. It holds the pack's ID and release, and which page, picture or recording each part became.
+
+Importing the vault again uses this file to recognise your pages. If you delete it, the pages keep working, but the imported properties are gone and the vault is treated as new. The same goes for a pack.
 
 A folder called `imports/.staging-…` holds an import that is still being written. The app removes it when the import ends. If one remains, see [If something goes wrong](importing-a-vault.md#if-something-goes-wrong).
+
+## Packs you made
+
+`adventure-packs/` holds one JSON file for each [adventure pack](adventure-packs.md) you saved: its title, release and the pages you ticked. A later release starts from these choices. The file is private and never goes into a pack. If you delete it, your next export is a new pack that GMs cannot use as an update.
 
 ## Recently deleted
 
@@ -169,7 +274,7 @@ Deleting an element moves its Markdown file to `.trash/` without changing its co
 
 On the desktop that holds your campaign, press **Back up now** at the foot of the sidebar. Choose a new `.zip` file outside the campaign folder. The app saves pending edits first. If a save fails, resolve it and try again. Pause external edits and syncing until the sidebar confirms where the ZIP was saved.
 
-Keep this archive private. The ZIP is unencrypted and includes GM notes, maps, PDFs, saved assistant conversations and recently deleted files. Git metadata (`.git`) is excluded. Symbolic links and junctions stop the backup so you can resolve them before trying again.
+Keep this archive private. The ZIP is unencrypted and includes GM notes, maps, PDFs, captured lines, saved assistant conversations and recently deleted files. Git metadata (`.git`) is excluded. Symbolic links and junctions stop the backup so you can resolve them before trying again.
 
 Backups include the full private recordings, completed playback copies, indexes and approvals. Someone with the archive can access the entire original, including material outside a shared cut. Import records are included. Temporary import files are skipped. Let imports and conversion finish before backing up. Check the total size in **Scenes → Media** when planning space for large videos and repeated backups.
 

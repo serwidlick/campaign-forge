@@ -33,7 +33,7 @@ import { templateFor } from "@/features/templates/templates";
 import { releaseCampaignAssets } from "@/lib/asset-cache";
 import { createDraftSave, type DraftFlush } from "@/lib/draft-save";
 import { forgetCampaign, rememberCampaign } from "@/lib/recent";
-import { errorMessage, storage, sceneCommand } from "@/lib/tauri";
+import { captures, errorMessage, storage, sceneCommand } from "@/lib/tauri";
 import {
   RESERVED_CAMPAIGN_KEYS,
   RESERVED_ELEMENT_KEYS,
@@ -42,6 +42,8 @@ import {
   extraOf,
   isConflictError,
   type CampaignMeta,
+  type CaptureReaders,
+  type CaptureRef,
   type DiskChanges,
   type Element,
   type ElementSummary,
@@ -178,7 +180,17 @@ interface CampaignState {
     kind: string,
     name: string,
     extra?: Record<string, unknown>,
+    /** False to stay on the current page instead of opening the new one. */
+    open?: boolean,
   ) => Promise<Element | null>;
+  /** Add captured lines to a page's private "Captured" section. Resolves to
+   *  the players who would read them when the GM must agree first, and to
+   *  null once they are on the page. */
+  addCaptured: (
+    id: string,
+    lines: CaptureRef[],
+    confirmed?: CaptureReaders,
+  ) => Promise<CaptureReaders | null>;
   /** Write a complete page and leave the selection, panes and drafts alone.
    *  After a failure, pass the returned attempt back to finish the page. */
   keepElement: (page: KeepPage, attempt?: KeepAttempt) => Promise<KeepResult>;
@@ -438,12 +450,30 @@ function sameApartFromStatus(a: Element, b: Element): boolean {
   return text(a) === text(b);
 }
 
+function bothChanged(path: string[]) {
+  return new Error(
+    "Both copies changed " +
+      path.join(".") +
+      ". Check your draft and reload the saved sheet before editing " +
+      (path[0] === "currency" ? "it." : "these rows."),
+  );
+}
+
 // A sheet list patch replaces membership but includes only the changed cells
 // of each existing row. Replay cell edits on the host's latest order by ID.
 // Never interpret an absent row as an insertion, or replay stale indexes.
 function rebaseSheet(base: unknown, next: Sheet5e, latest: unknown) {
   const patch = editSheet(base, next);
   for (const change of patch.changes) {
+    // Coins the party stash paid out since would be lost, not overwritten.
+    if (change.path[0] === "currency" && change.path[1] && "value" in change) {
+      const coin = (sheet: unknown) =>
+        (sheet as { currency?: Record<string, unknown> } | null)?.currency?.[
+          change.path[1]!
+        ] ?? 0;
+      if (coin(latest) !== coin(base) && coin(latest) !== change.value)
+        throw bothChanged(change.path);
+    }
     if (!("value" in change) || !Array.isArray(change.value)) continue;
     const rows = change.value;
     if (rows.some((row) => row?._fromIndex !== undefined))
@@ -463,11 +493,7 @@ function rebaseSheet(base: unknown, next: Sheet5e, latest: unknown) {
       Array.isArray(value) &&
       value.every((r) => typeof r?.id === "string" && r.id.trim()) &&
       new Set(value.map((r) => r.id)).size === value.length;
-    const conflict = new Error(
-      "Both copies changed " +
-        change.path.join(".") +
-        ". Check your draft and reload the saved sheet before editing these rows.",
-    );
+    const conflict = bothChanged(change.path);
     if (
       !identified(before) ||
       !identified(after) ||
@@ -478,6 +504,20 @@ function rebaseSheet(base: unknown, next: Sheet5e, latest: unknown) {
     const edits = new Map(
       rows.filter((r) => Object.keys(r).length > 1).map((r) => [r.id, r]),
     );
+    // An amount is a count like the coins: never replay one over another.
+    const amount = (row: object | undefined) =>
+      (row as { qty?: unknown } | undefined)?.qty ?? 1;
+    for (const row of change.path[0] === "inventory" ? after : []) {
+      const edited = edits.get(row.id);
+      const was = before.find(({ id }) => id === row.id);
+      if (
+        edited &&
+        Object.hasOwn(edited, "qty") &&
+        amount(row) !== amount(was) &&
+        amount(row) !== amount(edited)
+      )
+        throw conflict;
+    }
     change.value = after.map(({ id }) => {
       const row = edits.get(id);
       edits.delete(id);
@@ -1059,7 +1099,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       persistSelection();
     },
 
-    async createElement(kind, name, extra) {
+    async createElement(kind, name, extra, open = true) {
       const current = beginNavigation();
       if (!(await flushOpenEditors()) || !current()) return null;
       set({ error: null });
@@ -1082,7 +1122,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           });
         }
         await get().refreshElements();
-        if (current() && (await flushOpenEditors()) && current()) {
+        if (open && current() && (await flushOpenEditors()) && current()) {
           set((s) => ({
             selectedId: element.id,
             selected: element,
@@ -1401,6 +1441,82 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           campaignChanged: false,
         });
       if (problem) throw problem;
+    },
+
+    async addCaptured(id, lines, confirmed) {
+      const { campaign } = get();
+      const stillOpen = () =>
+        get().campaign?.id === campaign?.id &&
+        get().campaign?.path === campaign?.path;
+      const changed = new Error(
+        "The page changed while the line was being added. Try again.",
+      );
+      let readers: CaptureReaders | null = null;
+      let problem: Error | undefined;
+      // Typed text goes first, through the same queue.
+      for (const flush of editorFlushes) flush();
+      await queueWrite(id, async () => {
+        try {
+          if (!campaign || !stillOpen()) throw changed;
+          if (get().conflicts[id] || failedWrites.has(id) || editing.has(id))
+            throw new Error(
+              "This page has edits that are not saved yet. Save or resolve them, then try again.",
+            );
+          const pane = shown(id);
+          const ready = await captures.prepareSort(
+            campaign.id,
+            id,
+            lines,
+            confirmed,
+          );
+          if (typeof ready.body !== "string") {
+            readers = ready.readers;
+            if (!readers) throw changed;
+            return;
+          }
+          if (!ready.added) return;
+          const current = await storage.readElement(id);
+          if (
+            !stillOpen() ||
+            current.version !== ready.baseVersion ||
+            (pane && pane.version !== current.version) ||
+            shown(id) !== pane ||
+            editing.has(id)
+          )
+            throw changed;
+          // Without `extra`, the host leaves every other field as it is.
+          const saved = await storage.saveElement({
+            id,
+            name: current.name,
+            tags: current.tags,
+            body: ready.body,
+            baseVersion: ready.baseVersion,
+          });
+          if (!stillOpen()) return;
+          if (saved.id !== id || !saved.version) throw changed;
+          for (const flush of editorFlushes) flush();
+          if (shown(id) !== pane || editing.has(id)) {
+            // Keep both: what was typed here, and what is now on disk.
+            set((s) => ({ conflicts: { ...s.conflicts, [id]: true } }));
+            throw new Error(
+              "The page was being edited at the same time. Resolve that on the page, then add the line again.",
+            );
+          }
+          applySaved(saved, ["body"]);
+          if (pane)
+            set((s) => ({
+              revisions: { ...s.revisions, [id]: (s.revisions[id] ?? 0) + 1 },
+            }));
+        } catch (error) {
+          // Keep the page's save queue usable.
+          const message = errorMessage(error);
+          problem = isConflictError(message)
+            ? changed
+            : new Error(message.replace(/^invalid input: /, ""));
+        }
+      });
+      if (problem) throw problem;
+      return readers;
     },
 
     async saveBeatIds(session) {

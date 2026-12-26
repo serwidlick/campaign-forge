@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 
+import { rebaseDraft, sheetPatch } from "@/lib/sheet-edits.js";
 import type { Element } from "@/lib/types";
 import { registerEditorFlush, useCampaignStore } from "@/stores/campaign-store";
 import { playersOf } from "@/features/table/players-model";
@@ -48,6 +49,8 @@ const FIELD =
   "rounded-md border border-ink-700 bg-ink-900 px-2 py-1 text-sm text-ink-100 outline-none focus:border-ember-500";
 const LABEL = "text-[11px] text-ink-400";
 const AUTOSAVE_MS = 400;
+/** How often a save moves onto a newer host copy before it asks the player. */
+const REBASES = 5;
 
 /**
  * The structured part of a D&D 5e character. Edits save on a short
@@ -106,6 +109,26 @@ export function CharacterSheet5e({
     if (!pending) setSheet(readSheet5e(element.sheet) ?? EMPTY_SHEET);
   }
 
+  /**
+   * Moves the draft onto a newer host copy. `sent` is what the host may have
+   * saved already without the answer reaching us. Returns whether both sides
+   * changed something; then nothing moves, unless `yielding` gives the host
+   * the last word on exactly that.
+   */
+  function rebase(host: Element, sent: Sheet5e, yielding = false) {
+    const theirs = readSheet5e(host.sheet);
+    if (!theirs || !host.version) return true;
+    const ours = rebaseDraft(acknowledgedSheet.current, sent, theirs);
+    const later = rebaseDraft(sent, latest.current, ours.sheet);
+    if (!yielding && ours.conflicts.length + later.conflicts.length)
+      return true;
+    acknowledgedSheet.current = ours.base;
+    latest.current = later.sheet;
+    baseVersion.current = host.version;
+    setSheet(later.sheet);
+    return false;
+  }
+
   function update(fn: (s: Sheet5e) => Sheet5e) {
     if (onSave && !playerSave.busy()) {
       // The rendered host copy is the base for a new editing session.
@@ -119,33 +142,47 @@ export function CharacterSheet5e({
     if (onSave) {
       setPending(true);
       playerSave.queue(async () => {
-        try {
+        for (let tries = 0; ; tries++) {
           const sent = latest.current;
-          const saved = await onSave(
-            sent,
-            baseVersion.current,
-            acknowledgedSheet.current,
-          );
-          acknowledgedSheet.current = sent;
+          try {
+            const saved = await onSave(
+              sent,
+              baseVersion.current,
+              acknowledgedSheet.current,
+            );
+            acknowledgedSheet.current = sent;
+            baseVersion.current = saved.version ?? "";
+          } catch (err) {
+            const message = String(err);
+            const read = /conflict:|\b409\b/i.test(message)
+              ? await onReadLatest?.().catch(() => null)
+              : null;
+            const host = read?.id === element.id ? read : undefined;
+            // Something landed on the sheet in the meantime, such as an item
+            // from the party stash. Only what both sides changed needs the
+            // player; the rest goes on top of the host's copy.
+            if (host && tries < REBASES && !rebase(host, sent)) {
+              if (
+                sheetPatch(acknowledgedSheet.current, latest.current).changes
+                  .length
+              )
+                continue;
+            } else {
+              setSaveError({
+                message: /\b405\b/.test(message)
+                  ? "Update the GM’s copy of Campaign Forge before retrying."
+                  : message,
+                base: acknowledgedSheet.current,
+                version: baseVersion.current,
+                host,
+              });
+              return false;
+            }
+          }
           acknowledgedFrom.current = element.version;
-          baseVersion.current = saved.version ?? "";
           setSaveError(null);
           if (!playerSave.queued()) setPending(false);
           return true;
-        } catch (err) {
-          const message = String(err);
-          const host = /conflict:|\b409\b/i.test(message)
-            ? await onReadLatest?.().catch(() => null)
-            : null;
-          setSaveError({
-            message: /\b405\b/.test(message)
-              ? "Update the GM’s copy of Campaign Forge before retrying."
-              : message,
-            base: acknowledgedSheet.current,
-            version: baseVersion.current,
-            host: host?.id === element.id ? host : undefined,
-          });
-          return false;
         }
       });
       return;
@@ -416,6 +453,9 @@ export function CharacterSheet5e({
           draft={sheet}
           host={hostCopy}
           retry={playerSave.retry}
+          yieldTo={(host) => {
+            if (!rebase(host, latest.current, true)) void playerSave.retry();
+          }}
           discard={() => {
             playerSave.discard();
             latest.current = readSheet5e(hostCopy.sheet) ?? EMPTY_SHEET;
@@ -838,7 +878,12 @@ export function CharacterSheet5e({
         />
       </div>
 
-      <SheetExtras sheet={sheet} update={update} />
+      <SheetExtras
+        sheet={sheet}
+        update={update}
+        character={element.id}
+        asGm={!onSave && !readOnly}
+      />
     </fieldset>
   );
 }

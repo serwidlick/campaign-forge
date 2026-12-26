@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { flushPlayerEditors } from "@/features/player/player-saves";
 import { inTauri, isMobile } from "@/lib/platform";
 import { ReadMarks } from "@/lib/read-marks.js";
+import type { SharedStash } from "@/lib/stash-types";
 import { TableGames } from "@/lib/table-games.js";
 import { TableChat, tableStirred } from "@/lib/table-presence.js";
 import { TableSafety } from "@/lib/table-safety.js";
@@ -27,6 +28,7 @@ import type {
   TableSession,
 } from "@/lib/types";
 import { flushCampaignSaves, useCampaignStore } from "@/stores/campaign-store";
+import { leaveCaptures, useCaptureStore } from "@/stores/capture-store";
 
 type Connection = "connected" | "reconnecting";
 
@@ -84,6 +86,8 @@ interface TableState {
   hostSafety: HostSafety | null;
   /** The plugins the joined table's GM has switched on for players. */
   plugins: SharedPlugin[];
+  /** The joined table's party stash, while the GM has it open to players. */
+  stash: SharedStash | null;
   /** Which shared pages this device has opened, while seated at a table.
    *  Fed with the frames in order, so a list is never taken for complete
    *  when it is not, and never for someone else's. */
@@ -237,6 +241,10 @@ export const useTableStore = create<TableState>((set, get) => {
         get().games?.connected(true);
         get().games?.receive(next);
         if (next.plugins) set({ plugins: next.plugins });
+        // Every socket and change of person starts over, so a reset without
+        // a stash means there is none.
+        if (next.stash) set({ stash: next.stash.open ? next.stash : null });
+        else if (next.delta?.reset) set({ stash: null });
         const session = get().session;
         if (session) {
           const playerId =
@@ -352,6 +360,7 @@ export const useTableStore = create<TableState>((set, get) => {
       gamesEnabled: false,
       gamesTurns: 0,
       plugins: [],
+      stash: null,
       readMarks: null,
     });
     if (get().session?.gm) exitGm();
@@ -412,6 +421,7 @@ export const useTableStore = create<TableState>((set, get) => {
       }),
       hostSafety: null,
       plugins: [],
+      stash: null,
       readMarks,
     });
     set({
@@ -445,6 +455,7 @@ export const useTableStore = create<TableState>((set, get) => {
     safety: null,
     hostSafety: null,
     plugins: [],
+    stash: null,
     readMarks: null,
     hosting: null,
     hostBusy: false,
@@ -630,7 +641,9 @@ export const useTableStore = create<TableState>((set, get) => {
       // or revoke access while a save is still in flight.
       const generation = loopGeneration;
       const gm = get().session?.gm;
-      const saved = await (gm ? flushCampaignSaves() : flushPlayerEditors());
+      const saved = await (gm
+        ? flushCampaignSaves().then((done) => done && leaveCaptures())
+        : flushPlayerEditors());
       if (saved && generation === loopGeneration && gm === get().session?.gm)
         await detach(null);
     },
@@ -654,6 +667,13 @@ export const useTableStore = create<TableState>((set, get) => {
     },
   };
 });
+
+// Captured lines wait while a GM's device cannot reach the host.
+useTableStore.subscribe((s) =>
+  useCaptureStore
+    .getState()
+    .setOnline(!(s.session?.gm && s.connection === "reconnecting")),
+);
 
 /** Who is at the table this window is part of: the joined table's roster,
  *  or, on the hosting machine, the one it publishes. */

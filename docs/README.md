@@ -14,9 +14,10 @@ Campaign Forge stores your campaign in a folder you choose. You can prepare and 
 8. [The assistant](assistant.md): an optional AI helper with your own API key and permissions you control.
 9. [Importing a PDF](importing-a-pdf.md): build a campaign's elements from a module, a setting guide or your own notes.
 10. [Importing an Obsidian vault](importing-a-vault.md): turn a vault or a folder of Markdown into linked pages.
-11. [Your files](your-files.md): the folder layout, frontmatter keys, backups and cloud drives.
-12. [Updates and releases](updates.md): how the app updates itself and how a release is made.
-13. [Troubleshooting](troubleshooting.md): firewall prompts, macOS "damaged", tables that do not appear.
+11. [Adventure packs](adventure-packs.md): hand an adventure to another GM as one file, or import one.
+12. [Your files](your-files.md): the folder layout, frontmatter keys, backups and cloud drives.
+13. [Updates and releases](updates.md): how the app updates itself and how a release is made.
+14. [Troubleshooting](troubleshooting.md): firewall prompts, macOS "damaged", tables that do not appear.
 
 ## How the pieces fit together
 

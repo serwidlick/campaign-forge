@@ -5,6 +5,7 @@
 
 import type { FrameStyle, Scene } from "@/features/scenes/model";
 import type { VisualKind } from "@/features/scenes/visual-presets";
+import type { SharedStash } from "./stash-types";
 
 export interface CampaignMeta {
   id: string;
@@ -206,6 +207,108 @@ export interface ImportHistory {
   interrupted: { folder: string; files: string[] }[];
 }
 
+// ---- Adventure packs. Mirrors storage/pack_export.rs and import/pack.rs. ----
+
+export interface PackSelection {
+  /** The pages the pack starts from. */
+  roots: string[];
+  /** Offered pages the GM ticked. */
+  include: string[];
+  /** Suggested pages the GM unticked. */
+  exclude: string[];
+  keepProgress: boolean;
+}
+
+export interface PackDetails {
+  title: string;
+  author: string;
+  terms: string;
+  description: string;
+  contentNotes: string[];
+}
+
+export interface PackRow {
+  id: string;
+  kind: string;
+  name: string;
+  group: "needed" | "linked" | "left";
+  why: string;
+  included: boolean;
+  playerCharacter: boolean;
+}
+
+export interface PastPack {
+  packId: string;
+  release: number;
+  savedAt: string;
+  details: PackDetails;
+  selection: PackSelection;
+}
+
+export interface PackPage {
+  id: string;
+  kind: string;
+  name: string;
+  playerCharacter: boolean;
+  /** Only a newer version of the app can import it. */
+  unsupported: boolean;
+  path: string;
+  notes: string[];
+}
+
+export interface PackView extends PackDetails {
+  token: string;
+  packId: string;
+  release: number;
+  rules: string;
+  createdAt: string;
+  root: string | null;
+  bytes: number;
+  pages: PackPage[];
+  files: {
+    path: string;
+    /** What the GM calls a picture for screens. */
+    name: string | null;
+    bytes: number;
+    size: [number, number] | null;
+  }[];
+}
+
+export interface PackExportReview extends PackView {
+  /** By path in the pack: what was changed or left out. */
+  changes: Record<string, string[]>;
+  /** Files that mention somebody who plays in this campaign. */
+  names: string[];
+  fileName: string;
+}
+
+export type PackPageState =
+  "new" | "unchanged" | "changed" | "edited" | "deleted";
+
+export interface PackImportReview extends PackView {
+  earlier: {
+    release: number;
+    importedAt: string;
+    state: "same" | "update" | "older";
+  } | null;
+  /** By the page's ID in the pack. Empty unless this is an update. */
+  states: Record<string, PackPageState>;
+  gone: string[];
+}
+
+export interface PackChoices {
+  skip: string[];
+  replace: string[];
+  copy: boolean;
+}
+
+export interface PackReport extends ImportReport {
+  /** The page to offer to open. */
+  root: string | null;
+  /** How many scenes were written. */
+  scenes: number;
+}
+
 export interface ImportedProperties {
   source: string;
   key: string;
@@ -217,6 +320,10 @@ export interface ImportedProperties {
 export interface DiskChanges {
   scenesChanged?: boolean;
   effectsChanged?: boolean;
+  /** Captured lines changed. Only GM windows are told. */
+  capturesChanged?: boolean;
+  /** The party stash, or a copy beside it. */
+  stashChanged?: boolean;
   /** Only scene layouts or library records changed within the scene folders. */
   sceneFilesOnly?: boolean;
   /** Layout or library record changes with no picture or clip changes. */
@@ -227,6 +334,49 @@ export interface DiskChanges {
   /** The file version each changed element now has. A window already
    *  showing that version made the change itself and need not reload. */
   versions?: Record<string, string>;
+}
+
+/** A line jotted down mid-session, from `captures/<date>.md`. */
+export interface Capture {
+  id: string;
+  /** The day of its file; with `id`, what names the line. */
+  date: string;
+  /** Clock time with the capturing device's offset. */
+  time: string;
+  text: string;
+  settled: boolean;
+  outcome:
+    { type: "sorted"; id: string; name: string } | { type: "discarded" } | null;
+  /** More than one when a sync client left a conflict copy. */
+  copies: number;
+  otherTexts: string[];
+}
+
+export interface CaptureList {
+  lines: Capture[];
+  /** Lines in the files that are not captures; they are kept. */
+  unrecognised: number;
+  unreadable: string[];
+}
+
+/** A line, with the text the GM was looking at when they chose. */
+export type CaptureRef = Pick<Capture, "date" | "id" | "text">;
+
+export type CaptureOutcome =
+  { type: "sorted"; id: string } | { type: "discarded" } | { type: "waiting" };
+
+/** Who, besides the GM, reads a page in full. */
+export interface CaptureReaders {
+  everyone: boolean;
+  players: string[];
+}
+
+export interface PreparedSort {
+  /** Null until the GM agrees to `readers`. */
+  body: string | null;
+  baseVersion: string;
+  added: number;
+  readers: CaptureReaders | null;
 }
 
 /** One decision in a world review; see `src-tauri/src/storage/clocks.rs`. */
@@ -1018,6 +1168,8 @@ export interface TableInfo {
   mapFogV1?: boolean;
   /** The host keeps a quest's status from its players. */
   questStatusV1?: boolean;
+  /** The host keeps a party stash that a GM's device can edit. */
+  partyStashV1?: boolean;
   /** The host can search the text of the shared pages. */
   searchV1?: boolean;
   liveProtocol?: string | null;
@@ -1051,6 +1203,8 @@ export interface TableChange {
     /** How the versions were made; only those of one scheme compare. */
     scheme?: number;
   };
+  /** The party stash as this player may see it, whenever that changed. */
+  stash?: SharedStash;
 
   version: number;
   /** The GM stopped hosting; leave the table. */
