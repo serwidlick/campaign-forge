@@ -20,6 +20,7 @@ import type {
   TableCommand,
   TableInfo,
   TableSession,
+  TextMatch,
 } from "./types";
 
 /** Shared with the phone page, so both are the same device to the GM. */
@@ -264,6 +265,10 @@ export const web = {
     if (resp.status === 404) return null;
     if (!resp.ok) throw await failure(resp);
     return resp.json() as Promise<Element>;
+  },
+
+  search(query: string): Promise<TextMatch[]> {
+    return json("/api/search", postJson({ query }));
   },
 
   async fetchAsset(path: string): Promise<ArrayBuffer> {

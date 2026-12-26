@@ -2,7 +2,7 @@
  * The rules behind "Prep next session". Everything is worked out from the
  * element list: frontmatter fields, and the ids each body links to. A name
  * typed into a beat is plain text, so it matches nothing here. No rule reads
- * further than the pages it names, and the page never writes.
+ * further than the pages it names, and none of them write.
  */
 import { readEncounter } from "@/features/encounters/encounter-model";
 import { entriesFor } from "@/features/journal/journal-model";

@@ -170,6 +170,20 @@ pub fn create(
     name: &str,
     extra: Option<Extra>,
 ) -> Result<Element, StorageError> {
+    let body = format!("# {}\n", name.trim());
+    create_as(root, &new_id(), kind, name, &body, extra)
+}
+
+/// Creates a page with an id and body chosen beforehand, for a write that
+/// must be repeatable. The caller has checked that the id is free.
+pub(super) fn create_as(
+    root: &Path,
+    id: &str,
+    kind: &str,
+    name: &str,
+    body: &str,
+    extra: Option<Extra>,
+) -> Result<Element, StorageError> {
     let name = name.trim();
     if name.is_empty() {
         return Err(StorageError::InvalidInput("element name is empty".into()));
@@ -181,7 +195,7 @@ pub fn create(
     let path = unique_path(&dir, &slugify(name));
     let now = now_rfc3339();
     let meta = ElementMeta {
-        id: new_id(),
+        id: id.to_owned(),
         kind: kind_slug,
         name: name.to_owned(),
         tags: Vec::new(),
@@ -191,12 +205,11 @@ pub fn create(
         path: relative(root, &path),
         extra: sanitize_extra(extra.unwrap_or_default()),
     };
-    let body = format!("# {name}\n");
-    let version = write(&path, &meta, &body)?;
+    let version = write(&path, &meta, body)?;
     Ok(Element {
         meta,
-        links: Vec::new(),
-        body,
+        links: extract_links(body),
+        body: body.to_owned(),
         version,
     })
 }
@@ -272,12 +285,10 @@ pub(super) fn prepare_fields(
     public: &HashSet<String>,
 ) -> Result<(String, String), StorageError> {
     let mut meta = page.meta.clone();
-    meta.path.clear();
     meta.updated_at = now_rfc3339();
     meta.extra = extra;
     meta.player_updated_at = last_public_change(page, &meta, &page.body, public);
-    let yaml = serde_yaml_ng::to_string(&meta)?;
-    let doc = format!("---\n{}\n---\n{}", yaml.trim_end_matches('\n'), page.body);
+    let doc = exact_document(&meta, &page.body)?;
     let version = version_of(&doc);
     Ok((doc, version))
 }
@@ -431,6 +442,14 @@ pub(super) fn document(meta: &ElementMeta, body: &str) -> Result<String, Storage
     persisted.path = String::new();
     let yaml = serde_yaml_ng::to_string(&persisted)?;
     Ok(frontmatter::join(&yaml, body))
+}
+
+/// Like [`document`], but keeps the body byte for byte.
+pub(super) fn exact_document(meta: &ElementMeta, body: &str) -> Result<String, StorageError> {
+    let mut persisted = meta.clone();
+    persisted.path = String::new();
+    let yaml = serde_yaml_ng::to_string(&persisted)?;
+    Ok(format!("---\n{}\n---\n{body}", yaml.trim_end_matches('\n')))
 }
 
 pub(super) fn unique_path(dir: &Path, slug: &str) -> PathBuf {

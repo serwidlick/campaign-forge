@@ -67,7 +67,7 @@ import { useTableCharacterShortcuts } from "@/features/table/table-character-sho
 
 import { PlayerHome } from "./PlayerHome";
 import { PlayerMap } from "./PlayerMap";
-import { NewDot, PlayerRail, PlayerTabs } from "./PlayerNav";
+import { NewDot, PlayerRail, PlayerTabs, UpdatedMark } from "./PlayerNav";
 import { PlayerNoteEditor } from "./PlayerNoteEditor";
 import {
   noteAuthorLabel,
@@ -77,9 +77,12 @@ import {
 } from "./player-model";
 import type { PlayerSource } from "./player-model";
 import { afterPlayerSaves, flushPlayerEditors } from "./player-saves";
+import { TextMatches } from "./TextMatches";
 import { useReadMarks } from "./use-read-marks";
+import { useTextSearch } from "./use-text-search";
 import {
   PLAYER_VIEWS,
+  changedPages,
   defaultSelection,
   hitPoints,
   inView,
@@ -92,6 +95,8 @@ import {
 
 /** Picked in place of a kind: only the pages this device has not opened. */
 const NEW = "new";
+/** The same, for pages that changed since it opened them. */
+const UPDATED = "updated";
 
 interface Props {
   source: PlayerSource;
@@ -140,7 +145,7 @@ export function PlayerScreen({
   tableCharacterShortcuts = false,
 }: Props) {
   const [view, setView] = useState<PlayerView>("home");
-  // A kind, NEW, or everything.
+  // A kind, NEW, UPDATED, or everything.
   const [filter, setFilter] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   // Typing on Home carries the words into the search box of everything
@@ -197,38 +202,70 @@ export function PlayerScreen({
   }, [elements]);
 
   const readMarks = source.readMarks;
-  const read = useReadMarks(readMarks);
+  const { read, updated } = useReadMarks(readMarks);
   const unread = useMemo(
     () => unreadPages(elements, read, me),
     [elements, read, me],
   );
   const unreadIds = useMemo(() => new Set(unread.map((e) => e.id)), [unread]);
-  // Reading a page takes its mark away. Under the New filter its row stays
+  const changed = useMemo(
+    () => changedPages(elements, updated, me),
+    [elements, updated, me],
+  );
+  const changedIds = useMemo(
+    () => new Set(changed.map((e) => e.id)),
+    [changed],
+  );
+  // Reading a page takes its mark away. Under these filters its row stays
   // until the player moves on, or it would vanish from under their focus.
   const [pickedNew, setPickedNew] = useState<string | null>(null);
-  const kindFilter = filter === NEW ? null : filter;
+  const kindFilter = filter === NEW || filter === UPDATED ? null : filter;
   const onlyNew = filter === NEW && read !== null;
+  const onlyUpdated = filter === UPDATED && read !== null;
+  const onlyMarked = onlyNew ? unreadIds : onlyUpdated ? changedIds : null;
   const newFilterRef = useRef<HTMLButtonElement>(null);
+  const updatedFilterRef = useRef<HTMLButtonElement>(null);
 
   const inScope = useMemo(
     () => elements.filter((e) => inView(view, e)),
     [elements, view],
   );
 
+  const filtered = useMemo(
+    () =>
+      inScope.filter(
+        (e) =>
+          (!kindFilter || e.type === kindFilter) &&
+          (!onlyMarked ||
+            onlyMarked.has(e.id) ||
+            (e.id === pickedNew && e.id === selectedId)),
+      ),
+    [inScope, kindFilter, onlyMarked, pickedNew, selectedId],
+  );
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const filtered = inScope.filter(
+    const named = filtered.filter(
       (e) =>
-        (!kindFilter || e.type === kindFilter) &&
-        (!onlyNew ||
-          unreadIds.has(e.id) ||
-          (e.id === pickedNew && e.id === selectedId)) &&
-        (!q ||
-          e.name.toLowerCase().includes(q) ||
-          e.tags.some((t) => t.toLowerCase().includes(q))),
+        !q ||
+        e.name.toLowerCase().includes(q) ||
+        e.tags.some((t) => t.toLowerCase().includes(q)),
     );
-    return sortForList(filtered, kindFilter);
-  }, [inScope, kindFilter, onlyNew, unreadIds, pickedNew, selectedId, query]);
+    return sortForList(named, kindFilter);
+  }, [filtered, kindFilter, query]);
+
+  // Below the names: pages with the words in their text, as the host finds
+  // them, held to the same filters and to what is listed right now.
+  const inText = useTextSearch(source, query);
+  const textHits = useMemo(
+    () =>
+      inText.matches.flatMap(({ id, excerpt }) => {
+        const element = filtered.find((e) => e.id === id);
+        return element && !visible.includes(element)
+          ? [{ element, excerpt }]
+          : [];
+      }),
+    [inText, filtered, visible],
+  );
 
   // Re-read whenever the source changes too, so a GM un-sharing something
   // while previewing sees it vanish.
@@ -268,9 +305,9 @@ export function PlayerScreen({
       afterPlayerSaves(() => {
         const e = elements.find((item) => item.id === id);
         // Working through what is new stays in the list of what is new.
-        const stay = !e || (onlyNew && inView(view, e));
+        const stay = !e || (onlyMarked !== null && inView(view, e));
         const target = stay ? view : viewForElement(e);
-        if (onlyNew && unreadIds.has(id)) setPickedNew(id);
+        if (onlyMarked?.has(id)) setPickedNew(id);
         if (target !== view) {
           setView(target);
           setFilter(null);
@@ -278,14 +315,14 @@ export function PlayerScreen({
         }
         setSelectedId(id);
       }),
-    [elements, view, onlyNew, unreadIds],
+    [elements, view, onlyMarked],
   );
 
-  const showNew = useCallback(
-    () =>
+  const showMarked = useCallback(
+    (filter: typeof NEW | typeof UPDATED) =>
       afterPlayerSaves(() => {
         setView("lore");
-        setFilter(NEW);
+        setFilter(filter);
         setSelectedId(null);
         setQuery("");
         setSearchFocus(false);
@@ -329,9 +366,10 @@ export function PlayerScreen({
   // Read once its body is on screen, however the player got there: not when
   // it is picked, nor when a load ends after they have gone elsewhere.
   const shownId = element?.id;
+  const shownVersion = element?.version;
   useEffect(() => {
-    if (shownId && read) readMarks?.open([shownId]);
-  }, [shownId, read, readMarks]);
+    if (shownId && read) readMarks?.open([shownId], shownVersion);
+  }, [shownId, shownVersion, read, updated, readMarks]);
   const narrow = useNarrow();
   const kinds = kindsOfView(view);
 
@@ -386,7 +424,12 @@ export function PlayerScreen({
             value={query}
             autoFocus={searchFocus}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search"
+            placeholder={
+              source.search ? "Search names and text" : "Search names and tags"
+            }
+            aria-label={
+              source.search ? "Search names and text" : "Search names and tags"
+            }
             className="w-full bg-transparent text-sm outline-none placeholder:text-ink-600"
           />
           {query && (
@@ -461,17 +504,27 @@ export function PlayerScreen({
               : "Nothing here yet."
         : onlyNew && unread.length === 0
           ? "Nothing new. You have opened everything here."
-          : "No matches.";
+          : onlyUpdated && changed.length === 0
+            ? "Nothing has changed since you read it."
+            : inText.status === "idle"
+              ? "No matches."
+              : "No names or tags match.";
 
   function markAllRead() {
-    readMarks?.open(unread.map((e) => e.id));
+    readMarks?.open([...unread, ...changed].map((e) => e.id));
     // The button goes with the marks; keep a keyboard or remote in place.
-    newFilterRef.current?.focus();
+    (onlyUpdated ? updatedFilterRef : newFilterRef).current?.focus();
   }
 
-  const newBar = view === "lore" && unread.length > 0 && (
+  const marks = [
+    unread.length > 0 && `${unread.length} new`,
+    changed.length > 0 && `${changed.length} updated`,
+  ].filter(Boolean);
+  // The Updated filter is only there while it lists something, or is on.
+  const canFilterUpdated = changed.length > 0 || onlyUpdated;
+  const newBar = view === "lore" && marks.length > 0 && (
     <div className="flex items-center justify-between gap-2 border-b border-ink-800 px-3 py-1">
-      <span className="text-xs text-ink-400">{unread.length} new</span>
+      <span className="text-xs text-ink-400">{marks.join(" · ")}</span>
       <Button size="sm" variant="ghost" onClick={markAllRead}>
         Mark all as read
       </Button>
@@ -510,10 +563,24 @@ export function PlayerScreen({
                 {rowSubtitle(e, source)}
               </div>
             </div>
-            {unreadIds.has(e.id) && <NewDot />}
+            {unreadIds.has(e.id) ? (
+              <NewDot />
+            ) : (
+              changedIds.has(e.id) && <UpdatedMark />
+            )}
           </button>
         </li>
       ))}
+      {inText.status !== "idle" && (
+        <TextMatches
+          hits={textHits}
+          status={inText.status}
+          query={query}
+          selectedId={selectedId}
+          load={source.readAsset}
+          onOpen={open}
+        />
+      )}
     </ul>
   );
 
@@ -565,10 +632,12 @@ export function PlayerScreen({
       subtitle={subtitle}
       showing={showing}
       unread={unread}
+      updated={changed}
       narrow={narrow}
       onOpen={open}
       onView={go}
-      onNew={showNew}
+      onNew={() => showMarked(NEW)}
+      onUpdated={() => showMarked(UPDATED)}
       onSearch={search}
     />
   );
@@ -619,7 +688,7 @@ export function PlayerScreen({
       <KindChip
         label="Everything"
         count={inScope.length}
-        active={!onlyNew && kindFilter === null}
+        active={!onlyMarked && kindFilter === null}
         onClick={() => setFilter(null)}
       />
       {view === "lore" && read && (
@@ -629,6 +698,15 @@ export function PlayerScreen({
           active={onlyNew}
           onClick={() => setFilter(NEW)}
           buttonRef={newFilterRef}
+        />
+      )}
+      {view === "lore" && canFilterUpdated && (
+        <KindChip
+          label="Updated"
+          count={changed.length}
+          active={onlyUpdated}
+          onClick={() => setFilter(UPDATED)}
+          buttonRef={updatedFilterRef}
         />
       )}
       {families.flatMap(({ kinds }) =>
@@ -758,7 +836,7 @@ export function PlayerScreen({
                     <KindRow
                       label="Everything"
                       count={inScope.length}
-                      active={!onlyNew && kindFilter === null}
+                      active={!onlyMarked && kindFilter === null}
                       onClick={() => setFilter(null)}
                     />
                     {read && (
@@ -768,6 +846,15 @@ export function PlayerScreen({
                         active={onlyNew}
                         onClick={() => setFilter(NEW)}
                         buttonRef={newFilterRef}
+                      />
+                    )}
+                    {canFilterUpdated && (
+                      <KindRow
+                        label="Updated"
+                        count={changed.length}
+                        active={onlyUpdated}
+                        onClick={() => setFilter(UPDATED)}
+                        buttonRef={updatedFilterRef}
                       />
                     )}
                     {families.map(({ family, kinds }) => (

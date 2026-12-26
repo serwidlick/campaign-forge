@@ -96,12 +96,14 @@ export function TableScreen() {
         session?.playerId ?? null,
         session?.info.players ?? [],
         readMarks ?? undefined,
+        session?.info.searchV1,
       ),
     [
       elements,
       session?.playerName,
       session?.playerId,
       session?.info.players,
+      session?.info.searchV1,
       readMarks,
     ],
   );

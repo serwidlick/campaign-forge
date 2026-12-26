@@ -8,6 +8,7 @@
 //!   elements/<kind>/<slug>.md  one Markdown file per world-bible element,
 //!                              YAML frontmatter + body
 //!   conversations/<id>.json    saved assistant conversations (GM-only)
+//!   imports/<id>.json          what each vault import brought in (GM-only)
 //!   scenes/<slug>.md           prepared layouts and notes (GM-only)
 //!   stash/party.md             the party stash: loot, coins and claims
 //!   screen-media/<id>.md       picture approvals and private clip metadata
@@ -23,11 +24,14 @@ mod assets;
 #[cfg(desktop)]
 mod backup;
 mod campaign;
+mod clocks;
 mod conversations;
 mod elements;
 mod error;
 pub(crate) mod fog;
 mod frontmatter;
+#[cfg(desktop)]
+pub(crate) mod import;
 mod links;
 mod model;
 pub mod plugins;
@@ -49,6 +53,7 @@ use tokio::sync::watch;
 
 pub(crate) use assets::ImportKind;
 pub use assets::{ImportedDocument, ImportedImage, MAX_DOCUMENT_BYTES, MAX_IMAGE_BYTES};
+pub use clocks::{ClockDecision, ClockOutcome};
 pub use conversations::{Conversation, ConversationSummary};
 pub(crate) use elements::version_of;
 pub use error::StorageError;
@@ -59,6 +64,7 @@ pub use model::{
     CampaignMeta, CampaignPatch, Element, ElementMeta, ElementSummary, Extra, SaveElementInput,
 };
 pub use search::SearchHit;
+pub(crate) use search::excerpt_around;
 pub(crate) use sheets::CharacterCommit;
 pub use stash::{StashError, StashView};
 pub use trash::TrashedElement;
@@ -406,6 +412,8 @@ impl AppState {
         upgrade::check_open(&root)?;
         let meta = campaign::open(&root)?;
         scenes::recover_effects(&root);
+        #[cfg(desktop)]
+        import::recover(&root);
         self.set_open(root, meta.clone())?;
         self.recover_stash();
         Ok(meta)

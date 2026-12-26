@@ -8,6 +8,7 @@
 //! whole campaign instead ([`gm`]): the GM's own second machine at the table.
 
 mod client;
+mod clocks;
 mod discovery;
 mod gm;
 pub mod players;
@@ -956,6 +957,15 @@ pub async fn table_fetch_element(
     id: String,
 ) -> CommandResult<Option<Element>> {
     session(&table)?.element(&id).await
+}
+
+/// A player's search in the text of the pages shared with them.
+#[tauri::command]
+pub async fn table_search(
+    table: State<'_, TableState>,
+    query: String,
+) -> CommandResult<Vec<share::search::TextMatch>> {
+    session(&table)?.search(&query).await
 }
 
 #[tauri::command]
