@@ -17,7 +17,7 @@ A session is one evening at the table. Its panel holds:
 - **In-world date**: when it happens in your calendar, so it appears on the timeline.
 - **Beats**: the ordered plan for the evening. Add beats, reorder them, mark one as the **main encounter** and one as the **cliffhanger**, tick them off as they happen. Create an [encounter](encounters.md) first, then pick it in the beat’s **No linked encounter** menu. Choose **Open encounter** to run it, or Ctrl+click to open it beside the session. The link follows renames and is independent of the main encounter marker.
 
-The body is for anything else: the recap you read out, notes, loot, what changed.
+The body is for anything else: the recap you read out, notes, loot, what changed. After you keep an [improvised NPC](world-bible.md#improvising-an-npc), **Add to session** links them under **Notes** here.
 
 In [Scenes → Queue](playing-at-the-table.md#run-a-session), link a playlist cue to a session and an optional beat. If an older session needs permanent links, choose **Save missing beat IDs** before selecting a beat. A failed save leaves the cue unlinked. Deleting a linked beat leaves the cue available to repair.
 
@@ -56,6 +56,23 @@ Players never see captures. The box is not there in the player preview, on playe
 A line goes above the page's **Players know** section, never into it. If a page has no such section and is shared, or is a player's own note, its readers would see the line. The app then names them and adds the line only if you agree. If it cannot tell where the player section begins, it asks you to edit the page yourself.
 
 Sorted lines move to the **Sorted** list at the bottom and stay in the file. **Put back** makes one wait again; the page it went to keeps its copy. While the hosting computer is out of reach you can read the list but not sort it.
+
+## Playing solo
+
+If you play without a group, open **Journal** and turn on **Solo play** at the top of the list. The switch belongs to the campaign, which from then on opens on its journal with the newest entry in view. **Continue & host** still opens the table. If you have not written today, **Start today’s entry** makes the page; opening the campaign never does. Turn the switch off at any time. Your pages stay as they are.
+
+An **Oracle** panel sits beside the entry while the Journal is open. Hide or show it with **Oracle** beside **Improvise NPC**.
+
+- **Ask** answers yes or no. Type a question if you like, choose **Unlikely**, **Even** or **Likely**, and press Enter. With the built-in tables some kind of yes comes up 40%, 50% or 60% of the time.
+- **Prompt me** rolls two words, such as “Conceal · Debt”, for when a yes or no is not enough.
+- **Roll a table** rolls any [random table](world-bible.md#random-tables) in the campaign, with the ones you used last at the top.
+- **Improvise NPC** opens the [same panel](world-bible.md#improvising-an-npc) as elsewhere, under the Oracle so you can see both. Once you keep someone, the Oracle offers a link to their page.
+
+Nothing is written until you press **Add to entry**, so you decide which answers count. The panel remembers the last ten until you close the campaign; press one under **Earlier** to bring it back.
+
+**Add to entry** puts the answer in the entry on screen as a quote, below the paragraph your cursor was last in, or at the end. It counts as typing: it is saved along with your text, and one undo removes it. If the cursor is under **Players know**, the answer goes above that heading instead. If the app cannot tell which part of the entry players can read, it adds nothing, so use **Copy** and check the headings in Preview. An entry without a **Players know** section is shared whole, answers included; the panel says when the open entry is shared.
+
+To change the odds or the words, open **Choose oracle tables…** and pick a table for each part, or press **Copy the starter oracles into this campaign** to get five tables you can edit. If a chosen table is missing or has nothing to roll, the panel says so and uses the built-in one. The Oracle needs no network and no assistant.
 
 ## Prep next session
 
