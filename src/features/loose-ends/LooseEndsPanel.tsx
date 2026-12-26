@@ -211,8 +211,8 @@ export function LooseEndsPanel({ onClose }: { onClose: () => void }) {
             "unlinked",
             <>
               Pages that no other page, map or encounter points to. Arcs,
-              sessions, journal entries, notes, player characters and dated
-              events are left out. {sceneNote(scenes)}
+              sessions, journal entries, notes, random tables, player characters
+              and dated events are left out. {sceneNote(scenes)}
             </>,
             scenes.state === "checking" ? <></> : undefined,
           )}
