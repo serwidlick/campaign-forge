@@ -5,7 +5,7 @@
  * Home screen costs no extra reads except the last session's recap.
  */
 import { readSheet5e } from "@/features/templates/dnd5e-model";
-import { newPages } from "@/lib/read-marks.js";
+import { newPages, updatedPages } from "@/lib/read-marks.js";
 import { characterRoleOf, type ElementSummary } from "@/lib/types";
 
 import { ownsCharacter, ownsNote } from "./player-model";
@@ -163,14 +163,23 @@ export function unreadPages(
   read: ReadonlySet<string> | null,
   me: Me,
 ): ElementSummary[] {
-  return byName(
-    newPages(
-      elements,
-      read,
-      (e) =>
-        ownsCharacter(e, me.playerName, me.playerId) ||
-        ownsNote(e, me.playerName, me.playerId),
-    ),
+  return byName(newPages(elements, read, (e) => isMine(e, me)));
+}
+
+/** The pages that changed since this device opened them, by name. Never the
+ *  player's own, whoever edited them. */
+export function changedPages(
+  elements: ElementSummary[],
+  updated: ReadonlySet<string> | null,
+  me: Me,
+): ElementSummary[] {
+  return byName(updatedPages(elements, updated, (e) => isMine(e, me)));
+}
+
+function isMine(e: ElementSummary, me: Me): boolean {
+  return (
+    ownsCharacter(e, me.playerName, me.playerId) ||
+    ownsNote(e, me.playerName, me.playerId)
   );
 }
 

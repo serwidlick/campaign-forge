@@ -20,6 +20,8 @@ mod eligibility;
 mod ffmpeg_progress;
 mod fragments;
 mod prepared;
+#[cfg(desktop)]
+pub(in crate::storage) mod standalone;
 #[cfg(all(test, desktop))]
 mod tests;
 #[cfg(desktop)]
@@ -30,7 +32,7 @@ pub(crate) mod youtube;
 pub(crate) use encode::ffmpeg as test_ffmpeg;
 pub(crate) use prepared::{Checks, Stream, poster, resolve};
 #[cfg(all(test, desktop))]
-pub(crate) use tests::{make_legacy_clip, test_playback_clip, test_video_clip};
+pub(crate) use tests::{make_legacy_clip, test_finished_clip, test_playback_clip, test_video_clip};
 #[cfg(desktop)]
 mod encode;
 #[cfg(desktop)]
@@ -94,6 +96,10 @@ pub(super) struct Metadata {
     codec: String,
     duration_ms: u64,
     audio_tracks: usize,
+    /// The original is itself a finished playback copy, from an adventure
+    /// pack. It has no other cuts and may hold only sound.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    standalone: bool,
 }
 
 #[derive(Serialize)]
@@ -108,6 +114,8 @@ pub(super) struct Clip {
     size: u64,
     status: &'static str,
     audio_tracks: usize,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    standalone: bool,
     cuts: Vec<prepared::Cut>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     unreadable_cuts: Vec<String>,
@@ -179,6 +187,10 @@ fn source_status(
 }
 
 impl Metadata {
+    fn sound_only(&self) -> bool {
+        self.standalone && self.codec == "AAC"
+    }
+
     fn valid_for(&self, record: &media::Record) -> bool {
         self.size > 0
             && self.duration_ms > 0
@@ -208,13 +220,18 @@ pub(super) fn summary(state: &AppState, item: &media::Original) -> Result<Clip, 
     Ok(Clip {
         id: item.record.id.clone(),
         name: item.record.name.clone(),
-        extension: item.record.extension.clone(),
+        // An MP4 with only sound is not a film.
+        extension: match info.sound_only() {
+            true => "m4a".into(),
+            false => item.record.extension.clone(),
+        },
         revision,
         size: current.map_or(0, |s| s.0),
         status,
         codec: info.codec.clone(),
         duration_ms: info.duration_ms,
         audio_tracks: info.audio_tracks,
+        standalone: info.standalone,
         cuts,
         unreadable_cuts,
     })

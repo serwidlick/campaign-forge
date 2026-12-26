@@ -1,0 +1,137 @@
+/* global console, document, process, window, getSelection */
+// Quick capture with a real keyboard, focus and dialogs. Set CAPTURE_SHOTS to
+// a folder to keep pictures. Run: node tests/browser/captures.mjs
+import assert from "node:assert/strict";
+import path from "node:path";
+import { launchBrowser, mount } from "./harness.mjs";
+
+const browser = await launchBrowser();
+try {
+  const tab = await browser.newPage({ viewport: { width: 1100, height: 720 } });
+  tab.setDefaultTimeout(10000);
+  const failures = [];
+  tab.on("pageerror", (error) => failures.push(error.message));
+  await mount(tab, "tests/browser/captures-fixture.jsx", {});
+  await tab.goto("http://127.0.0.1/");
+  const shot = (name) =>
+    process.env.CAPTURE_SHOTS &&
+    tab.screenshot({
+      path: path.join(process.env.CAPTURE_SHOTS, name + ".png"),
+    });
+  const box = tab.getByLabel("Captured line");
+  const texts = () => tab.evaluate(() => window.saved.map((l) => l.text));
+  const keys = () => tab.evaluate(() => window.keys.splice(0));
+  const active = () =>
+    tab.evaluate(() => document.activeElement.getAttribute("aria-label"));
+
+  // Mid-sentence in a field: capture twice, and go on where you were.
+  const notes = tab.getByLabel("Notes");
+  await notes.focus();
+  await notes.evaluate((el) => el.setSelectionRange(4, 11));
+  await tab.keyboard.press("Control+j");
+  await box.waitFor();
+  assert.equal(await active(), "Captured line");
+  await keys();
+  await tab.keyboard.type("Maren runs the ropewalk");
+  await tab.keyboard.press("Enter");
+  await tab.getByText("Saved", { exact: true }).waitFor();
+  await tab.keyboard.type("Check grapple rules");
+  await tab.keyboard.press("Enter");
+  await shot("box");
+  await tab.waitForFunction(() => window.saved.length === 2);
+  await tab.keyboard.type("half a thought");
+  await tab.keyboard.press("Escape");
+  await box.waitFor({ state: "detached" });
+  assert.deepEqual(await keys(), [], "Keys reached the window");
+  assert.equal(await active(), "Notes");
+  assert.deepEqual(
+    await notes.evaluate((el) => [el.selectionStart, el.selectionEnd]),
+    [4, 11],
+  );
+
+  // The same for rich text, with the unfinished line still there.
+  await tab.getByLabel("Page").evaluate((el) => {
+    el.focus();
+    getSelection().setBaseAndExtent(el.firstChild, 5, el.firstChild, 10);
+  });
+  await tab.keyboard.press("Control+j");
+  assert.equal(await box.inputValue(), "half a thought");
+  await notes.focus();
+  await tab.keyboard.press("Control+j");
+  assert.equal(await active(), "Captured line");
+  await tab.keyboard.press("Escape");
+  assert.equal(await tab.evaluate(() => String(getSelection())), "waits");
+
+  // A paste of several lines is one line, and composing never sends.
+  await tab.keyboard.press("Control+j");
+  await box.fill("");
+  await box.evaluate((el) => {
+    const data = new window.DataTransfer();
+    data.setData("text/plain", "one\r\ntwo\nthree");
+    el.dispatchEvent(
+      new window.ClipboardEvent("paste", {
+        clipboardData: data,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  assert.equal(await box.inputValue(), "one two three");
+  await box.evaluate((el) =>
+    el.dispatchEvent(
+      new window.KeyboardEvent("keydown", {
+        key: "Enter",
+        isComposing: true,
+        bubbles: true,
+      }),
+    ),
+  );
+  assert.equal(await box.inputValue(), "one two three");
+  assert.equal((await texts()).length, 2);
+
+  // A failing save is listed, and Retry sends it once.
+  await tab.evaluate(() => (window.broken = true));
+  await tab.keyboard.press("Enter");
+  await tab.getByText("Not saved yet.").waitFor();
+  await tab.getByText("access denied").waitFor();
+  await shot("unsaved");
+  await tab.evaluate(() => (window.broken = false));
+  await tab.getByRole("button", { name: "Retry" }).click();
+  await tab.waitForFunction(() => window.saved.length === 3);
+  await tab.getByLabel("Captured line").press("Escape");
+
+  // Behind a dialog the shortcut does nothing; one with its own button works.
+  await tab.getByRole("button", { name: "Plain dialog" }).click();
+  await tab.keyboard.press("Control+j");
+  assert.equal(await box.count(), 0);
+  await tab.keyboard.press("Escape");
+  await tab.getByRole("button", { name: "Playing" }).click();
+  await tab.keyboard.press("Control+j");
+  await box.waitFor();
+  await tab.keyboard.type("from the dialog");
+  await shot("dialog");
+  await tab.keyboard.press("Enter");
+  await tab.waitForFunction(() => window.saved.length === 4);
+  await tab.keyboard.press("Escape");
+  await box.waitFor({ state: "detached" });
+  assert.equal(await tab.locator("dialog[open]").count(), 1);
+  await tab.keyboard.press("Escape");
+  assert.equal(await tab.locator("dialog[open]").count(), 0);
+
+  // Sort one: the players who would read it are named before it is written.
+  const row = tab.locator("li", { hasText: "Maren runs the ropewalk" });
+  await row.getByRole("button", { name: "Add to page" }).click();
+  await row.getByRole("button", { name: /The missing ledger/ }).click();
+  await row.getByText(/Every player at the table can read/).waitFor();
+  await shot("captures");
+  await row.getByRole("button", { name: /where they can read/ }).click();
+  await tab.getByText("Added 1 line to The missing ledger.").waitFor();
+  await tab.getByText("Sorted (1)").click();
+  await shot("sorted");
+  await tab.getByRole("button", { name: "Put back" }).click();
+  await tab.getByText(/Waiting again/).waitFor();
+  assert.deepEqual(failures, []);
+  console.log("Quick capture walkthrough passed");
+} finally {
+  await browser.close();
+}

@@ -1,6 +1,7 @@
 import { ArrowLeft } from "lucide-react";
 
 import { Button } from "@/components/Button";
+import { useRemoteBack } from "@/features/table/use-remote-back";
 import type { SharedPlugin } from "@/lib/types";
 
 import { surfaceOf } from "./surfaces";
@@ -48,6 +49,7 @@ export function PlayerPluginPanel({
   onClose: () => void;
 }) {
   const surface = surfaceOf(plugin.id);
+  useRemoteBack(onClose);
   if (!surface?.Surface) return null;
   return (
     <div

@@ -93,8 +93,12 @@ export function PluginsScreen({ onClose }: { onClose: () => void }) {
         {settings?.map((plugin) => {
           const surface = surfaceOf(plugin.id);
           const Icon = surface?.icon ?? Puzzle;
-          const Surface = surface?.Surface;
-          const usable = Surface !== undefined && onForGm(plugin.audience);
+          const Surface = surface?.GmSurface ?? surface?.Surface;
+          const usable =
+            Surface !== undefined &&
+            (surface?.GmSurface
+              ? plugin.audience !== "off"
+              : onForGm(plugin.audience));
           const open = usable && openId === plugin.id;
           // A plugin with its own place on screen says where, while it is
           // on for anyone.

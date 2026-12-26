@@ -7,6 +7,19 @@ import {
   type TurnAction,
 } from "@/features/encounters/scene-turn";
 import type { FogWrite } from "@/features/map/fog-model";
+import {
+  beatKey,
+  findBeat,
+  hasBeatId,
+  isCarried,
+  storedBeats,
+  withCopy,
+} from "@/features/sessions/carry-beat";
+import {
+  newBeatId,
+  readSession,
+  type Beat,
+} from "@/features/sessions/session-model";
 import { newestEntry } from "@/features/journal/journal-model";
 import { readSolo } from "@/features/solo/solo-setting";
 
@@ -15,7 +28,7 @@ import { templateFor } from "@/features/templates/templates";
 import { releaseCampaignAssets } from "@/lib/asset-cache";
 import { createDraftSave, type DraftFlush } from "@/lib/draft-save";
 import { forgetCampaign, rememberCampaign } from "@/lib/recent";
-import { errorMessage, storage, sceneCommand } from "@/lib/tauri";
+import { captures, errorMessage, storage, sceneCommand } from "@/lib/tauri";
 import {
   RESERVED_CAMPAIGN_KEYS,
   RESERVED_ELEMENT_KEYS,
@@ -24,6 +37,8 @@ import {
   extraOf,
   isConflictError,
   type CampaignMeta,
+  type CaptureReaders,
+  type CaptureRef,
   type DiskChanges,
   type Element,
   type ElementSummary,
@@ -160,7 +175,17 @@ interface CampaignState {
     kind: string,
     name: string,
     extra?: Record<string, unknown>,
+    /** False to stay on the current page instead of opening the new one. */
+    open?: boolean,
   ) => Promise<Element | null>;
+  /** Add captured lines to a page's private "Captured" section. Resolves to
+   *  the players who would read them when the GM must agree first, and to
+   *  null once they are on the page. */
+  addCaptured: (
+    id: string,
+    lines: CaptureRef[],
+    confirmed?: CaptureReaders,
+  ) => Promise<CaptureReaders | null>;
   /** Write a complete page and leave the selection, panes and drafts alone.
    *  After a failure, pass the returned attempt back to finish the page. */
   keepElement: (page: KeepPage, attempt?: KeepAttempt) => Promise<KeepResult>;
@@ -176,6 +201,15 @@ interface CampaignState {
   ) => Promise<{ element: Element; updated: number }>;
   /** Assign absent IDs only after an explicit request in the playlist editor. */
   saveBeatIds: (session: ElementSummary) => Promise<void>;
+  /** Copy an unfinished beat of `from`, as the GM saw it, to the end of a
+   *  planned session. Neither page has to be open. Resolves "already" when the
+   *  copy is there, so repeating a call never adds a second one; rejects with
+   *  the reason when nothing could be confirmed. */
+  carryBeat: (
+    from: ElementSummary,
+    beat: Beat,
+    to: string,
+  ) => Promise<"added" | "already">;
   /** Change the source encounter even when it is not open in a pane. */
   advanceEncounter: (
     encounter: ElementSummary,
@@ -274,6 +308,20 @@ export function registerEditorFlush(flush: () => void) {
   return () => {
     editorFlushes.delete(flush);
   };
+}
+
+/** Hand typed text to the store in one step. Some fields only do so on blur,
+ *  which a button press does not cause on every platform. */
+function handOverTyping() {
+  if (typeof document !== "undefined") {
+    const field = document.activeElement;
+    if (
+      field instanceof HTMLInputElement ||
+      field instanceof HTMLTextAreaElement
+    )
+      field.blur();
+  }
+  for (const flush of editorFlushes) flush();
 }
 
 /** What an editor did with a block: `unclear` means it could not tell which
@@ -376,12 +424,30 @@ function editorFields(page: Element) {
   );
 }
 
+function bothChanged(path: string[]) {
+  return new Error(
+    "Both copies changed " +
+      path.join(".") +
+      ". Check your draft and reload the saved sheet before editing " +
+      (path[0] === "currency" ? "it." : "these rows."),
+  );
+}
+
 // A sheet list patch replaces membership but includes only the changed cells
 // of each existing row. Replay cell edits on the host's latest order by ID.
 // Never interpret an absent row as an insertion, or replay stale indexes.
 function rebaseSheet(base: unknown, next: Sheet5e, latest: unknown) {
   const patch = editSheet(base, next);
   for (const change of patch.changes) {
+    // Coins the party stash paid out since would be lost, not overwritten.
+    if (change.path[0] === "currency" && change.path[1] && "value" in change) {
+      const coin = (sheet: unknown) =>
+        (sheet as { currency?: Record<string, unknown> } | null)?.currency?.[
+          change.path[1]!
+        ] ?? 0;
+      if (coin(latest) !== coin(base) && coin(latest) !== change.value)
+        throw bothChanged(change.path);
+    }
     if (!("value" in change) || !Array.isArray(change.value)) continue;
     const rows = change.value;
     if (rows.some((row) => row?._fromIndex !== undefined))
@@ -401,11 +467,7 @@ function rebaseSheet(base: unknown, next: Sheet5e, latest: unknown) {
       Array.isArray(value) &&
       value.every((r) => typeof r?.id === "string" && r.id.trim()) &&
       new Set(value.map((r) => r.id)).size === value.length;
-    const conflict = new Error(
-      "Both copies changed " +
-        change.path.join(".") +
-        ". Check your draft and reload the saved sheet before editing these rows.",
-    );
+    const conflict = bothChanged(change.path);
     if (
       !identified(before) ||
       !identified(after) ||
@@ -416,6 +478,20 @@ function rebaseSheet(base: unknown, next: Sheet5e, latest: unknown) {
     const edits = new Map(
       rows.filter((r) => Object.keys(r).length > 1).map((r) => [r.id, r]),
     );
+    // An amount is a count like the coins: never replay one over another.
+    const amount = (row: object | undefined) =>
+      (row as { qty?: unknown } | undefined)?.qty ?? 1;
+    for (const row of change.path[0] === "inventory" ? after : []) {
+      const edited = edits.get(row.id);
+      const was = before.find(({ id }) => id === row.id);
+      if (
+        edited &&
+        Object.hasOwn(edited, "qty") &&
+        amount(row) !== amount(was) &&
+        amount(row) !== amount(edited)
+      )
+        throw conflict;
+    }
     change.value = after.map(({ id }) => {
       const row = edits.get(id);
       edits.delete(id);
@@ -480,6 +556,9 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     string,
     { base: unknown; next: Sheet5e; role?: "pc" | "npc" }
   >();
+  // Ids of beats sent to another session without an answer. The copy may have
+  // arrived, and may have been renamed since.
+  const sentBeats = new Map<string, string>();
   // Only fields actually edited here may override a refreshed character.
   const pendingPages = new Map<string, ElementPatch>();
   /** Only "keep mine" may skip the version check for page edits. */
@@ -775,6 +854,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
     failedWrites.clear();
     pendingSheets.clear();
     pendingPages.clear();
+    sentBeats.clear();
     backgroundReads.clear();
     layoutReads.clear();
     const { error, failedNavigation } = get();
@@ -989,7 +1069,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       persistSelection();
     },
 
-    async createElement(kind, name, extra) {
+    async createElement(kind, name, extra, open = true) {
       const current = beginNavigation();
       if (!(await flushOpenEditors()) || !current()) return null;
       set({ error: null });
@@ -1012,7 +1092,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           });
         }
         await get().refreshElements();
-        if (current() && (await flushOpenEditors()) && current()) {
+        if (open && current() && (await flushOpenEditors()) && current()) {
           set((s) => ({
             selectedId: element.id,
             selected: element,
@@ -1333,6 +1413,82 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       if (problem) throw problem;
     },
 
+    async addCaptured(id, lines, confirmed) {
+      const { campaign } = get();
+      const stillOpen = () =>
+        get().campaign?.id === campaign?.id &&
+        get().campaign?.path === campaign?.path;
+      const changed = new Error(
+        "The page changed while the line was being added. Try again.",
+      );
+      let readers: CaptureReaders | null = null;
+      let problem: Error | undefined;
+      // Typed text goes first, through the same queue.
+      for (const flush of editorFlushes) flush();
+      await queueWrite(id, async () => {
+        try {
+          if (!campaign || !stillOpen()) throw changed;
+          if (get().conflicts[id] || failedWrites.has(id) || editing.has(id))
+            throw new Error(
+              "This page has edits that are not saved yet. Save or resolve them, then try again.",
+            );
+          const pane = shown(id);
+          const ready = await captures.prepareSort(
+            campaign.id,
+            id,
+            lines,
+            confirmed,
+          );
+          if (typeof ready.body !== "string") {
+            readers = ready.readers;
+            if (!readers) throw changed;
+            return;
+          }
+          if (!ready.added) return;
+          const current = await storage.readElement(id);
+          if (
+            !stillOpen() ||
+            current.version !== ready.baseVersion ||
+            (pane && pane.version !== current.version) ||
+            shown(id) !== pane ||
+            editing.has(id)
+          )
+            throw changed;
+          // Without `extra`, the host leaves every other field as it is.
+          const saved = await storage.saveElement({
+            id,
+            name: current.name,
+            tags: current.tags,
+            body: ready.body,
+            baseVersion: ready.baseVersion,
+          });
+          if (!stillOpen()) return;
+          if (saved.id !== id || !saved.version) throw changed;
+          for (const flush of editorFlushes) flush();
+          if (shown(id) !== pane || editing.has(id)) {
+            // Keep both: what was typed here, and what is now on disk.
+            set((s) => ({ conflicts: { ...s.conflicts, [id]: true } }));
+            throw new Error(
+              "The page was being edited at the same time. Resolve that on the page, then add the line again.",
+            );
+          }
+          applySaved(saved, ["body"]);
+          if (pane)
+            set((s) => ({
+              revisions: { ...s.revisions, [id]: (s.revisions[id] ?? 0) + 1 },
+            }));
+        } catch (error) {
+          // Keep the page's save queue usable.
+          const message = errorMessage(error);
+          problem = isConflictError(message)
+            ? changed
+            : new Error(message.replace(/^invalid input: /, ""));
+        }
+      });
+      if (problem) throw problem;
+      return readers;
+    },
+
     async saveBeatIds(session) {
       const { id } = session;
       const campaignId = get().campaign?.id;
@@ -1370,6 +1526,154 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
           throw new Error("Could not verify the saved session.");
         applySaved(saved, ["beats"]);
       });
+    },
+
+    async carryBeat(from, beat, to) {
+      const activeSession = session;
+      const closed = "The campaign was closed.";
+      handOverTyping();
+      await flushOpenEditors();
+      if (activeSession !== session) throw new Error(closed);
+
+      const key = JSON.stringify([to, beatKey(from, beat)]);
+      let result: "added" | "already" | undefined;
+      let version: string | undefined;
+      let problem = "";
+      // What the page shows is out of date, rather than out of reach.
+      let stale = true;
+      await queueWrite(to, async () => {
+        const read = async (id: string, which: string) => {
+          if (get().conflicts[id] || failedWrites.has(id))
+            throw new Error(
+              `The ${which} session has changes that are not saved. Open it and finish saving them first.`,
+            );
+          let page: Element;
+          try {
+            page = await readPage(id);
+          } catch (err) {
+            if (errorMessage(err).includes("element not found"))
+              throw new Error(`The ${which} session was deleted.`, {
+                cause: err,
+              });
+            stale = false;
+            throw err;
+          }
+          if (page.type !== "session" || !page.version)
+            throw new Error(`The ${which} session is no longer a session.`);
+          return page;
+        };
+        try {
+          for (let attempt = 0; !result; attempt++) {
+            const next = await read(to, "next");
+            const last = await read(from.id, "last");
+            if (activeSession !== session) return;
+            const beats = storedBeats(next);
+            const sent = sentBeats.get(key);
+            const latest = findBeat(from, beat, last);
+            if (
+              (sent && hasBeatId(beats, sent)) ||
+              isCarried(latest ?? beat, storedBeats(last), beats)
+            ) {
+              sentBeats.delete(key);
+              result = "already";
+              return;
+            }
+            if (!latest)
+              throw new Error("It is no longer in the last session.");
+            if (latest.done === true)
+              throw new Error("It has been ticked off since.");
+            if (readSession(next).status !== "planned")
+              throw new Error("The next session is already played.");
+
+            const id = sent ?? newBeatId();
+            sentBeats.set(key, id);
+            set((s) => ({ saveStates: { ...s.saveStates, [to]: "saving" } }));
+            let saved: Element;
+            try {
+              saved = await storage.saveElement({
+                id: to,
+                name: next.name,
+                tags: next.tags,
+                body: next.body,
+                extra: {
+                  ...editorFields(next),
+                  beats: withCopy(beats, latest, id),
+                },
+                baseVersion: next.version,
+              });
+            } catch (err) {
+              // Look again. Another edit got in first, or the copy was
+              // written although the answer was lost.
+              if (attempt < 3 && isConflictError(errorMessage(err))) continue;
+              if (activeSession !== session) return;
+              const now = await read(to, "next").catch((reason: Error) => {
+                // Out of reach as well: say why the save failed.
+                throw stale ? reason : err;
+              });
+              if (!hasBeatId(storedBeats(now), id)) {
+                stale = false;
+                throw err;
+              }
+              sentBeats.delete(key);
+              result = "added";
+              return;
+            }
+            sentBeats.delete(key);
+            result = "added";
+            if (activeSession !== session) return;
+            version = saved.version;
+
+            // Text typed into the open page meanwhile is queued behind this
+            // write, so the copy has to join it there. A page read before
+            // some other change keeps its version: it is refreshed below, or
+            // its own save raises the conflict.
+            if (shown(to)) handOverTyping();
+            const page = shown(to);
+            const current = page?.version === next.version;
+            const merge = (page: Element): Element => ({
+              ...page,
+              updatedAt: saved.updatedAt,
+              version: saved.version,
+              beats: withCopy(storedBeats(page), latest, id),
+            });
+            const summary: ElementSummary = { ...saved };
+            delete summary.body;
+            delete summary.version;
+            set((s) => ({
+              elements: s.elements.map((e) => (e.id === to ? summary : e)),
+              ...(current
+                ? {
+                    selected:
+                      s.selected?.id === to ? merge(s.selected) : s.selected,
+                    loaded: s.loaded[to]
+                      ? { ...s.loaded, [to]: merge(s.loaded[to]) }
+                      : s.loaded,
+                    revisions: {
+                      ...s.revisions,
+                      [to]: (s.revisions[to] ?? 0) + 1,
+                    },
+                  }
+                : {}),
+            }));
+          }
+        } catch (err) {
+          // Keep the autosave queue usable.
+          const message = errorMessage(err);
+          problem = isConflictError(message)
+            ? "The next session keeps being changed somewhere else."
+            : message;
+        }
+      });
+      if (activeSession !== session) throw new Error(closed);
+      if (result || stale)
+        await get().applyDiskChanges({
+          elementIds: [to, from.id],
+          listChanged: false,
+          campaignChanged: false,
+          versions: version ? { [to]: version } : undefined,
+        });
+      if (!result) throw new Error(problem);
+      return result;
     },
 
     async saveFog(id, request) {

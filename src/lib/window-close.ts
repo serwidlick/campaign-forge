@@ -3,7 +3,9 @@ import type { CloseRequestedEvent } from "@tauri-apps/api/window";
 import { flushPlayerEditors } from "@/features/player/player-saves";
 import { leaveSceneEditor } from "@/features/scenes/leave";
 import { stopMediaWorkForExit, mediaBusy } from "@/features/scenes/media-jobs";
+import { plural } from "@/features/capture/capture-model";
 import { flushCampaignSaves, useCampaignStore } from "@/stores/campaign-store";
+import { flushCaptures, unsentCaptures } from "@/stores/capture-store";
 
 /** Tauri waits for this callback before destroying the desktop window. */
 export async function handleWindowClose(event: CloseRequestedEvent) {
@@ -35,12 +37,27 @@ export async function handleWindowClose(event: CloseRequestedEvent) {
   const saves = await Promise.allSettled([
     flushCampaignSaves(),
     flushPlayerEditors(),
+    flushCaptures(),
   ]);
+  const [campaign, player] = saves;
+  const edits = [campaign, player].every(
+    (save) => save.status === "fulfilled" && save.value,
+  );
+  const lines = unsentCaptures();
   if (
     mediaBusy() ||
     useCampaignStore.getState().backingUp ||
-    (!saves.every((save) => save.status === "fulfilled" && save.value) &&
-      !window.confirm("Some edits could not be saved. Close and discard them?"))
+    ((!edits || lines > 0) && !window.confirm(closeWarning(edits, lines)))
   )
     event.preventDefault();
+}
+
+function closeWarning(edits: boolean, lines: number): string {
+  if (!lines) return "Some edits could not be saved. Close and discard them?";
+  const what = plural(
+    lines,
+    "captured line is not saved and exists",
+    "captured lines are not saved and exist",
+  );
+  return `${edits ? "" : "Some edits could not be saved. "}${what} only in this window. Close and discard?`;
 }

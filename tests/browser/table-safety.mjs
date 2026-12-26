@@ -523,6 +523,136 @@ async function appOnTv() {
   await tab.close();
 }
 
+const withStash = {
+  ...withPages,
+  plugins: [{ id: "party-stash", name: "Party stash" }],
+  stash: {
+    open: true,
+    entries: [{ id: "00000001", name: "Tarnished ring", qty: 1 }],
+  },
+};
+
+const withBoth = {
+  ...withStash,
+  plugins: [...withStash.plugins, { id: "theories", name: "Theories" }],
+  theories: {
+    view: "seat",
+    rev: 1,
+    id: "board",
+    readOnly: false,
+    cards: [{ id: "c1", text: "The mayor lies", x: 5000, y: 5000, by: "Bo" }],
+    threads: [],
+  },
+};
+
+/** The theory board and the stash take turns, both under Pause. */
+async function pauseOverTheories() {
+  const page = await openPhonePage();
+  await frame(page, withBoth);
+  const view = (name) => page.locator(name + "-view");
+  await button(page, "Theories").click();
+  await view("#theories").getByText("The mayor lies").first().waitFor();
+  await twoTaps(page, "the phone page's theories");
+  for (const [open, shown, hidden] of [
+    ["Party stash", "#stash", "#theories"],
+    ["Theories", "#theories", "#stash"],
+  ]) {
+    await button(page, open).click();
+    await view(shown).waitFor();
+    assert.ok(await view(hidden).isHidden(), "Two views at once");
+    assert.ok(await page.locator("#list-view").isHidden());
+  }
+  await fits(page);
+  await shot(page, "page-theories");
+  await page.locator("#theories-back").click();
+  await page.locator("#list-view").waitFor();
+  assert.ok(await view("#stash").isHidden());
+  await page.close();
+
+  for (const [width, query] of [
+    [375, ""],
+    [1280, "?tv"],
+  ]) {
+    const tab = await app({ width, height: 740 }, query);
+    await tab.evaluate(() => {
+      window.campaignForgeDisplay = { postMessage() {}, onmessage: null };
+    });
+    await frame(tab, withBoth);
+    const board = tab.getByRole("region", { name: "Theories" });
+    const theories = tab.getByRole("button", { name: /^(Open )?theories$/i });
+    // From one to the other, each with its own hold on Android's Back.
+    await button(tab, "Party stash").click();
+    await tab.getByText("Tarnished ring").waitFor();
+    await tab.evaluate(() => window.campaignForgeDisplay.onmessage());
+    await theories.first().click();
+    await board.waitFor();
+    await twoTaps(tab, "the theories");
+    await shot(tab, "app-theories-" + width);
+    for (const back of [
+      () => tab.keyboard.press("Escape"),
+      () => tab.evaluate(() => window.campaignForgeDisplay.onmessage()),
+    ]) {
+      await button(tab, "Pause").click();
+      await dialog(tab).waitFor();
+      await back();
+      await dialog(tab).waitFor({ state: "hidden" });
+      await tab.waitForTimeout(200);
+      assert.ok(await board.isVisible(), "Back closed the board as well");
+      await back();
+      await board.waitFor({ state: "detached" });
+      await theories.first().click();
+      await board.waitFor();
+    }
+    await tab.close();
+  }
+}
+
+/** The party stash fills the screen, and Pause stays above it. */
+async function pauseOverStash() {
+  const page = await openPhonePage();
+  await frame(page, withStash);
+  await button(page, "Party stash").click();
+  await page.getByText("Tarnished ring").waitFor();
+  await fits(page);
+  await twoTaps(page, "the phone page's stash");
+  await shot(page, "page-stash");
+  await page.getByText("Tarnished ring").waitFor();
+  await page.close();
+
+  for (const [width, query] of [
+    [375, ""],
+    [1280, "?tv"],
+  ]) {
+    const tab = await app({ width, height: 740 }, query);
+    await tab.evaluate(() => {
+      // Android hands Back to the page as a message while this is listening.
+      window.campaignForgeDisplay = { postMessage() {}, onmessage: null };
+    });
+    await frame(tab, withStash);
+    await button(tab, "Party stash").click();
+    const ring = tab.getByText("Tarnished ring");
+    await ring.waitFor();
+    await twoTaps(tab, "the stash");
+    await shot(tab, "app-stash-" + width);
+    for (const back of [
+      () => tab.keyboard.press("Escape"),
+      () => tab.evaluate(() => window.campaignForgeDisplay.onmessage()),
+    ]) {
+      await button(tab, "Pause").click();
+      await dialog(tab).waitFor();
+      await back();
+      await dialog(tab).waitFor({ state: "hidden" });
+      await tab.waitForTimeout(200);
+      assert.ok(await ring.isVisible(), "Back closed the stash as well");
+      await back();
+      await ring.waitFor({ state: "detached" });
+      await button(tab, "Party stash").click();
+      await ring.waitFor();
+    }
+    await tab.close();
+  }
+}
+
 /** Back closes a dialog, and leaves the page where it was. */
 async function backCloses() {
   const tab = await app({ width: 375, height: 740 }, "");
@@ -635,6 +765,8 @@ try {
     appAnywhere,
     appOnTv,
     backCloses,
+    pauseOverStash,
+    pauseOverTheories,
     gmWindow,
   ]) {
     await walk();

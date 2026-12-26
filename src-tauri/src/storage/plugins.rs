@@ -81,6 +81,10 @@ pub const CHAT: &str = "chat";
 /// (`storage/theories.rs`, governed by `table/share/theories.rs`).
 pub const THEORIES: &str = "theories";
 
+/// The party stash's id (`storage/stash.rs`, governed for players by
+/// `table/share/stash.rs`).
+pub const PARTY_STASH: &str = "party-stash";
+
 /// Every plugin this version of the app has.
 pub const BUILT_IN: &[Plugin] = &[
     Plugin {
@@ -97,6 +101,11 @@ pub const BUILT_IN: &[Plugin] = &[
         id: THEORIES,
         name: "Theories",
         description: "A board where players pin what they know, write what they suspect and connect the two. Everyone at the table can edit it; the GM can read it.",
+    },
+    Plugin {
+        id: PARTY_STASH,
+        name: "Party stash",
+        description: "Loot and coins you prepare, offer and hand out. Players take what you offer onto their own character sheet.",
     },
 ];
 

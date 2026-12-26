@@ -31,7 +31,7 @@ Everything saves itself a moment after you stop typing. The small word next to t
 
 The body is a rich-text editor that reads and writes Markdown. Headings, lists, bold, italics, quotes, code and links all round-trip to the file, so you can also edit the file in any text editor and the app picks the change up.
 
-Pages containing Markdown tables, images, task lists, reference definitions or HTML open as **Markdown source**, and so does every random table. Links with spaces in the destination and code blocks containing nested fences also use this mode. Edit the text directly to keep those parts intact.
+Pages containing Markdown tables, images, task lists, reference definitions or HTML open as **Markdown source**, and so does **Edit as text** on a random table. Links with spaces in the destination and code blocks containing nested fences also use this mode. Edit the text directly to keep those parts intact.
 
 Source mode also preserves escapes such as `\- combat` and `\## Players know`, character references such as `&#35;` and `&num;`, and indented, tab-separated or underlined headings. This keeps a literal example from turning into a sharing heading when you edit another paragraph.
 
@@ -53,7 +53,7 @@ A new element starts from a template for its kind: a body skeleton of headings s
 
 ## Random tables
 
-Use a **Random table**, under Play, for rumours, encounters, names or loot. Write a Markdown table on the page and press **Roll** above it. The panel shows what came up, marks the row and keeps your last ten results until you leave the page. **Copy** puts the latest result on the clipboard as Markdown, ready to paste into your notes. Rolling uses the text on screen, never changes the page and needs no network.
+Use a **Random table**, under Play, for rumours, encounters, names or loot. Fill in the rows, or write a Markdown table on the page, and press **Roll** above it. The panel shows what came up, marks the row and keeps your last ten results until you leave the page. **Copy** puts the latest result on the clipboard as Markdown, ready to paste into your notes. Rolling uses the text on screen, never changes the page and needs no network.
 
 ```markdown
 | d6  | Rumour                                                       |
@@ -76,6 +76,21 @@ The heading of the first column says how to roll.
 - A link to another random table always rolls on that table as well, and the panel shows both steps. Links to other kinds of page are just links. One press stops after five levels or 20 rolls, so a table can safely lead back to itself.
 - Only the first table on the page is rolled. Tables inside lists and quotes do not count.
 - **Check this table** lists rows that cannot be read, numbers no row covers and rows that overlap. If a number without a row comes up, the panel says so. Write `\|` for a vertical line inside a cell.
+
+### Editing the rows
+
+A random table opens with its rows in a grid. Type in a cell, add a row at the end, or use the buttons beside a row to move or remove it. **Undo** takes back the last change made in the grid. A roll marks its row here, and the mark follows the row when you move it.
+
+- **Fill ranges evenly** shares the totals of the dice between the rows in order. Rows at the top take any left over. With several dice, equal ranges are not equally likely: totals in the middle come up more often.
+- Cells hold Markdown, so `**bold**`, links and dice between backticks work. Type `|` as it is; the app writes `\|` in the file. **Insert page link** links a page from the cell you were last in.
+- Only the rows you change are rewritten. Notes, other tables and the **Players know** section stay as they are.
+- **Edit as text** shows the whole page as Markdown. Use it for the headings, such as changing `d6` to `d8`, for the rest of the page, and for a row with too many cells. If the app cannot match a table to its lines exactly, only the text is offered.
+
+### Rolling from another page
+
+Once a campaign has a random table, every other kind of page has **Roll on…** at the bottom. Choose a table and press **Roll** to see the result without leaving the page. It rolls the table as last saved. Nothing is written until you press **Insert into page**, which adds the result as a list item below the paragraph, list or table the caret is in. If you have not clicked in the text yet, it goes at the end of your own notes, above **Players know**. With the caret under **Players know**, the result goes there and the app says so. **Copy** puts it on the clipboard instead. A result with a picture cannot be inserted into a page that opens in the rich editor, so copy it.
+
+### Sharing a random table
 
 A new random table has an empty **Players know** section, so sharing the page shows players its name and tags but none of its rows. Players have no **Roll** button.
 
@@ -129,7 +144,7 @@ Expand **What to roll** for ability checks, saving throws, initiative, death sav
 
 Use **Actions and spells** for a target save, direct effect or information. For a saving throw, choose the target’s ability and enter the DC or leave it blank to use the spell save DC. For direct healing, enter a formula such as `1d4+3`. **Roll healing** shows a private result without changing HP or slots. You can always read the formula and roll physical dice. To repair an old attack, choose **Convert to action**, review the proposed fields, then select **Replace attack** or **Cancel**.
 
-The `sheet` field lives in the character file’s frontmatter. For a PDF, use **Import a PDF** and choose **5e character sheet** to review the character before saving.
+The `sheet` field lives in the character file’s frontmatter. For a PDF, choose **PDF or text** from the **Import** menu, then **5e character sheet** to review the character before saving.
 
 ## Creature stat blocks
 
@@ -145,7 +160,7 @@ A **Document** is an element that carries a PDF: a rulebook, a handout, a letter
 
 Because it is an element you can @-mention it, open it beside a session with Ctrl+click, and share it with players as a handout.
 
-To build elements out of a PDF rather than just keep it, see [Importing a PDF](importing-a-pdf.md).
+To build elements out of a PDF rather than just keep it, see [Importing a PDF](importing-a-pdf.md). Notes you already keep as Markdown can come in with their links: see [Importing an Obsidian vault](importing-a-vault.md). An adventure from another GM arrives as an [adventure pack](adventure-packs.md).
 
 ## Finding things
 

@@ -62,6 +62,8 @@ notify-debouncer-mini = "0.7.0"
 # Inspect private scene imports locally. Only enable the supported readers.
 symphonia = { version = "0.6.1", default-features = false, features = ["id3v2", "mp3", "wav", "isomp4"] }
 zip = { version = "9", default-features = false }
+# Match file names whose accents are stored in another Unicode form.
+unicode-normalization = "0.1"
 tauri-plugin-dialog = "2"
 tauri-plugin-http = "2.8.3"
 tauri-plugin-updater = "2.14.1"

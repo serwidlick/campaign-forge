@@ -501,6 +501,7 @@ pub(crate) fn test_video_clip(state: &AppState, color: [u8; 3]) -> (String, Stri
         codec: "H.264 + AAC".into(),
         duration_ms: 400,
         audio_tracks: 1,
+        standalone: false,
     };
     let id = media::store(&root, "Private.mp4".into(), "mp4", Some(info), |path| {
         write(path, &color, None)
@@ -531,6 +532,72 @@ pub(crate) fn test_video_clip(state: &AppState, color: [u8; 3]) -> (String, Stri
     fs::write(&files.record, document(&record, "private notes").unwrap()).unwrap();
     let stream = resolve(state, &id, &cut, true).unwrap();
     (id, cut, stream.revision)
+}
+
+/// A clip with a longer private original, and one converted copy made of
+/// real encoder output.
+pub(crate) fn test_finished_clip(
+    state: &AppState,
+    name: &str,
+    original: &[u8],
+    media: [Option<&[u8]>; 2],
+    duration_ms: u64,
+) -> (String, String) {
+    let root = state.root().unwrap();
+    let info = Metadata {
+        size: original.len() as u64,
+        sha256: digest(original),
+        modified_ns: 0,
+        codec: "H.264 + AAC".into(),
+        duration_ms: 60_000,
+        audio_tracks: 1,
+        standalone: false,
+    };
+    let kind = if media[0].is_some() { "mp4" } else { "mp3" };
+    let id = media::store(&root, name.into(), kind, Some(info), |path| {
+        write(path, original, None)
+    })
+    .unwrap();
+    let item = media::original(&root, &id).unwrap();
+    let cut = Uuid::new_v4().to_string();
+    let files = Files::new(&root, &id, &cut, true).unwrap();
+    let output = |video: bool| {
+        let bytes = media[usize::from(!video)]?;
+        let path = files.media(video);
+        fs::write(&path, bytes).unwrap();
+        let (sha, index) = fragments::Index::build(&path, video, |_| Ok(())).unwrap();
+        fs::write(files.index(video), &index).unwrap();
+        Some(Output {
+            media: encode::describe(&path, sha).unwrap(),
+            index: encode::describe(&files.index(video), digest(&index)).unwrap(),
+        })
+    };
+    let mut poster = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut poster)
+        .encode_image(&image::RgbImage::new(32, 32))
+        .unwrap();
+    // A comment, as a camera or an editor would leave.
+    poster.splice(2..2, *b"\xff\xfe\0\x0bZZPRIVATE");
+    fs::write(files.poster(), &poster).unwrap();
+    let video = output(true);
+    let record = Record::for_screens(Spec {
+        version: prepared::CURRENT_VERSION,
+        clip_id: id.clone(),
+        id: cut.clone(),
+        start_ms: 20_000,
+        end_ms: 20_000 + duration_ms,
+        audio_track: media[1].map(|_| 0),
+        source: encode::describe(&item.path, digest(original)).unwrap(),
+        remux: None,
+        poster: video
+            .is_some()
+            .then(|| encode::describe(&files.poster(), digest(&poster)).unwrap()),
+        video,
+        audio: output(false),
+    })
+    .unwrap();
+    fs::write(&files.record, document(&record, "ZZPRIVATE-notes").unwrap()).unwrap();
+    (id, cut)
 }
 
 fn test_cut(state: &AppState) -> (Clip, Files) {

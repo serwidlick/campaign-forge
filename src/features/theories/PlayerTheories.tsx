@@ -3,12 +3,12 @@ import { useEffect, useMemo, useRef } from "react";
 
 import { Button } from "@/components/Button";
 import type { PlayerSource } from "@/features/player/player-model";
+import { useRemoteBack } from "@/features/table/use-remote-back";
 import { AWAY_NOTE, BOARD_NOTE, PIN_WARNING } from "@/lib/theories/board.js";
 
 import type { CanvasHandle } from "./TheoryCanvas";
 import { TheoryWorkspace } from "./TheoryWorkspace";
 import { showBoard } from "./theory-model";
-import { useBack } from "./use-back";
 import { useTheories } from "./use-theories";
 
 const NO_CARDS = { cards: [], threads: [] };
@@ -27,7 +27,7 @@ export function PlayerTheories({
   const { theories, elements } = source;
   const now = useTheories(theories);
   const canvas = useRef<CanvasHandle>(null);
-  useBack(() => {
+  useRemoteBack(() => {
     if (!canvas.current?.back()) onBack();
   });
   const rows = now?.board ?? null;

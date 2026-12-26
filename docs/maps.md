@@ -50,6 +50,8 @@ A territory is a filled area with a name, a colour and an owner, usually a facti
 
 Double-clicking a territory linked to an element opens that element.
 
+On a map with a scale, **Add arrival event** puts a journey along the selected route on the timeline. Enter who is travelling, a pace and the day they leave. The app counts whole days from the route's length and creates a private event on the day they arrive. It comes up in the [world review](timeline-and-calendar.md#moving-the-date) when the campaign reaches that date. Changing the route or the pace later does not move the event.
+
 ## Scale, distance and travel time
 
 Set the scale once with the Set scale tool. From then on routes show their length and measurements show distance in your unit, and both show how long the journey takes at each **travel pace**.

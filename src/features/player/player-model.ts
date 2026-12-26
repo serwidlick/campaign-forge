@@ -21,6 +21,7 @@ import type {
   ElementSummary,
   NoteInput,
   PlayerName,
+  TextMatch,
 } from "@/lib/types";
 
 export interface PlayerSource {
@@ -39,6 +40,9 @@ export interface PlayerSource {
   /** What this device has opened, for the "New" marks. Only at a joined
    *  table: the GM's preview shows no marks and records nothing. */
   readMarks?: ReadMarks;
+  /** The shared pages with these words in their text. Absent when the host
+   *  is too old to search it. */
+  search?(query: string): Promise<TextMatch[]>;
   /** The party's theory board. Only at a joined table. */
   theories?: TheoryBoard;
   /** Saves the sheet of a character this player owns. */
@@ -105,7 +109,8 @@ function headingLabel(tokens: Token[] = []): string {
   ).replace(/[A-Z]/g, (ch) => ch.toLowerCase());
 }
 
-function isPlayerHeading(label: string): boolean {
+/** Whether a heading's text names the public part. */
+export function isPlayerHeading(label: string): boolean {
   return /^(?:players know|what (?:the )?players know|player[- ]facing)[:.]*$/.test(
     label.replace(/\p{White_Space}+/gu, " ").trim(),
   );
@@ -225,11 +230,16 @@ export function localPreviewSource(
   sharedElements: ElementSummary[],
   as?: PlayerName,
   players: PlayerName[] = [],
+  /** False when the GM works at another machine whose app cannot search. */
+  canSearch = true,
 ): PlayerSource {
   return {
     elements: sharedElements,
     readElement: (id) => storage.readSharedElement(id, as?.id),
     readAsset: (path) => storage.readSharedAsset(path, as?.id),
+    search: canSearch
+      ? (query) => storage.searchSharedElements(query, as?.id)
+      : undefined,
     playerName: as?.name,
     playerId: as?.id,
     players,
@@ -243,6 +253,7 @@ export function remoteSource(
   playerId: string | null = null,
   players: PlayerName[] = [],
   readMarks?: ReadMarks,
+  canSearch = false,
   theories?: TheoryBoard,
 ): PlayerSource {
   return {
@@ -251,6 +262,7 @@ export function remoteSource(
     theories,
     readElement: (id) => table.fetchElement(id),
     readAsset: (path) => table.fetchAsset(path),
+    search: canSearch ? (query) => table.search(query) : undefined,
     playerName,
     playerId,
     players,

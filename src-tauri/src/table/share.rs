@@ -55,6 +55,11 @@
 //! - The theory board ([`theories`]) reaches players through its own view and
 //!   never as a page: each player gets the cards they could know of, and no
 //!   sign of the rest. Nobody can put it on a shared screen.
+//! - The party stash ([`stash`]) reaches a player only while its plugin is
+//!   on for them, and then only what the GM offers: a public name, amounts,
+//!   weight and public notes. Its Item page is named only to someone who can
+//!   open that page. Prepared entries, the GM's notes, whose character took
+//!   something and every other claim's ID stay with the GM.
 //! - A pause ([`safety`]) reaches every device in the same words, and never
 //!   says who asked for it: nothing here knows. The agreed list goes to
 //!   paired players and people who entered the join code, as text without
@@ -73,6 +78,8 @@ pub mod plugins;
 pub mod roster;
 pub mod safety;
 pub(crate) mod scene;
+pub mod search;
+pub mod stash;
 pub(crate) mod theories;
 
 /// A display receives one verified prepared fragment, never an original,
@@ -91,6 +98,7 @@ pub(crate) fn playback_segment(
     }
     Ok(bytes)
 }
+pub(crate) use markdown::place_captured;
 pub use roster::{RosterEntry, RosterHost, RosterSeat, build_roster};
 
 use serde::{Deserialize, Serialize};
@@ -188,6 +196,62 @@ fn audience_matches(extra: &Extra, viewer: Option<&Viewer<'_>>) -> bool {
     included
 }
 
+/// Who, besides the GM, reads the place on a page a captured line goes to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Readers {
+    /// Everyone at the table; `players` is empty then.
+    pub everyone: bool,
+    /// Their names, for the GM to confirm.
+    pub players: Vec<String>,
+}
+
+/// The players who would read a captured line put on this page outside its
+/// player section, or `None` when only the GM would. A page without that
+/// section is public in full once shared, and a note is always whole to the
+/// player who wrote it.
+pub(crate) fn readers_of_capture(
+    meta: &ElementMeta,
+    whole_body: bool,
+    players: &[super::players::PlayerRecord],
+) -> Option<Readers> {
+    let extra = &meta.extra;
+    let name = |id: &str| {
+        players
+            .iter()
+            .find(|p| p.id == id)
+            .map_or_else(|| id.to_owned(), |p| p.name.clone())
+    };
+    let mut names = Vec::new();
+    if meta.kind == NOTE_KIND
+        && let Some(author) = extra.get("author").and_then(Value::as_str)
+        && !author.trim().is_empty()
+    {
+        names.push(name(author.trim()));
+    }
+    let published = extra.get("fog").and_then(|fog| fog.get("published")) == Some(&json!(true));
+    if whole_body && !gm_only(&meta.kind, extra) && (is_shared(extra) || published) {
+        let ids = extra.get("audience").and_then(Value::as_array);
+        match ids {
+            // A broken list blocks sharing for now. Mending it would not ask
+            // about this line again, so ask as if it were open to all.
+            Some(ids) if !ids.is_empty() && ids.iter().all(Value::is_string) => {
+                names.extend(ids.iter().filter_map(Value::as_str).map(name));
+            }
+            _ => {
+                return Some(Readers {
+                    everyone: true,
+                    players: Vec::new(),
+                });
+            }
+        }
+    }
+    names.dedup();
+    (!names.is_empty()).then_some(Readers {
+        everyone: false,
+        players: names,
+    })
+}
+
 /// Whether `extra` names the viewer as its `author`: their player id since
 /// pairing, or the table name they joined with before that.
 fn is_author(extra: &Extra, viewer: &Viewer<'_>) -> bool {
@@ -236,13 +300,25 @@ impl Shared {
     }
 }
 
+/// How [`player_version`] values are made, sent along with them. Devices
+/// remember the value of each page they opened, and compare only values of
+/// one scheme: after an upgrade that raises it they take every page as it is
+/// then, instead of marking all of them as updated.
+pub(super) const VERSION_SCHEME: u32 = 1;
+
 /// A fingerprint of what a player receives of a page, sent to them in place
 /// of the file's version. That one changes with every private edit.
+///
+/// Players use it to mark a page as updated, so it leaves out `audience`:
+/// sharing a page with one more player changes nothing for the rest. When a
+/// release gives unchanged pages another value, raise [`VERSION_SCHEME`].
 ///
 /// On a character or a note, a second part after a `-` covers only what the
 /// player's own save replaces. Clients send the whole back unread.
 fn player_version(meta: &ElementMeta, body: &str) -> String {
-    let extra: BTreeMap<_, _> = meta.extra.iter().collect();
+    let extra: BTreeMap<_, _> = (meta.extra.iter())
+        .filter(|(key, _)| *key != "audience")
+        .collect();
     // Writing a page can add a line end to its text.
     let body = body.trim();
     let seen = json!([meta.id, meta.kind, meta.name, meta.tags, extra, body]);
@@ -675,7 +751,7 @@ pub fn can_edit_sheet(e: &Element, viewer: &Viewer<'_>) -> bool {
     })
 }
 
-fn sheet_owner(extra: &Extra) -> Option<&str> {
+pub(crate) fn sheet_owner(extra: &Extra) -> Option<&str> {
     extra
         .get("sheet")
         .and_then(Value::as_object)
@@ -1273,6 +1349,57 @@ mod tests {
         let saved = edit(&state, &ids[0], |page| page.body += " danced.");
         assert!(saved.meta.player_updated_at.is_none());
         assert_eq!(list()[1]["updatedAt"], json!(saved.meta.updated_at));
+    }
+
+    /// Players' devices keep these values. If this fails and the pages below
+    /// are meant to read the same as before, raise `VERSION_SCHEME` with it,
+    /// or every page anyone has opened is marked as updated.
+    #[test]
+    fn versions_stay_the_same_from_one_release_to_the_next() {
+        let version = |kind: &str, fields: Value, body: &str| {
+            let mut page = json!({
+                "id": A, "type": kind, "name": "Page", "tags": ["old"], "createdAt": OLD,
+                "updatedAt": OLD, "path": "", "links": [], "version": "file", "body": body,
+                "shared": true, "audience": [B], "status": "done", "beats": [],
+            });
+            let fields = fields.as_object().unwrap().clone();
+            page.as_object_mut().unwrap().extend(fields);
+            sanitize_element(serde_json::from_value(page).unwrap(), &visible(&[B]), false).version
+        };
+        let linked = format!(
+            "GM\n\n## Players know\n\n[Inn](cf://element/{B}) and [Vex](cf://element/{A})."
+        );
+        let pin = |shared: bool| json!({"x": 1, "y": 2, "label": "Quay", "shared": shared});
+        let made = [
+            version("location", json!({}), &linked),
+            version(
+                "session",
+                json!({"number": 3, "arc": A, "status": "played"}),
+                "Text",
+            ),
+            version(
+                "map",
+                json!({"image": "assets/a.png", "pins": [pin(true), pin(false)]}),
+                "",
+            ),
+            version(
+                "character",
+                json!({"sheet": {"owner": B, "level": 2}}),
+                "Text",
+            ),
+            version("note", json!({"author": B}), "Text"),
+        ];
+        assert_eq!(VERSION_SCHEME, 1);
+        assert_eq!(
+            made,
+            [
+                "c4eb0621c2da0fb98c165105",
+                "39d57003b6a6f4d203707949",
+                "1d5364e8b4a0731848cad230",
+                "7cb7da0e4ff41e5654d480a5-3b2993a8fcbebc0de221dd71",
+                "35f5fbaa79c1d10e4745dfe3-1771af9e1345512d5927564e"
+            ]
+        );
     }
 
     #[test]

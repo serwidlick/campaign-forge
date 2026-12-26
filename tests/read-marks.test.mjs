@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { setImmediate } from "node:timers/promises";
+import { setImmediate, setTimeout as wait } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
 import { act } from "react";
 import { loadModule } from "./load-module.mjs";
@@ -11,8 +11,10 @@ import {
   ReadMarks,
   newPages,
   parseRead,
+  parseSeen,
   readKey,
   serializeRead,
+  updatedPages,
 } from "../src/lib/read-marks.js";
 
 // The table store imports the game and presence custom elements.
@@ -31,12 +33,16 @@ const [
   { PlayerHome },
   { PlayerRail, PlayerTabs },
   { localPreviewSource, remoteSource },
+  { TextMatches },
+  { storage: storageApi },
 ] = await loadModule([
   "/tests/table-leave-fixture.mjs",
   "/src/features/player/PlayerScreen.tsx",
   "/src/features/player/PlayerHome.tsx",
   "/src/features/player/PlayerNav.tsx",
   "/src/features/player/player-model.ts",
+  "/src/features/player/TextMatches.tsx",
+  "/src/lib/tauri.ts",
 ]);
 delete globalThis.window;
 delete globalThis.document;
@@ -301,6 +307,145 @@ test("a record keeps the newest IDs, and what another tab wrote meanwhile", () =
   assert.deepEqual(new Set(stored(shared)), new Set(["a", "b", "c"]));
 });
 
+// ---- Updated marks ------------------------------------------------------
+
+/** A change as the host sends it, from { id: version }. */
+const change = (versions, { reset = true, scheme = 1, removed = [] } = {}) => ({
+  reset,
+  removed,
+  versions,
+  scheme,
+});
+const updates = (marks, list) =>
+  updatedPages(list, marks.updated, () => false).map((e) => e.id);
+function visit(storage, versions, options) {
+  const marks = sit(storage);
+  const list = pages(...Object.keys(versions));
+  marks.sent(change(versions, options));
+  marks.list(list);
+  return { marks, list, updated: () => updates(marks, list) };
+}
+
+test("a read page is updated when its version changes, until it is shown", () => {
+  const storage = device();
+  visit(storage, { a: "1", b: "1" });
+  assert.deepEqual(storage.items, {
+    [TAM]: '{"version":1,"read":["a","b"],"seen":{"a":"1:1","b":"1:1"}}',
+  });
+  const back = visit(storage, { a: "2", b: "1", c: "1" });
+  assert.deepEqual(back.updated(), ["a"]);
+  assert.deepEqual(news(back.marks, back.list), ["c"]);
+  // What was on screen is older than what the host has now.
+  back.marks.open(["a"], "1");
+  assert.deepEqual(back.updated(), ["a"]);
+  back.marks.open(["a"], "2");
+  assert.deepEqual(back.updated(), []);
+
+  // Live, a new page that changes before it is read is only new.
+  back.marks.sent(change({ b: "2", c: "2" }, { reset: false }));
+  assert.deepEqual(back.updated(), ["b"]);
+  assert.deepEqual(news(back.marks, back.list), ["c"]);
+  back.marks.open(["b", "c"]);
+  assert.deepEqual(back.updated(), []);
+  assert.deepEqual(visit(storage, { a: "2", b: "2", c: "2" }).updated(), []);
+  // Changed back to what was read last: nothing to see.
+  back.marks.sent(change({ a: "3" }, { reset: false }));
+  assert.deepEqual(back.updated(), ["a"]);
+  back.marks.sent(change({ a: "2" }, { reset: false }));
+  assert.deepEqual(back.updated(), []);
+});
+
+test("records of page IDs only, older hosts and upgrades mark nothing as updated", () => {
+  // From the release before: IDs, no versions.
+  const storage = device({ [TAM]: serializeRead(["a", "b"]) });
+  assert.deepEqual(visit(storage, { a: "1", b: "1" }).updated(), []);
+  assert.deepEqual(visit(storage, { a: "2", b: "1" }).updated(), ["a"]);
+
+  // A host that sends no versions, then the current one again.
+  const old = sit(storage);
+  old.sent({ reset: true, removed: [], upserts: [] });
+  old.list(pages("a", "b"));
+  assert.deepEqual(updates(old, pages("a", "b")), []);
+  old.open(["a"], "file-version");
+  assert.deepEqual(visit(storage, { a: "2", b: "1" }).updated(), ["a"]);
+
+  // A release that makes them differently: every value is another.
+  const options = { scheme: 2 };
+  const next = visit(storage, { a: "x", b: "y" }, options);
+  assert.deepEqual(next.updated(), []);
+  assert.deepEqual(visit(storage, { a: "x", b: "z" }, options).updated(), [
+    "b",
+  ]);
+
+  // The release before still reads this record, and drops the versions.
+  assert.deepEqual(stored(storage), ["a", "b"]);
+  storage.items[TAM] = serializeRead(stored(storage));
+  assert.deepEqual(visit(storage, { a: "9", b: "9" }, options).updated(), []);
+});
+
+test("the player's own pages and those in play are not marked as updated", () => {
+  const list = [
+    { id: "mine", type: "note", author: "tam" },
+    { id: "fight", type: "encounter" },
+    { id: "pc", type: "character", role: "pc" },
+    { id: "legacy", type: "character", sheet: { role: "pc" } },
+    { id: "npc", type: "character", role: "npc" },
+    { id: "plain", type: "character" },
+  ];
+  const all = new Set(list.map((e) => e.id));
+  const found = updatedPages(list, all, (e) => e.author === "tam");
+  assert.deepEqual(
+    found.map((e) => e.id),
+    ["npc", "plain"],
+  );
+  assert.deepEqual(
+    updatedPages(list, null, () => false),
+    [],
+  );
+});
+
+test("saving a sheet moves the part for saving, not what counts as seen", () => {
+  const storage = device();
+  visit(storage, { a: "1-x" });
+  const back = visit(storage, { a: "1-y" });
+  assert.deepEqual(back.updated(), []);
+  back.marks.sent(change({ a: "2-y" }, { reset: false }));
+  back.marks.open(["a"], "2-z");
+  assert.deepEqual(back.updated(), []);
+});
+
+test("versions follow a guest who is paired, and other tabs", () => {
+  const storage = device();
+  const guest = sit(storage, null);
+  guest.sent(change({ a: "1", b: "1" }));
+  guest.list(pages("a", "b"));
+  guest.seat("tam", "Tamsin");
+  guest.sent(change({ a: "1", b: "2" }));
+  guest.list(pages("a", "b"));
+  assert.deepEqual(updates(guest, pages("a", "b")), ["b"]);
+
+  // A tab that still holds the old version does not write it back.
+  const other = visit(storage, { a: "1", b: "2" });
+  assert.deepEqual(other.updated(), ["b"]);
+  guest.open(["b"], "2");
+  other.marks.sent(change({ c: "1" }, { reset: false }));
+  other.marks.open(["c"], "1");
+  assert.equal(parseSeen(storage.getItem(TAM)).get("b"), "1:2");
+  // Versions of pages the record no longer holds go with them.
+  const kept = serializeRead(["a"], new Map([["gone", "1:1"]]));
+  assert.equal(kept, '{"version":1,"read":["a"]}');
+  assert.equal(parseSeen('{"seen":{"a":7}}').size, 0);
+  assert.equal(parseSeen("{").size, 0);
+});
+
+test("a withdrawn page comes back updated if it changed meanwhile", () => {
+  const storage = device();
+  const { marks } = visit(storage, { a: "1", b: "1" });
+  marks.sent(change({}, { reset: false, removed: ["a", "b"] }));
+  marks.sent(change({ a: "1", b: "2" }, { reset: false }));
+  assert.deepEqual(updates(marks, pages("a", "b")), ["b"]);
+});
+
 // ---- The app's table store ----------------------------------------------
 
 function useStorage(t, storage) {
@@ -406,6 +551,28 @@ test("a private edit to a read page, with a new date and version, leaves it read
     { ...pages("a")[0], updatedAt: "2099-01-01", version: "v2" },
   ]);
   assert.deepEqual(seat.news(), []);
+});
+
+test("the host's versions reach the marks, live and after a reconnect", async (t) => {
+  const seat = await seated(t, device());
+  const sent = (reset, versions) => ({
+    delta: {
+      ...change(versions, { reset }),
+      upserts: pages(...Object.keys(versions)),
+    },
+  });
+  const updated = () => {
+    const { readMarks, elements } = useTableStore.getState();
+    return updates(readMarks, elements);
+  };
+  await seat.frame(null, sent(true, { a: "1", b: "1" }));
+  assert.deepEqual(updated(), []);
+  await seat.frame(null, sent(false, { a: "2" }));
+  assert.deepEqual(updated(), ["a"]);
+  assert.deepEqual(seat.news(), []);
+  await seat.drop();
+  await seat.frame(null, sent(true, { a: "2", b: "2" }));
+  assert.deepEqual(updated(), ["a", "b"]);
 });
 
 test("pairing at the table keeps the guest's marks", async (t) => {
@@ -523,6 +690,7 @@ async function playerView(t, { source, narrow = false }) {
         await hit.props.onClick();
       }),
     filter: (label) => find(view, (p) => p.label === label)?.props,
+    text: () => all(view, TextMatches)[0],
     rows: () => rows().map((row) => text(row.props.children)),
     marked: () =>
       rows()
@@ -628,6 +796,95 @@ test("the New filter keeps the row being read, and Mark all as read clears the r
   assert.deepEqual(view.marked().length, 1);
 });
 
+test("an updated page is listed, filtered and cleared like a new one", async (t) => {
+  const storage = device();
+  visit(storage, { read: "1", ash: "1", bog: "1" });
+  const list = pages("read", "ash", "bog", "cave").map((e) => ({
+    ...e,
+    version: "2",
+  }));
+  const marks = sit(storage);
+  marks.sent(change({ read: "1", ash: "2", bog: "2", cave: "2" }));
+  marks.list(list);
+  const source = remoteSource(list, "Tam", "tam", [], marks);
+  assert.equal(source.search, undefined);
+  const view = await playerView(t, { source });
+  assert.equal(view.nav().unread, 1);
+  assert.deepEqual(
+    view.home().updated.map((e) => e.id),
+    ["ash", "bog"],
+  );
+  await act(async () => void (await view.home().onUpdated()));
+  assert.equal(view.filter("Updated").active, true);
+  assert.equal(view.rows().length, 2);
+  await view.pick("ash");
+  assert.equal(view.filter("Updated").count, 2);
+  await view.load("ash");
+  assert.equal(view.filter("Updated").count, 1);
+  assert.equal(view.rows().length, 2);
+  await view.press("Mark all as read");
+  assert.equal(view.filter("Updated").count, 0);
+  assert.equal(view.nav().unread, 0);
+  // With nothing left to list, the filter goes once it is no longer on.
+  await view.press("Everything");
+  assert.equal(view.filter("Updated"), undefined);
+  assert.deepEqual(view.marked(), []);
+});
+
+test("matches in the text follow the names and keep to the filter", async (t) => {
+  const asked = [];
+  const list = [
+    ...pages("lamp", "guild", "letter"),
+    { ...pages("coast")[0], type: "map", pins: [] },
+  ];
+  const source = {
+    ...remoteSource(list, "Tam", "tam", [], undefined, true),
+    search: async (query) => {
+      asked.push(query);
+      return ["guild", "lamp", "coast", "withdrawn"].map((id) => ({
+        id,
+        type: "location",
+        name: id,
+        excerpt: "sold lamp oil",
+      }));
+    },
+  };
+  const view = await playerView(t, { source });
+  await act(async () => void (await view.home().onSearch("Lamp")));
+  assert.equal(view.text().status, "searching");
+  assert.equal(view.rows().length, 1);
+  await act(() => wait(350));
+  assert.deepEqual(asked, ["Lamp"]);
+  const found = () => view.text().hits.map((h) => h.element.id);
+  // "lamp" is listed by its name already, and one is not listed at all.
+  assert.deepEqual(found(), ["guild", "coast"]);
+  await act(async () => view.filter("Maps").onClick());
+  assert.deepEqual(found(), ["coast"]);
+  await act(async () => view.filter("Everything").onClick());
+  // Withdrawn while the words are still in the box.
+  await view.share(list.filter((e) => e.id !== "guild"));
+  assert.deepEqual(found(), ["coast"]);
+});
+
+test("the preview searches as its player, unless the host cannot", async (t) => {
+  const asked = t.mock.method(
+    storageApi,
+    "searchSharedElements",
+    async () => [],
+  );
+  const tam = { id: "tam", name: "Tam" };
+  await localPreviewSource([], tam).search("oil");
+  await localPreviewSource([]).search("oil");
+  assert.deepEqual(
+    asked.mock.calls.map((call) => call.arguments),
+    [
+      ["oil", "tam"],
+      ["oil", undefined],
+    ],
+  );
+  assert.equal(localPreviewSource([], tam, [], false).search, undefined);
+});
+
 test("a map opened by its area counts as opened", async (t) => {
   const storage = device({ [TAM]: serializeRead(["read"]) });
   const maps = { ...pages("bridge")[0], type: "map", pins: [] };
@@ -684,6 +941,7 @@ test("the phone page marks a page once its body is drawn, not a late one", async
       window: { scrollTo() {} },
       byId: () => null,
       closeGames() {},
+      closeStash() {},
       closeTheories() {},
       offerPin() {},
       theoriesOpen: false,

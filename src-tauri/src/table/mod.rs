@@ -8,6 +8,7 @@
 //! whole campaign instead ([`gm`]): the GM's own second machine at the table.
 
 mod client;
+mod clocks;
 mod discovery;
 mod gm;
 pub mod players;
@@ -61,6 +62,7 @@ use crate::storage::{AppState, Element, SaveElementInput};
 
 pub use client::SessionInfo;
 pub use discovery::FoundTable;
+pub use gm::shared_stash;
 pub use server::{Player, TableChange};
 
 /// Everything about hosting and joining, managed by Tauri.
@@ -957,6 +959,15 @@ pub async fn table_fetch_element(
     session(&table)?.element(&id).await
 }
 
+/// A player's search in the text of the pages shared with them.
+#[tauri::command]
+pub async fn table_search(
+    table: State<'_, TableState>,
+    query: String,
+) -> CommandResult<Vec<share::search::TextMatch>> {
+    session(&table)?.search(&query).await
+}
+
 #[tauri::command]
 pub async fn table_update_sheet(
     table: State<'_, TableState>,
@@ -979,6 +990,22 @@ pub async fn table_patch_sheet(
     session(&table)?
         .update_sheet(&id, patch, &base_version, true)
         .await
+}
+
+#[tauri::command]
+pub async fn table_claim_stash(
+    table: State<'_, TableState>,
+    claim: serde_json::Value,
+) -> CommandResult<serde_json::Value> {
+    session(&table)?.claim_stash(&claim).await
+}
+
+#[tauri::command]
+pub async fn table_return_stash(
+    table: State<'_, TableState>,
+    claim: String,
+) -> CommandResult<serde_json::Value> {
+    session(&table)?.return_stash(&claim).await
 }
 
 #[tauri::command]

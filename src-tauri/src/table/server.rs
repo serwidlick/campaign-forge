@@ -7,6 +7,7 @@
 //! GET  /api/elements                    shared summaries
 //! GET  /api/elements/{id}               one shared element
 //! GET  /api/assets/{*path}              a shared map image
+//! POST /api/search {query}              shared pages with these words in them
 //! PATCH /api/elements/{id}/sheet        the owner of a character edits its sheet
 //! PUT   /api/elements/{id}/sheet        legacy clients, merge unambiguous edits only
 //! POST /api/notes  {name, body}         a player writes a note into the campaign
@@ -48,6 +49,8 @@ pub mod messages;
 pub use messages::MessageHub;
 mod roster;
 pub(super) mod screen;
+mod search;
+mod stash;
 pub(super) mod theories;
 use roster::ROSTER_GRACE;
 pub use roster::RosterHub;
@@ -95,6 +98,12 @@ pub struct TableInfo {
     pub playback_revision: Option<u32>,
     #[serde(default)]
     pub map_fog_v1: bool,
+    /// This host answers the stash commands of a second GM.
+    #[serde(default)]
+    pub party_stash_v1: bool,
+    /// The host answers `POST /api/search`.
+    #[serde(default)]
+    pub search_v1: bool,
     #[serde(default)]
     pub live_protocol: Option<String>,
     pub name: String,
@@ -632,6 +641,11 @@ pub struct TableChange {
     /// frame and whenever that view changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theories: Option<theories::BoardFrame>,
+    /// The party stash as this player may see it, on a socket's first frame
+    /// and whenever it changes. Once more, closed and empty, when it is
+    /// switched off for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stash: Option<share::stash::SharedStash>,
     /// The pause, whether the button is on and the agreed list: on a
     /// socket's first frame and whenever it changes. Never who paused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -649,6 +663,13 @@ pub struct PlayerDelta {
     pub reset: bool,
     pub upserts: Vec<ElementSummary>,
     pub removed: Vec<String>,
+    /// The `version` of each upserted page, as opening it would give, so a
+    /// device can tell which pages changed since it opened them.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub versions: HashMap<String, String>,
+    /// How the versions were made; only those of one scheme compare.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<u32>,
 }
 
 type Served<R = tauri::Wry> = Arc<ServerState<R>>;
@@ -687,6 +708,7 @@ struct ServerState<R: tauri::Runtime> {
     easy: Arc<EasyJoin>,
     /// One-tap joins by address, to bound them.
     easy_joins: Arc<Mutex<HashMap<IpAddr, AddressCount>>>,
+    searches: Arc<search::SearchGate>,
 }
 
 /// Whether a broadcast table lets new devices sit down without the code.
@@ -874,6 +896,7 @@ pub async fn start(
         rooms: discovery::Browser::start().ok().map(Arc::new),
         easy: easy.clone(),
         easy_joins: Arc::default(),
+        searches: Arc::default(),
     });
     tauri::async_runtime::spawn(roster::run(served.clone()));
     tauri::async_runtime::spawn(messages::run(
@@ -904,6 +927,7 @@ pub async fn start(
     let router = Router::new()
         .merge(screen::routes())
         .merge(player_routes())
+        .merge(search::routes())
         .route("/api/join", post(join))
         .route("/api/elements", get(elements))
         .route("/api/elements/{id}", get(element))
@@ -1079,6 +1103,7 @@ fn player_routes<R: tauri::Runtime>() -> Router<Served<R>> {
         .route("/api/challenge", get(challenge))
         .route("/table-live.js", get(live_script))
         .route("/read-marks.js", get(read_marks))
+        .route("/text-search.js", get(search::script))
         .route("/table-presence.js", get(presence_script))
         .route("/table-presence.css", get(presence_style))
         .route("/presence/{file}", get(presence_module))
@@ -1095,6 +1120,7 @@ fn player_routes<R: tauri::Runtime>() -> Router<Served<R>> {
             put(update_sheet).patch(update_sheet),
         )
         .merge(theories::routes())
+        .merge(stash::routes())
 }
 
 async fn sheet_model() -> Response {
@@ -1400,6 +1426,8 @@ fn info_of<R: tauri::Runtime>(s: &Served<R>) -> Result<TableInfo, ApiError> {
     Ok(TableInfo {
         playback_revision: Some(super::PLAYBACK_REVISION),
         map_fog_v1: true,
+        party_stash_v1: true,
+        search_v1: true,
         live_protocol: Some(LIVE_PROTOCOL.to_owned()),
         name: meta.name,
         system: meta.system,
