@@ -51,6 +51,16 @@ window.share = (elements) => {
   if (waiting.length) waiting.shift().resolve(frame);
   else queue.push(frame);
 };
+window.offerGames = () => {
+  const games = {
+    rules: { enabled: true, games: [] },
+    catalogue: [],
+    rooms: [],
+  };
+  const frame = { version: 1, gm: false, spotlightSeq: 0, games };
+  if (waiting.length) waiting.shift().resolve(frame);
+  else queue.push(frame);
+};
 window.drop = () => waiting.shift().reject(Error("offline"));
 if (new URLSearchParams(location.search).has("tv")) installTvNavigation();
 

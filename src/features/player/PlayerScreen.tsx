@@ -46,7 +46,7 @@ import {
 import { Portrait } from "@/features/images/Portrait";
 import { portraitOf } from "@/features/images/portrait-model";
 import { pageUrlTransform } from "@/lib/markdown-urls";
-import { openExternal } from "@/lib/platform";
+import { isMobile, openExternal } from "@/lib/platform";
 import { useNarrow } from "@/lib/use-media-query";
 
 import { documentFileOf } from "@/features/documents/document-model";
@@ -64,6 +64,7 @@ import { CharacterSheet5e } from "@/features/templates/CharacterSheet5e";
 import { readStatBlock5e } from "@/features/templates/dnd5e-statblock";
 import { StatBlockView } from "@/features/templates/StatBlockView";
 import { useTableCharacterShortcuts } from "@/features/table/table-character-shortcuts";
+import { useRemoteBack } from "@/features/table/use-remote-back";
 
 import { PlayerHome } from "./PlayerHome";
 import { PlayerMap } from "./PlayerMap";
@@ -371,6 +372,17 @@ export function PlayerScreen({
     if (shownId && read) readMarks?.open([shownId], shownVersion);
   }, [shownId, shownVersion, read, updated, readMarks]);
   const narrow = useNarrow();
+  // Android's Back goes the way the buttons do, one step at a time: from a
+  // page to its list, then Home. Only there does it leave the app.
+  useRemoteBack(
+    () => {
+      if (noteTitle !== null) setNoteTitle(null);
+      else if (narrow && selectedId)
+        void afterPlayerSaves(() => setSelectedId(null));
+      else void go("home");
+    },
+    isMobile && view !== "home",
+  );
   const kinds = kindsOfView(view);
 
   const createNote = source.createNote;
@@ -466,7 +478,11 @@ export function PlayerScreen({
             autoFocus
             value={noteTitle}
             onChange={(e) => setNoteTitle(e.target.value)}
-            onKeyDown={(e) => e.key === "Escape" && setNoteTitle(null)}
+            onKeyDown={(e) => {
+              if (e.key !== "Escape") return;
+              e.preventDefault();
+              setNoteTitle(null);
+            }}
             placeholder="Title of your note"
             aria-label="Title of your note"
             className="w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1 text-sm outline-none placeholder:text-ink-600 focus:border-ember-500"

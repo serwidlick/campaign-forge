@@ -65,6 +65,20 @@ The [shared tool controller](../src/features/table/screen-tools.ts) owns permiss
 
 Extend the [display fixture](../tests/fixtures/display-output.json) and [browser checks](../tests/browser/display-parity.mjs) with an expected visible result. Rust checks the fixture against the host output. The browser checks the receiver, both sizes of Now playing and the private player preview. The opt-in Rust test `browser_media_walkthrough` runs two receivers and a joined browser GM against a temporary table.
 
+### Keeping new private data private
+
+A player's copy of a page carries only the frontmatter keys that `player_fields` in [share.rs](../src-tauri/src/table/share.rs) names for its kind, so a new key is private until you add it there. The value goes whole for a sheet or stat block, so a new field inside one of those does reach players. A test compares that list with the fields in [fields.rs](../src-tauri/src/storage/import/fields.rs) and fails until a new one is named as the players' or the GM's. Hosts before 0.8.0 send every key they don't know to be private. Until few people run those, don't store something private in a page's frontmatter without a release in between. Private data that isn't part of a page is safer in its own file outside `elements/`, as the [party stash](../src-tauri/src/storage/stash.rs) does. Ordinary sharing never reads it, and [one module](../src-tauri/src/table/share/stash.rs) decides what players get.
+
+A player's response must also hide that a private edit happened. Its version and time come only from what that player can see.
+
+### Adding a plugin
+
+List the plugin in [plugins.rs](../src-tauri/src/storage/plugins.rs) with a stable ID, then give it a panel in [surfaces.ts](../src/features/plugins/surfaces.ts). The [sharing rule](../src-tauri/src/table/share/plugins.rs) tells players only about plugins that are on for them. Hiding a button is not a permission check: a plugin that sends anything over the table needs the host to read the setting for each request, as [chat](../src-tauri/src/table/share/chat.rs) and the stash do. The phone page is separate, so add the plugin there too if players need it.
+
+### Importing many pages at once
+
+The [vault](../src-tauri/src/storage/import/vault.rs) and [adventure pack](../src-tauri/src/storage/import/pack.rs) readers decide what to write. Both hand it to the same [batch](../src-tauri/src/storage/import/mod.rs), which stages complete files in a hidden folder and commits them with renames while holding the campaign lock. An interrupted commit is undone at once or finished when the campaign next opens. Use the batch for any new importer.
+
 ### Removing media
 
 The [editor inventory](../src/features/scenes/library/use-media-references.ts) identifies references in the open draft, saved files and Recently deleted. [Storage](../src-tauri/src/storage/scenes/references.rs) rechecks the files while holding the campaign lock. Picture confirmation names the saved and trashed revisions separately. Moving a scene between those lists requires a new review. A referenced playback copy cannot be removed until its tracks have been removed from recoverable scenes. The original clip and each playback copy are checked separately.

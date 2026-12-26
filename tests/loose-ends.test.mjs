@@ -14,6 +14,7 @@ const [
   play,
   { referencesOf },
   { editLooseEnds },
+  { editSetting },
   { LooseEndsPanel },
   { NoteSearch },
   { OverviewPanel },
@@ -26,6 +27,7 @@ const [
   "/src/features/sessions/play-record.ts",
   "/src/lib/references.ts",
   "/src/features/loose-ends/save-loose-ends.ts",
+  "/src/features/campaign/edit-setting.ts",
   "/src/features/loose-ends/LooseEndsPanel.tsx",
   "/src/features/loose-ends/NoteSearch.tsx",
   "/src/features/bible/OverviewPanel.tsx",
@@ -546,6 +548,36 @@ test("two GMs dismissing at once both keep their dismissal", async () => {
     "theirs",
   ]);
   assert.deepEqual(store.getState().campaign, file);
+  assert.equal(store.getState().error, null);
+});
+
+test("edits to two settings refused together both land on the other GM's copy", async () => {
+  const file = host({ sessions: 4 });
+  file.clocks = [];
+  store.setState({ campaign: structuredClone(file) });
+  file.looseEnds = dismissing("theirs")(file.looseEnds);
+  file.clocks = [{ id: "theirs" }];
+  const [dismissed] = await Promise.all([
+    editLooseEnds(dismissing("mine")),
+    editSetting("clocks", (raw) => [...raw, { id: "mine" }]),
+  ]);
+  assert.equal(dismissed, true);
+  assert.deepEqual(Object.keys(file.looseEnds.dismissed.unlinked).sort(), [
+    "mine",
+    "theirs",
+  ]);
+  assert.deepEqual(file.clocks, [{ id: "theirs" }, { id: "mine" }]);
+  assert.deepEqual(store.getState().campaign, file);
+  assert.equal(store.getState().error, null);
+});
+
+test("an edit that outlives its campaign says nothing in the next one", async () => {
+  host({});
+  storage.updateCampaign = async () => {
+    store.setState({ campaign: { id: "other", path: "/other" }, error: null });
+    throw Error("offline");
+  };
+  assert.equal(await editLooseEnds(dismissing("mine")), false);
   assert.equal(store.getState().error, null);
 });
 

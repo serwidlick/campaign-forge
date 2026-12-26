@@ -5,6 +5,7 @@ import { characterRoleOf } from "@/lib/types";
 import { playersOf } from "@/features/table/players-model";
 import {
   Claims,
+  amountText,
   chosenAmount,
   coinsText,
   evenShare,
@@ -19,6 +20,11 @@ import type { RunChange } from "./StashEditor";
 import { Amount } from "./StashList";
 import { foreignCoins } from "./stash-model";
 import { FIELD, LABEL } from "./styles";
+
+interface Gift {
+  to: string;
+  what: NonNullable<ReturnType<typeof chosenAmount>>;
+}
 
 /** Hands out some of an entry: to one character, or coins split evenly. In
  *  a campaign without sheets it goes to a player. */
@@ -60,24 +66,39 @@ export function StashGive({
       ]),
     ),
   );
+  // Gifts with no answer, while the stash can't be read either. Nobody knows
+  // whether the first one arrived, so they are sent again exactly as they
+  // were. Worked out again from what is left, it could be paid twice.
+  const [unsure, setUnsure] = useState<Gift[] | null>(null);
+  const held = locked || unsure !== null;
   const foreign = generic ? [] : foreignCoins(entry.remainingCoins);
   const amount = chosenAmount(left, left.coins ? coins : qty);
 
-  const give = (to: string, what: NonNullable<typeof amount>) =>
-    run(async () => {
-      await claims.make(
-        entry.id,
-        generic ? { player: to, ...what } : { character: to, ...what },
-        async (claim) => {
-          // Kept with the claim: a repeat answers with the first one.
-          useStashStore
-            .getState()
-            .show(await stashApi.give({ campaignId, ...claim }));
-          return { state: "done" };
-        },
-      );
-      return stashApi.read();
-    }, !generic);
+  const give = ({ to, what }: Gift) => {
+    let sent: string | undefined;
+    return run(
+      async () => {
+        await claims.make(
+          entry.id,
+          generic ? { player: to, ...what } : { character: to, ...what },
+          async (claim) => {
+            sent = claim.id;
+            // Kept with the claim: a repeat answers with the first one.
+            useStashStore
+              .getState()
+              .show(await stashApi.give({ campaignId, ...claim }));
+            return { state: "done" };
+          },
+        );
+        return stashApi.read();
+      },
+      !generic,
+      (now) => {
+        claims.note(now.claims);
+        return now.claims.some((c) => c.id === sent && c.state === "done");
+      },
+    );
+  };
 
   if (!people.length)
     return (
@@ -93,21 +114,33 @@ export function StashGive({
       </div>
     );
   const chosen = people.filter((p) => sharers.includes(p.id));
-  const share = left.coins ? evenShare(left.coins, chosen.length) : {};
+  const waiting = unsure?.[0];
+  const share =
+    waiting && "coins" in waiting.what
+      ? waiting.what.coins
+      : evenShare(left.coins ?? {}, chosen.length);
   return (
     <form
       className="space-y-3 rounded-md border border-ink-700 p-3"
       onSubmit={async (e) => {
         e.preventDefault();
-        if (!split) {
-          if (amount && picked && (await give(picked, amount))) onClose();
-          return;
-        }
+        const gifts =
+          unsure ??
+          (split
+            ? chosen.map(({ id }) => ({ to: id, what: { coins: share } }))
+            : amount && picked
+              ? [{ to: picked, what: amount }]
+              : []);
+        if (!gifts.length) return;
         // One claim each, so each can be undone. If one fails the ones
         // before it stand, and those people are ticked off here.
-        for (const person of chosen) {
-          if (!(await give(person.id, { coins: share }))) return;
-          setSharers((ids) => ids.filter((id) => id !== person.id));
+        for (const [i, gift] of gifts.entries()) {
+          if (!(await give(gift))) {
+            const unread = useStashStore.getState().error !== null;
+            setUnsure(unread ? gifts.slice(i) : null);
+            return;
+          }
+          if (split) setSharers((ids) => ids.filter((id) => id !== gift.to));
         }
         onClose();
       }}
@@ -117,6 +150,7 @@ export function StashGive({
           <input
             type="checkbox"
             checked={split}
+            disabled={held}
             onChange={(e) => setSplit(e.target.checked)}
           />
           Split evenly
@@ -130,6 +164,7 @@ export function StashGive({
                 <input
                   type="checkbox"
                   checked={sharers.includes(person.id)}
+                  disabled={held}
                   onChange={(e) =>
                     setSharers((ids) =>
                       e.target.checked
@@ -154,6 +189,7 @@ export function StashGive({
             Give to
             <select
               value={picked}
+              disabled={held}
               onChange={(e) => setPicked(e.target.value)}
               className={`mt-1 block w-full ${FIELD}`}
             >
@@ -175,7 +211,7 @@ export function StashGive({
                     of={entry.publicName}
                     most={most}
                     value={coins[unit] ?? "0"}
-                    disabled={locked}
+                    disabled={held}
                     onChange={(v) => setCoins((c) => ({ ...c, [unit]: v }))}
                   />
                 ))
@@ -185,7 +221,7 @@ export function StashGive({
                 of={entry.publicName}
                 most={left.qty ?? 0}
                 value={qty}
-                disabled={locked}
+                disabled={held}
                 onChange={setQty}
               />
             )}
@@ -198,15 +234,25 @@ export function StashGive({
           entry and enter their worth in other coins to hand them out.
         </p>
       )}
+      {waiting && (
+        <p className="text-xs text-ember-200">
+          The answer got lost, so{" "}
+          {people.find((p) => p.id === waiting.to)?.name ?? "the character"} may
+          or may not have {amountText(waiting.what)}. Try again: it won’t be
+          given twice.
+        </p>
+      )}
       <div className="flex gap-2">
         <Button
           type="submit"
           size="sm"
           disabled={
-            locked || (split ? !hasLeft({ coins: share }) : !amount || !picked)
+            locked ||
+            (!unsure &&
+              (split ? !hasLeft({ coins: share }) : !amount || !picked))
           }
         >
-          {split ? "Split" : "Give"}
+          {unsure ? "Try again" : split ? "Split" : "Give"}
         </Button>
         <Button size="sm" variant="ghost" onClick={onClose}>
           Cancel

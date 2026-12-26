@@ -406,6 +406,13 @@ export function isConflictError(message: string): boolean {
   return message.startsWith("conflict:");
 }
 
+/** How the host says that a campaign setting is no longer what the edit was
+ *  based on. Joined GMs may be on another version, so the words stay. */
+const SETTING_CHANGED = "changed elsewhere";
+export function isSettingChanged(message: string): boolean {
+  return message.includes(SETTING_CHANGED);
+}
+
 export interface ImportedDocument {
   /** Campaign-relative path under assets/docs. */
   path: string;

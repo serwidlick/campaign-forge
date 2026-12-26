@@ -3,6 +3,9 @@ import test from "node:test";
 import { playbackRevision } from "../src-tauri/web/playback-revision.js";
 import { loadModule } from "./load-module.mjs";
 
+globalThis.HTMLElement ??= class {};
+globalThis.customElements ??= { define() {}, get() {} };
+
 const { createScreenController, displayLabel, nextScreen } = await loadModule(
   "/src/features/table/screen-controller.ts",
 );

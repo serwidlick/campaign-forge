@@ -130,6 +130,52 @@ pub fn visible_to(extra: &Extra, viewer: Option<&Viewer<'_>>) -> bool {
     is_shared(extra) && !scene::protected(extra) && audience_matches(extra, viewer)
 }
 
+/// Frontmatter a player may be sent, besides what every shared page has. A
+/// key that is not named stays with the GM: one that another program or a
+/// later version of the app wrote is private until somebody decides otherwise.
+pub(crate) fn player_fields(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "arc" => &["status"],
+        "character" => &["role", "sheet"],
+        "creature" => &["statblock"],
+        "document" => &["file", "fileName", "fileBytes"],
+        // The map a fight is played on is the GM's reference. Players are
+        // given a board instead (`battle::project`).
+        "encounter" => &["status", "round", "turn", "combatants", battle::BOARD],
+        "event" => &["when", "until"],
+        "journal" => &["date", "worldDate", "scope"],
+        "map" => &[
+            "image",
+            "width",
+            "height",
+            "fit",
+            "scale",
+            "grid",
+            "pins",
+            "routes",
+            "territories",
+            drawing::KEY,
+        ],
+        NOTE_KIND => &["author", "authorName"],
+        "session" => &["arc", "number", "date", "worldDate", "status"],
+        _ => &[],
+    }
+}
+
+/// What every shared page may send.
+const PAGE_FIELDS: [&str; 3] = ["shared", "audience", "portrait"];
+
+/// What the turn order players see says about each combatant.
+pub(crate) const COMBATANT_FIELDS: [&str; 7] = [
+    "id",
+    "element",
+    "name",
+    "initiative",
+    "conditions",
+    "down",
+    "pos",
+];
+
 /// Kinds, and the frontmatter keys of the same names, that ordinary sharing
 /// must never send.
 const GM_ONLY: [&str; 2] = ["secret", "theory"];
@@ -768,7 +814,9 @@ pub fn update_sheet(
     let Some(saved) = state.save_player_sheet(id, viewer, sheet, &base, patch)? else {
         return Ok(None);
     };
-    saved_copy(state, saved, viewer, capable).map(Some)
+    // `save_base` has just read every page, and the save updated this one.
+    let all = shared_versions(state, Some(viewer), capable)?;
+    Ok(Some(project_element(&all, saved, Some(viewer))))
 }
 
 /// Checks a player's token move and prepares the save that makes it. Only
@@ -905,7 +953,14 @@ fn player_time(meta: &ElementMeta) -> Option<&str> {
     (saved == meta.updated_at).then_some(seen)
 }
 
-type PublicView<'a> = (&'a str, &'a str, &'a [String], Extra, String);
+type PublicView<'a> = (
+    &'a str,
+    &'a str,
+    &'a [String],
+    Extra,
+    Option<String>,
+    String,
+);
 
 /// Everything players can be shown of a page, or `None` when none can see it.
 fn public_view<'a>(
@@ -913,12 +968,13 @@ fn public_view<'a>(
     body: &str,
     public: &HashSet<String>,
 ) -> Option<PublicView<'a>> {
+    let mut picture = None;
     let mut extra = if scene::protected(&meta.extra) {
         let mask = crate::storage::fog::Mask::read(&meta.extra)
             .ok()
             .filter(|mask| mask.published)?;
         let mut fields = fog::public_fields(&meta.extra, &mask, public);
-        fields.insert("picture".into(), json!(fog::reference(meta, &mask)));
+        picture = Some(fog::reference(meta, &mask));
         if let Some(audience) = meta.extra.get("audience") {
             fields.insert("audience".into(), audience.clone());
         }
@@ -937,7 +993,7 @@ fn public_view<'a>(
     };
     sanitize_extra(&meta.kind, &mut extra, public);
     let body = markdown::project(body, Some(public)).0.trim().to_owned();
-    Some((&meta.kind, &meta.name, &meta.tags, extra, body))
+    Some((&meta.kind, &meta.name, &meta.tags, extra, picture, body))
 }
 
 /// The file's name and the time of a private edit stay with the GM.
@@ -1011,19 +1067,7 @@ fn player_order(extra: &mut Extra, visible: &HashSet<String>) {
             next_turn = Some(public.len());
         }
         if let Some(obj) = row.as_object_mut() {
-            for key in [
-                "notes",
-                "hp",
-                "hpMax",
-                "ac",
-                "showOnScreen",
-                "screenName",
-                "audience",
-                "hidden",
-                "shared",
-            ] {
-                obj.remove(key);
-            }
+            obj.retain(|key, _| COMBATANT_FIELDS.contains(&key.as_str()));
             drop_private_ref(obj, "element", visible);
         }
         public.push(row);
@@ -1035,31 +1079,15 @@ fn player_order(extra: &mut Extra, visible: &HashSet<String>) {
 }
 
 fn sanitize_extra(kind: &str, extra: &mut Extra, visible: &HashSet<String>) {
-    // Kind changes retain the private frontmatter on disk.
-    extra.remove("beats");
-    // The map a fight is played on is the GM's reference. Players are given
-    // a board instead (`battle::project`).
-    extra.remove("battle");
-    extra.remove("relations");
-    for key in GM_ONLY {
-        extra.remove(key);
-    }
+    // A page that changed kind keeps its old fields on disk, so what may go
+    // depends on the kind it has now.
+    let fields = player_fields(kind);
+    extra.retain(|key, _| PAGE_FIELDS.contains(&key.as_str()) || fields.contains(&key.as_str()));
     if extra
         .get("status")
         .is_some_and(|status| !is_public_status(kind, status))
     {
         extra.remove("status");
-    }
-    if kind != "encounter" {
-        extra.remove("combatants");
-    }
-    if kind != "map" {
-        for key in ["image", "pins", "routes", "territories", drawing::KEY] {
-            extra.remove(key);
-        }
-    }
-    if kind != "document" {
-        extra.remove("file");
     }
     for key in ["file", "image", "portrait"] {
         if extra.get(key).and_then(Value::as_str).is_some_and(|path| {
@@ -1972,17 +2000,67 @@ mod tests {
                 assert_eq!(sent, sent_by.contains(&kind), "{kind} {status}");
             }
             let mut extra: Extra = serde_json::from_value(json!({
-                "custom": "kept",
+                "shared": true, "audience": [], "portrait": "assets/images/a.png",
                 "relations": [{ "id": "r1", "element": B, "label": "secretly serves" }],
-                "secret": { "learned": [] }, "theory": { "pins": [] }
+                "secret": { "learned": [] }, "theory": { "pins": [] },
+                // Another program's, or a later version's.
+                "plans": "betrays them in session nine"
             }))
             .unwrap();
             sanitize_extra(kind, &mut extra, &visible(&[A, B]));
-            for key in ["relations", "secret", "theory"] {
-                assert!(!extra.contains_key(key), "{kind} sent {key}");
-            }
-            assert_eq!(extra["custom"], "kept");
+            let sent: Vec<&str> = extra.keys().map(String::as_str).collect();
+            assert_eq!(sent, ["audience", "portrait", "shared"], "{kind}");
         }
+    }
+
+    #[test]
+    fn a_field_nobody_has_named_reaches_no_player_and_hides_its_edits() {
+        let folder = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        state
+            .create_campaign(folder.path().to_str().unwrap().into(), "Table".into(), None)
+            .unwrap();
+        let fields = |plans: &str| -> Extra {
+            serde_json::from_value(json!({
+                "shared": true, "status": "running", "round": 1, "turn": 0, "plans": plans,
+                "combatants": [{
+                    "id": "c1", "name": "Goblin", "initiative": 12, "conditions": ["prone"],
+                    "down": false, "pos": [1, 2], "initiativeBonus": 3, "plans": plans
+                }]
+            }))
+            .unwrap()
+        };
+        let page = state
+            .create_element("encounter", "Ambush", Some(fields("flees")))
+            .unwrap();
+        let id = page.meta.id.clone();
+        let read = || shared_element(&state, &id, None).unwrap().unwrap();
+        let before = read();
+        assert_eq!(before.meta.extra["status"], "running");
+        assert_eq!(
+            before.meta.extra["combatants"],
+            json!([{
+                "id": "c1", "name": "Goblin", "initiative": 12, "conditions": ["prone"],
+                "down": false, "pos": [1, 2]
+            }])
+        );
+        assert!(!before.meta.extra.contains_key("plans"));
+        let listed = shared_summaries(&state, None).unwrap();
+        assert_eq!(listed[0].meta.extra, before.meta.extra);
+
+        state
+            .save_element(SaveElementInput {
+                id: page.meta.id,
+                name: page.meta.name,
+                tags: page.meta.tags,
+                body: page.body,
+                extra: Some(fields("fights on")),
+                base_version: Some(page.version),
+            })
+            .unwrap();
+        let after = read();
+        assert_eq!(after.version, before.version);
+        assert_eq!(after.meta.updated_at, before.meta.updated_at);
     }
 
     #[test]

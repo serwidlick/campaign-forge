@@ -223,8 +223,10 @@ export function toChoices(
 }
 
 export interface ReviewSummary {
+  /** Notes, and the PDFs they show, which become Documents. */
   created: number;
   updated: number;
+  /** Pictures. */
   files: number;
   waiting: number;
 }
@@ -244,7 +246,10 @@ export function summarise(
     else out.updated++;
     note.files.forEach((file) => files.add(file));
   }
-  out.files = files.size;
+  for (const file of files) {
+    if (/\.pdf$/i.test(file)) out.created++;
+    else out.files++;
+  }
   return out;
 }
 
