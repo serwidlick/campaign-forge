@@ -129,8 +129,10 @@ struct Changes {
 
 fn carry(path: &Path) -> bool {
     // Elements (including maps and session notes) use the same format.
-    // Use the latest visibility rules as well as the latest text.
-    ["elements", ".trash", "conversations"]
+    // Use the latest visibility rules as well as the latest text. Nothing in
+    // the others is approved for a screen, and the stash has to match the
+    // sheets its claims went to.
+    ["elements", ".trash", "conversations", "captures", "stash"]
         .iter()
         .any(|dir| path.starts_with(dir))
 }

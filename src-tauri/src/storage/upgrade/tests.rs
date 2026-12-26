@@ -333,6 +333,13 @@ fn rollback_keeps_latest_notes_and_visibility_and_withholds_conflicts_and_grants
     fs::write(copy.join("scenes/Storm.md"), "later edits").unwrap();
     fs::write(copy.join("elements/new-note.md"), "New session notes").unwrap();
     fs::write(copy.join("elements/map.md"), "shared: false").unwrap();
+    for (path, text) in [
+        ("captures/2026-12-24.md", "- [ ] A line from play"),
+        ("stash/party.md", "Forty gold pieces"),
+    ] {
+        fs::create_dir_all(copy.join(path).parent().unwrap()).unwrap();
+        fs::write(copy.join(path), text).unwrap();
+    }
     fs::remove_file(copy.join("scenes/Current.md")).unwrap();
     fs::create_dir_all(copy.join("screen-media")).unwrap();
     fs::write(copy.join("screen-media/revoked.md"), "approved: false").unwrap();
@@ -348,6 +355,12 @@ fn rollback_keeps_latest_notes_and_visibility_and_withholds_conflicts_and_grants
         fs::read(files.join("elements/map.md")).unwrap(),
         b"shared: false"
     );
+    for path in ["captures/2026-12-24.md", "stash/party.md"] {
+        assert_eq!(
+            fs::read(files.join(path)).unwrap(),
+            fs::read(copy.join(path)).unwrap()
+        );
+    }
     assert!(!files.join("scenes/Current.md").exists());
     assert!(!files.join("scenes/Storm.md").exists());
     assert!(!files.join("screen-media/revoked.md").exists());
