@@ -1568,6 +1568,25 @@ fn a_random_table_travels_with_the_session_that_rolls_on_it() {
 }
 
 #[test]
+fn pages_whose_long_names_start_alike_all_travel() {
+    let from = table();
+    let long = "The very long tale of the harbour ".repeat(5);
+    let names: Vec<String> = (1..=11).map(|n| format!("{long}{n}")).collect();
+    let ids: Vec<String> = names
+        .iter()
+        .map(|name| from.page("location", name, json!({}), ""))
+        .collect();
+    let picked: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let (file, _) = from.save(roots(&picked), None, "long.zip");
+    let to = table();
+    let report = to.import(&file, PackChoices::default()).unwrap();
+    assert_eq!(report.report.created.len(), 11);
+    for name in &names {
+        to.named(name);
+    }
+}
+
+#[test]
 fn a_page_left_out_on_import_becomes_words() {
     let from = table();
     let arc = adventure(&from);

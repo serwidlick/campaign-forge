@@ -30,7 +30,7 @@ use super::links::{extract_links, looks_like_uuid};
 use super::model::{ElementMeta, Extra, new_id, now_rfc3339};
 use super::scenes::pack::{self as scenes, Links, standalone};
 use super::scenes::{Scene, Track};
-use super::slug::file_stem;
+use super::slug::{file_stem, numbered};
 use super::{AppState, ElementSummary, elements};
 
 /// Which release each pack was, and what went into it. GM-only.
@@ -521,7 +521,7 @@ impl Writer<'_> {
         (1..)
             .map(|n| match n {
                 1 => format!("{dir}/{stem}.{ext}"),
-                n => format!("{dir}/{stem}-{n}.{ext}"),
+                n => format!("{dir}/{}.{ext}", numbered(&stem, n)),
             })
             .find(|path| self.names.insert(path.clone()))
             .expect("unbounded range always yields a free name")
