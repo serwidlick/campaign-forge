@@ -4,17 +4,18 @@ Campaign Forge is a local-first desktop campaign manager for tabletop game maste
 
 Built with Tauri 2, React, TypeScript and Tailwind.
 
-## On the development branch
+## What it does
 
-- **Prepare a campaign.** Organise the [world bible](docs/world-bible.md) with tags, stable links, backlinks, pictures and PDFs. Search names, tags and notes offline. Open pages side by side or explore connections in the graph.
-- **Plan and run sessions.** Group [sessions](docs/sessions-and-journals.md) into arcs, link beats to [encounters](docs/encounters.md), track turns and conditions and record what happened in a journal. Use generic templates or D&D 5e character sheets, the character builder and creature stat blocks.
-- **Explore the world.** Add pins, routes, territories and sub-maps to [image maps](docs/maps.md). Measure distances and travel times. Place events, sessions and journals on a [custom calendar](docs/timeline-and-calendar.md).
-- **Host a LAN table.** [Share pages with everyone or selected players](docs/playing-at-the-table.md), preview their view and offer a page during play. Players can join by app or browser, write notes, edit assigned characters, chat and play optional minigames. A paired GM can run the session from a second device.
+- **Prepare a campaign.** Organise the [world bible](docs/world-bible.md) with tags, stable links, backlinks, pictures and PDFs. Search names, tags and notes offline. Open pages side by side or explore connections in the graph. Bring in [a PDF](docs/importing-a-pdf.md) or [an Obsidian vault](docs/importing-a-vault.md), or swap an [adventure pack](docs/adventure-packs.md) with another GM.
+- **Plan and run sessions.** Group [sessions](docs/sessions-and-journals.md) into arcs, link beats to [encounters](docs/encounters.md), track turns and conditions and record what happened in a journal. Use generic templates or D&D 5e character sheets, the character builder and creature stat blocks. [Prep next session](docs/sessions-and-journals.md#prep-next-session) gathers what you need on one page, [quick capture](docs/sessions-and-journals.md#capture-a-line-during-play) takes down a line in the middle of play, and [Loose ends](docs/sessions-and-journals.md#loose-ends) lists what play left behind.
+- **Improvise.** Roll on your own [random tables](docs/world-bible.md#random-tables), make up [an NPC](docs/world-bible.md#improvising-an-npc) on the spot or [play solo](docs/sessions-and-journals.md#playing-solo) with an oracle. None of it needs a network or the assistant.
+- **Explore the world.** Add pins, routes, territories and sub-maps to [image maps](docs/maps.md). Measure distances and travel times, or [draw a battle map](docs/maps.md#draw-a-map-from-scratch) in the app. Place events, sessions and journals on a [custom calendar](docs/timeline-and-calendar.md), and let [faction clocks](docs/timeline-and-calendar.md#faction-clocks) move when the date does.
+- **Host a LAN table.** [Share pages with everyone or selected players](docs/playing-at-the-table.md), preview their view and offer a page during play. Players can join by app or browser, search what you shared, write notes, edit assigned characters and play optional minigames. Switch on [plugins](docs/playing-at-the-table.md#plugins) for chat, dice and a [party stash](docs/playing-at-the-table.md#party-stash). [Safety tools](docs/playing-at-the-table.md#safety) let anyone pause the game. A paired GM can run the session from a second device.
 - **Present a scene.** [Prepare maps, pictures, handouts and text](docs/playing-at-the-table.md#prepare-and-switch-scenes) offline. [Pair up to eight displays](docs/playing-at-the-table.md#controlling-tvs-and-projectors) and send a scene or live edits to one screen or all of them. Show a character’s token and turn name while keeping their sheet private.
 - **Protect your files.** Review conflicting edits, restore recently deleted pages and [back up the campaign](docs/your-files.md#backups-and-cloud-drives) to a ZIP. Keep the archive private because it includes GM material.
 - **Use the optional [assistant](docs/assistant.md).** Supply your own Anthropic API key and choose which operations to allow.
 
-## Scene workflows in this checkout
+## Scene workflows
 
 [Run a session](docs/playing-at-the-table.md#run-a-session) from a private playlist. Reuse layouts, save camera positions, reveal [parts of a map](docs/maps.md#fog-of-war) and show [turn order](docs/encounters.md#turn-order-on-a-tv). Review the [six phases and outstanding device checks](docs/plans/scene-workflows.md#implementation-and-verification) before using a build at a live table.
 
@@ -22,7 +23,7 @@ Built with Tauri 2, React, TypeScript and Tailwind.
 
 ## Roadmap and plans
 
-The [roadmap](ROADMAP.md) tracks progress on `development`. The [plan index](docs/plans/README.md) links the designs for [screens](docs/plans/screen-mode.md), [Scenes](docs/plans/scenes.md) and [map fog of war](docs/plans/map-fog-of-war.md). Proposals cover the [command palette](docs/plans/command-palette.md) and [campaign and handout exports](docs/plans/campaign-and-handout-exports.md).
+The [roadmap](ROADMAP.md) lists what is available and what comes next. The [plan index](docs/plans/README.md) links the designs for [screens](docs/plans/screen-mode.md), [Scenes](docs/plans/scenes.md) and [map fog of war](docs/plans/map-fog-of-war.md). Proposals cover the [command palette](docs/plans/command-palette.md) and [campaign and handout exports](docs/plans/campaign-and-handout-exports.md).
 
 ## On-disk format
 
@@ -42,6 +43,10 @@ The [roadmap](ROADMAP.md) tracks progress on `development`. The [plan index](doc
     screen/                artwork, original clips and prepared playback files
   screen-media/            private media records and screen approvals
   scenes/                  private layouts, notes, playlists, templates, collections, bookmarks and scene trash
+  stash/
+    party.md               the party stash (GM-only; players get a filtered view)
+  imports/                 records of imported vaults and adventure packs
+  adventure-packs/         the choices behind packs you made
   conversations/
     <id>.json              saved assistant conversations (GM-only)
   captures/
