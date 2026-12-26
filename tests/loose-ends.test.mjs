@@ -311,7 +311,9 @@ test("links that lead nowhere do not hide a page, and unknown kinds are listed",
     page("event", "someday"),
     page("event", "broken", { when: "soon" }),
     // None of these needs anything to point at it.
-    ...["arc", "session", "journal", "note"].map((kind) => page(kind, kind)),
+    ...["arc", "session", "journal", "note", "random-table"].map((kind) =>
+      page(kind, kind),
+    ),
     npc("hero", { role: "pc" }),
     npc("old-hero", { sheet: { role: "pc" } }),
     page("event", "battle", { when: { year: 1, month: 1, day: 1 } }),

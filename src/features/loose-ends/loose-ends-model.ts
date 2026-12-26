@@ -14,6 +14,7 @@ import { idKey, referencesOf } from "@/lib/references";
 import {
   characterRoleOf,
   elementLabel,
+  RANDOM_TABLE_KIND,
   type ElementSummary,
   type SearchHit,
 } from "@/lib/types";
@@ -179,7 +180,13 @@ function dayCreated(page: ElementSummary): string | null {
 const OVER = new Set(["complete", "dropped"]);
 
 /** Kinds that are records of their own, which nothing needs to point at. */
-const STAND_ALONE = new Set(["arc", "session", "journal", "note"]);
+const STAND_ALONE = new Set([
+  "arc",
+  "session",
+  "journal",
+  "note",
+  RANDOM_TABLE_KIND,
+]);
 
 function standsAlone(page: ElementSummary): boolean {
   return (
