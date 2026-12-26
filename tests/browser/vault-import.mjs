@@ -46,7 +46,8 @@ try {
   await tabTo(button("Choose a folder"));
   await page.keyboard.press("Enter");
   await page.getByText("5,000 notes found").waitFor();
-  const go = page.getByRole("button", { name: /^Import 5,000 pages/ });
+  // Every note, and the PDF one of them shows.
+  const go = button("Import 5,001 pages and 1 file");
   assert.equal(await go.isDisabled(), true);
   await shot("review.png");
 

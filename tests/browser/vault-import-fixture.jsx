@@ -37,7 +37,7 @@ const review = {
       kind: "character",
       reason: "folder NPCs",
       ambiguous: [inn],
-      files: ["art/dara.png"],
+      files: ["art/dara.png", "Harbour rules.pdf"],
     }),
     note("NPCs/Ivel.md", {
       kind: "character",
