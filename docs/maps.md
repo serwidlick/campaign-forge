@@ -89,7 +89,7 @@ On a map with a grid, **Measure** also counts squares in a straight line. A diag
 - Choose a colour and **Thin**, **Medium** or **Thick**. **Fill** colours in closed shapes. **Snap to grid** puts corners on the grid's corners, edges and square centres.
 - **Undo** takes back what you drew, erased or cleared since opening the map. To change a drawing, erase it and draw it again.
 
-**Players see drawings unless you say otherwise.** A drawing counts as part of the map's picture, so anyone who can see the map, or an encounter fought on it, gets each shape as soon as you finish it. The phone browser page is the exception: unless the map has fog, it shows the picture and grid without your drawings, so players there need the app to see them. Tick **GM only** before drawing something for yourself. The app remembers that choice for the map, and the bar says who gets the next shape.
+**Players see drawings unless you say otherwise.** A drawing counts as part of the map's picture, so anyone who can see the map, or an encounter fought on it, gets each shape as soon as you finish it. Tick **GM only** before drawing something for yourself. The app remembers that choice for the map, and the bar says who gets the next shape.
 
 On a map with [fog](#fog-of-war), players see a drawing only as far as the map is revealed. TVs show drawings when they show an encounter's [battle map](encounters.md#battle-map-on-a-tv); a scene layer that shows a plain map leaves them out. The table sends players at most 2,000 drawings or 40,000 points for one map, and the bar tells you when a map has more.
 
