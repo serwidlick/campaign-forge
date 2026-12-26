@@ -37,6 +37,7 @@ export function PackExportPanel({ onClose }: { onClose: () => void }) {
   const begin = usePackStore((s) => s.begin);
   return (
     <PackFrame
+      side="export"
       icon={<BookUp size={15} className="text-ember-400" />}
       title="Make an adventure pack"
       restart={
