@@ -1,7 +1,9 @@
 use super::*;
 mod chat_plugin;
+mod clocks;
 mod safety;
 mod screens;
+mod search;
 mod sheets;
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::{Message as Frame, client::IntoClientRequest};
@@ -198,6 +200,7 @@ async fn exercise_table(secure: bool) {
         rooms: None,
         easy: Arc::default(),
         easy_joins: Arc::default(),
+        searches: Arc::default(),
     });
     tokio::spawn(roster::run(served.clone()));
     let router = Router::new()
@@ -499,11 +502,13 @@ async fn plain_table_with_code(code: &str) -> Table {
         rooms: None,
         easy: Arc::default(),
         easy_joins: Arc::default(),
+        searches: Arc::default(),
     });
     tokio::spawn(roster::run(served.clone()));
     let router = Router::new()
         .merge(screen::routes())
         .merge(player_routes())
+        .merge(crate::table::server::search::routes())
         .route("/api/gm/call", post(gm_call))
         .route("/api/elements", get(elements))
         .route("/api/elements/{id}", get(element))

@@ -71,6 +71,7 @@ pub mod plugins;
 pub mod roster;
 pub mod safety;
 pub(crate) mod scene;
+pub mod search;
 
 /// A display receives one verified prepared fragment, never an original,
 /// path or a disk offset selected by the receiver.
@@ -233,13 +234,25 @@ impl Shared {
     }
 }
 
+/// How [`player_version`] values are made, sent along with them. Devices
+/// remember the value of each page they opened, and compare only values of
+/// one scheme: after an upgrade that raises it they take every page as it is
+/// then, instead of marking all of them as updated.
+pub(super) const VERSION_SCHEME: u32 = 1;
+
 /// A fingerprint of what a player receives of a page, sent to them in place
 /// of the file's version. That one changes with every private edit.
+///
+/// Players use it to mark a page as updated, so it leaves out `audience`:
+/// sharing a page with one more player changes nothing for the rest. When a
+/// release gives unchanged pages another value, raise [`VERSION_SCHEME`].
 ///
 /// On a character or a note, a second part after a `-` covers only what the
 /// player's own save replaces. Clients send the whole back unread.
 fn player_version(meta: &ElementMeta, body: &str) -> String {
-    let extra: BTreeMap<_, _> = meta.extra.iter().collect();
+    let extra: BTreeMap<_, _> = (meta.extra.iter())
+        .filter(|(key, _)| *key != "audience")
+        .collect();
     // Writing a page can add a line end to its text.
     let body = body.trim();
     let seen = json!([meta.id, meta.kind, meta.name, meta.tags, extra, body]);
@@ -1267,6 +1280,57 @@ mod tests {
         let saved = edit(&state, &ids[0], |page| page.body += " danced.");
         assert!(saved.meta.player_updated_at.is_none());
         assert_eq!(list()[1]["updatedAt"], json!(saved.meta.updated_at));
+    }
+
+    /// Players' devices keep these values. If this fails and the pages below
+    /// are meant to read the same as before, raise `VERSION_SCHEME` with it,
+    /// or every page anyone has opened is marked as updated.
+    #[test]
+    fn versions_stay_the_same_from_one_release_to_the_next() {
+        let version = |kind: &str, fields: Value, body: &str| {
+            let mut page = json!({
+                "id": A, "type": kind, "name": "Page", "tags": ["old"], "createdAt": OLD,
+                "updatedAt": OLD, "path": "", "links": [], "version": "file", "body": body,
+                "shared": true, "audience": [B], "status": "done", "beats": [],
+            });
+            let fields = fields.as_object().unwrap().clone();
+            page.as_object_mut().unwrap().extend(fields);
+            sanitize_element(serde_json::from_value(page).unwrap(), &visible(&[B]), false).version
+        };
+        let linked = format!(
+            "GM\n\n## Players know\n\n[Inn](cf://element/{B}) and [Vex](cf://element/{A})."
+        );
+        let pin = |shared: bool| json!({"x": 1, "y": 2, "label": "Quay", "shared": shared});
+        let made = [
+            version("location", json!({}), &linked),
+            version(
+                "session",
+                json!({"number": 3, "arc": A, "status": "played"}),
+                "Text",
+            ),
+            version(
+                "map",
+                json!({"image": "assets/a.png", "pins": [pin(true), pin(false)]}),
+                "",
+            ),
+            version(
+                "character",
+                json!({"sheet": {"owner": B, "level": 2}}),
+                "Text",
+            ),
+            version("note", json!({"author": B}), "Text"),
+        ];
+        assert_eq!(VERSION_SCHEME, 1);
+        assert_eq!(
+            made,
+            [
+                "c4eb0621c2da0fb98c165105",
+                "39d57003b6a6f4d203707949",
+                "1d5364e8b4a0731848cad230",
+                "7cb7da0e4ff41e5654d480a5-3b2993a8fcbebc0de221dd71",
+                "35f5fbaa79c1d10e4745dfe3-1771af9e1345512d5927564e"
+            ]
+        );
     }
 
     #[test]
