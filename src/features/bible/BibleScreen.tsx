@@ -338,6 +338,10 @@ export function BibleScreen() {
       clearInterval(interval);
     };
   }, [playerPreview, elements, previewPlayer?.id, offline]);
+  // At another machine's table, its app answers the preview's searches.
+  const canSearch = useTableStore(
+    (s) => !s.session || s.session.info.searchV1 === true,
+  );
   // Never hold the previous audience's image while its replacement loads.
   const previewSource = useMemo(
     () =>
@@ -349,8 +353,9 @@ export function BibleScreen() {
           : [],
         previewPlayer,
         registry,
+        canSearch,
       ),
-    [publicPages, offline, elements, previewPlayer, registry],
+    [publicPages, offline, elements, previewPlayer, registry, canSearch],
   );
   // While hosting, the preview follows Show to players as a seated player
   // would: the spotlight meant for everyone, or for the player previewed

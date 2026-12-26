@@ -957,6 +957,15 @@ pub async fn table_fetch_element(
     session(&table)?.element(&id).await
 }
 
+/// A player's search in the text of the pages shared with them.
+#[tauri::command]
+pub async fn table_search(
+    table: State<'_, TableState>,
+    query: String,
+) -> CommandResult<Vec<share::search::TextMatch>> {
+    session(&table)?.search(&query).await
+}
+
 #[tauri::command]
 pub async fn table_update_sheet(
     table: State<'_, TableState>,

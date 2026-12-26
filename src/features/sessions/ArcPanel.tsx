@@ -9,7 +9,7 @@ import { useCampaignStore } from "@/stores/campaign-store";
 import { usePackStore } from "@/stores/pack-store";
 
 import {
-  nextSessionNumber,
+  newSession,
   readArc,
   readSession,
   sessionsOfArc,
@@ -32,13 +32,7 @@ export function ArcPanel({ element }: { element: Element }) {
   );
 
   async function handleNewSession() {
-    const number = nextSessionNumber(elements);
-    await createElement("session", `Session ${number}`, {
-      arc: element.id,
-      number,
-      status: "planned",
-      beats: [],
-    });
+    await createElement("session", ...newSession(elements, element.id));
   }
 
   return (

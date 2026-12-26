@@ -533,6 +533,31 @@
         margin: 8px 14px 6px;
         width: calc(100% - 28px);
       }
+      .updated {
+        flex: 0 0 auto;
+        margin-left: auto;
+        font-size: 12px;
+        color: var(--ember-300);
+      }
+      /* Pages with the searched words in their text, below the names. */
+      #list {
+        padding-bottom: 0;
+      }
+      #text-status {
+        margin: 0;
+        padding: 14px 14px 4px;
+        font-size: 12px;
+        color: var(--ink-400);
+      }
+      #text-list .row-text .kind {
+        color: var(--ink-400);
+        overflow-wrap: anywhere;
+      }
+      #text-list mark {
+        border-radius: 2px;
+        background: rgba(var(--ember-rgb), 0.25);
+        color: var(--ink-100);
+      }
       ul.list {
         list-style: none;
         margin: 0;
@@ -1545,7 +1570,12 @@
           <button id="mark-read" type="button" hidden>Mark all as read</button>
         </div>
         <div class="filters" id="filters"></div>
-        <input id="search" type="search" placeholder="Search" />
+        <input
+          id="search"
+          type="search"
+          placeholder="Search names and tags"
+          aria-label="Search names and tags"
+        />
         <div class="new-note" id="new-note">
           <button id="new-note-btn" type="button" class="mini">＋ Note</button>
           <form id="new-note-form" hidden>
@@ -1566,6 +1596,8 @@
           <div id="new-note-error" class="error" hidden></div>
         </div>
         <ul class="list" id="list"></ul>
+        <p id="text-status" role="status" hidden></p>
+        <ul id="text-list" class="list" aria-label="Matches in the text"></ul>
       </div>
       <article id="reader" hidden></article>
       <div id="games-view" hidden>
@@ -1640,6 +1672,10 @@
           /** A whole list has come since this page loaded. */
           listed: false,
           newPages: null,
+          updatedPages: null,
+          /** Asks the host for words in the text of the pages
+           *  (src/lib/text-search.js); null when it cannot search. */
+          search: null,
         };
 
         var $ = function (id) {
@@ -2109,6 +2145,7 @@
           state.you = null;
           state.offline = false;
           state.marks = null;
+          stopSearch();
           stopWatchingIdle();
           stopChat();
           stopGames();
@@ -2502,6 +2539,7 @@
             const module = await import("/read-marks.js");
             if (token !== state.token || state.marks) return;
             state.newPages = module.newPages;
+            state.updatedPages = module.updatedPages;
             state.marks = new module.ReadMarks();
             // Seated as joined, so a pairing in the first frame is seen as one.
             state.marks.seat(
@@ -2514,6 +2552,41 @@
               renderList();
             });
           } catch (e) {}
+        }
+
+        // Older hosts have neither the route nor the module.
+        async function startSearch(token) {
+          if (!state.info?.searchV1) return;
+          try {
+            const module = await import("/text-search.js");
+            if (token !== state.token || state.search) return;
+            state.search = new module.TextSearch(function (query) {
+              return json("/api/search", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ query: query }),
+              });
+            });
+            state.search.onChange(renderTextMatches);
+            state.search.list(state.elements);
+            state.search.type(state.query);
+            labelSearch();
+          } catch (e) {}
+        }
+
+        function stopSearch() {
+          state.search?.stop();
+          state.search = null;
+          labelSearch();
+          renderTextMatches();
+        }
+
+        function labelSearch() {
+          const label = state.search
+            ? "Search names and text"
+            : "Search names and tags";
+          $("search").placeholder = label;
+          $("search").setAttribute("aria-label", label);
         }
 
         // A guest's record holds nothing yet when nothing was shared. Keep
@@ -2538,6 +2611,7 @@
             var socket;
             try {
               if (!state.marks) await startMarks(token);
+              if (!state.search) await startSearch(token);
               var module = await import("/table-live.js");
               var auth = await json("/api/live/ticket", {
                 method: "POST",
@@ -2602,6 +2676,8 @@
                     }
                   }
                   state.elements = module.applyDelta(state.elements, v.delta);
+                  state.marks?.sent(v.delta);
+                  state.search?.list(state.elements);
                   // Every socket and every change of person starts with a
                   // reset: the whole list, never part of one.
                   if (v.delta.reset && state.marks) listMarks(token);
@@ -2663,6 +2739,7 @@
                 state.elements = state.elements.filter(
                   (item) => item.type !== "map",
                 );
+                state.search?.list(state.elements);
                 releaseAssets();
                 renderFilters();
                 renderList();
@@ -2731,22 +2808,42 @@
           });
         }
 
+        /** Those that changed since it did. */
+        function changedPages() {
+          var updated = state.marks && state.marks.updated;
+          if (!updated) return [];
+          return state.updatedPages(state.elements, updated, function (e) {
+            return ownsNote(e) || ownsSheet(e);
+          });
+        }
+
         $("mark-read").addEventListener("click", function () {
-          var ids = (unreadPages() || []).map(function (e) {
+          var marked = (unreadPages() || []).concat(changedPages());
+          var ids = marked.map(function (e) {
             return e.id;
           });
           if (state.marks) state.marks.open(ids);
           // The button goes with the marks; keep a keyboard in place.
-          var filter = $("filters").querySelector('[data-filter="new"]');
+          var filter = $("filters").querySelector(
+            '[data-filter="' +
+              (state.filter === "updated" ? "updated" : "new") +
+              '"]',
+          );
           if (filter) filter.focus();
         });
 
         function renderFilters() {
           var unread = unreadPages();
-          if (!unread && state.filter === "new") state.filter = null;
-          $("new-count").textContent =
-            unread && unread.length ? unread.length + " new" : "";
-          $("mark-read").hidden = !unread || !unread.length;
+          var changed = changedPages();
+          if (!unread && (state.filter === "new" || state.filter === "updated"))
+            state.filter = null;
+          $("new-count").textContent = [
+            unread && unread.length && unread.length + " new",
+            changed.length && changed.length + " updated",
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          $("mark-read").hidden = !$("new-count").textContent;
           var counts = {};
           state.elements.forEach(function (e) {
             counts[e.type] = (counts[e.type] || 0) + 1;
@@ -2774,6 +2871,8 @@
           }
           add(null, "All " + state.elements.length);
           if (unread) add("new", "New " + unread.length);
+          if (changed.length || state.filter === "updated")
+            add("updated", "Updated " + changed.length);
           KINDS.forEach(function (k) {
             if (counts[k[0]]) add(k[0], k[2] + " " + counts[k[0]]);
           });
@@ -2781,6 +2880,7 @@
 
         $("search").addEventListener("input", function (e) {
           state.query = e.target.value.toLowerCase();
+          state.search?.type(e.target.value);
           renderList();
         });
 
@@ -2810,12 +2910,17 @@
           var ul = $("list");
           ul.innerHTML = "";
           var unread = new Set(unreadPages() || []);
+          var changed = new Set(changedPages());
           var onlyNew = state.filter === "new";
-          var items = state.elements.filter(function (e) {
-            if (
-              onlyNew ? !unread.has(e) : state.filter && e.type !== state.filter
-            )
-              return false;
+          var onlyUpdated = state.filter === "updated";
+          var picked = state.elements.filter(function (e) {
+            return onlyNew
+              ? unread.has(e)
+              : onlyUpdated
+                ? changed.has(e)
+                : !state.filter || e.type === state.filter;
+          });
+          var items = picked.filter(function (e) {
             if (!state.query) return true;
             return (
               e.name.toLowerCase().indexOf(state.query) >= 0 ||
@@ -2827,6 +2932,10 @@
           items.sort(function (a, b) {
             return a.name.localeCompare(b.name);
           });
+          textPages = picked.filter(function (e) {
+            return !items.includes(e);
+          });
+          renderTextMatches();
           if (items.length === 0) {
             var li0 = document.createElement("li");
             li0.className = "status";
@@ -2834,7 +2943,11 @@
               ? "The GM has not shared anything yet."
               : onlyNew && !unread.size
                 ? "Nothing new. You have opened everything here."
-                : "No matches.";
+                : onlyUpdated && !changed.size
+                  ? "Nothing has changed since you read it."
+                  : state.search && state.search.state.status !== "idle"
+                    ? "No names or tags match."
+                    : "No matches.";
             ul.appendChild(li0);
             return;
           }
@@ -2861,6 +2974,11 @@
               word.textContent = "New";
               dot.appendChild(word);
               b.appendChild(dot);
+            } else if (changed.has(e)) {
+              var mark = document.createElement("span");
+              mark.className = "updated";
+              mark.textContent = "Updated";
+              b.appendChild(mark);
             }
             b.onclick = function () {
               openElement(e.id);
@@ -2868,6 +2986,66 @@
             li.appendChild(b);
             ul.appendChild(li);
           });
+        }
+
+        /** Listed pages the filter lets through and the names above do not
+         *  show: the only ones a match in the text may add. */
+        var textPages = [];
+        function renderTextMatches() {
+          const { matches, status } = state.search
+            ? state.search.state
+            : { matches: [], status: "idle" };
+          const rows = matches.flatMap(function (m) {
+            const page = textPages.find((e) => e.id === m.id);
+            return page ? [textRow(page, m.excerpt)] : [];
+          });
+          $("text-list").replaceChildren(...rows);
+          const said = {
+            idle: "",
+            searching: "Searching the text…",
+            failed: "Could not search the text of the pages.",
+            done: rows.length ? "In the text" : "Nothing more in the text.",
+          }[status];
+          // Say it once, not again with every redraw.
+          if ($("text-status").textContent !== said)
+            $("text-status").textContent = said;
+          $("text-status").hidden = !said;
+        }
+
+        function textRow(e, excerpt) {
+          const part = function (className, text) {
+            const node = document.createElement("div");
+            node.className = className;
+            node.textContent = text;
+            return node;
+          };
+          const text = part("row-text", "");
+          const words = part("kind", excerpt);
+          const query = state.query.trim().replace(/\s+/g, " ");
+          const at = excerpt.toLowerCase().indexOf(query);
+          if (at >= 0) {
+            const mark = document.createElement("mark");
+            mark.textContent = excerpt.slice(at, at + query.length);
+            words.replaceChildren(
+              excerpt.slice(0, at),
+              mark,
+              excerpt.slice(at + query.length),
+            );
+          }
+          text.append(
+            part("name", e.name),
+            part("kind", kindLabel[e.type] || e.type),
+            words,
+          );
+          const button = document.createElement("button");
+          button.type = "button";
+          button.append(tile(e), text);
+          button.onclick = function () {
+            openElement(e.id);
+          };
+          const row = document.createElement("li");
+          row.appendChild(button);
+          return row;
         }
 
         // ---- Assets -----------------------------------------------------------
@@ -2961,7 +3139,7 @@
               $("reader").hidden = false;
               renderElement(el);
               // Read once its body is on screen, not when it is picked.
-              state.marks?.open([el.id]);
+              state.marks?.open([el.id], el.version);
               $("list-view").hidden = true;
               $("back").hidden = false;
               if (!silent) window.scrollTo(0, 0);
