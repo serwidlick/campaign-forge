@@ -100,9 +100,25 @@ Unknown keys are preserved, so other tools can add their own. If you share the p
 
 Links in bodies look like `[Name](cf://element/<id>)`. The id is the target's `id`. The text is just the label that was current when the link was made.
 
+A [random table](world-bible.md#random-tables) has `type: random-table` and no keys of its own. The app rolls the first Markdown table in the body, and the heading of its first column says how: dice, `Weight` or equal chances. Results are never written to the file.
+
 ## Campaign settings
 
-`campaign.json` holds the campaign's name, system, creation dates and settings: `rules` (`dnd5e` or `generic`), the `calendar` (months, weekdays, eras, today) and `travel` (hours per day and the list of paces).
+`campaign.json` holds the campaign's name, system, creation dates and settings: `rules` (`dnd5e` or `generic`), the `calendar` (months, weekdays, eras, today), `travel` (hours per day and the list of paces), `improvise` (the ids of the random tables chosen for [improvised NPCs](world-bible.md#improvising-an-npc)) and `solo`.
+
+`solo` holds the [solo play](sessions-and-journals.md#playing-solo) choices: `enabled`, `oracles` (the ids of the tables for `unlikely`, `even` and `likely`) and `prompt` (the ids of the action and theme tables, in that order). A missing or `null` id means the built-in table. The app reads anything but `enabled: true` as off. Oracle answers you add to an entry are ordinary quotes in its text. The app never reads them back, and they have no frontmatter keys.
+
+`tableSafety` holds the [safety settings](playing-at-the-table.md#safety):
+
+```json
+"tableSafety": {
+  "pause": true,
+  "lines": [{ "id": "6d0f2c1e-8a44-4b0e-9a53-0b7f3f3a1c22", "text": "Harm to children" }],
+  "veils": []
+}
+```
+
+The pause button is on unless `pause` is `false`. Each entry needs an `id` of its own, a UUID like the one above, and a `text` of up to 200 characters on one line. Campaign Forge ignores an entry it can’t read, tells the GM how many there are and leaves them in the file. If `tableSafety` isn’t an object, fix it by hand before changing anything in the app. The list is readable by anyone who has the folder or a [backup](#backups-and-cloud-drives) of it. Pauses, and answers to **Ask the table** that the GM hasn’t added to the list, are never written to disk.
 
 Two more settings appear once you use [faction clocks and Move date](timeline-and-calendar.md#moving-the-date). Players never receive them.
 

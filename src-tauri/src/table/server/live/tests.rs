@@ -1,6 +1,7 @@
 use super::*;
 mod chat_plugin;
 mod clocks;
+mod safety;
 mod screens;
 mod sheets;
 use futures_util::{SinkExt, StreamExt};
@@ -193,6 +194,8 @@ async fn exercise_table(secure: bool) {
         roster: Arc::new(RosterHub::new(Duration::from_secs(60))),
         messages: Arc::new(MessageHub::default()),
         games: Arc::default(),
+        safety: Arc::default(),
+        safety_rounds: Arc::default(),
         rooms: None,
         easy: Arc::default(),
         easy_joins: Arc::default(),
@@ -426,33 +429,24 @@ async fn plain_table() -> Table {
     plain_table_with_code("123456").await
 }
 
-// The mock runtime uses the same remote GM authorisation and screen
-// handler as the desktop host, without registering unrelated GM commands.
-async fn scene_call(
-    State(s): State<Served<tauri::test::MockRuntime>>,
-    headers: HeaderMap,
-    Json(call): Json<GmCall>,
-) -> Result<Json<Value>, ApiError> {
-    let who = authed(&s, &headers)?;
-    who.require_gm()?;
-    match call.command.as_str() {
-        "table_screen" => screen::remote(s, &headers, who, call.args).await,
-        "table_watch_screen" => screen::remote_watch(s, &headers, who, call.args).await,
-        "scene_command" => screen::remote_library(s, &headers, who, call.args).await,
-        // The joined GM builds the Now playing map controls from this catalogue.
-        "list_elements" => Ok(Json(json!(
-            s.app.state::<AppState>().list_elements().unwrap()
-        ))),
-        "patch_campaign" => screen::remote_patch(s, &headers, who, call.args).await,
-        "save_element" => screen::remote_save(s, &headers, who, call.args).await,
-        "world_review_version" | "resolve_clock" | "finish_recording" => {
-            crate::table::clocks::call(&s.app, &call.command, call.args).map(Json)
-        }
-        _ => Err(ApiError(
-            StatusCode::BAD_REQUEST,
-            "Unknown test command.".into(),
-        )),
-    }
+#[tokio::test]
+async fn players_never_receive_the_improvise_setting() {
+    let table = plain_table().await;
+    let campaign = table.app.state::<AppState>();
+    let extra = serde_json::from_value(json!({
+        "improvise": { "npc": { "name": "11111111-2222-3333-4444-555555555555" } },
+        "calendar": { "months": [{ "name": "Thaw", "days": 30 }] },
+    }))
+    .unwrap();
+    campaign.update_campaign(None, None, Some(extra)).unwrap();
+    let meta = campaign.current_campaign().unwrap();
+    assert!(meta.extra.contains_key("improvise"));
+    let raw = json!(info_of(&table.served).ok().unwrap()).to_string();
+    assert!(raw.contains("Thaw"), "{raw}");
+    assert!(
+        !raw.contains("improvise") && !raw.contains("11111111"),
+        "{raw}"
+    );
 }
 
 async fn plain_table_with_code(code: &str) -> Table {
@@ -462,6 +456,7 @@ async fn plain_table_with_code(code: &str) -> Table {
     let origin = format!("http://127.0.0.1:{port}");
     let app = tauri::test::mock_app();
     app.manage(AppState::default());
+    app.manage(crate::table::TableState::default());
     let folder = tempfile::tempdir().unwrap();
     app.state::<AppState>()
         .create_campaign(
@@ -500,6 +495,8 @@ async fn plain_table_with_code(code: &str) -> Table {
             enabled: true,
             ..games::GameRules::default()
         })),
+        safety: Arc::default(),
+        safety_rounds: Arc::default(),
         rooms: None,
         easy: Arc::default(),
         easy_joins: Arc::default(),
@@ -508,7 +505,7 @@ async fn plain_table_with_code(code: &str) -> Table {
     let router = Router::new()
         .merge(screen::routes())
         .merge(player_routes())
-        .route("/api/gm/call", post(scene_call))
+        .route("/api/gm/call", post(gm_call))
         .route("/api/elements", get(elements))
         .route("/api/elements/{id}", get(element))
         .route("/api/encounters/{id}/tokens/{combatant}", put(move_token))
@@ -611,6 +608,37 @@ impl Table {
         self.served.roster.wake();
         self.served.messages.wake();
         record.id
+    }
+
+    /// Makes this the table the app is hosting, as `table_start_hosting`
+    /// does, for whatever reads or changes the host's own state.
+    fn host(&self) {
+        let host = crate::table::Host {
+            screen: self.served.screen.clone(),
+            port: 0,
+            code: self.served.code.clone(),
+            addresses: Vec::new(),
+            host_name: None,
+            players: self.served.players.clone(),
+            stop: self.stop.clone(),
+            spotlight: self._spotlight.clone(),
+            roster: self.served.roster.clone(),
+            messages: self.served.messages.clone(),
+            games: self.served.games.clone(),
+            safety: self.served.safety.clone(),
+            safety_rounds: self.served.safety_rounds.clone(),
+            host_seen: Mutex::default(),
+            registration: None,
+            announce_error: None,
+            broadcast: false,
+            easy: self.served.easy.clone(),
+        };
+        *self
+            .app
+            .state::<crate::table::TableState>()
+            .host
+            .lock()
+            .unwrap() = Some(host);
     }
 
     async fn close(self) {
@@ -745,6 +773,7 @@ async fn a_paired_device_can_rejoin_a_full_table_without_taking_another_seat() {
             Json(JoinRequest {
                 playback_revision: Some(crate::table::PLAYBACK_REVISION),
                 map_fog_v1: false,
+                safety_v1: false,
                 live_protocol: Some(LIVE_PROTOCOL.into()),
                 name: String::new(),
                 code: None,
@@ -1505,6 +1534,7 @@ async fn a_broadcast_table_seats_a_new_device_without_the_code() {
             Json(JoinRequest {
                 playback_revision: Some(crate::table::PLAYBACK_REVISION),
                 map_fog_v1: false,
+                safety_v1: false,
                 live_protocol: Some(LIVE_PROTOCOL.into()),
                 name: name.into(),
                 code: code.map(Into::into),

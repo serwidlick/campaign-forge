@@ -13,7 +13,7 @@ use base64::prelude::*;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::pdf;
 use crate::storage::{AppState, Conversation, DiskChanges, Extra, MAX_IMAGE_BYTES};
@@ -37,7 +37,7 @@ fn ok<T: serde::Serialize>(v: T) -> Result<Value, ApiError> {
 }
 
 /// Tells the hosting window what another GM just changed.
-fn notify(app: &AppHandle, note: DiskChanges) {
+fn notify<R: Runtime>(app: &AppHandle<R>, note: DiskChanges) {
     let _ = app.emit(FILES_CHANGED_EVENT, note);
 }
 
@@ -150,12 +150,23 @@ struct SetAudience {
     audience: crate::storage::plugins::Audience,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EditSafety {
+    campaign_id: String,
+    edit: crate::storage::safety::SafetyEdit,
+}
+
 /// Runs `command` with the frontend's `invoke` arguments. The names are the
 /// Tauri commands in `commands.rs` and `table/mod.rs`; anything that reads a
 /// file by path on the caller's disk is not here (see [`upload`]), nor is
 /// opening or hosting a campaign, which only makes sense on the machine that
 /// holds the files.
-pub async fn call(app: &AppHandle, command: &str, args_json: Value) -> Result<Value, ApiError> {
+pub async fn call<R: Runtime>(
+    app: &AppHandle<R>,
+    command: &str,
+    args_json: Value,
+) -> Result<Value, ApiError> {
     let state = app.state::<AppState>();
     match command {
         "get_campaign" => ok(state.current_campaign()),
@@ -168,6 +179,30 @@ pub async fn call(app: &AppHandle, command: &str, args_json: Value) -> Result<Va
                 .map_err(storage_error)?;
             notify(app, DiskChanges::campaign());
             ok(plugins)
+        }
+        "table_safety" => ok(state.table_safety().map_err(storage_error)?),
+        "edit_table_safety" => {
+            let a: EditSafety = args(args_json)?;
+            let settings = state
+                .edit_table_safety(&a.campaign_id, &a.edit)
+                .map_err(storage_error)?;
+            notify(app, DiskChanges::campaign());
+            ok(settings)
+        }
+        "table_safety_round" => {
+            #[derive(Deserialize)]
+            struct Round {
+                action: super::RoundAction,
+            }
+            let a: Round = args(args_json)?;
+            let saves = matches!(a.action, super::RoundAction::Accept { .. });
+            app.state::<TableState>()
+                .safety_round(&state, a.action)
+                .map_err(bad_request)?;
+            if saves {
+                notify(app, DiskChanges::campaign());
+            }
+            ok(())
         }
         "read_element" => {
             let a: Id = args(args_json)?;
@@ -355,7 +390,7 @@ pub async fn call(app: &AppHandle, command: &str, args_json: Value) -> Result<Va
     }
 }
 
-fn table(app: &AppHandle) -> tauri::State<'_, TableState> {
+fn table<R: Runtime>(app: &AppHandle<R>) -> tauri::State<'_, TableState> {
     app.state::<TableState>()
 }
 

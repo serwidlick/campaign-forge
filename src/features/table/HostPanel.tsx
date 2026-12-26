@@ -4,6 +4,7 @@ import {
   Monitor,
   Presentation,
   Radio,
+  ShieldCheck,
   Square,
   Users,
   X,
@@ -11,6 +12,7 @@ import {
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/Button";
+import { SafetyPanel } from "@/features/safety/SafetyPanel";
 import { isShared } from "@/features/player/player-model";
 import { inTauri } from "@/lib/platform";
 import { errorMessage, table } from "@/lib/tauri";
@@ -80,6 +82,7 @@ export function HostPanel({
   const remote = useTableStore((s) => s.session?.gm === true);
   const hostAddress = useTableStore((s) => s.session?.address ?? "");
 
+  const [safetyOpen, setSafetyOpen] = useState(false);
   const sharedCount = elements.filter(isShared).length;
 
   const { nameUrl, browserUrls, browserUrl } = tableAddresses(
@@ -102,6 +105,8 @@ export function HostPanel({
     return () => clearInterval(id);
   }, [hosting, refreshHost]);
 
+  if (safetyOpen) return <SafetyPanel onClose={() => setSafetyOpen(false)} />;
+
   return (
     <div className="flex h-full flex-col">
       <header className="flex items-center gap-3 border-b border-ink-800 px-6 py-4">
@@ -122,6 +127,9 @@ export function HostPanel({
               : "Players on the same network join from their own Campaign Forge and see what you have shared, live."}
           </p>
         </div>
+        <Button variant="ghost" size="sm" onClick={() => setSafetyOpen(true)}>
+          <ShieldCheck size={14} /> Safety
+        </Button>
         {hosting && (
           <Button variant="ghost" size="sm" onClick={onScreen}>
             <Monitor size={14} /> Manage screens

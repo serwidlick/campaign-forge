@@ -8,6 +8,7 @@ use tauri::{AppHandle, State};
 
 use crate::pdf::{self, PdfText};
 use crate::storage::plugins::{Audience, PluginSetting};
+use crate::storage::safety::{SafetyEdit, SafetySettings};
 use crate::storage::{
     AppState, CampaignMeta, CampaignPatch, ClockDecision, ClockOutcome, Conversation,
     ConversationSummary, Element, ElementSummary, Extra, ImportKind, ImportedDocument,
@@ -132,6 +133,23 @@ pub fn set_plugin_audience(
 ) -> CommandResult<Vec<PluginSetting>> {
     state
         .set_plugin_audience(&campaign_id, &id, audience)
+        .map_err(to_command_error)
+}
+
+/// The agreed list and the pause switch, for the GM's Safety panel.
+#[tauri::command]
+pub fn table_safety(state: State<'_, AppState>) -> CommandResult<SafetySettings> {
+    state.table_safety().map_err(to_command_error)
+}
+
+#[tauri::command]
+pub fn edit_table_safety(
+    state: State<'_, AppState>,
+    campaign_id: String,
+    edit: SafetyEdit,
+) -> CommandResult<SafetySettings> {
+    state
+        .edit_table_safety(&campaign_id, &edit)
         .map_err(to_command_error)
 }
 

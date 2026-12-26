@@ -210,8 +210,13 @@ export function defineIcon(name: string, paths: string[]): void;
 /** How long without input counts as away: five minutes. */
 export const IDLE_AFTER: number;
 
+/** The table paused: every device counts as just used, so nobody's bubble
+ *  tells who pressed. */
+export function tableStirred(): void;
+
 /** Calls `onChange(true)` after `timeout` without input, `onChange(false)`
- *  on the next input. Returns a function that stops watching. */
+ *  a random 10 to 20 seconds after the next input. Returns a function that
+ *  stops watching. */
 export function watchIdle(options: {
   onChange: (idle: boolean) => void;
   timeout?: number;
