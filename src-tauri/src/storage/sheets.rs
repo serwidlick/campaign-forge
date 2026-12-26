@@ -76,6 +76,8 @@ impl AppState {
         Ok(saved)
     }
 
+    /// Call [`AppState::refresh_table`] first. It finds second copies of a page,
+    /// and players save too often to read the whole campaign again here.
     pub(crate) fn save_player_sheet(
         &self,
         id: &str,
@@ -93,7 +95,8 @@ impl AppState {
         if page.meta.id != id || !can_edit_sheet(&page, viewer) {
             return Ok(None);
         }
-        if page.version != version || elements::check_unique(&open.root, id, Some(&path)).is_err() {
+        let copied = open.table_index.get(id).is_none_or(|e| e.duplicate);
+        if page.version != version || copied {
             return Err(StorageError::Conflict(id.into()));
         }
         let mut fields = page.meta.extra.clone();

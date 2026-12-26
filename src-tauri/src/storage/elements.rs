@@ -12,11 +12,19 @@ use super::model::{Element, ElementMeta, Extra, SaveElementInput, new_id, now_rf
 use super::slug::{file_stem, slugify};
 use crate::table::share::last_public_change;
 
+#[cfg(test)]
+thread_local! {
+    /// How often this thread has read every page.
+    pub(super) static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Visit the same set of live Markdown files for indexing and duplicate checks.
 pub(super) fn visit(
     root: &Path,
     mut inspect: impl FnMut(&Path, Element) -> Result<(), StorageError>,
 ) -> Result<(), StorageError> {
+    #[cfg(test)]
+    VISITS.set(VISITS.get() + 1);
     let dir = root.join(ELEMENTS_DIR);
     if !dir.is_dir() {
         return Ok(());
