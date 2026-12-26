@@ -29,6 +29,11 @@ export function NewDot() {
   );
 }
 
+/** Beside a page that changed since this device opened it. */
+export function UpdatedMark() {
+  return <span className="shrink-0 text-[11px] text-ember-300">Updated</span>;
+}
+
 /** How many pages are new, as a pill beside their area. */
 function NewCount({
   count,
