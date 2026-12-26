@@ -247,6 +247,9 @@ async fn live<R: tauri::Runtime>(
         return;
     }
     let mut versions = state.changes();
+    // Only a GM's socket waits on this or says anything about it.
+    let mut captures = state.capture_changes();
+    let mut previous_captures = *captures.borrow_and_update();
     let mut spots = s.spotlight.clone();
     let mut closed = s.closing.clone();
     let mut roster = s.roster.subscribe();
@@ -305,6 +308,9 @@ async fn live<R: tauri::Runtime>(
         let key = (who.gm, who.player_id.clone(), who.name.clone(), who.epoch);
         let reset = identity.as_ref() != Some(&key);
         let changed = current != previous_version;
+        let gm = who.gm;
+        let current_captures = *captures.borrow_and_update();
+        let captured = gm && current_captures != previous_captures;
         let mut delta = None;
         if !who.gm && (reset || changed) {
             let Ok(entries) = share::shared_versions(&state, Some(&who.viewer()), who.map_fog_v1)
@@ -390,6 +396,7 @@ async fn live<R: tauri::Runtime>(
             || delta.is_some()
             || stash.is_some()
             || (who.gm && changed)
+            || captured
             || spotlight_changed
             || send_roster
             || !chat.is_empty()
@@ -411,11 +418,13 @@ async fn live<R: tauri::Runtime>(
                 spotlight_seq: spot.seq,
                 // Only when files moved: an empty note would still make a GM
                 // window run its change handlers.
-                changes: (who.gm && (reset || changed)).then(|| {
+                changes: (who.gm && (reset || changed || captured)).then(|| {
                     if reset {
                         DiskChanges::everything()
                     } else {
-                        state.changes_since(previous_version)
+                        let mut note = state.changes_since(previous_version);
+                        note.captures_changed |= captured;
+                        note
                     }
                 }),
                 closed: false,
@@ -479,8 +488,10 @@ async fn live<R: tauri::Runtime>(
         previous_spot = visible_spot;
         identity = Some(key);
         previous_version = current;
+        previous_captures = current_captures;
         tokio::select! {
             result = versions.changed() => { if result.is_err() { break; } }
+            result = captures.changed(), if gm => { if result.is_err() { break; } }
             result = spots.changed() => { if result.is_err() { break; } }
             result = roster.changed() => {
                 if result.is_err() { break; }

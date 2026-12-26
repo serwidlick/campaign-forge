@@ -9,12 +9,12 @@ use tauri::{AppHandle, State};
 use crate::pdf::{self, PdfText};
 use crate::storage::plugins::{Audience, PluginSetting};
 use crate::storage::safety::{SafetyEdit, SafetySettings};
-use crate::storage::stash::{Give, Settle, StashEdit};
+use crate::storage::stash::{Give, Settle as SettleClaim, StashEdit};
 use crate::storage::{
-    AppState, CampaignMeta, CampaignPatch, ClockDecision, ClockOutcome, Conversation,
-    ConversationSummary, Element, ElementSummary, Extra, ImportKind, ImportedDocument,
-    ImportedImage, MAX_IMAGE_BYTES, SaveElementInput, SearchHit, StashError, StashView,
-    StorageError, TrashedElement,
+    AppState, CampaignMeta, CampaignPatch, Capture, CaptureList, CaptureRef, ClockDecision,
+    ClockOutcome, Conversation, ConversationSummary, Element, ElementSummary, Extra, ImportKind,
+    ImportedDocument, ImportedImage, MAX_IMAGE_BYTES, NewCapture, PreparedSort, SaveElementInput,
+    SearchHit, Settle, StashError, StashView, StorageError, TrashedElement,
 };
 use crate::table::share;
 use crate::watcher::FolderWatch;
@@ -224,6 +224,60 @@ pub fn delete_conversation(state: State<'_, AppState>, id: String) -> CommandRes
 }
 
 #[tauri::command]
+pub async fn list_captures(app: AppHandle, campaign_id: String) -> CommandResult<CaptureList> {
+    off_main_thread(app, move |state| state.list_captures(&campaign_id)).await
+}
+
+#[tauri::command]
+pub async fn append_capture(
+    app: AppHandle,
+    campaign_id: String,
+    line: NewCapture,
+) -> CommandResult<Capture> {
+    off_main_thread(app, move |state| state.append_capture(&campaign_id, &line)).await
+}
+
+#[tauri::command]
+pub async fn edit_capture(
+    app: AppHandle,
+    campaign_id: String,
+    line: CaptureRef,
+    text: String,
+) -> CommandResult<CaptureList> {
+    off_main_thread(app, move |state| {
+        state.edit_capture(&campaign_id, &line, &text)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn settle_capture(
+    app: AppHandle,
+    campaign_id: String,
+    lines: Vec<CaptureRef>,
+    outcome: Settle,
+) -> CommandResult<CaptureList> {
+    off_main_thread(app, move |state| {
+        state.settle_capture(&campaign_id, &lines, outcome)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn prepare_capture_sort(
+    app: AppHandle,
+    campaign_id: String,
+    target: String,
+    lines: Vec<CaptureRef>,
+    confirmed: Option<share::Readers>,
+) -> CommandResult<PreparedSort> {
+    off_main_thread(app, move |state| {
+        state.prepare_capture_sort(&campaign_id, &target, &lines, confirmed.as_ref())
+    })
+    .await
+}
+
+#[tauri::command]
 pub fn read_stash(state: State<'_, AppState>) -> CommandResult<StashView> {
     state.read_stash().map_err(|e| e.to_string())
 }
@@ -261,7 +315,7 @@ pub async fn give_stash(app: AppHandle, input: Give) -> CommandResult<StashView>
 }
 
 #[tauri::command]
-pub async fn settle_stash(app: AppHandle, input: Settle) -> CommandResult<StashView> {
+pub async fn settle_stash(app: AppHandle, input: SettleClaim) -> CommandResult<StashView> {
     change_stash(app, move |state| state.settle_stash(input)).await
 }
 

@@ -8,6 +8,7 @@
 //!   elements/<kind>/<slug>.md  one Markdown file per world-bible element,
 //!                              YAML frontmatter + body
 //!   conversations/<id>.json    saved assistant conversations (GM-only)
+//!   captures/<date>.md         lines jotted down mid-session (GM-only)
 //!   imports/<id>.json          what each vault or pack brought in (GM-only)
 //!   adventure-packs/<id>.json  what each exported pack was made of (GM-only)
 //!   scenes/<slug>.md           prepared layouts and notes (GM-only)
@@ -25,6 +26,7 @@ mod assets;
 #[cfg(desktop)]
 mod backup;
 mod campaign;
+mod captures;
 mod clocks;
 mod conversations;
 mod elements;
@@ -57,6 +59,7 @@ use tokio::sync::watch;
 
 pub(crate) use assets::ImportKind;
 pub use assets::{ImportedDocument, ImportedImage, MAX_DOCUMENT_BYTES, MAX_IMAGE_BYTES};
+pub use captures::{Capture, CaptureList, CaptureRef, NewCapture, PreparedSort, Settle};
 pub use clocks::{ClockDecision, ClockOutcome};
 pub use conversations::{Conversation, ConversationSummary};
 pub(crate) use elements::version_of;
@@ -196,6 +199,9 @@ pub struct DiskChanges {
     /// On-demand GM library. A recipe is copied into a cue at authoring time.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub effects_changed: bool,
+    /// Captured lines changed. Only GM windows receive this hint.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub captures_changed: bool,
     /// The party stash changed. Only GM windows receive this hint.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub stash_changed: bool,
@@ -217,6 +223,7 @@ impl DiskChanges {
             && !self.campaign_changed
             && !self.scenes_changed
             && !self.effects_changed
+            && !self.captures_changed
             && !self.stash_changed
     }
 
@@ -224,6 +231,13 @@ impl DiskChanges {
         DiskChanges {
             element_ids: vec![id.to_owned()],
             versions: HashMap::from([(id.to_owned(), version.to_owned())]),
+            ..Default::default()
+        }
+    }
+
+    pub fn captures() -> Self {
+        Self {
+            captures_changed: true,
             ..Default::default()
         }
     }
@@ -278,6 +292,7 @@ impl DiskChanges {
             campaign_changed: true,
             scenes_changed: true,
             effects_changed: true,
+            captures_changed: true,
             stash_changed: true,
             ..Default::default()
         }
@@ -295,6 +310,7 @@ impl DiskChanges {
         self.list_changed |= other.list_changed;
         self.campaign_changed |= other.campaign_changed;
         self.effects_changed |= other.effects_changed;
+        self.captures_changed |= other.captures_changed;
         self.stash_changed |= other.stash_changed;
         if other.scenes_changed {
             self.scene_files_only =
@@ -321,6 +337,9 @@ pub struct AppState {
     /// Bumped after every write so long-lived readers (the table server) can
     /// wait for "something changed" instead of polling the disk.
     changes: watch::Sender<u64>,
+    /// Counts changes to the captured lines, apart from `changes`: players
+    /// are sent that one, and must not learn that these exist.
+    captures: watch::Sender<u64>,
     /// What each recent bump was about, oldest first, so a GM working from
     /// another machine can ask "what changed since version N".
     log: Mutex<VecDeque<(u64, DiskChanges)>>,
@@ -336,6 +355,7 @@ impl Default for AppState {
             clip_checks: Default::default(),
             fog_sizes: Default::default(),
             changes: watch::channel(0).0,
+            captures: watch::channel(0).0,
             log: Mutex::new(VecDeque::new()),
         }
     }
@@ -1049,11 +1069,16 @@ impl AppState {
             return Ok(DiskChanges::default());
         };
         let mut changes = DiskChanges::default();
+        let mut captured = false;
         let elements_dir = open.root.join(campaign::ELEMENTS_DIR);
 
         for path in paths {
             if let Some(note) = scenes::file_changes(open, path) {
                 changes.merge(&note);
+                continue;
+            }
+            if let Some(changed) = captures::file_changed(open, path) {
+                captured |= changed;
                 continue;
             }
             if let Some(note) = stash::file_changes(&open.root, path) {
@@ -1166,6 +1191,10 @@ impl AppState {
         drop(guard);
         if !changes.is_empty() {
             self.bump_with(changes.clone());
+        }
+        if captured {
+            self.captures_changed();
+            changes.captures_changed = true;
         }
         Ok(changes)
     }

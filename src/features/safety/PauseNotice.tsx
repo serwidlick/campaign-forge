@@ -8,6 +8,7 @@ import { EmergencyWarnings } from "@/features/table/EmergencyWarnings";
 import { screenAudience } from "@/features/table/screen-status";
 import { safetyWords } from "@/lib/table-safety.js";
 import { errorMessage } from "@/lib/tauri";
+import { useCaptureStore } from "@/stores/capture-store";
 import { useTableStore } from "@/stores/table-store";
 
 const SCREEN_POLL_MS = 3000;
@@ -29,6 +30,7 @@ export function PauseNotice() {
 function Notice({ id }: { id: string }) {
   const [folded, setFolded] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const capturing = useCaptureStore((s) => s.open === "strip");
   const resumeTable = useTableStore((s) => s.resumeTable);
 
   async function resume() {
@@ -49,9 +51,10 @@ function Notice({ id }: { id: string }) {
       />
     );
   return (
+    // Above the Capture strip, and beside its box.
     <div
       role="status"
-      className="fixed bottom-[calc(1rem+var(--table-presence-bottom,0px))] left-1/2 z-[70] flex max-w-[95vw] -translate-x-1/2 flex-wrap items-center gap-2 rounded-lg border border-ember-500 bg-ink-900 px-4 py-2 text-sm text-ink-100 shadow-xl"
+      className={`fixed bottom-[calc(2.5rem+var(--table-presence-bottom,0px))] z-[70] flex max-w-[95vw] flex-wrap items-center gap-2 rounded-lg border border-ember-500 bg-ink-900 px-4 py-2 text-sm text-ink-100 shadow-xl ${capturing ? "right-4" : "left-1/2 -translate-x-1/2"}`}
     >
       <strong>{safetyWords.PAUSED_TITLE}</strong>
       {error && <span className="text-red-300">{error}</span>}
