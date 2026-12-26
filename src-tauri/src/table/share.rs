@@ -40,8 +40,9 @@
 //! - Pages for secrets and player theories are the GM's, by kind or by
 //!   frontmatter key, whatever their sharing says. Those keys, `relations`
 //!   and a `status` that isn't part of play, such as a quest's, never reach
-//!   a player. No feature writes these yet: hosts must know the rule a
-//!   release earlier.
+//!   a player. Hosts must know the rule a release before a feature writes
+//!   the key: a remote GM only sets a quest's status on one that reports
+//!   `questStatusV1`.
 //! - Who is at the table ([`roster`]) is public to everyone there: display
 //!   names (cleaned and cut short), roles and here/away. Never tokens,
 //!   connection ids, devices or timestamps.

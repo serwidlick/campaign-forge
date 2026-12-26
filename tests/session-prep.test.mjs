@@ -142,7 +142,7 @@ function campaign() {
     fight("docks", "finished"),
     journal("entry", "s12", { links: ["ivel", "tomas", "ledger", "inn"] }),
     journal("elsewhere", "s1", { links: ["stranger"] }),
-    page("quest", "ledger", { links: ["ivel", "clerk"], status: "complete" }),
+    page("quest", "ledger", { links: ["ivel", "clerk"], status: "played" }),
     page("quest", "arc-quest"),
     page("quest", "idle", { links: ["stranger"] }),
     page("location", "inn", { links: ["stranger"] }),
@@ -215,7 +215,7 @@ test("a name in beat notes finds nobody until the session body links it", () => 
   );
 });
 
-test("quests in play are the linked ones, with nothing said about status", () => {
+test("open quests are the linked ones with their reasons, then the rest", () => {
   const elements = campaign();
   const { last, next } = prep.prepSessions(elements, NONE, TODAY);
   const quests = prep.questsInPlay(elements, last, next);
@@ -226,9 +226,32 @@ test("quests in play are the linked ones, with nothing said about status", () =>
       ["ledger", "Linked from the journal entry “entry”"],
     ],
   );
-  const html = render(elements);
-  assert.match(html, /Quests in play/);
-  assert.doesNotMatch(html, /complete|Open quests/i);
+  const open = () =>
+    prep.openQuests(elements, last, next).map((q) => [q.quest.id, !!q.reason]);
+  elements.push(
+    page("quest", "b-side", { status: "played" }),
+    page("quest", "a-side", { status: "active" }),
+    page("quest", "over", { status: "complete" }),
+  );
+  assert.deepEqual(open().slice(0, 3), [
+    ["arc-quest", true],
+    ["ledger", true],
+    ["a-side", false],
+  ]);
+  assert.ok(open().some(([id]) => id === "b-side"));
+  assert.ok(!open().some(([id]) => id === "over"));
+  const same = prep.openQuests([...elements].reverse(), last, next);
+  assert.deepEqual(same, prep.openQuests(elements, last, next));
+  assert.match(render(elements), /Open quests[^]*Not linked from recent play/);
+
+  // A quest that is over brings nobody along with it.
+  const byQuest = () =>
+    likely(elements).some((c) => c.reasons.some((r) => r.rule === 5));
+  assert.ok(byQuest());
+  for (const e of elements) if (e.type === "quest") e.status = "dropped";
+  assert.ok(!byQuest());
+  assert.deepEqual(open(), []);
+  assert.match(render(elements), /Every quest is complete or dropped/);
 });
 
 function render(
@@ -266,7 +289,11 @@ test("each empty section names the rule that found nothing", () => {
   ]);
   assert.match(bare, /No journal entry belongs to #1/);
   assert.match(bare, /Every beat in #1 is ticked off/);
-  assert.match(bare, /No quest is linked from #1 and #2/);
+  assert.match(bare, /This campaign has no quests yet/);
+  assert.match(
+    render([played("s1", { number: 1 }), page("quest", "loose")]),
+    /No open quest is linked from #1,/,
+  );
   assert.match(bare, /No NPC is in an encounter on an unfinished beat/);
   assert.match(bare, /notes of #2 link to nothing yet[^<]*@/);
   assert.match(bare, /#2 has no beats yet/);

@@ -6,6 +6,7 @@ mod encounter_save;
 mod fog;
 mod observer;
 mod performance;
+mod quest_status;
 mod tools;
 mod visuals;
 use base64::prelude::*;

@@ -6,6 +6,7 @@
  */
 import { readEncounter } from "@/features/encounters/encounter-model";
 import { entriesFor } from "@/features/journal/journal-model";
+import { readQuest } from "@/features/quests/quest-model";
 import {
   byName,
   sessionDate,
@@ -162,8 +163,8 @@ export interface QuestInPlay {
 }
 
 /**
- * Quests linked from either session, their journal entries or their arcs, by
- * name. A quest carries no word on whether it is over, so none is given.
+ * Open quests linked from either session, their journal entries or their arcs,
+ * by name.
  */
 export function questsInPlay(
   elements: ElementSummary[],
@@ -178,12 +179,34 @@ export function questsInPlay(
     ...new Set([arcOf(elements, last), arcOf(elements, next)]),
   ];
   return elements
-    .filter((e) => e.type === "quest")
+    .filter((e) => e.type === "quest" && readQuest(e).open)
     .sort(byName)
     .flatMap((quest) => {
       const from = linking(pages, quest);
       return from.length ? [{ quest, reason: linkedFrom(from) }] : [];
     });
+}
+
+export interface OpenQuest {
+  quest: ElementSummary;
+  /** Null when nothing in recent play links to it. */
+  reason: string | null;
+}
+
+/** Every quest that is not complete or dropped: those in play, then the
+ *  rest by name. */
+export function openQuests(
+  elements: ElementSummary[],
+  last: ElementSummary | null,
+  next: ElementSummary | null,
+): OpenQuest[] {
+  const linked = questsInPlay(elements, last, next);
+  const ids = new Set(linked.map((q) => q.quest.id));
+  const others = elements
+    .filter((e) => e.type === "quest" && readQuest(e).open && !ids.has(e.id))
+    .sort(byName)
+    .map((quest) => ({ quest, reason: null }));
+  return [...linked, ...others];
 }
 
 export interface CharacterReason {
