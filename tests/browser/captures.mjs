@@ -155,6 +155,39 @@ try {
   await shot("sorted");
   await tab.getByRole("button", { name: "Put back" }).click();
   await tab.getByText(/Waiting again/).waitFor();
+
+  // Lines from two days go in one entry. When only the first day's file can
+  // be marked, the form stays, says why, and tries the same entry again.
+  await tab.evaluate(() => window.earlier("The tide turned"));
+  for (const text of ["The tide turned", "Check grapple rules"])
+    await tab.getByLabel("Select " + text).check();
+  await tab.evaluate(
+    () =>
+      (window.stuck = window.saved.find(
+        (l) => !l.settled && l.id !== "e0000001",
+      ).date),
+  );
+  const chosen = tab.locator("div.sticky");
+  await chosen.getByRole("button", { name: "Add to journal" }).click();
+  await chosen.getByRole("button", { name: "Create and add" }).click();
+  await chosen.getByText("1 line selected").waitFor();
+  await chosen
+    .getByRole("alert")
+    .filter({
+      hasText:
+        "some lines could not be marked as sorted. Adding to the same page again will not repeat anything. access denied",
+    })
+    .waitFor();
+  await shot("half-sorted");
+  await tab.evaluate(() => (window.stuck = null));
+  await chosen
+    .getByRole("button", { name: /^Try adding to .* again$/ })
+    .click();
+  await tab.getByText(/^Added 1 line to/).waitFor();
+  const entries = await tab.evaluate(() =>
+    window.pages.filter((p) => p.type === "journal").map((p) => p.body),
+  );
+  assert.deepEqual(entries, ["\n- The tide turned\n- Check grapple rules"]);
   assert.deepEqual(failures, []);
   console.log("Quick capture walkthrough passed");
 } finally {
