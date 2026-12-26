@@ -9,6 +9,7 @@ import { CharacterSheet5e } from "@/features/templates/CharacterSheet5e";
 import { QuestPanel } from "@/features/quests/QuestPanel";
 import { rulesOf } from "@/features/templates/rulesets";
 import { StatBlock5e } from "@/features/templates/StatBlock5e";
+import { RandomTablePanel } from "@/features/tables/RandomTablePanel";
 import type { Element } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
 
@@ -110,6 +111,13 @@ export function ElementEditorFor({ element }: { element: Element }) {
         <ElementEditor
           element={element}
           panel={<NotePanel element={element} />}
+        />
+      );
+    case "random-table":
+      return (
+        <ElementEditor
+          element={element}
+          panel={(body) => <RandomTablePanel element={element} body={body} />}
         />
       );
     default:

@@ -137,6 +137,17 @@ export function scopeOf(doc: Document): HTMLElement {
 }
 
 /**
+ * Controls that stay in reach while a panel keeps focus to itself: the
+ * player's Pause button. An open modal dialog still covers them.
+ */
+export function alwaysIn(doc: Document, scope: HTMLElement): HTMLElement[] {
+  if (scope.matches("dialog[open]")) return [];
+  return Array.from(
+    doc.querySelectorAll<HTMLElement>("[data-tv-always]"),
+  ).filter((area) => !scope.contains(area) && !area.closest("[inert]"));
+}
+
+/**
  * Whether the caret in a rich-text field sits at the end the arrow points
  * to, with no text left to move through: the arrow then leaves the field.
  */
@@ -215,14 +226,16 @@ export function installTvNavigation(view: Window = window): () => void {
     const active = doc.activeElement;
     if (active instanceof HTMLIFrameElement) return;
     const scope = scopeOf(doc);
+    const always = alwaysIn(doc, scope);
     const held =
       active instanceof HTMLElement &&
       active !== doc.body &&
-      scope.contains(active)
+      [scope, ...always].some((area) => area.contains(active))
         ? active
         : null;
     if (held && keepsArrow(held, direction)) return;
-    const items = controls(scope)
+    const items = [scope, ...always]
+      .flatMap((area) => controls(area))
       .filter((item) => item !== held)
       .map((item) => ({ item, box: item.getBoundingClientRect() as Box }));
     const first = items[0];
