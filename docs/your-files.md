@@ -6,7 +6,7 @@ A campaign is a folder. You can open it in any editor, put it in a cloud drive, 
 
 ```text
 my-campaign/
-  campaign.json              name, system, calendar, travel paces, clocks, dismissed loose ends
+  campaign.json              name, system, calendar, travel paces, plugins, clocks, dismissed loose ends
   elements/
     character/
       harbourmaster-ivel.md
@@ -112,9 +112,11 @@ A [random table](world-bible.md#random-tables) has `type: random-table` and no k
 
 ## Campaign settings
 
-`campaign.json` holds the campaign's name, system, creation dates and settings: `rules` (`dnd5e` or `generic`), the `calendar` (months, weekdays, eras, today), `travel` (hours per day and the list of paces), `improvise` (the ids of the random tables chosen for [improvised NPCs](world-bible.md#improvising-an-npc)), `solo` and `looseEnds`.
+`campaign.json` holds the campaign's name, system, creation dates and settings: `rules` (`dnd5e` or `generic`), the `calendar` (months, weekdays, eras, today), `travel` (hours per day and the list of paces), `improvise` (the ids of the random tables chosen for [improvised NPCs](world-bible.md#improvising-an-npc)), `solo`, `plugins` and `looseEnds`.
 
 `solo` holds the [solo play](sessions-and-journals.md#playing-solo) choices: `enabled`, `oracles` (the ids of the tables for `unlikely`, `even` and `likely`) and `prompt` (the ids of the action and theme tables, in that order). A missing or `null` id means the built-in table. The app reads anything but `enabled: true` as off. Oracle answers you add to an entry are ordinary quotes in its text. The app never reads them back, and they have no frontmatter keys.
+
+`plugins` holds who has each [plugin](playing-at-the-table.md#plugins), such as `{ "chat": "everyone", "party-stash": "gm" }`. The words are `off`, `everyone`, `gm` and `players`. The app reads a missing entry or any other word as off, and keeps entries for plugins it doesn't know.
 
 `tableSafety` holds the [safety settings](playing-at-the-table.md#safety):
 

@@ -633,7 +633,25 @@ The limits of Pause apply here too, and wording can give someone away. With one 
 
 Open your own bubble and choose a name under **Characters** to go straight to one of your assigned sheets. The card lists the characters you can already open at the table. Press another player's bubble to find their shared characters. The app opens the read-only sheet, and the phone browser opens the character summary. In the GM workspace, a character shortcut opens the sheet in the World Bible.
 
+### Plugins
+
+Plugins are extras built into the app. Each one starts **Off** in every campaign. Press **Plugins** on the left edge of the window and choose who has it:
+
+- **Everyone**: you and every player at the table.
+- **GM only**: you and anyone seated as a GM.
+- **Players only**: the players, and no GM.
+
+| Plugin      | What it does                                                                        | Where players find it                                                      |
+| ----------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Dice tray   | Dice to roll on your own device. Nobody else sees the result, and nothing is saved. | A button in the banner of the app. The phone browser page doesn't have it. |
+| Chat        | [Messages](#messages) for everyone and in private.                                  | The bubbles.                                                               |
+| Party stash | [Loot and coins](#party-stash) you offer and players take.                          | A button in the banner of the app and at the top of the phone page.        |
+
+Your choice is saved with the campaign and reaches players at once. A player who has a plugin open when you switch it off sees it close.
+
 ### Messages
+
+**Chat is off until you switch it on.** Before version 0.8.0 every table had it. To bring it back in a campaign, open [**Plugins**](#plugins) and set **Chat** to **Everyone**. While it is off, nobody can send or read messages and the **Table** bubble is hidden. With **GM only** or **Players only**, that side can write to each other and the other side can't.
 
 Press someone's bubble and their card opens beside it: their name, role and how they are, and a conversation with them. Type in the box at the bottom and press Enter (Shift+Enter for a new line). Anyone can message the GM, and the GM can message anyone; players can message each other unless the GM switches that off in the host panel.
 
@@ -668,7 +686,7 @@ Games are made to be dropped: **Back to the table** keeps everything where it wa
 
 ### Party stash
 
-The party stash holds what the group has found but nobody carries yet. Players take things from it, and what they take lands on their character sheet. Switch it on in **Plugins** at the edge of the window, then press **Open Party stash** there.
+The party stash holds what the group has found but nobody carries yet. Players take things from it, and what they take lands on their character sheet. Switch it on in [**Plugins**](#plugins), then press **Open Party stash** there.
 
 - **Everyone** and **Players only** show players what you offer. Guests see it too. You keep the editor in both.
 - **GM only** lets you prepare in private. Players see nothing, not even that there is a stash.
