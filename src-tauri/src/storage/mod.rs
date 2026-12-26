@@ -33,6 +33,7 @@ pub(crate) mod import;
 mod links;
 mod model;
 pub mod plugins;
+pub mod safety;
 pub(crate) mod scenes;
 mod search;
 mod sheets;
@@ -468,6 +469,33 @@ impl AppState {
             Ok((plugins::patch(&current.extra, id, audience)?, ()))
         })
         .map(|(meta, ())| plugins::list(&meta.extra))
+    }
+
+    /// The safety settings of the open campaign, as the GM edits them.
+    pub fn table_safety(&self) -> Result<safety::SafetySettings, StorageError> {
+        let meta = self
+            .current_campaign()
+            .ok_or(StorageError::NoCampaignOpen)?;
+        Ok(safety::read(&meta.extra))
+    }
+
+    /// Makes one change to the safety settings in `campaign.json`, for the
+    /// campaign the GM was looking at. Each change reads the file again under
+    /// the lock, so two GMs adding entries both succeed.
+    pub fn edit_table_safety(
+        &self,
+        campaign_id: &str,
+        edit: &safety::SafetyEdit,
+    ) -> Result<safety::SafetySettings, StorageError> {
+        self.edit_campaign(None, None, |current| {
+            if campaign_id != current.id {
+                return Err(StorageError::InvalidInput(
+                    "the open campaign changed".into(),
+                ));
+            }
+            Ok((safety::patch(&current.extra, edit)?, ()))
+        })
+        .map(|(meta, ())| safety::read(&meta.extra))
     }
 
     /// Keep a read-modify-write (e.g. binding a device) under one lock. Read
@@ -2088,5 +2116,70 @@ mod tests {
                 .campaign_changed
         );
         assert_eq!(state.current_campaign().unwrap().name, "Synced");
+    }
+
+    #[test]
+    fn two_gms_edits_and_a_hand_edit_to_the_agreed_list_all_survive() {
+        use super::safety::{List, SafetyEdit};
+        use serde_json::json;
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        assert!(state.table_safety().is_err());
+        state
+            .create_campaign(
+                root.path().to_string_lossy().into_owned(),
+                "Safety".into(),
+                None,
+            )
+            .unwrap();
+        let campaign = state.current_campaign().unwrap();
+        let id = campaign.id.as_str();
+        assert!(state.table_safety().unwrap().pause, "on by default");
+        let add = |text: String| {
+            state
+                .edit_table_safety(
+                    id,
+                    &SafetyEdit::Add {
+                        list: List::Lines,
+                        text,
+                    },
+                )
+                .unwrap()
+        };
+        add("One".into());
+
+        // Written in a text editor, before the watcher has noticed.
+        let path = std::path::Path::new(&campaign.path).join("campaign.json");
+        let mut file: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        file["tableSafety"]["later"] = json!({"from": "the future"});
+        file["tableSafety"]["veils"] =
+            json!([{"id": "6d0f2c1e-8a44-4b0e-9a53-0b7f3f3a1c22", "text": "Two", "by": 1}, 7]);
+        std::fs::write(&path, file.to_string()).unwrap();
+
+        std::thread::scope(|scope| {
+            for n in 0..8 {
+                let add = &add;
+                scope.spawn(move || add(format!("Line {n}")));
+            }
+        });
+        let now = state.table_safety().unwrap();
+        assert_eq!(now.lines.len(), 9);
+        assert_eq!(now.veils.len(), 1);
+        assert_eq!(now.unreadable, 1);
+        let file: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(file["tableSafety"]["later"]["from"], "the future");
+        assert_eq!(file["tableSafety"]["veils"][0]["by"], 1);
+        assert_eq!(file["tableSafety"]["veils"][1], 7);
+
+        // Meant for a campaign that is no longer the open one.
+        let before = std::fs::read(&path).unwrap();
+        assert!(
+            state
+                .edit_table_safety("another", &SafetyEdit::Pause { on: false })
+                .is_err()
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 }

@@ -204,6 +204,7 @@ export const web = {
         gmOnly: true,
         playbackRevision,
         mapFogV1: true,
+        safetyV1: true,
         liveProtocol: LIVE_PROTOCOL,
       }),
     );

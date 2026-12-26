@@ -1,6 +1,6 @@
 import { MarkdownManager } from "@tiptap/markdown";
 
-const parser = new MarkdownManager().instance;
+export const markdownParser = new MarkdownManager().instance;
 
 // Only these escapes are restored by Tiptap's escapeMarkdownSyntax.
 const RICH_TEXT_ESCAPES = "\\`*_[]~";
@@ -71,10 +71,10 @@ function inlineText(tokens: Inline[]): string {
  * parse, before the GM has even made the first edit. */
 export function needsMarkdownSource(body: string): boolean {
   if (/\r(?!\n)/.test(body)) return true;
-  const tokens = parser.lexer(body);
+  const tokens = markdownParser.lexer(body);
   if (Object.keys(tokens.links).length) return true;
   let source = false;
-  parser.walkTokens(tokens, (token) => {
+  markdownParser.walkTokens(tokens, (token) => {
     if (
       ((token.type === "paragraph" ||
         token.type === "heading" ||

@@ -46,6 +46,8 @@ import {
   clampToArea,
   isVertical,
   placeOnEdge,
+  NARROW,
+  roomTaken,
   snapToEdge,
 } from "./dock.js";
 import { readDock, readHidden, writeDock, writeHidden } from "./prefs.js";
@@ -64,7 +66,6 @@ const ARROWS = {
 /** Bubbles shown before the rest fold into "+N" (which counts as one). */
 const BUBBLES = 6;
 const BUBBLES_NARROW = 4;
-const NARROW = "(max-width: 480px)";
 /** How often "away for 7 min" is brought up to date. */
 const TICK_MS = 30_000;
 
@@ -292,6 +293,7 @@ export class TablePresence extends HTMLElement {
     globalThis.visualViewport?.removeEventListener("resize", this.#onViewport);
     globalThis.visualViewport?.removeEventListener("scroll", this.#onViewport);
     document.removeEventListener("pointerdown", this.#onOutside, true);
+    this.#leaveRoom(null);
   }
 
   #build() {
@@ -390,6 +392,7 @@ export class TablePresence extends HTMLElement {
     const visible = this.#styled && this.#roster.length > 0;
     this.hidden = !visible;
     if (!visible) {
+      this.#leaveRoom(null);
       this.#expanded = false;
       this.#motion = null;
       this.#tick(false);
@@ -650,6 +653,27 @@ export class TablePresence extends HTMLElement {
     const size = this.#layoutFor(this.#spot.side, area);
     const { x, y } = placeOnEdge(area, this.#spot, size);
     this.#moveTo(x, y);
+    this.#leaveRoom(
+      roomTaken(this.#spot.side, { x, y }, size, {
+        width: this.clientWidth,
+        height: this.clientHeight,
+      }),
+    );
+  }
+
+  /**
+   * Tells the page how much of each edge the bubbles take, measured from the
+   * edge of the window, as --table-presence-left, -top, -right and -bottom
+   * on the root. A page pads itself by these, so the bubbles never sit on
+   * its buttons. Null, with nobody showing, gives the room back.
+   */
+  #leaveRoom(room) {
+    const { style } = document.documentElement;
+    for (const side of SIDES) {
+      const name = "--table-presence-" + side;
+      if (room?.[side]) style.setProperty(name, Math.ceil(room[side]) + "px");
+      else style.removeProperty(name);
+    }
   }
 
   #moveTo(x, y) {

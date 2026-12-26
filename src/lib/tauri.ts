@@ -36,6 +36,7 @@ import type {
   ElementSummary,
   FoundTable,
   GameRules,
+  HostSafety,
   HostStatus,
   MessageRules,
   PlayerRecord,
@@ -49,6 +50,9 @@ import type {
   PdfSlice,
   PdfText,
   RosterEntry,
+  SafetyEdit,
+  SafetyRoundAction,
+  SafetySettings,
   SaveElementInput,
   SceneCheckReport,
   ScreenRequest,
@@ -993,6 +997,34 @@ export const table = {
   onRoster(handler: (roster: RosterEntry[]) => void): Promise<UnlistenFn> {
     if (!inTauri) return Promise.resolve(() => {});
     return listen<RosterEntry[]>("table://roster", (event) => {
+      if (!remoteGm) handler(event.payload);
+    });
+  },
+};
+
+/** The table's safety tools, for a GM. The pause itself goes through the
+ *  hosting window's own commands, or a joined GM's live socket. */
+export const safety = {
+  settings() {
+    return call<SafetySettings>("table_safety");
+  },
+  edit(campaignId: string, edit: SafetyEdit) {
+    return call<SafetySettings>("edit_table_safety", { campaignId, edit });
+  },
+  round(action: SafetyRoundAction) {
+    return call<void>("table_safety_round", { action });
+  },
+  /** Hosting window only: raise and end the pause. */
+  pause() {
+    return ipc<void>("table_safety_pause");
+  },
+  resume(id: string) {
+    return ipc<void>("table_safety_resume", { id });
+  },
+  /** Hosting window: the pause or a round changed. */
+  onChange(handler: (safety: HostSafety) => void): Promise<UnlistenFn> {
+    if (!inTauri) return Promise.resolve(() => {});
+    return listen<HostSafety>("table://safety", (event) => {
       if (!remoteGm) handler(event.payload);
     });
   },
