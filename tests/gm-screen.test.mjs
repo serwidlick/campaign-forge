@@ -9,7 +9,7 @@ globalThis.customElements ??= { define() {}, get() {} };
 const { createScreenController, displayLabel, nextScreen } = await loadModule(
   "/src/features/table/screen-controller.ts",
 );
-const { tableAddresses } = await loadModule(
+const { networkNotice, tableAddresses } = await loadModule(
   "/src/features/table/table-address.ts",
 );
 
@@ -60,6 +60,49 @@ test("screen and phone QR share the selected host, including HTTPS and non-stand
     ).screenUrl,
     "https://gm.example/screen",
   );
+});
+
+test("the QR code follows the host to a new address, and a missing choice falls back", () => {
+  const at = (...addresses) => ({ hostName: null, port: 47530, addresses });
+  const chosen = "http://10.0.0.7:47530/";
+  const before = at("192.168.1.40:47530", "10.0.0.7:47530");
+  const after = at("172.20.10.2:47530");
+  assert.equal(
+    tableAddresses(before, null).browserUrl,
+    "http://192.168.1.40:47530/",
+  );
+  assert.equal(tableAddresses(before, chosen).browserUrl, chosen);
+  for (const choice of [null, chosen])
+    assert.equal(
+      tableAddresses(after, choice).browserUrl,
+      "http://172.20.10.2:47530/",
+    );
+  assert.equal(tableAddresses(at(), chosen).browserUrl, null);
+});
+
+test("the panel says when the host moved or has no network", () => {
+  const host = { addresses: ["172.20.10.2:47530"], onNetwork: true };
+  // An older host says nothing about its network.
+  for (const quiet of [null, { addresses: [] }, host])
+    assert.equal(networkNotice(quiet), null);
+  assert.equal(
+    networkNotice({ ...host, addresses: [], onNetwork: false }).title,
+    "This computer isn't on a network. Players can't reach the table.",
+  );
+  const moved = (people, connected, addresses = host.addresses) =>
+    networkNotice({
+      ...host,
+      addresses,
+      addressChange: { people, connected },
+    });
+  assert.equal(moved(3, 2).title, "Your address changed");
+  assert.deepEqual(moved(3, 2).details, [
+    "Phones that opened a number address need to scan the new code.",
+    "3 people were connected before. 2 connected since.",
+  ]);
+  assert.match(moved(1, 0).details[1], /^1 person was connected/);
+  assert.equal(moved(0, 0).details.length, 1);
+  assert.match(moved(0, 0, ["https://gm.example"]).details[0], /HTTPS name/);
 });
 
 const capabilities = { playbackRevision };

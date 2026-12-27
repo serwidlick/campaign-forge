@@ -27,6 +27,8 @@ Notarised builds, when the Apple signing secrets are set up, do not need this.
 
 The machine has more than one network address, and the one in the code is not the Wi-Fi. A VPN such as ProtonVPN, a virtual machine switch or WSL each add an adapter. The hosting panel lists every address and, when there are several, lets you choose which one the code uses; pick the one that looks like your home network, usually 192.168.x.x. Switching the VPN off while hosting also works.
 
+If the computer has moved to another network, a code scanned or photographed earlier holds the old address. The hosting panel follows the change within about ten seconds and says **Your address changed**. Scan the code it shows now. If it says **This computer isn't on a network**, connect to Wi-Fi or a cable first. The table stays open meanwhile.
+
 ## A paired device is asked for the code again
 
 The GM removed the device or the player, the player reinstalled the app or cleared the credential store (which makes a new key), or the campaign folder was restored from a backup made before the pairing. Join with the code once and the GM pairs the device again.
@@ -42,6 +44,12 @@ Open the same campaign again within 12 hours and press **Resume table**. See [Af
 - **It is not offered.** The table was stopped or the app was quit normally, more than 12 hours have passed, another campaign is open, or the panel had said "This table can't be resumed after a crash". Press **Start hosting** instead. Paired devices still come back by themselves; guests join again as usual.
 - **Phones on a browser do not come back.** If the panel says the table is on another port, the old address no longer works. They scan the new QR code, and may count as a new device.
 - **A device says it couldn't be seated again.** The reason is on its join form, with the name filled in. A device you took off the table has to join by hand. So does one that cannot confirm it reached the same GM's computer.
+
+If the GM moved to another network, such as a phone hotspot, the player's device has to join that network too. Then:
+
+- **In the app**, press **Leave table** and join again. The app keeps trying the address it joined with and does not look for the new one yet.
+- **In a browser at `forge.local`**, wait. The page reconnects when the name points to the new address.
+- **In a browser at a number address**, such as `192.168.1.20`, scan the new code or open `forge.local`. The page says so after 30 seconds. The browser counts as a new device there, so the GM may have to pair it again.
 
 ## The update banner never appears
 

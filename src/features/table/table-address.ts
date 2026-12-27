@@ -12,6 +12,31 @@ function browserAddress(value: string) {
   return null;
 }
 
+/** What the panel says when the host's place on the network changed. */
+export function networkNotice(host: HostStatus | null) {
+  // Hosts that read their addresses only once leave this out.
+  if (host?.onNetwork === false) {
+    return {
+      title: "This computer isn't on a network. Players can't reach the table.",
+      details: ["The table stays open. Connect to Wi-Fi or a cable."],
+    };
+  }
+  if (!host?.addressChange) return null;
+  const { people, connected } = host.addressChange;
+  const named = host.addresses.some((a) => a.startsWith("https://"));
+  const details = [
+    named
+      ? "The table keeps its HTTPS name. If you manage DNS for that name, point it at this computer's new address."
+      : "Phones that opened a number address need to scan the new code.",
+  ];
+  if (people > 0) {
+    details.push(
+      `${people} ${people === 1 ? "person was" : "people were"} connected before. ${connected} connected since.`,
+    );
+  }
+  return { title: "Your address changed", details };
+}
+
 /** Both QR codes follow the same address choice, including an HTTPS origin
  * supplied by the host. Neither URL contains the room code. */
 export function tableAddresses(host: HostStatus | null, choice: string | null) {

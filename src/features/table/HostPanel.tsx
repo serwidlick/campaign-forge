@@ -33,7 +33,7 @@ import {
 import { audienceIn, onForPlayers } from "@/features/plugins/plugin-model";
 import { useCampaignStore } from "@/stores/campaign-store";
 import { useTableStore } from "@/stores/table-store";
-import { tableAddresses } from "./table-address";
+import { networkNotice, tableAddresses } from "./table-address";
 import { TableQr } from "./TableQr";
 
 /** Longest GM name the roster shows; it cuts longer ones short anyway. */
@@ -89,6 +89,7 @@ export function HostPanel({
     hosting,
     qrChoice,
   );
+  const notice = networkNotice(hosting);
   const showing = hosting?.spotlight
     ? elements.find((e) => e.id === hosting.spotlight)
     : undefined;
@@ -159,6 +160,19 @@ export function HostPanel({
           <StartHosting onPreview={onPreview} />
         ) : (
           <>
+            {notice && (
+              <div
+                role="status"
+                className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-200"
+              >
+                <p className="font-semibold">{notice.title}</p>
+                {notice.details.map((line) => (
+                  <p key={line} className="mt-1 text-xs">
+                    {line}
+                  </p>
+                ))}
+              </div>
+            )}
             <section>
               <SectionTitle>Tell your players</SectionTitle>
               <div className="flex flex-wrap items-stretch gap-4">
