@@ -15,6 +15,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 ### Improved
 
 - If the GM's computer changes network while hosting, the Table panel shows the new address and QR code within about ten seconds and says what players need to do.
+- If the GM's computer changes network, seated players' apps find the table again by themselves once they are on the same network.
 - A phone that opened the table at a number address now says when the GM may have changed network, instead of only trying again.
 
 ### Fixed
@@ -25,6 +26,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 ### For developers
 
+- A listed table announces its table ID over mDNS in a new `table` TXT entry. The app uses it, and `forge.local`, to look for a lost table, and asks for the host proof before it sends anything else.
 - `GET /api/table` has two new optional fields, `run` and `table`. `GET /api/host-proof` returns them signed by a new host key, kept beside the device key. `JoinRequest` takes `rejoin`.
 - While hosting, the app keeps `table-session.json` in its data directory. It is deleted when hosting stops or the app quits.
 

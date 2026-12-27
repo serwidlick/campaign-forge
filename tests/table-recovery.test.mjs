@@ -70,6 +70,10 @@ async function sit(t, session = seated("one")) {
       waiting.shift().resolve(next);
       await settle();
     },
+    async fail() {
+      waiting.shift().reject("could not reach the table");
+      await settle();
+    },
     async lose() {
       waiting.shift().reject("TABLE_UNAUTHORIZED");
       await settle();
@@ -188,4 +192,67 @@ test("a table that went down is offered for its own campaign only", async () => 
   await store.getState().forgetGoneTable();
   assert.equal(forgotten, 1);
   assert.equal(store.getState().gone, null);
+});
+
+/** Runs the retry waits at once, and moves the clock by hand. */
+function fastRetries(t) {
+  const { setTimeout: real } = globalThis;
+  const { now } = Date;
+  let clock = now();
+  globalThis.setTimeout = (fn, ms, ...args) =>
+    real(fn, ms >= 1000 ? 0 : ms, ...args);
+  Date.now = () => clock;
+  t.after(() => {
+    globalThis.setTimeout = real;
+    Date.now = now;
+  });
+  return (ms) => (clock += ms);
+}
+
+test("after three failed tries the app looks for the table elsewhere", async (t) => {
+  const pass = fastRetries(t);
+  const host = await sit(t);
+  const searches = [];
+  table.findMoved = () => new Promise((done) => searches.push(done));
+  await host.send(frame());
+  await host.fail();
+  await host.fail();
+  assert.equal(searches.length, 0);
+  await host.fail();
+  assert.equal(searches.length, 1);
+  // The old address is still tried, and searches keep their distance.
+  await host.fail();
+  assert.equal(searches.length, 1);
+  searches[0](null);
+  pass(15_000);
+  await host.fail();
+  assert.equal(searches.length, 2);
+  assert.equal(store.getState().session.address, "192.168.1.20:4310");
+
+  const { seat, chat } = store.getState();
+  searches[1](seated("one", { address: "172.20.10.2:4310" }));
+  await host.send(frame());
+  const now = store.getState();
+  assert.equal(now.session.address, "172.20.10.2:4310");
+  assert.equal(now.connection, "connected");
+  assert.equal(now.seat, seat);
+  assert.equal(now.chat, chat);
+
+  // A frame starts the count again.
+  pass(15_000);
+  await host.fail();
+  await host.fail();
+  assert.equal(searches.length, 2);
+});
+
+test("a table found after leaving changes nothing", async (t) => {
+  fastRetries(t);
+  const host = await sit(t);
+  let found;
+  table.findMoved = () => new Promise((done) => (found = done));
+  for (let i = 0; i < 3; i++) await host.fail();
+  await store.getState().leave();
+  found(seated("one", { address: "172.20.10.2:4310" }));
+  await new Promise((done) => setTimeout(done, 20));
+  assert.equal(store.getState().session, null);
 });

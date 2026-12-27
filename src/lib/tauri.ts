@@ -1094,6 +1094,11 @@ export const table = {
   rejoin() {
     return ipc<Rejoined<TableSession>>("table_rejoin");
   },
+  /** Looks for the joined table at another address for some seconds and moves
+   *  this seat there. Null when it was not found or is back by itself. */
+  findMoved() {
+    return ipc<TableSession | null>("table_find_moved");
+  },
   /** GM: pair a connected device with an existing player (id) or a new one (name). */
   bindDevice(token: string, playerId: string | null, name: string | null) {
     return call<HostStatus>("table_bind_device", { token, playerId, name });

@@ -187,6 +187,10 @@ function loadBackupReminder() {
 }
 
 const RETRY_MS = 3000;
+/** Failed tries in a row before the app looks for the table elsewhere. */
+const LOOK_AFTER = 3;
+/** The least time between the starts of two searches. */
+const LOOK_EVERY_MS = 15_000;
 /** Error text the Rust client uses when the GM ended the table. */
 const CLOSED_ERROR = "TABLE_CLOSED";
 const CLOSED_NOTICE = "The GM ended the table.";
@@ -259,15 +263,34 @@ export const useTableStore = create<TableState>((set, get) => {
     set({ hosting: null, hostSafety: null });
   }
 
+  let lookedAt = -Infinity;
+
+  /** The host may have moved to another network address. Looks for it there
+   *  while the sync loop goes on trying the old one; once found, the loop's
+   *  next try goes to the new address by itself. */
+  async function lookElsewhere(generation: number) {
+    // The browser's GM page belongs to the address it was opened at.
+    if (!inTauri || Date.now() - lookedAt < LOOK_EVERY_MS) return;
+    lookedAt = Date.now();
+    const found = await table.findMoved().catch(() => null);
+    if (!found || generation !== loopGeneration) return;
+    set((s) => ({
+      session: s.session && { ...s.session, address: found.address },
+    }));
+  }
+
   /** Consume the host's initial snapshot, then process live changes in order. */
   async function runSyncLoop(generation: number) {
     let event = 0;
     let subscribe = true;
+    let failures = 0;
+    lookedAt = -Infinity;
     while (generation === loopGeneration) {
       try {
         const next = await table.nextEvent(subscribe);
         subscribe = false;
         if (generation !== loopGeneration) return;
+        failures = 0;
         if (next.closed) {
           await detach(CLOSED_NOTICE);
           return;
@@ -394,6 +417,8 @@ export const useTableStore = create<TableState>((set, get) => {
         get().theories?.connected(false);
         get().safety?.connected(false);
         get().turns?.connected(false);
+        failures += 1;
+        if (failures >= LOOK_AFTER) void lookElsewhere(generation);
         await sleep(RETRY_MS + Math.random() * 1000);
       }
     }

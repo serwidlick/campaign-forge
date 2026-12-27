@@ -11,6 +11,7 @@ mod client;
 mod clocks;
 mod discovery;
 mod gm;
+pub mod moved;
 mod network;
 pub mod players;
 mod proof;
@@ -355,11 +356,13 @@ async fn host_table(
     )
     .await?;
     let (running_port, origin) = (running.port, running.origin.clone());
+    let table_id = running.table;
     let announce: network::Announce = Box::new(move |ips, listed| {
         let system = meta.system.as_deref();
         discovery::register(
             &meta.name,
             system,
+            &table_id,
             ips,
             running_port,
             origin.as_deref(),
@@ -1296,7 +1299,7 @@ pub async fn table_next_event(
     table: State<'_, TableState>,
     subscribe: bool,
 ) -> CommandResult<TableChange> {
-    let reader = {
+    let mut reader = {
         let mut guard = lock(&table.client)?;
         let session = guard.as_mut().ok_or("not joined to a table")?;
         if subscribe {
@@ -1304,7 +1307,14 @@ pub async fn table_next_event(
         }
         session.clone()
     };
-    reader.next_event().await
+    loop {
+        let event = reader.next_event().await;
+        // Stopped because the table was found at another address: go on there.
+        match table.moved_from(&reader) {
+            Some(moved) if event.is_err() => reader = moved,
+            _ => return event,
+        }
+    }
 }
 
 // ---- Working as a GM from another machine ---------------------------------

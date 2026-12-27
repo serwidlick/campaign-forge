@@ -8,7 +8,9 @@ use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, LazyLock, Mutex};
 
-use mdns_sd::{DaemonEvent, Receiver, ServiceDaemon, ServiceEvent, ServiceInfo};
+use mdns_sd::{
+    DaemonEvent, HostnameResolutionEvent, Receiver, ServiceDaemon, ServiceEvent, ServiceInfo,
+};
 use serde::Serialize;
 
 pub const SERVICE_TYPE: &str = "_campaignforge._tcp.local.";
@@ -33,6 +35,9 @@ pub struct FoundTable {
     pub addresses: Vec<String>,
     /// Resolved service endpoints used to dial a discovered TLS name.
     pub endpoints: Vec<std::net::SocketAddr>,
+    /// The table ID it claims. Public, so no proof of anything.
+    #[serde(skip)]
+    pub table: Option<String>,
 }
 
 /// A service type nobody browses for, registered while the GM has the
@@ -47,6 +52,11 @@ const HOST_ONLY_TYPE: &str = "_forgehost._tcp.local.";
 /// mDNS has renamed one of them its answers can still name the old host,
 /// so the name alone may point two tables at one machine.
 const IPS_KEY: &str = "ips";
+
+/// The TXT key carrying a listed table's ID, so a seated app can find it
+/// again at another address. The ID is public and may be copied: see
+/// `proof.rs` for what tells the real table.
+const TABLE_KEY: &str = "table";
 
 /// The longest TXT entry mDNS takes, key and `=` included.
 const TXT_MAX: usize = 255;
@@ -67,6 +77,8 @@ struct Advert {
     /// The listed service's instance label: see [`instance_label`].
     instance: String,
     system: Option<String>,
+    /// The table's ID: see [`TABLE_KEY`].
+    table: String,
     ips: Vec<Ipv4Addr>,
     /// The [`IPS_KEY`] value: see [`listed_ips`].
     listed_ips: Option<String>,
@@ -85,7 +97,10 @@ impl Advert {
         let host = format!("{HOST_NAME}.");
         let addrs: Vec<IpAddr> = self.ips.iter().copied().map(IpAddr::V4).collect();
         let info = if listed {
-            let mut props: Vec<(&str, String)> = vec![("campaign", self.campaign.clone())];
+            let mut props: Vec<(&str, String)> = vec![
+                ("campaign", self.campaign.clone()),
+                (TABLE_KEY, self.table.clone()),
+            ];
             if let Some(ips) = &self.listed_ips {
                 props.push((IPS_KEY, ips.clone()));
             }
@@ -254,6 +269,7 @@ impl Drop for Registration {
 pub fn register(
     campaign: &str,
     system: Option<&str>,
+    table: &str,
     ips: &[Ipv4Addr],
     port: u16,
     origin: Option<&str>,
@@ -263,6 +279,7 @@ pub fn register(
         campaign: campaign.to_owned(),
         instance: instance_label(campaign, &HOST_TAG),
         system: system.map(str::to_owned),
+        table: table.to_owned(),
         ips: ips.to_vec(),
         listed_ips: listed_ips(ips),
         port,
@@ -327,6 +344,7 @@ impl Browser {
                                     system,
                                     addresses,
                                     endpoints,
+                                    table: info.get_property_val_str(TABLE_KEY).map(str::to_owned),
                                 },
                             );
                         }
@@ -366,6 +384,78 @@ impl Drop for Browser {
         let _ = self.daemon.stop_browse(SERVICE_TYPE);
         let _ = self.daemon.shutdown();
     }
+}
+
+/// Looks for one table wherever it is now: by the ID it announces, and by
+/// [`HOST_NAME`] for one that is not listed. Dropping it ends the search.
+pub struct Search {
+    browser: Browser,
+    named: Option<Receiver<HostnameResolutionEvent>>,
+    named_at: Mutex<Vec<Ipv4Addr>>,
+    table: String,
+    port: u16,
+}
+
+impl Search {
+    /// `port` is where the table was, for an address found by name alone.
+    pub fn start(table: String, port: u16) -> Result<Search, String> {
+        let browser = Browser::start()?;
+        let named = browser
+            .daemon
+            .resolve_hostname(&format!("{HOST_NAME}."), None)
+            .ok();
+        Ok(Search {
+            browser,
+            named,
+            named_at: Mutex::default(),
+            table,
+            port,
+        })
+    }
+
+    /// Where the table may be, as far as anyone has said by now. None of it
+    /// is proven.
+    pub fn endpoints(&self) -> Vec<std::net::SocketAddr> {
+        let mut named = self
+            .named_at
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for event in self.named.iter().flat_map(Receiver::try_iter) {
+            if let HostnameResolutionEvent::AddressesFound(_, ips) = event {
+                named.extend(ips.iter().filter_map(|ip| match ip.to_ip_addr() {
+                    IpAddr::V4(ip) => Some(ip),
+                    IpAddr::V6(_) => None,
+                }));
+            }
+        }
+        candidates(
+            &self.browser.tables(),
+            &self.table,
+            named.iter().copied(),
+            self.port,
+        )
+    }
+}
+
+/// The addresses of the tables claiming to be `table`, then the ones
+/// [`HOST_NAME`] resolved to, each once and on the LAN only.
+fn candidates(
+    found: &[FoundTable],
+    table: &str,
+    named: impl IntoIterator<Item = Ipv4Addr>,
+    port: u16,
+) -> Vec<std::net::SocketAddr> {
+    let mut out: Vec<std::net::SocketAddr> = Vec::new();
+    let announced = found
+        .iter()
+        .filter(|found| found.table.as_deref() == Some(table))
+        .flat_map(|found| found.endpoints.iter().copied());
+    for endpoint in announced.chain(endpoints_of(None, named, port)) {
+        if !out.contains(&endpoint) {
+            out.push(endpoint);
+        }
+    }
+    out
 }
 
 /// The TXT name selects a certificate identity. The connection itself always
@@ -545,6 +635,7 @@ mod discovery_tests {
             campaign: "Vault".to_owned(),
             instance: instance_label("Vault", "a1b2c3"),
             system: Some("5e".to_owned()),
+            table: "7ab1e".to_owned(),
             ips: vec![Ipv4Addr::new(192, 168, 1, 20)],
             listed_ips: listed_ips(&[Ipv4Addr::new(192, 168, 1, 20)]),
             port: 47530,
@@ -554,14 +645,39 @@ mod discovery_tests {
         assert!(listed.get_fullname().ends_with(SERVICE_TYPE));
         assert_eq!(listed.get_property_val_str("campaign"), Some("Vault"));
         assert_eq!(listed.get_property_val_str(IPS_KEY), Some("192.168.1.20"));
+        assert_eq!(listed.get_property_val_str(TABLE_KEY), Some("7ab1e"));
         assert!(announced_by(listed.get_fullname(), "a1b2c3"));
         assert!(!announced_by(listed.get_fullname(), "b2c3"));
         let unlisted = advert.service_info(false).unwrap();
         assert!(unlisted.get_fullname().ends_with(HOST_ONLY_TYPE));
         assert_eq!(unlisted.get_hostname(), format!("{HOST_NAME}."));
         assert!(unlisted.get_property_val_str("campaign").is_none());
+        assert!(unlisted.get_property_val_str(TABLE_KEY).is_none());
         assert!(!unlisted.get_fullname().contains("Vault"));
     }
+    #[test]
+    fn a_search_takes_tables_with_the_right_id_and_the_host_name() {
+        let found = |table: Option<&str>, at: &str| FoundTable {
+            id: at.to_owned(),
+            name: "Vault".to_owned(),
+            system: None,
+            addresses: Vec::new(),
+            endpoints: vec![at.parse().unwrap()],
+            table: table.map(str::to_owned),
+        };
+        let seen = [
+            found(Some("other"), "192.168.1.9:47530"),
+            found(None, "192.168.1.8:47530"),
+            found(Some("7ab1e"), "172.20.10.2:47530"),
+        ];
+        let named = ["172.20.10.2", "10.0.0.7", "8.8.8.8"].map(|ip| ip.parse().unwrap());
+        let at: Vec<String> = candidates(&seen, "7ab1e", named, 47530)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(at, ["172.20.10.2:47530", "10.0.0.7:47530"]);
+    }
+
     #[test]
     fn an_advert_that_moves_keeps_its_name_and_port() {
         let home = Ipv4Addr::new(192, 168, 1, 20);
@@ -570,6 +686,7 @@ mod discovery_tests {
             campaign: "Vault".to_owned(),
             instance: instance_label("Vault", "a1b2c3"),
             system: None,
+            table: "7ab1e".to_owned(),
             ips: Vec::new(),
             listed_ips: None,
             port: 47530,

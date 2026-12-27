@@ -1,6 +1,7 @@
 //! A host that goes down without a word and is started again: who comes
 //! back by themselves, as whom, and who does not.
 use super::*;
+mod moved;
 use crate::identity::{DeviceKey, HostKey};
 use crate::table::TableState;
 use crate::table::client::{NoSeat, Session, take_seat};

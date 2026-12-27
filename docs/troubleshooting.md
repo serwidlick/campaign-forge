@@ -47,7 +47,8 @@ Open the same campaign again within 12 hours and press **Resume table**. See [Af
 
 If the GM moved to another network, such as a phone hotspot, the player's device has to join that network too. Then:
 
-- **In the app**, press **Leave table** and join again. The app keeps trying the address it joined with and does not look for the new one yet.
+- **In the app**, wait. The app looks for the table on the new network and sits you back down, with your page and unsaved typing kept. This can take a minute or two. It only returns to the GM's own computer, not to another table with the same name. If it does not come back, press **Leave table** and join again.
+- **On a TV**, pair the screen again if it does not come back.
 - **In a browser at `forge.local`**, wait. The page reconnects when the name points to the new address.
 - **In a browser at a number address**, such as `192.168.1.20`, scan the new code or open `forge.local`. The page says so after 30 seconds. The browser counts as a new device there, so the GM may have to pair it again.
 

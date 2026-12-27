@@ -177,6 +177,7 @@ pub fn run() {
             table::table_leave,
             table::table_host_info,
             table::table_rejoin,
+            table::moved::table_find_moved,
             table::table_session,
             table::table_fetch_element,
             table::table_search,

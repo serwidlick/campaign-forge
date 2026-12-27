@@ -850,6 +850,8 @@ pub struct Running {
     pub(super) screen: Arc<screen::ScreenHub>,
     pub origin: Option<String>,
     pub port: u16,
+    /// The table's ID, for its announcement.
+    pub table: String,
     pub players: Players,
     pub stop: watch::Sender<bool>,
     pub spotlight: watch::Sender<Spotlight>,
@@ -934,9 +936,10 @@ pub async fn start(
     for device in &resumable.start.removed {
         easy.turn_away(device);
     }
+    let campaign = resumable.campaign;
     let recovery = Arc::new(Recovery::new(
         resumable.file,
-        resumable.campaign,
+        campaign.clone(),
         code.clone(),
         port,
         players.clone(),
@@ -957,8 +960,10 @@ pub async fn start(
         eprintln!("table: {e}; players will have to join again after a restart");
         identity::HostKey::temporary()
     });
+    let host = HostIdentity::new(key);
+    let table = host.table(&campaign);
     let served = Arc::new(ServerState {
-        host: Arc::new(HostIdentity::new(key)),
+        host: Arc::new(host),
         recovery: recovery.clone(),
         screen: screen.clone(),
         secure: tls.is_some(),
@@ -1035,6 +1040,7 @@ pub async fn start(
     Ok(Running {
         screen,
         port,
+        table,
         origin,
         players,
         stop,
@@ -2477,6 +2483,7 @@ mod tests {
             system: None,
             addresses: vec![addr.to_owned()],
             endpoints: vec![endpoint.parse().unwrap()],
+            table: None,
         };
         let rooms = rooms_of(
             vec![

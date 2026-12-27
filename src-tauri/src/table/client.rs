@@ -82,6 +82,13 @@ fn normalise(address: &str) -> String {
     format!("http://{trimmed}")
 }
 
+fn client_builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(40))
+        .connect_timeout(Duration::from_secs(5))
+}
+
 async fn describe(resp: reqwest::Response) -> String {
     let status = resp.status();
     if status == reqwest::StatusCode::UNAUTHORIZED {
@@ -225,19 +232,14 @@ impl Session {
         endpoints: Vec<std::net::SocketAddr>,
     ) -> Result<Session, String> {
         let base = normalise(address);
-        let mut builder = reqwest::Client::builder();
+        let mut builder = client_builder();
         if !endpoints.is_empty() {
             let url = reqwest::Url::parse(&base).map_err(|e| e.to_string())?;
             let host = url.host_str().ok_or("missing table host")?;
             // Resolving here would let an untrusted TXT hostname redirect the join.
             builder = builder.no_proxy().resolve_to_addrs(host, &endpoints);
         }
-        let http = builder
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(40))
-            .connect_timeout(Duration::from_secs(5))
-            .build()
-            .map_err(|e| e.to_string())?;
+        let http = builder.build().map_err(|e| e.to_string())?;
 
         // Check the host before signing a challenge or creating a seat.
         let response = http
@@ -340,6 +342,75 @@ impl Session {
 
     pub fn same_seat(&self, other: &Session) -> bool {
         self.token == other.token
+    }
+
+    /// Whether both dial the same address.
+    pub fn same_place(&self, other: &Session) -> bool {
+        self.base == other.base && self.endpoints == other.endpoints
+    }
+
+    /// Whether the live socket is up. One being set up or written to counts.
+    pub fn is_live(&self) -> bool {
+        self.writer.try_lock().map_or(true, |w| w.is_some())
+    }
+
+    /// The table's ID, when its host proved a key to know it by.
+    pub fn provable_table(&self) -> Option<String> {
+        self.host_key.as_ref().and(self.info.table.clone())
+    }
+
+    pub fn port(&self) -> Option<u16> {
+        reqwest::Url::parse(&self.base)
+            .ok()?
+            .port_or_known_default()
+    }
+
+    /// Base URL, shown address and dialled endpoints for this table at
+    /// `endpoint`. One with a certificate keeps its name, which the
+    /// certificate is checked against, and never falls back to HTTP.
+    fn place_at(
+        &self,
+        endpoint: std::net::SocketAddr,
+    ) -> (String, String, Vec<std::net::SocketAddr>) {
+        if self.base.starts_with("https://") {
+            (self.base.clone(), self.address.clone(), vec![endpoint])
+        } else {
+            let address = endpoint.to_string();
+            (format!("http://{address}"), address, Vec::new())
+        }
+    }
+
+    /// This seat at `endpoint`, once whoever answers there has proved to be
+    /// the host of this table. Until then it is sent only random bytes. The
+    /// host may have been restarted too: it then refuses the seat, and
+    /// [`Session::rejoin`] asks for a new one.
+    pub async fn at(&self, endpoint: std::net::SocketAddr) -> Option<Session> {
+        let (key, table) = (self.host_key.as_ref()?, self.info.table.as_ref()?);
+        let (base, address, endpoints) = self.place_at(endpoint);
+        if base == self.base && endpoints == self.endpoints {
+            return None;
+        }
+        let mut builder = client_builder().no_proxy();
+        if !endpoints.is_empty() {
+            let url = reqwest::Url::parse(&base).ok()?;
+            builder = builder.resolve_to_addrs(url.host_str()?, &endpoints);
+        }
+        let http = builder.build().ok()?;
+        host_proof(&http, &base)
+            .await
+            .ok()
+            .flatten()
+            .filter(|proof| proof.is_from(key, table))?;
+        Some(Session {
+            http,
+            live: Arc::default(),
+            writer: Arc::default(),
+            stop: watch::channel(false).0,
+            base,
+            endpoints,
+            address,
+            ..self.clone()
+        })
     }
 
     pub fn disconnect(&self) {
@@ -906,6 +977,23 @@ mod tests {
             recognized: false,
             gm: false,
         }
+    }
+
+    #[test]
+    fn a_certificate_table_keeps_its_name_at_another_address() {
+        let there = "172.20.10.2:47530".parse().unwrap();
+        let mut seat = session("192.168.1.20:47530");
+        assert_eq!(seat.port(), Some(47530));
+        let (base, address, endpoints) = seat.place_at(there);
+        assert_eq!(base, "http://172.20.10.2:47530");
+        assert_eq!(address, "172.20.10.2:47530");
+        assert!(endpoints.is_empty());
+        seat.base = "https://gm.example:47530".into();
+        seat.address = seat.base.clone();
+        let (base, address, endpoints) = seat.place_at(there);
+        assert_eq!(base, "https://gm.example:47530");
+        assert_eq!(address, base);
+        assert_eq!(endpoints, [there]);
     }
 
     #[tokio::test]

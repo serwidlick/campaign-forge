@@ -1,22 +1,24 @@
 # Follow network changes while hosting
 
-**Steps 1 and 2 built, not yet tried on two real networks · 27 December 2026 · Third of three [local table reliability](README.md#local-table-reliability) plans**
+**Built, not yet tried on two real networks · 27 December 2026 · Third of three [local table reliability](README.md#local-table-reliability) plans**
 
 The café Wi-Fi drops, so the GM switches the laptop to a phone hotspot and the players follow. The Table panel shows the new address and QR code within ten seconds. Seated apps find the table again by themselves.
 
 ## Status
 
 - **Built:** the host follows its own address ([`network.rs`](../../src-tauri/src/table/network.rs)) and updates the panel, the QR code and the announcement. The phone page explains itself at a number address. The guides describe both.
-- **Waiting:** step 3, the app finding the table again. It needs the host identity from step 1 of the [recovery plan](table-recovery.md#1-tell-one-table-and-one-run-from-another). Until then the app keeps trying the address it joined with.
+- **Built:** the app finds the table again ([`moved.rs`](../../src-tauri/src/table/moved.rs)). A new address counts only once its host has signed the proof from the [recovery plan](table-recovery.md#1-tell-one-table-and-one-run-from-another) with the key remembered at joining. If the host was restarted too, the app moves first and then asks for its seat back.
+- **Not built:** TVs do not search. They pair again, which the design below allows for. A receiver holds only a short permission and does not know the host's key.
 - **Still to do by hand:** the two-network run under [Tests](#tests). The cause was confirmed in the code and the fix with a fake address source. Neither has been seen on real networks or devices.
 
-Three details differ from the design below:
+Four details differ from the design below:
 
 - After seeing a difference, the host looks again two seconds later instead of five. The panel should then change within ten seconds, its own three-second refresh included.
 - The mDNS library checks for new adapters on its own timer and does not announce fixed addresses on one it finds. The host therefore registers again when the library reports the new address, which can put the announcement a few seconds behind the panel.
+- One search listens for ten seconds and asks at most sixteen addresses. A connection that dies silently is noticed only after 55 seconds without a heartbeat, so the return can take a minute or two.
 - The panel shows **Your address changed** for ten minutes, and only when the first address in the list has gone. It counts the people connected before the move and those who have connected since.
 
-## What happened before steps 1 and 2
+## What happened before
 
 - [`table_start_hosting`](../../src-tauri/src/table/mod.rs) reads the computer's addresses once. The panel, the QR code and the network announcement keep that list until hosting stops.
 - The server itself listens on every adapter, so it still works at the new address. Nobody is told what that address is.
@@ -79,8 +81,8 @@ A display polls with a short permission and clears itself when it expires. The i
 
 1. **Built.** The host notices and updates the panel, QR code and announcement. This is useful alone.
 2. **Built.** The phone page's message for numeric addresses.
-3. The app finds the table again. Needs step 1 of the recovery plan.
-4. **Built for steps 1 and 2.** Guides: "The QR code opens an address that does not load" and "trying to reconnect" in [troubleshooting](../troubleshooting.md).
+3. **Built.** The app finds the table again.
+4. **Built.** Guides: "The QR code opens an address that does not load" and "trying to reconnect" in [troubleshooting](../troubleshooting.md).
 
 ## Tests
 
