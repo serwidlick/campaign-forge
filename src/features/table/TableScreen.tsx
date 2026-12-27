@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { PlayerScreen } from "@/features/player/PlayerScreen";
@@ -16,6 +16,7 @@ import { mountTableSafety } from "@/lib/table-safety.js";
 import { useTableStore } from "@/stores/table-store";
 
 import { TableGamesButton, TableGamesPanel } from "./TableGamesPanel";
+import { TurnBanner, TurnSettings } from "./TurnAlerts";
 
 /** A player sitting at a GM's table: the player view, fed over the network. */
 export function TableScreen() {
@@ -28,6 +29,7 @@ export function TableScreen() {
   const gamesEnabled = useTableStore((s) => s.gamesEnabled);
   const gamesTurns = useTableStore((s) => s.gamesTurns);
   const gamesShow = useTableStore((s) => s.gamesShow);
+  const turns = useTableStore((s) => s.turns);
   const plugins = useTableStore((s) => s.plugins);
   const readMarks = useTableStore((s) => s.readMarks);
   const links = useTableStore((s) => s.stash?.links);
@@ -120,12 +122,26 @@ export function TableScreen() {
     }),
     [links, closePlugin],
   );
+  const openEncounter = useCallback(
+    (id: string) => {
+      setPlaying(false);
+      closePlugin();
+      setPage((last) => ({ id, nonce: (last?.nonce ?? 0) + 1 }));
+    },
+    [closePlugin],
+  );
   const calendar = useMemo(
     () => readCalendar({ calendar: session?.info.calendar ?? undefined }),
     [session?.info.calendar],
   );
 
   if (!session) return null;
+
+  // The games and plugins cover the player view, so the banner goes above.
+  const covered = showingGames || plugin !== null;
+  const turnBanner = turns && (
+    <TurnBanner alerts={turns} onOpen={openEncounter} />
+  );
 
   const banner =
     connection === "reconnecting"
@@ -136,6 +152,7 @@ export function TableScreen() {
     <StashLinks.Provider value={stashLinks}>
       <div className="flex h-full flex-col">
         <div ref={safetyBar} className="relative z-[60] shrink-0 bg-ink-900" />
+        {covered && turnBanner}
         <div className="relative flex min-h-0 flex-1 flex-col">
           <ErrorBanner />
           <PlayerScreen
@@ -146,6 +163,7 @@ export function TableScreen() {
             title={session.info.name}
             subtitle={session.info.system ?? undefined}
             banner={banner}
+            alert={!covered && turnBanner}
             bannerExtra={
               <>
                 <PlayerPluginButtons
@@ -160,6 +178,7 @@ export function TableScreen() {
                     closePlugin();
                   }}
                 />
+                {turns && <TurnSettings alerts={turns} />}
               </>
             }
             exitLabel="Leave table"

@@ -7,6 +7,7 @@
     <link rel="icon" href="/icon.png" />
     <link rel="stylesheet" href="/site/scrollbars.css" />
     <link rel="stylesheet" href="/site/tips.css" />
+    <link rel="stylesheet" href="/turn-alert.css" />
     <meta name="theme-color" content="#15171d" />
     <script>
       // The saved theme before first paint, so the page never flashes the
@@ -407,6 +408,12 @@
         border-bottom: 1px solid rgba(var(--ember-rgb), 0.4);
         color: var(--ember-200);
         font-size: 13px;
+      }
+      /* Stays under the bar, whatever is open and however far down. */
+      #turn-alert {
+        position: sticky;
+        top: var(--table-presence-inset-top, 0px);
+        z-index: 1;
       }
       .notice button.mini {
         margin-left: 8px;
@@ -1649,6 +1656,8 @@
              row, once the host has sent a safety frame. -->
       </header>
       <div id="notice" class="notice" hidden></div>
+      <!-- "You're up" and "you're next" (src/lib/turn-banner.js). -->
+      <div id="turn-alert"></div>
       <div id="list-view">
         <div class="list-head">
           <h2>What do we know?</h2>
@@ -2254,6 +2263,7 @@
           stopGames();
           feedStash({ delta: { reset: true } });
           stopSafety();
+          stopTurns();
           stopTheories();
           renderRoster();
           try {
@@ -2637,6 +2647,53 @@
           safetyWaiting = null;
         }
 
+        // ---- Turn alerts --------------------------------------------------
+        // Worked out here from the shared encounters (src/lib/turn-alert.js).
+        // Loaded before the first frame, which is the one that must not buzz;
+        // without it the page works as it did.
+        var turns = null;
+        var unmountTurns = [];
+        async function startTurns(token) {
+          try {
+            const [model, view, haptics] = await Promise.all([
+              import("/turn-alert.js"),
+              import("/turn-banner.js"),
+              import("/presence/haptics.js"),
+            ]);
+            if (token !== state.token || turns) return;
+            turns = new model.TurnAlerts({
+              buzz: haptics.haptic,
+              buzzing: haptics.setHapticsEnabled,
+            });
+            unmountTurns = [
+              view.mountTurnBanner({
+                parent: $("turn-alert"),
+                alerts: turns,
+                onOpen: function (id) {
+                  openElement(id, false, true);
+                },
+              }),
+              view.mountTurnSettings({
+                parent: bar,
+                before: $("leave"),
+                alerts: turns,
+              }),
+            ];
+          } catch (e) {}
+        }
+        function ownPage(id) {
+          var page = byId(id);
+          return !!page && ownsSheet(page);
+        }
+        function stopTurns() {
+          if (turns) turns.dispose();
+          turns = null;
+          unmountTurns.forEach(function (unmount) {
+            unmount();
+          });
+          unmountTurns = [];
+        }
+
         // ---- Theories -----------------------------------------------------
         // The party's board as a list (src/lib/theories/page.js), served by
         // the host and loaded once the GM has it on for players. Until then
@@ -2932,6 +2989,7 @@
             var socket;
             try {
               if (!state.marks) await startMarks(token);
+              if (!turns) await startTurns(token);
               if (!state.search) await startSearch(token);
               var module = await import("/table-live.js");
               var auth = await json("/api/live/ticket", {
@@ -3014,6 +3072,7 @@
                     openElement(state.openId, true);
                   }
                 }
+                if (turns) turns.receive(v, state.elements, ownPage);
                 feedStash(v);
                 feedTheories(v);
                 // Frames arrive in order and each socket starts with the
@@ -3072,6 +3131,7 @@
               if (chat) chat.connected(false);
               if (games) games.connected(false);
               if (safety) safety.connected(false);
+              if (turns) turns.connected(false);
               if (theories) theories.connected(false);
             } finally {
               if (socket) socket.close();

@@ -1,10 +1,12 @@
 # "You're up" and "you're next"
 
-**Proposed · 27 December 2026 · [Roadmap item 9](../../ROADMAP.md#daily-gm-tools)**
+**Available on `development` · Planned 27 December 2026 · [Roadmap item 9](../../ROADMAP.md#daily-gm-tools)**
 
 The GM presses **Next turn**. Bram's phone buzzes and shows **You're up, Bram**. Ayla's shows **You're next** and she starts choosing a spell. Neither had the encounter open.
 
-## What happens today
+The banner, buzz and settings are in the app and on the phone page, and are described in the [encounters guide](../encounters.md#turn-alerts). Automated tests cover the module and both clients. The [checks on real phones](#tests) are still to do.
+
+## What happened before
 
 - Every shared encounter reaches players live, with the round, the turn and the public combatants.
 - A player learns it is their turn only by looking: a **Turn** label in the order, or "Your turn: drag your token to move" under the [battle map](../../src/features/battle/PlayerBoard.tsx).
@@ -78,6 +80,13 @@ Add `turn` and `next` patterns to [`haptics.js`](../../src/lib/presence/haptics.
 - **Privacy:** with a hidden creature between two players, compare what both devices show with the public page. Nothing may differ because of the hidden row.
 - **Phone page:** the module is served under the page's content policy, and names are inserted as text.
 - **On the connected Android phone and a phone browser:** run three rounds from another page and while typing a note. Check that the banner never moves the text being edited or takes the keyboard.
+
+## As built
+
+- [`turn-alert.js`](../../src/lib/turn-alert.js) decides who is up, who is next and when to buzz. [`turn-banner.js`](../../src/lib/turn-banner.js) draws the banner and the settings for both clients.
+- While something is being typed, the banner lies over the page instead of taking a row, so the text stays where it is.
+- The buzz setting had no switch before. The one behind the bell covers every buzz on the device, messages and games included.
+- A PDF opened over the full window covers the banner. The phone still buzzes.
 
 ## Decision for the GM
 

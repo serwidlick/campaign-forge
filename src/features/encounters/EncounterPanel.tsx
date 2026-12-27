@@ -21,6 +21,7 @@ import { BattleSection } from "@/features/battle/BattleSection";
 import { useElementDraft } from "@/features/bible/use-element-draft";
 import { Portrait } from "@/features/images/Portrait";
 import { portraitOf } from "@/features/images/portrait-model";
+import { isShared } from "@/features/player/player-model";
 import { CONDITIONS, signed } from "@/features/templates/dnd5e-model";
 import { audienceOf } from "@/features/table/players-model";
 import { storage } from "@/lib/tauri";
@@ -231,6 +232,12 @@ export function EncounterPanel({ element }: { element: Element }) {
           </Button>
         )}
       </div>
+
+      {!isShared(element) && status !== "done" && (
+        <p className="mt-2 text-xs text-ink-500">
+          Players get turn alerts when you share this encounter.
+        </p>
+      )}
 
       <BattleSection
         data={data}

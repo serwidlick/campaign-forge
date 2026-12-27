@@ -65,6 +65,17 @@ When somebody in the turn order is one of the ways to find a [secret](world-bibl
 
 An encounter is private until you share it. Seated players can then see the names, initiative, conditions, down status and current turn of public combatants, and their tokens on the [battle map](#battle-map) if it has one. A combatant linked to a private page still has a name in that list, with no link. Hit points, AC and per-combatant notes stay private. The usual `## Players know` rule applies to the body.
 
+### Turn alerts
+
+While a shared encounter is running, each player's own device tells them when to act. A banner at the top of every page says **You’re up, Bram** when their character acts and **You’re next, Bram** when it is next. Characters tied on initiative are all up together. Tap the banner to open the encounter, or its cross to hide it until the next change.
+
+A phone buzzes twice for "you're up" and once, lightly, for "you're next". It waits until the turn has settled, so pressing **Next turn** several times gives one buzz. Nobody is buzzed for sitting down or reconnecting in the middle of a fight, and a [safety pause](playing-at-the-table.md#safety) hides the banner and keeps every device quiet.
+
+- **Only shared encounters alert anyone.** While an encounter is private, its panel says "Players get turn alerts when you share this encounter."
+- **Hidden combatants stay hidden.** Alerts follow the order players can see. While a hidden combatant acts nobody is up, and whoever was next still is.
+- **Ownership decides who is told.** The combatant must be linked to a shared character whose sheet names that player as owner.
+- **The device must be awake**, and not every device can buzz. See [Phones and tablets](playing-at-the-table.md#phones-and-tablets).
+
 ## Turn order on a TV
 
 1. Open **Play → Encounters** and choose the encounter. Under **Turn order**, enter an optional **Display name** such as “Masked rider” before ticking **Show on screen**. Leave it blank to use the combatant’s usual name. New combatants start unchecked.

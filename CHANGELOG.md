@@ -6,6 +6,10 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 ## Unreleased
 
+### New
+
+- **Turn alerts** tell players when their character is up or next in a shared encounter, with a banner on every page and a buzz on phones that can. The bell at the top turns the alerts, or all buzzing, off on that device.
+
 ### Fixed
 
 - The Android player app is now built to work on devices that use 16 KB memory pages.

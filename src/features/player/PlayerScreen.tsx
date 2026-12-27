@@ -45,6 +45,7 @@ import {
 import { Portrait } from "@/features/images/Portrait";
 import { portraitOf } from "@/features/images/portrait-model";
 import { pageUrlTransform } from "@/lib/markdown-urls";
+import { hiddenTurn } from "@/lib/turn-alert.js";
 import { isMobile, openExternal } from "@/lib/platform";
 import { useNarrow } from "@/lib/use-media-query";
 
@@ -123,6 +124,8 @@ interface Props {
   page?: { id: string; nonce: number };
   /** Extra controls in the banner, e.g. a preview-as selector. */
   bannerExtra?: React.ReactNode;
+  /** A strip above every page, under what the GM is showing. */
+  alert?: React.ReactNode;
   /** Only a joined player may open a sheet from the table roster. */
   tableCharacterShortcuts?: boolean;
 }
@@ -151,6 +154,7 @@ export function PlayerScreen({
   focus,
   page,
   bannerExtra,
+  alert,
   tableCharacterShortcuts = false,
 }: Props) {
   const [view, setView] = useState<PlayerView>("home");
@@ -781,6 +785,7 @@ export function PlayerScreen({
         </div>
       )}
       {offerBar}
+      {alert}
       {narrow ? (
         <>
           {view === "home" ? (
@@ -1094,10 +1099,8 @@ function PlayerElementView({
   // The table sends no turn when it is a hidden combatant's.
   const encounterShown = useMemo(
     () =>
-      encounter && element.turn === null
-        ? { ...encounter, turn: -1 }
-        : encounter,
-    [encounter, element.turn],
+      encounter && hiddenTurn(element) ? { ...encounter, turn: -1 } : encounter,
+    [encounter, element],
   );
   const saveSheet = source.updateSheet;
   const myNote =
