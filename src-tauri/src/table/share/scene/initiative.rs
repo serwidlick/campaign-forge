@@ -4,7 +4,7 @@ use super::*;
 
 // Only filtered, public positions are meaningful here. An alias can itself
 // start with “Now · ”, so never recover the active turn from display text.
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub(super) struct Roster<'a> {
     pub names: Vec<&'a str>,
     pub current: Option<usize>,
@@ -12,10 +12,25 @@ pub(super) struct Roster<'a> {
     #[serde(skip)]
     standing: Vec<usize>,
     #[serde(skip)]
-    rows: Vec<usize>,
+    pub rows: Vec<usize>,
 }
 
-impl Roster<'_> {
+impl<'a> Roster<'a> {
+    /// The same names with nobody's turn.
+    pub(super) fn at_rest(&self) -> Self {
+        Self {
+            current: None,
+            ..self.clone()
+        }
+    }
+
+    /// The same names on the turn of a row of the encounter.
+    pub(super) fn on(&self, turn: Option<usize>) -> Self {
+        let mut next = self.at_rest();
+        next.show_turn(turn);
+        next
+    }
+
     // Resolve the saved position first so every proof still covers the
     // real source. Temporary turns may select only already eligible rows.
     pub(super) fn show_turn(&mut self, turn: Option<usize>) {
@@ -61,6 +76,55 @@ pub(super) fn display_name(row: &Value) -> Option<&str> {
     } else {
         alias
     })
+}
+
+impl Roster<'_> {
+    /// What changes on a board when the turn does.
+    pub(super) fn pieces(
+        &self,
+        stage: &mut stage::Builder,
+        encounter: &Element,
+        item: &SceneItem,
+        whole: stage::Rect,
+        inside: stage::Rect,
+    ) -> Result<(), String> {
+        let turns = stage::Turns::of(&encounter.meta.extra);
+        let style = item.style.as_ref();
+        let size = [whole[2] as u32, whole[3] as u32];
+        if !item.compact {
+            let rows: Vec<_> = board::active_rows(self, style, size)
+                .into_iter()
+                .map(|row| {
+                    let (image, [x, y]) = row?;
+                    stage.sprite(image, [whole[0] + x, whole[1] + y], inside, 0)
+                })
+                .collect();
+            return stage.turning(&encounter.meta.id, &turns, false, |_, turn| {
+                let row = self.on(turn).current.and_then(|at| rows[at].clone());
+                Ok(row.into_iter().collect())
+            });
+        }
+        // Everyone without a public row shares the board of nobody's turn.
+        let mut nobody = None;
+        stage.turning(&encounter.meta.id, &turns, true, |stage, turn| {
+            let mut roster = self.on(turn);
+            if roster.current.is_none()
+                && let Some(op) = &nobody
+            {
+                return Ok(Option::clone(op).into_iter().collect());
+            }
+            let hidden = roster.current.is_none();
+            roster.compact();
+            let mut image = tiny_skia::Pixmap::new(size[0], size[1])
+                .ok_or("Enlarge the frame before presenting it.")?;
+            board::draw(&mut image, &roster, style)?;
+            let op = stage.trimmed(&image, whole, inside);
+            if hidden {
+                nobody = Some(op.clone());
+            }
+            Ok(op.into_iter().collect())
+        })
+    }
 }
 
 // A new presentation needs at least one valid label. An already approved

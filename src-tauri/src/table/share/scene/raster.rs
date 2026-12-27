@@ -52,7 +52,7 @@ pub(super) fn canvas_at(size: [u32; 2], fraction: f64) -> Result<Pixmap, String>
     matte(w, h)
 }
 
-fn canvas_size([w, h]: [u32; 2], fraction: f64) -> [u32; 2] {
+pub(super) fn canvas_size([w, h]: [u32; 2], fraction: f64) -> [u32; 2] {
     // Fit a landscape or portrait canvas inside full HD, preserving aspect.
     let scale = fraction * (1920.0 / w.max(h) as f64).min(1080.0 / w.min(h) as f64);
     [
@@ -61,18 +61,25 @@ fn canvas_size([w, h]: [u32; 2], fraction: f64) -> [u32; 2] {
     ]
 }
 
+/// An empty picture the size of a thumbnail, for a film's still.
+pub(super) fn small(canvas: &Pixmap, divisor: u32) -> Result<Pixmap, String> {
+    matte(
+        canvas.width().div_ceil(divisor),
+        canvas.height().div_ceil(divisor),
+    )
+}
+
 /// A small comparison for GM previews. Sample only the completed public frame.
 /// `divisor` is 8 for a library row and 2 for a picture shown large.
 pub(super) fn thumbnail(
     canvas: &Pixmap,
     divisor: u32,
-    underlay: impl FnOnce(&mut Pixmap) -> Result<(), String>,
+    under: Option<Pixmap>,
 ) -> Result<Vec<u8>, String> {
-    let mut small = matte(
-        canvas.width().div_ceil(divisor),
-        canvas.height().div_ceil(divisor),
-    )?;
-    underlay(&mut small)?;
+    let mut small = match under {
+        Some(under) => under,
+        None => small(canvas, divisor)?,
+    };
     let paint = PixmapPaint {
         quality: FilterQuality::Bilinear,
         ..Default::default()
@@ -207,6 +214,32 @@ pub(super) fn fit_scale(item: &SceneItem, [width, height]: [f64; 2], [w, h]: [u3
     }
 }
 
+/// The frame of an item, and the part of it inside a border, in the pixels of
+/// a picture this size.
+pub(super) fn frame(size: [u32; 2], item: &SceneItem) -> [[i32; 4]; 2] {
+    let whole @ [x, y, w, h] = bounds(size, item).map(|n| n as i32);
+    let edge = match &item.style {
+        Some(style) if border_color(&style.border).is_some() => BORDER as i32,
+        _ => 0,
+    };
+    let inside = [x + edge, y + edge, w - 2 * edge, h - 2 * edge];
+    [whole, inside]
+}
+
+/// Where a picture of this size goes in the frame of an item.
+pub(super) fn placement(size: [u32; 2], item: &SceneItem, picture: [f64; 2]) -> [f64; 3] {
+    let [_, _, w, h] = bounds(size, item);
+    let view = Viewport::new(item, picture, [w, h]);
+    [view.x, view.y, view.scale]
+}
+
+/// An empty tile, for a layer that is not drawn on the picture below it.
+pub(super) fn clear_tile(size: [u32; 2], item: &SceneItem) -> Result<Tile, String> {
+    let [x, y, w, h] = bounds(size, item);
+    let image = Pixmap::new(w, h).ok_or(INVALID_SIZE)?;
+    Ok(Tile { image, x, y })
+}
+
 pub(super) fn tile(canvas: &Pixmap, item: &SceneItem) -> Result<Tile, String> {
     let [x, y, w, h] = bounds([canvas.width(), canvas.height()], item);
     let image = if item.transparent {
@@ -220,6 +253,16 @@ pub(super) fn tile(canvas: &Pixmap, item: &SceneItem) -> Result<Tile, String> {
     Ok(Tile { image, x, y })
 }
 
+const BORDER: f32 = 5.;
+
+fn border_color(border: &str) -> Option<[u8; 3]> {
+    match border {
+        "gold" => Some([232, 183, 93]),
+        "white" => Some([249, 249, 249]),
+        _ => None,
+    }
+}
+
 impl Tile {
     pub fn bounds(&self) -> [u32; 4] {
         [self.x, self.y, self.image.width(), self.image.height()]
@@ -230,15 +273,13 @@ impl Tile {
     }
 
     pub(super) fn scaled_border(&mut self, border: &str, scale: f32) {
-        let color = match border {
-            "gold" => [232, 183, 93],
-            "white" => [249, 249, 249],
-            _ => return,
+        let Some(color) = border_color(border) else {
+            return;
         };
         let mut paint = Paint::default();
         paint.set_color_rgba8(color[0], color[1], color[2], 255);
         let (w, h) = (self.image.width() as f32, self.image.height() as f32);
-        let edge = (5. * scale).max(1.);
+        let edge = (BORDER * scale).max(1.);
         for [x, y, width, height] in [
             [0., 0., w, edge],
             [0., h - edge, w, edge],
@@ -273,7 +314,11 @@ impl Tile {
         source: &Pixmap,
         annotations: Annotations<'_>,
     ) -> Result<[f64; 3], String> {
-        let frame = Viewport::new(item, source, [self.image.width(), self.image.height()]);
+        let frame = Viewport::new(
+            item,
+            size(source),
+            [self.image.width(), self.image.height()],
+        );
         frame.paint(&mut self.image, source)?;
         frame.annotate(&mut self.image, annotations);
         Ok([frame.x, frame.y, frame.scale])
@@ -289,9 +334,12 @@ struct Viewport {
     scale: f64,
 }
 
+fn size(source: &Pixmap) -> [f64; 2] {
+    [source.width().into(), source.height().into()]
+}
+
 impl Viewport {
-    fn new(item: &SceneItem, source: &Pixmap, [w, h]: [u32; 2]) -> Self {
-        let (width, height) = (source.width() as f64, source.height() as f64);
+    fn new(item: &SceneItem, [width, height]: [f64; 2], [w, h]: [u32; 2]) -> Self {
         let scale = fit_scale(item, [width, height], [w, h]);
         let (w, h) = (w as f64, h as f64);
         let [cx, cy] = item.view.as_ref().map_or([0.5, 0.5], |v| v.center);
@@ -481,7 +529,7 @@ pub(super) fn feature_anchor(
         return None;
     }
     let tile = [f64::from(width), f64::from(height)];
-    let view = Viewport::new(item, source, [width, height]);
+    let view = Viewport::new(item, self::size(source), [width, height]);
     let project = |point| {
         let (x, y) = view.project(point);
         [f64::from(x), f64::from(y)]

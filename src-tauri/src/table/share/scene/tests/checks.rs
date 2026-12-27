@@ -79,7 +79,7 @@ fn handout_alignment_counts_the_heading_and_a_border_preserves_the_interior() {
         assert_eq!(check["layouts"][0]["wholeBody"], false);
 
         let mut automatic = raster::canvas(scene.canvas).unwrap();
-        resolve(&state, &scene, Some(&mut automatic)).unwrap();
+        resolve(&state, &scene, &mut automatic).unwrap();
         scene.items[0].style = Some(
             serde_json::from_value(json!({
                 "align":check["layouts"][0]["align"],"border":"gold","placement":"middle"
@@ -87,7 +87,7 @@ fn handout_alignment_counts_the_heading_and_a_border_preserves_the_interior() {
             .unwrap(),
         );
         let mut bordered = raster::canvas(scene.canvas).unwrap();
-        resolve(&state, &scene, Some(&mut bordered)).unwrap();
+        resolve(&state, &scene, &mut bordered).unwrap();
         assert_ne!(automatic.pixel(0, 0), bordered.pixel(0, 0));
         let width = automatic.width() as usize;
         let height = automatic.height() as usize;

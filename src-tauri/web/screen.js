@@ -295,7 +295,12 @@ export function startScreen(window, send, onView) {
     const { token } = session;
     const response =
       inline ??
-      (await post("frame", { frame, revision }, attempt.signal, token));
+      (await post(
+        "frame",
+        { frame, revision, pieces: display.pieces !== undefined || undefined },
+        attempt.signal,
+        token,
+      ));
     if (request !== attempt) return;
     if (response.status === 409) return superseded(response, attempt, started);
     if (!response.ok) throw new Error("Picture unavailable");
@@ -308,7 +313,8 @@ export function startScreen(window, send, onView) {
     try {
       image = await display.decode(blob);
     } catch (error) {
-      if (request === attempt && !expired(started)) session.failed = revision;
+      if (request === attempt && !expired(started) && !error.retry)
+        session.failed = revision;
       throw error;
     }
     if (request !== attempt) return;
@@ -412,6 +418,7 @@ export function startScreen(window, send, onView) {
           inlineFrame: size && !background ? true : undefined,
           motion: size && canAnimate() ? true : undefined,
           pointerSeq: size && !background ? marks.seq : undefined,
+          pieces: size && !background ? display.pieces : undefined,
           countdownSeq: size ? display.countdowns.seq : undefined,
           ...(size ? visuals.report() : {}),
           tableMarks: size ? true : undefined,
@@ -458,6 +465,23 @@ export function startScreen(window, send, onView) {
       // Sending a paint receipt is insufficient. Wait for a successful poll
       // on that same frame before fetching any of its overlay images.
       if (visible) visuals.approveFrame(session.frame);
+      // A turn or a move on the picture this screen already shows. It never
+      // extends the lease or acknowledges a paint either.
+      if (visible && data.pieces) {
+        const drawn = await display.receivePieces(data.pieces);
+        if (request !== attempt) return;
+        if (expired(started)) return interrupted();
+        if (!drawn) {
+          session.ack = null;
+          poll();
+          return;
+        }
+      }
+      if (data.state === "pieces") {
+        if (!visible) return interrupted();
+        poll();
+        return;
+      }
       if (data.state === "visual") {
         // A visual-only poll has no playback manifest and grants no lease.
         if (visible) visuals.receive(data.visual, receivedAt, true);

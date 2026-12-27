@@ -25,7 +25,7 @@ struct Copy {
 }
 impl Copy {
     fn current(&self, session: &Session) -> bool {
-        session.revealing && session.revision == self.revision && session.token == self.token
+        session.revealing && session.edition() == self.revision && session.token == self.token
     }
 }
 
@@ -104,7 +104,8 @@ impl Redraw {
         if saved.meta.kind == "encounter" {
             show.reset_encounter(&saved.meta.id);
         }
-        let (mut picture, _, proof) = Picture::after_source_edit(state, &old.scene, &show).ok()?;
+        let (mut picture, _, proof) =
+            Picture::after_source_edit(state, &old.scene, old, &show).ok()?;
         // A pin or turn update must not approve a new handout label,
         // event countdown or battle grid in another layer of the scene.
         if old.geometry.reviewed != picture.geometry.reviewed
@@ -291,7 +292,7 @@ impl<'a> Renewal<'a> {
                 debug_assert!(!s.revealing);
                 copies.push(Copy {
                     slot,
-                    revision: s.revision,
+                    revision: s.edition(),
                     token: s.token.clone(),
                     item: item.clone(),
                     direct,
@@ -388,7 +389,7 @@ impl<'a> Renewal<'a> {
             let mut show = old.show.clone();
             show.reset_day();
             let (mut picture, _, proof) =
-                Picture::after_source_edit(state, &old.scene, &show).ok()?;
+                Picture::after_source_edit(state, &old.scene, old, &show).ok()?;
             if old.geometry.reviewed != picture.geometry.reviewed
                 || !share::scene::prior_to_calendar_edit(
                     state, &old.scene, previous, saved, original,
@@ -484,6 +485,8 @@ impl<'a> Renewal<'a> {
             caller,
             copy.item.owner.as_ref(),
         )?;
+        let mut packed = self.hub.pack_pieces(picture);
+        let fresh = packed.get_mut(copy.slot).and_then(Option::take);
         self.hub.change(|displays, now| {
             let session = &mut displays.slots[copy.slot];
             if displays.stopped
@@ -505,6 +508,12 @@ impl<'a> Renewal<'a> {
                 session.output.source_changed();
                 session.revealing = false;
                 session.changed.send_replace(());
+                Ok(None)
+            } else if session.swap_pieces(&item, fresh.as_ref(), *keep_visuals) {
+                // The TV keeps its picture, so there is no paint to wait for.
+                if *turn_changed {
+                    session.trigger_turn(cue_at);
+                }
                 Ok(None)
             } else {
                 let deadline = session.render_due;
