@@ -56,6 +56,9 @@
 //!   is on for: everyone, the GMs among themselves, the players among
 //!   themselves, or nobody. The host checks it on every send and every
 //!   frame, and again when the GM changes the setting.
+//! - The theory board ([`theories`]) reaches players through its own view and
+//!   never as a page: each player gets the cards they could know of, and no
+//!   sign of the rest. Nobody can put it on a shared screen.
 //! - The party stash ([`stash`]) reaches a player only while its plugin is
 //!   on for them, and then only what the GM offers: a public name, amounts,
 //!   weight and public notes. Its Item page is named only to someone who can
@@ -82,6 +85,7 @@ pub mod safety;
 pub(crate) mod scene;
 pub mod search;
 pub mod stash;
+pub(crate) mod theories;
 
 /// A display receives one verified prepared fragment, never an original,
 /// path or a disk offset selected by the receiver.
@@ -615,7 +619,10 @@ pub(crate) fn screen_handout(state: &AppState, id: &str) -> Result<ScreenHandout
                 .entry(element.meta.id.to_ascii_lowercase())
                 .and_modify(|entry| *entry = None)
                 .or_insert_with(|| Some((version, public)));
-            if element.meta.id == id && !scene::protected(&element.meta.extra) {
+            if element.meta.id == id
+                && !scene::protected(&element.meta.extra)
+                && !theories::kept_from_screens(&element.meta.kind, &element.meta.extra)
+            {
                 source = Some(element);
             }
         })

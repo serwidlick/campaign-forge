@@ -15,6 +15,7 @@
  * once the GM has made that browser a GM.
  */
 import type { SheetPatch } from "./sheet-edits.js";
+import type { TheoryAnswer, TheoryEdit } from "./theories/board.js";
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -1099,6 +1100,11 @@ export const table = {
   /** Player: delete a note you wrote. */
   deleteNote(id: string) {
     return ipc<void>("table_delete_note", { id });
+  },
+  /** Player: start the theory board (no arguments), or make one edit to
+   *  it. Resolves to the host's answer whatever its status. */
+  theories(board: string | null, edit: TheoryEdit | null) {
+    return ipc<TheoryAnswer>("table_theories", { board, edit });
   },
   /** Read the next WebSocket event. A fresh subscription starts with a snapshot. */
   nextEvent(subscribe: boolean) {

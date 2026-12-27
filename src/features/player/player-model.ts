@@ -13,6 +13,7 @@
 import { Lexer, walkTokens, type Token } from "marked";
 import { published } from "@/features/map/fog-model";
 import type { ReadMarks } from "@/lib/read-marks.js";
+import type { TheoryBoard } from "@/lib/theories/board.js";
 import { storage, table } from "@/lib/tauri";
 import { audienceOf } from "@/features/table/players-model";
 import type {
@@ -42,6 +43,8 @@ export interface PlayerSource {
   /** The shared pages with these words in their text. Absent when the host
    *  is too old to search it. */
   search?(query: string): Promise<TextMatch[]>;
+  /** The party's theory board. Only at a joined table. */
+  theories?: TheoryBoard;
   /** Saves the sheet of a character this player owns. */
   updateSheet?(
     id: string,
@@ -251,10 +254,12 @@ export function remoteSource(
   players: PlayerName[] = [],
   readMarks?: ReadMarks,
   canSearch = false,
+  theories?: TheoryBoard,
 ): PlayerSource {
   return {
     elements,
     readMarks,
+    theories,
     readElement: (id) => table.fetchElement(id),
     readAsset: (path) => table.fetchAsset(path),
     search: canSearch ? (query) => table.search(query) : undefined,

@@ -103,9 +103,10 @@ The part between the `---` lines is YAML frontmatter. Keys the app knows:
 | `image`, `width`, `height`, `fit`, `scale`, `grid`, `pins`, `routes`, `territories`, `drawings`, `fog` | map       | See [maps](maps.md). Pins, routes and territories each carry `shared`.                                  |
 | `file`, `fileName`, `fileBytes`                                                                        | document  | The PDF under `assets/docs/`.                                                                           |
 | `author`, `authorName`                                                                                 | note      | The player who wrote it: their player ID, or their table name before pairing, and the name to show.     |
+| `theory`                                                                                               | theory    | The players' board. See [the theory board](#the-theory-board). Players never get the key itself.        |
 | `relations`                                                                                            | all       | How this page relates to others. Players get only the relations you share. See [Relations](#relations). |
 
-Unknown keys are preserved, so other tools can add their own. They stay with you: when you share a page, players' devices receive only keys from this table, and only on the kinds listed. Players never receive a session's `beats`, an encounter's `battle`, a map's `fog`, a quest's `status`, or any page's `secret` or `theory`. They receive [`relations`](#relations) only as described below. In the turn order they get each combatant's name, initiative, conditions and place, and no other numbers or notes. App versions before 0.8.0 do send unknown keys on a shared page, and the oldest also send a quest's `status`, so update every computer that hosts the campaign. The app reserves `secret` and `theory` for future features. A page with a `secret` or `theory` key, or with either as its `type`, cannot be shared. The author of a note can still read it.
+Unknown keys are preserved, so other tools can add their own. They stay with you: when you share a page, players' devices receive only keys from this table, and only on the kinds listed. Players never receive a session's `beats`, an encounter's `battle`, a map's `fog`, a quest's `status`, or any page's `secret` or `theory`. They receive [`relations`](#relations) only as described below. In the turn order they get each combatant's name, initiative, conditions and place, and no other numbers or notes. App versions before 0.8.0 do send unknown keys on a shared page, and the oldest also send a quest's `status`, so update every computer that hosts the campaign. The app reserves `secret` for a future feature. A page with a `secret` or `theory` key, or with either as its `type`, cannot be shared. The author of a note can still read it.
 
 `playerUpdatedAt` appears when your latest edits changed nothing players can see. It holds two times separated by `/`: when players last saw the page change, and the `updatedAt` it was saved with. Players get the first as the page's date, so a private edit does not show. If the second no longer matches `updatedAt`, the app ignores the key. You never need to edit it, and it is safe to delete.
 
@@ -137,6 +138,43 @@ Players receive `element`, `label` and `inverse` of the relations they may see. 
 **Update every computer that hosts this campaign before you host again. Older versions can send private relations to players.** This also applies if you add rows by hand.
 
 A [random table](world-bible.md#random-tables) has `type: random-table` and no keys of its own. The app rolls the first Markdown table in the body, and the heading of its first column says how: dice, `Weight` or equal chances. Rolling never writes to the file. Editing rows in the app rewrites only the lines of those rows.
+
+## The theory board
+
+When players start a [theory board](playing-at-the-table.md#theories), the app writes one page for the whole party:
+
+```markdown
+---
+id: 51c0…
+type: theory
+name: What is going on?
+createdAt: 2026-12-20T19:00:00Z
+updatedAt: 2026-12-20T21:12:40Z
+theory:
+  version: 1
+  for: party
+  cards:
+    - { id: 4be1…, element: 9a1b…, x: 5000, y: 5000, by: 2f6d… }
+    - {
+        id: 97aa…,
+        text: The mayor never leaves the house by day.,
+        x: 5260,
+        y: 5000,
+        by: Jules,
+      }
+  threads:
+    - { id: c03e…, from: 4be1…, to: 97aa…, label: works for, by: Jules }
+---
+```
+
+- A card has either `element`, the `id` of the pinned page, or `text` of up to 280 characters. The page's name and picture are not copied here.
+- `x` and `y` are the middle of the card, in whole numbers from 0 to 10000.
+- A thread joins two cards by their `id`. Its `label` has up to 80 characters and may be empty.
+- `by` is the paired player's `id`, or the name a guest sat down with.
+
+`for: party` is what lets players open the board. Never set `shared: true` on it: current versions ignore that, but a host that does not know the feature would show every pin to everyone.
+
+The app skips a card or thread it cannot read and leaves it in the file, along with keys it does not know and any text below the frontmatter. If `version` is not 1, or a copy of the file shares its `id`, players can read the board but not change it. If there are several party boards, players get the one with the oldest `createdAt`.
 
 ## Campaign settings
 

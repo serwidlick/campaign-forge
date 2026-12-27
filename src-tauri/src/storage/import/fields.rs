@@ -253,8 +253,8 @@ const fn private(id: &'static str, why: &'static str) -> Kind {
     }
 }
 
-/// A quest's `status`, `relations`, `secret` and `theory` are reserved and
-/// deliberately absent.
+/// A quest's `status`, `relations`, `secret` and `theory` stay in the
+/// campaign and are deliberately absent.
 pub(in crate::storage) const KINDS: &[Kind] = &[
     Kind {
         id: "arc",
@@ -418,6 +418,7 @@ pub(in crate::storage) const KINDS: &[Kind] = &[
         fields: &[("when", DATE), ("until", DATE)],
     },
     plain("lore"),
+    private("theory", "The players' theory board stays in the campaign."),
     // Its rows are a Markdown table in the page's text, cleaned as any other.
     plain("random-table"),
 ];

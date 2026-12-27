@@ -1,4 +1,4 @@
-import { Eye, Search } from "lucide-react";
+import { Eye, Lightbulb, Search } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/Button";
@@ -52,6 +52,7 @@ export function PlayerHome({
   showing,
   unread,
   updated,
+  theories,
   narrow,
   onOpen,
   onView,
@@ -68,6 +69,8 @@ export function PlayerHome({
   unread: ElementSummary[];
   /** Pages that changed since this device opened them, by name. */
   updated: ElementSummary[];
+  /** The GM has the theory board on for players. */
+  theories: boolean;
   narrow: boolean;
   onOpen: (id: string) => void;
   onView: (view: PlayerView) => void;
@@ -231,6 +234,23 @@ export function PlayerHome({
                   ))}
                 </ul>
               )}
+            </section>
+          )}
+
+          {theories && (
+            <section className={CARD}>
+              <CardHeader title="Theories" />
+              <p className="text-sm text-ink-400">
+                What the party thinks is going on.
+              </p>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="mt-auto self-start"
+                onClick={() => onView("theories")}
+              >
+                <Lightbulb size={13} /> Open theories
+              </Button>
             </section>
           )}
 

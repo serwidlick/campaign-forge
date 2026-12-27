@@ -11,7 +11,7 @@ import { characterRoleOf, type ElementSummary } from "@/lib/types";
 import { ownsCharacter, ownsNote } from "./player-model";
 
 export type PlayerView =
-  "home" | "character" | "map" | "story" | "lore" | "notes";
+  "home" | "character" | "map" | "story" | "lore" | "notes" | "theories";
 
 /** Who the player is, for "yours first" ordering and ownership checks. */
 export interface Me {
@@ -40,6 +40,8 @@ export const PLAYER_VIEWS: readonly PlayerViewInfo[] = [
   { id: "story", label: "Story", tab: false },
   { id: "lore", label: "What do we know?", short: "Known", tab: true },
   { id: "notes", label: "My notes", tab: true },
+  // Only while the GM has the plugin on for players.
+  { id: "theories", label: "Theories", tab: false },
 ];
 
 export const STORY_KINDS: readonly string[] = [
@@ -62,6 +64,7 @@ export function kindsOfView(view: PlayerView): readonly string[] | null {
     case "notes":
       return ["note"];
     case "home":
+    case "theories":
       return [];
     case "lore":
       return null;
