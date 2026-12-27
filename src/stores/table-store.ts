@@ -5,6 +5,7 @@ import { flushPlayerEditors } from "@/features/player/player-saves";
 import { inTauri, isMobile } from "@/lib/platform";
 import { ReadMarks } from "@/lib/read-marks.js";
 import type { SharedStash } from "@/lib/stash-types";
+import { TheoryBoard } from "@/lib/theories/board.js";
 import { TableGames } from "@/lib/table-games.js";
 import { TableChat, tableStirred } from "@/lib/table-presence.js";
 import { TableSafety } from "@/lib/table-safety.js";
@@ -92,6 +93,8 @@ interface TableState {
    *  Fed with the frames in order, so a list is never taken for complete
    *  when it is not, and never for someone else's. */
   readMarks: ReadMarks | null;
+  /** The party's theory board, while the joined table's GM has it on. */
+  theories: TheoryBoard | null;
 
   error: string | null;
 
@@ -241,6 +244,7 @@ export const useTableStore = create<TableState>((set, get) => {
         get().games?.connected(true);
         get().games?.receive(next);
         if (next.plugins) set({ plugins: next.plugins });
+        get().theories?.receive(next);
         // Every socket and change of person starts over, so a reset without
         // a stash means there is none.
         if (next.stash) set({ stash: next.stash.open ? next.stash : null });
@@ -341,6 +345,7 @@ export const useTableStore = create<TableState>((set, get) => {
         }));
         get().chat?.connected(false);
         get().games?.connected(false);
+        get().theories?.connected(false);
         get().safety?.connected(false);
         await sleep(RETRY_MS + Math.random() * 1000);
       }
@@ -352,6 +357,7 @@ export const useTableStore = create<TableState>((set, get) => {
     loopGeneration += 1;
     get().chat?.dispose();
     get().games?.dispose();
+    get().theories?.dispose();
     get().safety?.dispose();
     set({
       chat: null,
@@ -362,6 +368,7 @@ export const useTableStore = create<TableState>((set, get) => {
       plugins: [],
       stash: null,
       readMarks: null,
+      theories: null,
     });
     if (get().session?.gm) exitGm();
     set({
@@ -388,6 +395,7 @@ export const useTableStore = create<TableState>((set, get) => {
     const generation = ++loopGeneration;
     get().chat?.dispose();
     get().games?.dispose();
+    get().theories?.dispose();
     get().safety?.dispose();
     // Seated as joined, so a pairing in the first frame is seen as one.
     const readMarks = new ReadMarks();
@@ -423,6 +431,9 @@ export const useTableStore = create<TableState>((set, get) => {
       plugins: [],
       stash: null,
       readMarks,
+      theories: new TheoryBoard({
+        send: (board, edit) => table.theories(board, edit),
+      }),
     });
     set({
       session,
@@ -457,6 +468,7 @@ export const useTableStore = create<TableState>((set, get) => {
     plugins: [],
     stash: null,
     readMarks: null,
+    theories: null,
     hosting: null,
     hostBusy: false,
     remindBeforeHosting: loadBackupReminder(),

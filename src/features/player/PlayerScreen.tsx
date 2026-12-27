@@ -1,4 +1,4 @@
-import { ArrowLeft, Eye, Plus, Search, X } from "lucide-react";
+import { ArrowLeft, Eye, Lightbulb, Plus, Search, X } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -36,7 +36,6 @@ import {
   ELEMENT_KINDS,
   characterRoleOf,
   elementIdFromHref,
-  kindById,
   roleById,
   type Element,
   type ElementSummary,
@@ -66,10 +65,17 @@ import { StatBlockView } from "@/features/templates/StatBlockView";
 import { useTableCharacterShortcuts } from "@/features/table/table-character-shortcuts";
 import { useRemoteBack } from "@/features/table/use-remote-back";
 
+import {
+  PinToTheories,
+  PlayerTheories,
+} from "@/features/theories/PlayerTheories";
+import { useTheories } from "@/features/theories/use-theories";
+
 import { PlayerHome } from "./PlayerHome";
 import { PlayerMap } from "./PlayerMap";
 import { NewDot, PlayerRail, PlayerTabs, UpdatedMark } from "./PlayerNav";
 import { PlayerNoteEditor } from "./PlayerNoteEditor";
+import { PlayerRelations } from "./PlayerRelations";
 import {
   noteAuthorLabel,
   ownerLabel,
@@ -84,9 +90,11 @@ import { useTextSearch } from "./use-text-search";
 import {
   PLAYER_VIEWS,
   changedPages,
+  clueGroups,
   defaultSelection,
   hitPoints,
   inView,
+  kindForPlayers,
   kindsOfView,
   ownCharacter,
   unreadPages,
@@ -189,6 +197,10 @@ export function PlayerScreen({
   const [noteTitle, setNoteTitle] = useState<string | null>(null);
   const [creatingNote, setCreatingNote] = useState(false);
   const [noteError, setNoteError] = useState<string | null>(null);
+
+  const theories = useTheories(source.theories) !== null;
+  // The GM switched the board off while it was open.
+  if (view === "theories" && !theories) setView("home");
 
   const elements = source.elements;
   const me = useMemo(
@@ -547,6 +559,46 @@ export function PlayerScreen({
     </div>
   );
 
+  const row = (e: ElementSummary) => (
+    <li key={e.id}>
+      <button
+        type="button"
+        onClick={() => open(e.id)}
+        className={`flex w-full items-center gap-3 px-4 py-2 text-left transition-colors ${
+          e.id === selectedId ? "bg-ink-700/60" : "hover:bg-ink-800"
+        }`}
+      >
+        <Portrait
+          path={portraitOf(e)}
+          name={e.name}
+          kind={e.type}
+          size={30}
+          scope="player"
+          load={source.readAsset}
+        />
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm text-ink-100">{displayName(e)}</div>
+          <div className="truncate text-[11px] text-ink-500">
+            {rowSubtitle(e, source)}
+          </div>
+        </div>
+        {unreadIds.has(e.id) ? (
+          <NewDot />
+        ) : (
+          changedIds.has(e.id) && <UpdatedMark />
+        )}
+      </button>
+    </li>
+  );
+  const groups = kindFilter === "secret" ? clueGroups(visible, elements) : [];
+  const theoryArea = view === "theories" && (
+    <PlayerTheories
+      source={source}
+      onOpen={(id) => void open(id)}
+      onBack={() => void go("home")}
+    />
+  );
+
   const list = (
     <ul className="flex-1 overflow-y-auto py-1">
       {visible.length === 0 && (
@@ -554,39 +606,17 @@ export function PlayerScreen({
           {emptyList}
         </li>
       )}
-      {visible.map((e) => (
-        <li key={e.id}>
-          <button
-            type="button"
-            onClick={() => open(e.id)}
-            className={`flex w-full items-center gap-3 px-4 py-2 text-left transition-colors ${
-              e.id === selectedId ? "bg-ink-700/60" : "hover:bg-ink-800"
-            }`}
-          >
-            <Portrait
-              path={portraitOf(e)}
-              name={e.name}
-              kind={e.type}
-              size={30}
-              scope="player"
-              load={source.readAsset}
-            />
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-sm text-ink-100">
-                {displayName(e)}
-              </div>
-              <div className="truncate text-[11px] text-ink-500">
-                {rowSubtitle(e, source)}
-              </div>
-            </div>
-            {unreadIds.has(e.id) ? (
-              <NewDot />
-            ) : (
-              changedIds.has(e.id) && <UpdatedMark />
-            )}
-          </button>
-        </li>
-      ))}
+      {/* One unnamed group would only say that nothing is known of it. */}
+      {groups.some((g) => g.session)
+        ? groups.map(({ session, clues }) => (
+            <li key={session?.id ?? ""}>
+              <h2 className="px-4 pt-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-ink-500">
+                {session ? displayName(session) : "No session"}
+              </h2>
+              <ul>{clues.map(row)}</ul>
+            </li>
+          ))
+        : visible.map(row)}
       {inText.status !== "idle" && (
         <TextMatches
           hits={textHits}
@@ -636,7 +666,7 @@ export function PlayerScreen({
         k.family === family.id &&
         (kinds === null || kinds.includes(k.id)) &&
         (counts.get(k.id) ?? 0) > 0,
-    ),
+    ).map((k) => kindForPlayers(k.id)),
   })).filter(({ kinds }) => kinds.length > 0);
   // One kind needs no filter strip; "What do we know?" has its own column.
   const chips = view !== "lore" && families.flatMap((f) => f.kinds).length > 1;
@@ -649,6 +679,7 @@ export function PlayerScreen({
       showing={showing}
       unread={unread}
       updated={changed}
+      theories={theories}
       narrow={narrow}
       onOpen={open}
       onView={go}
@@ -679,7 +710,7 @@ export function PlayerScreen({
         The GM is showing <strong>{offered.name}</strong>
         <span className="text-amber-200/70">
           {" "}
-          · {kindById(offered.type).label}
+          · {kindForPlayers(offered.type).label}
         </span>
       </span>
       <Button
@@ -761,6 +792,8 @@ export function PlayerScreen({
               )}
               {home}
             </div>
+          ) : theoryArea ? (
+            theoryArea
           ) : selectedId ? (
             /* Phone, reading: the reader fills the screen, with a way back. */
             <main
@@ -797,6 +830,15 @@ export function PlayerScreen({
                     {viewLabel}
                   </h1>
                 </div>
+                {theories && view === "lore" && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => void go("theories")}
+                  >
+                    <Lightbulb size={13} /> Theories
+                  </Button>
+                )}
                 {!banner && exitControls}
               </header>
               {(chips || view === "lore") && kindChips}
@@ -813,6 +855,7 @@ export function PlayerScreen({
             view={view}
             counts={railCounts}
             unread={unread.length}
+            theories={theories}
             title={title}
             subtitle={subtitle}
             status={
@@ -841,6 +884,8 @@ export function PlayerScreen({
             >
               {home}
             </main>
+          ) : theoryArea ? (
+            theoryArea
           ) : (
             <>
               {view === "lore" && (
@@ -929,7 +974,7 @@ function rowSubtitle(e: ElementSummary, source: PlayerSource): string {
   const what =
     sheet && (sheet.class || sheet.species)
       ? sheetSummary(sheet)
-      : kindById(e.type).label;
+      : kindForPlayers(e.type).label;
   const parts = [what];
   if (sheet?.owner && characterRoleOf(e) === "pc") {
     parts.push(
@@ -1075,7 +1120,7 @@ function PlayerElementView({
         />
         <div className="min-w-0 flex-1">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-500">
-            {kindById(element.type).label}
+            {kindForPlayers(element.type).label}
           </div>
           <h2 className="mt-0.5 font-serif text-2xl font-semibold text-ink-100">
             {typedName ?? element.name}
@@ -1108,6 +1153,7 @@ function PlayerElementView({
             </dl>
           )}
         </div>
+        <PinToTheories source={source} pageId={element.id} />
       </header>
 
       <div className="flex-1 overflow-y-auto px-4 py-5 md:px-8 md:py-6">
@@ -1258,6 +1304,12 @@ function PlayerElementView({
             )
           )}
 
+          <PlayerRelations
+            id={element.id}
+            elements={elements}
+            onOpen={onOpen}
+          />
+
           {mentionedIn.length > 0 && (
             <section>
               <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-500">
@@ -1320,6 +1372,16 @@ function detailsFor(
     case "arc":
       out.push({ label: "Status", value: readArc(element).status });
       break;
+    case "secret": {
+      const session = byId.get(String(element.learnedIn));
+      if (session?.type === "session")
+        out.push({
+          label: "Learned in",
+          value: displayName(session),
+          link: session.id,
+        });
+      break;
+    }
     case "note": {
       const by = noteAuthorLabel(element, players);
       if (by) out.push({ label: "By", value: by });

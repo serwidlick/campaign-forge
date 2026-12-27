@@ -1,4 +1,4 @@
-import { Eye, Search } from "lucide-react";
+import { Eye, Lightbulb, Search } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/Button";
@@ -18,7 +18,7 @@ import {
   sheetSummary,
   signed,
 } from "@/features/templates/dnd5e-model";
-import { kindById, type ElementSummary, type RosterEntry } from "@/lib/types";
+import { type ElementSummary, type RosterEntry } from "@/lib/types";
 import { useTableRoster } from "@/stores/table-store";
 
 import { ownerLabel, ownsCharacter, type PlayerSource } from "./player-model";
@@ -26,6 +26,7 @@ import {
   byName,
   greeting,
   hitPoints,
+  kindForPlayers,
   ownCharacter,
   partyCharacters,
   sharedMaps,
@@ -52,6 +53,7 @@ export function PlayerHome({
   showing,
   unread,
   updated,
+  theories,
   narrow,
   onOpen,
   onView,
@@ -68,6 +70,8 @@ export function PlayerHome({
   unread: ElementSummary[];
   /** Pages that changed since this device opened them, by name. */
   updated: ElementSummary[];
+  /** The GM has the theory board on for players. */
+  theories: boolean;
   narrow: boolean;
   onOpen: (id: string) => void;
   onView: (view: PlayerView) => void;
@@ -163,7 +167,7 @@ export function PlayerHome({
                 {showing.name}
               </h2>
               <p className="text-xs text-ink-400">
-                {kindById(showing.type).label}
+                {kindForPlayers(showing.type).label}
                 {showing.tags.length > 0 ? ` · ${showing.tags.join(", ")}` : ""}
               </p>
               <div className="mt-1">
@@ -234,6 +238,23 @@ export function PlayerHome({
             </section>
           )}
 
+          {theories && (
+            <section className={CARD}>
+              <CardHeader title="Theories" />
+              <p className="text-sm text-ink-400">
+                What the party thinks is going on.
+              </p>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="mt-auto self-start"
+                onClick={() => onView("theories")}
+              >
+                <Lightbulb size={13} /> Open theories
+              </Button>
+            </section>
+          )}
+
           {shared.length > 0 && (
             <section className={CARD}>
               <CardHeader
@@ -279,7 +300,7 @@ export function PlayerHome({
                     </button>
                     <span className="shrink-0 text-xs text-ink-500">
                       {updated.includes(e) && "Updated · "}
-                      {kindById(e.type).label}
+                      {kindForPlayers(e.type).label}
                     </span>
                   </li>
                 ))}

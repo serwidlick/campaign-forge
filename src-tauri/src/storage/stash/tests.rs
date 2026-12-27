@@ -1087,11 +1087,20 @@ fn public_names_do_not_give_a_private_page_away() {
         json!({}),
         json!({"shared":true,"audience":[MIRA]}),
         json!({"shared":true,"audience":"Mira"}),
-        json!({"shared":true,"secret":true}),
     ] {
         let id = item("Ring of Doom", private);
         assert_eq!(named(&id, json!(null)), "Unidentified item");
     }
+    // The app adds no such key to an Item, but a file can have one.
+    let id = item("Ring of Doom", json!({"shared":true}));
+    let path = t.state.read_element(&id).unwrap().meta.path;
+    let path = t.root.path().join(path);
+    let text = std::fs::read_to_string(&path).unwrap();
+    let marked = text.replacen("shared: true", "shared: true\nsecret: true", 1);
+    assert_ne!(text, marked);
+    std::fs::write(&path, marked).unwrap();
+    t.state.refresh_table().unwrap();
+    assert_eq!(named(&id, json!(null)), "Unidentified item");
     t.state.delete_element(&open).unwrap();
     let view = t.state.read_stash().unwrap();
     let entry = view

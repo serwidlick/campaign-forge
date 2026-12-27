@@ -15,6 +15,7 @@ import { Button } from "@/components/Button";
 import { useElementDraft } from "@/features/bible/use-element-draft";
 import type { Element } from "@/lib/types";
 import { JournalSection } from "@/features/journal/JournalSection";
+import { SessionSecrets } from "@/features/secrets/SessionSecrets";
 import { OpenPrep } from "@/features/prep/open-prep";
 import { useCampaignStore } from "@/stores/campaign-store";
 
@@ -248,6 +249,7 @@ export function SessionPanel({ element }: { element: Element }) {
           ))}
         </ol>
       )}
+      <SessionSecrets sessionId={element.id} />
       <JournalSection scope={{ type: "session", id: element.id }} />
     </section>
   );

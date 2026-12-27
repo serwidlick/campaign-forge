@@ -4,6 +4,7 @@ mod media_browser;
 mod pictures;
 #[cfg(desktop)]
 mod playback;
+mod relations;
 
 // All normal fixture calls use a current client. Keep explicitly supplied
 // stale revisions intact when testing rejection.

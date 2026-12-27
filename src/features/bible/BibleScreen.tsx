@@ -7,6 +7,8 @@ import {
   Eye,
   FileArchive,
   Inbox,
+  KeyRound,
+  Lightbulb,
   Library,
   PanelsTopLeft,
   Puzzle,
@@ -45,6 +47,9 @@ import { ImproviseNpc } from "@/features/improvise/ImproviseNpc";
 import { JournalList } from "@/features/journal/JournalList";
 import { isShared, localPreviewSource } from "@/features/player/player-model";
 import { PluginsScreen } from "@/features/plugins/PluginsScreen";
+import { audienceIn, onForGm } from "@/features/plugins/plugin-model";
+import { GmTheories } from "@/features/theories/GmTheories";
+import { THEORIES, THEORY_KIND } from "@/features/theories/theory-model";
 import { StashLinks } from "@/features/stash/stash-links";
 import { useStashPreview } from "@/features/stash/use-stash-preview";
 import { StashSync } from "@/features/stash/StashSync";
@@ -52,6 +57,7 @@ import { portraitOf } from "@/features/images/portrait-model";
 import { OpenPrep } from "@/features/prep/open-prep";
 import { AUTO_PREP, type PrepChoice } from "@/features/prep/prep-model";
 import { SceneDialog } from "@/features/scenes/SceneDialog";
+import { useSecretsSupported } from "@/features/secrets/use-secrets";
 import { HostPanel, StartHosting } from "@/features/table/HostPanel";
 import { ScreenControls } from "@/features/table/ScreenControls";
 import { newItem, newScene, type Scene } from "@/features/scenes/model";
@@ -84,6 +90,7 @@ import { storage } from "@/lib/tauri";
 import {
   DEFAULT_CHARACTER_ROLE,
   ELEMENT_FAMILIES,
+  CREATABLE_KINDS,
   ELEMENT_KINDS,
   filterNames,
   filtersForKind,
@@ -142,6 +149,9 @@ const PackExportPanel = deferredPanel(() =>
 const PrepPanel = deferredPanel(() =>
   import("@/features/prep/PrepPanel").then((m) => m.PrepPanel),
 );
+const SecretsView = deferredPanel(() =>
+  import("@/features/secrets/SecretsView").then((m) => m.SecretsView),
+);
 const ScenesPanel = deferredPanel(() =>
   import("@/features/scenes/ScenesPanel").then((m) => m.ScenesPanel),
 );
@@ -191,11 +201,13 @@ export function BibleScreen() {
     | "journal"
     | "table"
     | "plugins"
+    | "theories"
     | "import"
     | "vault"
     | "pack"
     | "export"
     | "prep"
+    | "secrets"
     | "captures"
     | "loose-ends"
     | "trash"
@@ -207,6 +219,7 @@ export function BibleScreen() {
   const setLanding = useCampaignStore((s) => s.setLanding);
   useEffect(() => setLanding(null), [setLanding]);
   const hosting = useTableStore((s) => s.hosting);
+  const secretsSupported = useSecretsSupported();
   const [connecting, setConnecting] = useState(false);
   const [screenOpen, setScreenOpen] = useState<string | null>(null);
   const [workspace, setWorkspace] = useState<{
@@ -272,13 +285,15 @@ export function BibleScreen() {
           v === "graph" ||
           v === "table" ||
           v === "plugins" ||
+          v === "theories" ||
           v === "import" ||
           v === "vault" ||
           v === "pack" ||
           v === "export" ||
           v === "prep" ||
           v === "loose-ends" ||
-          v === "captures"
+          v === "captures" ||
+          v === "secrets"
             ? "elements"
             : v,
         );
@@ -544,6 +559,9 @@ export function BibleScreen() {
     return out;
   }, [bodyHits, visible, elements, filter, query]);
 
+  // Players make the theory board, at the table.
+  const noNew = filter?.kind === THEORY_KIND;
+  const theoriesForGm = onForGm(audienceIn(campaign, THEORIES));
   const creatingKind = filter?.kind ?? newKind;
   // Inside the player characters or NPCs list the role is implied; on
   // "Everything" or "Characters" a new character is an NPC unless chosen.
@@ -559,6 +577,14 @@ export function BibleScreen() {
     if (!newName?.trim()) return;
     if (creatingKind === "character") {
       await createCharacter(creatingRole);
+      return;
+    }
+    if (creatingKind === "secret" && !secretsSupported) {
+      useCampaignStore
+        .getState()
+        .setError(
+          "The computer hosting this campaign runs an older version. Update it before you add secrets.",
+        );
       return;
     }
     await createElement(creatingKind, newName.trim());
@@ -779,6 +805,13 @@ export function BibleScreen() {
             onClick={() => setView("graph")}
           />
           <RailButton
+            label="Secrets"
+            icon={<KeyRound size={18} />}
+            title="What the players do not know yet"
+            active={view === "secrets"}
+            onClick={() => setView("secrets")}
+          />
+          <RailButton
             label="Journal"
             icon={<BookOpen size={18} />}
             active={view === "journal"}
@@ -830,6 +863,17 @@ export function BibleScreen() {
             tone={agentOpen ? "accent" : "default"}
             onClick={toggleAgent}
           />
+          {theoriesForGm && (
+            <RailButton
+              label="Theories"
+              icon={<Lightbulb size={18} />}
+              title="The players’ theory board"
+              active={view === "theories"}
+              onClick={() =>
+                setView((v) => (v === "theories" ? "elements" : "theories"))
+              }
+            />
+          )}
           <RailButton
             label="Plugins"
             icon={<Puzzle size={18} />}
@@ -909,7 +953,11 @@ export function BibleScreen() {
                   <div className="px-2 text-[10px] font-semibold uppercase tracking-wider text-ink-600">
                     {family.label}
                   </div>
-                  {ELEMENT_KINDS.filter((k) => k.family === family.id)
+                  {ELEMENT_KINDS.filter(
+                    (k) =>
+                      k.family === family.id &&
+                      (!k.builtIn || (counts.get(k.id) ?? 0) > 0),
+                  )
                     .flatMap((k) => filtersForKind(k.id))
                     .map((f) => (
                       <KindRow
@@ -1000,6 +1048,7 @@ export function BibleScreen() {
                   </div>
                   <Button
                     size="sm"
+                    disabled={noNew}
                     onClick={openNewForm}
                     aria-label="New element"
                   >
@@ -1019,7 +1068,7 @@ export function BibleScreen() {
                   />
                 </div>
 
-                {newName !== null && (
+                {newName !== null && !noNew && (
                   <form
                     onSubmit={handleCreate}
                     className="border-b border-ink-800 px-3 py-2"
@@ -1042,8 +1091,10 @@ export function BibleScreen() {
                         >
                           {ELEMENT_FAMILIES.map((family) => (
                             <optgroup key={family.id} label={family.label}>
-                              {ELEMENT_KINDS.filter(
-                                (k) => k.family === family.id,
+                              {CREATABLE_KINDS.filter(
+                                (k) =>
+                                  k.family === family.id &&
+                                  (k.id !== "secret" || secretsSupported),
                               ).map((k) => (
                                 <option key={k.id} value={k.id}>
                                   {k.label}
@@ -1136,31 +1187,35 @@ export function BibleScreen() {
                   ? "Table"
                   : view === "plugins"
                     ? "Plugins"
-                    : view === "graph"
-                      ? "Graph"
-                      : view === "timeline"
-                        ? "Timeline"
-                        : view === "journal"
-                          ? "Journal"
-                          : view === "import"
-                            ? "Import a PDF"
-                            : view === "vault"
-                              ? "Import a vault"
-                              : view === "pack"
-                                ? "Import an adventure pack"
-                                : view === "export"
-                                  ? "Make an adventure pack"
-                                  : view === "prep"
-                                    ? "Prep next session"
-                                    : view === "loose-ends"
-                                      ? "Loose ends"
-                                      : view === "captures"
-                                        ? "Captures"
-                                        : view === "trash"
-                                          ? "Recently deleted"
-                                          : filter
-                                            ? filterNames(filter).plural
-                                            : "Everything"}
+                    : view === "theories"
+                      ? "Theories"
+                      : view === "graph"
+                        ? "Graph"
+                        : view === "timeline"
+                          ? "Timeline"
+                          : view === "journal"
+                            ? "Journal"
+                            : view === "import"
+                              ? "Import a PDF"
+                              : view === "vault"
+                                ? "Import a vault"
+                                : view === "pack"
+                                  ? "Import an adventure pack"
+                                  : view === "export"
+                                    ? "Make an adventure pack"
+                                    : view === "prep"
+                                      ? "Prep next session"
+                                      : view === "loose-ends"
+                                        ? "Loose ends"
+                                        : view === "captures"
+                                          ? "Captures"
+                                          : view === "secrets"
+                                            ? "Secrets"
+                                            : view === "trash"
+                                              ? "Recently deleted"
+                                              : filter
+                                                ? filterNames(filter).plural
+                                                : "Everything"}
               </span>
               <span className="flex-1" />
               {view === "elements" &&
@@ -1262,6 +1317,8 @@ export function BibleScreen() {
                   />
                 ) : view === "plugins" ? (
                   <PluginsScreen onClose={() => setView("elements")} />
+                ) : view === "theories" && theoriesForGm ? (
+                  <GmTheories onOpen={(id) => void navigate(id)} />
                 ) : view === "graph" ? (
                   <GraphPanel />
                 ) : view === "import" ? (
@@ -1287,6 +1344,8 @@ export function BibleScreen() {
                     key={`${campaign.id}:${campaign.path}`}
                     onClose={() => setView("elements")}
                   />
+                ) : view === "secrets" ? (
+                  <SecretsView onClose={() => setView("elements")} />
                 ) : calendarOpen && view === "timeline" ? (
                   <CalendarSettings onClose={() => setCalendarOpen(false)} />
                 ) : reviewOpen && view === "timeline" ? (

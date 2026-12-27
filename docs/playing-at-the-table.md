@@ -11,6 +11,7 @@ Choose who can open a page on their own device before making it shared. The GM c
 - An unprotected [map](maps.md#sharing-a-map) shares its whole image. Set up **Fog of war** before sharing to keep undiscovered areas covered. Pins, routes and territories have their own **Shared** checkboxes.
 - A Markdown mention of a private, restricted or missing page appears as **(hidden)** for anyone who cannot open it. Public links keep their labels. Check names you have typed as ordinary text separately.
 - Session **beats** stay private even when the session is shared.
+- A [secret](world-bible.md#secrets) is never shared. Players get a **Clue** with the title and text you wrote for them when you record that they learned it.
 - A shared picture or PDF can expose the complete file. The body rules below do not hide content inside it.
 
 ### Secure table connections
@@ -38,6 +39,19 @@ Write `## Players know` on its own line. The section ends at the next heading of
 The host ignores heading examples inside fenced code. If the only marker is inside a fence, if there are multiple public headings, or if the boundaries are ambiguous, the host withholds the body. Keep one clear heading outside lists, quotes and code. The author of a player note keeps the full text for editing.
 
 Player backlinks come from the visible part of the body only.
+
+### Shared relations
+
+A [relation](world-bible.md#relations) reaches a player only when its **Players can see this** box is ticked and that player can open both pages. It then shows under **Relations** on both, above **Mentioned in**. Both wordings are sent, so check the two of them for spoilers.
+
+- Sharing a relation does not share either page, and sharing a page does not share its relations. New relations are private.
+- If one page is private, or its audience leaves a player out, that player is not told that a relation exists. The row tells you what is holding it back.
+- Making a page or a relation private removes it from players' devices straight away.
+- Maps with fog of war never send relations, from either end.
+- Relations are not drawn on TVs, projectors or in exports.
+- A player who writes a note cannot see relations you add to it unless you share them.
+
+Update every computer that hosts this campaign before you host again. Older versions can send private relations to players.
 
 ### Preview as a player
 
@@ -561,6 +575,10 @@ A page you have read is marked **Updated** when what you can see of it changes, 
 
 Clearing the browser's data, changing device or reaching the table at a different address starts again with nothing marked. A browser that blocks site storage, as some private windows do, shows no marks at all. The GM's **Preview** never shows them either.
 
+### Clues
+
+What you have learned of the GM's [secrets](world-bible.md#secrets) is under **Clues** in **What do we know?**. Clues are grouped by the session you learned them in, if the GM shares that session. Only you see the clues you learned alone.
+
 ### Who is at the table
 
 Everyone at the table, the GM included, sees a bubble for each person along the left edge of the screen (the bottom edge on a phone held upright): their initials, in a colour that stays the same for them on every device. A green dot means they are here; a crown marks the GM and any player the GM has made a GM. The bubbles stay put as you move between pages, and the page makes room for them along that edge so they do not cover its buttons. Hover over a bubble to see the name, or press it to open that person's card. When there are more people than fit, a **+N** bubble shows the rest.
@@ -641,11 +659,12 @@ Plugins are extras built into the app. Each one starts **Off** in every campaign
 - **GM only**: you and anyone seated as a GM.
 - **Players only**: the players, and no GM.
 
-| Plugin      | What it does                                                                        | Where players find it                                                      |
-| ----------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Dice tray   | Dice to roll on your own device. Nobody else sees the result, and nothing is saved. | A button in the banner of the app. The phone browser page doesn't have it. |
-| Chat        | [Messages](#messages) for everyone and in private.                                  | The bubbles.                                                               |
-| Party stash | [Loot and coins](#party-stash) you offer and players take.                          | A button in the banner of the app and at the top of the phone page.        |
+| Plugin      | What it does                                                                        | Where players find it                                                                     |
+| ----------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Dice tray   | Dice to roll on your own device. Nobody else sees the result, and nothing is saved. | A button in the banner of the app. The phone browser page doesn't have it.                |
+| Chat        | [Messages](#messages) for everyone and in private.                                  | The bubbles.                                                                              |
+| Party stash | [Loot and coins](#party-stash) you offer and players take.                          | A button in the banner of the app and at the top of the phone page.                       |
+| Theories    | [A shared board](#theories) of what the players think is going on.                  | **Theories** in the sidebar or on **Home**, and a button in the header of the phone page. |
 
 Your choice is saved with the campaign and reaches players at once. A player who has a plugin open when you switch it off sees it close.
 
@@ -715,6 +734,29 @@ If an item has a page that you can open, **Open page** shows it, and so does **O
 #### Campaigns without D&D sheets
 
 In a campaign with generic rules nothing is written to a character. The stash itself keeps who holds what, and players need a paired device to take things. Name your own coins under **Coins, separated by commas**, such as crowns or credits. If you switch the campaign to D&D 5e later, those coins stay in the stash, but a sheet has no place for them until you enter them again as pp, gp, ep, sp or cp.
+
+### Theories
+
+Players can keep a shared board of what they think is going on. The GM switches it on in [**Plugins**](#plugins) under **Theories**, for **Everyone** or **Players only**. It starts off. **GM only** counts as off for players.
+
+> Update every computer that hosts this campaign. On an older version, sharing the board's page shows every pin to everyone.
+
+There is one board for the party. Players open it from **Theories** in the sidebar. On a phone it is on **Home** and in **Known**, and in the phone browser page it is a button in the header. Any player at the table can press **Start a board**. If two people press it together, they get the same board. Everyone at the table can edit it, and the GM can read it.
+
+- **Write a card** adds a thought of up to 280 characters. It is shown exactly as typed, without formatting or links.
+- **Pin a page** adds a page that is shared with you. In the app and the phone browser page, an open page also has **Pin to theories**. A page can be pinned once.
+- **Connect to…** joins two cards with a thread, which can carry a label of up to 80 characters. In the board view you can also drag from the dot on a card's edge to another card. Two cards can have one thread between them.
+- **Remove** takes away a card with its threads, or a single thread. It never touches the pinned page. Anyone can remove any card they can see. **Undo** puts back the last thing you removed on this device, until you leave or the GM stops hosting.
+
+Each card says who added it. Changes reach everyone at once, and two people can work on the board at the same time. If your connection drops, you can read the board and it takes edits again once you are back.
+
+**List** and **Board** show the same cards. The list is what a phone or TV starts with. In the board view, drag cards to move them, drag the background to pan, and scroll or pinch to zoom. With a keyboard or a TV remote, press Enter or OK on a card to select it, use the arrows to move it, press again for its actions, and press Escape or Back to let go. The phone browser page has the list only, so cards cannot be moved there.
+
+**What others see.** A pin only appears for people who can open its page. For everyone else the card and its threads are not there at all, and nothing says that something is missing. Pinning a page never shares it. If the GM stops sharing a page, its card disappears for the players who lost it and comes back if the page does. Written cards and their labels are visible to everybody at the table, so be careful what you type about a page that only you can open.
+
+A board holds up to 200 cards and 400 threads, counting only the ones you can see.
+
+**For the GM.** **Theories** in your sidebar opens the board, with or without a table running. You can read it and open the pinned pages, but not change it. A dashed card is one that some players cannot see; select it to see who can. **Delete…** moves the board to Recently deleted, where you can restore it. The sidebar button is hidden while the plugin is set to **Players only**, though the board's page stays in your campaign like any other. Switching the plugin off keeps the board for when you switch it on again. The board cannot be shared, sent to a screen or used in a scene.
 
 ## Players and devices
 

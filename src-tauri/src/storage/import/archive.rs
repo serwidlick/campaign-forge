@@ -54,7 +54,8 @@ pub(in crate::storage) fn limit(name: &str) -> Option<u64> {
     match Place::of(name)? {
         Place::Page => {
             let kind = name.split('/').nth(1)?;
-            super::fields::kind(kind).map(|_| MAX_TEXT)
+            let open = super::fields::kind(kind).is_some_and(|k| k.private.is_none());
+            open.then_some(MAX_TEXT)
         }
         Place::Scene | Place::Media => Some(MAX_TEXT),
         Place::Picture => Some(MAX_IMAGE_BYTES as u64),

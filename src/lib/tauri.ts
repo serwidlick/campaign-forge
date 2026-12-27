@@ -15,6 +15,7 @@
  * once the GM has made that browser a GM.
  */
 import type { SheetPatch } from "./sheet-edits.js";
+import type { TheoryAnswer, TheoryEdit } from "./theories/board.js";
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -54,6 +55,7 @@ import type {
   ImportHistory,
   ImportProgress,
   ImportReport,
+  Learners,
   NoteInput,
   PdfSlice,
   PdfText,
@@ -66,6 +68,8 @@ import type {
   ScreenRequest,
   ScreenStatus,
   SearchHit,
+  SecretOp,
+  SecretPreview,
   StoredConversation,
   TableChange,
   TableCommand,
@@ -732,6 +736,21 @@ export const storage = {
     return call<Element>("save_element", { input });
   },
 
+  /** One change to a secret's private record. Repeating it is harmless. */
+  editSecret(input: { campaignId: string; id: string; op: SecretOp }) {
+    return call<Element>("edit_secret", { input });
+  },
+
+  /** What sending a secret would show each of these people. */
+  previewSecret(id: string, by: Learners) {
+    return call<SecretPreview>("preview_secret", { id, by });
+  },
+
+  /** A player without a device. The caller's id makes a retry harmless. */
+  addPlayer(id: string, name: string) {
+    return call<PlayerRecord>("add_player", { id, name });
+  },
+
   /** Calls `handler` whenever the open campaign's files change outside this
    *  window (sync client, another program, a player at the table), or, as a
    *  GM at someone's table, whenever the hosting machine's files change. */
@@ -1099,6 +1118,11 @@ export const table = {
   /** Player: delete a note you wrote. */
   deleteNote(id: string) {
     return ipc<void>("table_delete_note", { id });
+  },
+  /** Player: start the theory board (no arguments), or make one edit to
+   *  it. Resolves to the host's answer whatever its status. */
+  theories(board: string | null, edit: TheoryEdit | null) {
+    return ipc<TheoryAnswer>("table_theories", { board, edit });
   },
   /** Read the next WebSocket event. A fresh subscription starts with a snapshot. */
   nextEvent(subscribe: boolean) {

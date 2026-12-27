@@ -38,11 +38,18 @@
 //!   the only player who may change or delete them; sharing one sends it
 //!   to everyone like any other element. The GM sees every note.
 //! - Pages for secrets and player theories are the GM's, by kind or by
-//!   frontmatter key, whatever their sharing says. Those keys, `relations`
-//!   and a `status` that isn't part of play, such as a quest's, never reach
-//!   a player. Hosts must know the rule a release before a feature writes
-//!   the key: a remote GM only sets a quest's status on one that reports
+//!   frontmatter key, whatever their sharing says. Those keys and a
+//!   `status` that isn't part of play, such as a quest's, never reach a
+//!   player. Hosts must know the rule a release before a feature writes the
+//!   key: a remote GM only sets a quest's status on one that reports
 //!   `questStatusV1`.
+//! - A relation ([`relations`]) needs its own `shared: true`, no audience,
+//!   valid wording, and a viewer who can see the pages at both ends. Only
+//!   its target and its two wordings are sent, never that one was withheld.
+//! - A secret reaches the players the GM has sent it to as a page of its
+//!   own making ([`secrets`]). For links on any other page it stays hidden:
+//!   what a viewer may open and what they may be told about elsewhere are
+//!   two sets, and [`shared_ids`] is the second.
 //! - Who is at the table ([`roster`]) is public to everyone there: display
 //!   names (cleaned and cut short), roles and here/away. Never tokens,
 //!   connection ids, devices or timestamps.
@@ -53,6 +60,9 @@
 //!   is on for: everyone, the GMs among themselves, the players among
 //!   themselves, or nobody. The host checks it on every send and every
 //!   frame, and again when the GM changes the setting.
+//! - The theory board ([`theories`]) reaches players through its own view and
+//!   never as a page: each player gets the cards they could know of, and no
+//!   sign of the rest. Nobody can put it on a shared screen.
 //! - The party stash ([`stash`]) reaches a player only while its plugin is
 //!   on for them, and then only what the GM offers: a public name, amounts,
 //!   weight and public notes. Its Item page is named only to someone who can
@@ -73,11 +83,14 @@ mod handout;
 mod map;
 mod markdown;
 pub mod plugins;
+mod relations;
 pub mod roster;
 pub mod safety;
 pub(crate) mod scene;
 pub mod search;
+pub mod secrets;
 pub mod stash;
+pub(crate) mod theories;
 
 /// A display receives one verified prepared fragment, never an original,
 /// path or a disk offset selected by the receiver.
@@ -317,12 +330,15 @@ pub fn is_own_note(kind: &str, extra: &Extra, viewer: &Viewer<'_>) -> bool {
 /// Shared with this viewer, or a note of their own.
 fn can_see(kind: &str, extra: &Extra, viewer: Option<&Viewer<'_>>) -> bool {
     page_visible_to(kind, extra, viewer)
-        || (!scene::protected(extra) && viewer.is_some_and(|v| is_own_note(kind, extra, v)))
+        || (!extra.contains_key("fog") && viewer.is_some_and(|v| is_own_note(kind, extra, v)))
 }
 
-/// Ids of every element the viewer may see.
+/// Ids of every element a page sent to the viewer may point at.
 pub(super) fn shared_ids(all: &[Shared]) -> HashSet<String> {
-    all.iter().map(|s| s.summary.meta.id.clone()).collect()
+    all.iter()
+        .filter(|s| s.linkable)
+        .map(|s| s.summary.meta.id.clone())
+        .collect()
 }
 
 /// A page as one viewer may see it.
@@ -330,9 +346,12 @@ pub(super) struct Shared {
     pub summary: ElementSummary,
     /// The file's own version. Never sent to a player.
     pub version: String,
-    /// The whole text, before anything is withheld.
+    /// The whole text, before anything is withheld. Of a secret, only its
+    /// part for players.
     body: std::sync::Arc<str>,
     own_note: bool,
+    /// Whether other pages may point at this one.
+    linkable: bool,
 }
 
 impl Shared {
@@ -399,18 +418,17 @@ pub(super) fn shared_summaries_for(
         .collect())
 }
 
-pub(super) fn shared_versions(
+/// The pages shared with a viewer, with the masks of covered maps. Secrets
+/// are never among them.
+fn visible_pages(
     state: &AppState,
+    entries: &[TableEntry],
     viewer: Option<&Viewer<'_>>,
     capable: bool,
-) -> Result<Vec<Shared>, StorageError> {
-    let entries = state.table_entries()?;
-    let boards = battle::boards(&entries);
-    let mut originals = fog::Originals::default();
+) -> (HashSet<String>, HashMap<String, crate::storage::fog::Mask>) {
     let mut masks = HashMap::new();
     let mut visible = HashSet::new();
-    for entry in &entries {
-        originals.add(&entry.summary.meta.extra, entry.image_digest.as_deref());
+    for entry in entries {
         if entry.duplicate {
             continue;
         }
@@ -425,6 +443,21 @@ pub(super) fn shared_versions(
             masks.insert(meta.id.clone(), mask);
         }
     }
+    (visible, masks)
+}
+
+pub(super) fn shared_versions(
+    state: &AppState,
+    viewer: Option<&Viewer<'_>>,
+    capable: bool,
+) -> Result<Vec<Shared>, StorageError> {
+    let entries = state.table_entries()?;
+    let boards = battle::boards(&entries);
+    let mut originals = fog::Originals::default();
+    for entry in &entries {
+        originals.add(&entry.summary.meta.extra, entry.image_digest.as_deref());
+    }
+    let (visible, masks) = visible_pages(state, &entries, viewer, capable);
     if entries.iter().any(|entry| entry.duplicate) {
         // The editor index has one entry per ID. Inspect conflict copies too.
         state.visit_live_elements(|page| {
@@ -446,6 +479,7 @@ pub(super) fn shared_versions(
     let mut summaries = Vec::new();
     for mut entry in entries {
         if !visible.contains(&entry.summary.meta.id) {
+            summaries.extend(secrets::learned(&entry, viewer, &visible));
             continue;
         }
         if let Some(mask) = masks.get(&entry.summary.meta.id) {
@@ -460,13 +494,16 @@ pub(super) fn shared_versions(
             summary.links = entry.player_links;
         }
         let played_on = battle::map_of(&summary.meta.kind, &summary.meta.extra);
+        let related = relations::project(&summary.meta, &visible);
         let mut summary = sanitize_summary(summary, &visible);
+        relations::insert(&mut summary.meta.extra, related);
         battle::project(&mut summary.meta.extra, played_on.as_deref(), &boards);
         summaries.push(Shared {
             summary,
             version: entry.version,
             body: entry.body,
             own_note,
+            linkable: true,
         });
     }
     summaries.sort_by(|Shared { summary: a, .. }, Shared { summary: b, .. }| {
@@ -505,6 +542,17 @@ fn read_shared(
     let Some(shared) = all.iter().find(|s| s.summary.meta.id == id) else {
         return Ok(None);
     };
+    if !shared.linkable {
+        // Made from what the table already holds, never from the file.
+        let body = player_text(&shared.body, &shared_ids(&all), false);
+        let element = Element {
+            meta: shared.summary.meta.clone(),
+            links: shared.summary.links.clone(),
+            version: player_version(&shared.summary.meta, &body),
+            body,
+        };
+        return Ok(Some((element, shared.version.clone())));
+    }
     let element = state.read_element(id)?;
     if element.meta.id != id || element.version != shared.version {
         return Ok(None);
@@ -516,13 +564,21 @@ fn read_shared(
 /// The viewer's copy of `element`, given everything they may see.
 fn project_element(all: &[Shared], mut element: Element, viewer: Option<&Viewer<'_>>) -> Element {
     let own = viewer.is_some_and(|v| is_own_note(&element.meta.kind, &element.meta.extra, v));
+    // Already cut down to what this viewer may have in `shared_versions`.
+    let mut related = None;
     if let Some(shared) = all
         .iter()
         .find(|s| s.summary.meta.id == element.meta.id && s.version == element.version)
     {
         element.meta = shared.summary.meta.clone();
+        related = element.meta.extra.remove("relations");
     }
-    sanitize_element(element, &shared_ids(all), own)
+    let mut element = sanitize_element(element, &shared_ids(all), own);
+    if related.is_some() {
+        relations::insert(&mut element.meta.extra, related);
+        element.version = player_version(&element.meta, &element.body);
+    }
+    element
 }
 
 /// The answer to a player's save: the same copy, with the same version, as
@@ -601,7 +657,7 @@ pub(crate) fn screen_handout(state: &AppState, id: &str) -> Result<ScreenHandout
                 .entry(element.meta.id.to_ascii_lowercase())
                 .and_modify(|entry| *entry = None)
                 .or_insert_with(|| Some((version, public)));
-            if element.meta.id == id && !scene::protected(&element.meta.extra) {
+            if element.meta.id == id && !scene::withheld(&element.meta) {
                 source = Some(element);
             }
         })
@@ -609,7 +665,8 @@ pub(crate) fn screen_handout(state: &AppState, id: &str) -> Result<ScreenHandout
     if matches!(pages.get(&id.to_ascii_lowercase()), Some(None)) {
         return Err(DUPLICATE.into());
     }
-    let source = source.ok_or("Choose an existing handout without fog of war.")?;
+    let source =
+        source.ok_or("Choose an existing handout that is not a secret and has no fog of war.")?;
     project_handout(&(campaign.id, campaign.path), &source, &pages)
 }
 
@@ -969,7 +1026,7 @@ fn public_view<'a>(
     public: &HashSet<String>,
 ) -> Option<PublicView<'a>> {
     let mut picture = None;
-    let mut extra = if scene::protected(&meta.extra) {
+    let mut extra = if meta.extra.contains_key("fog") {
         let mask = crate::storage::fog::Mask::read(&meta.extra)
             .ok()
             .filter(|mask| mask.published)?;
@@ -992,6 +1049,7 @@ fn public_view<'a>(
         fields
     };
     sanitize_extra(&meta.kind, &mut extra, public);
+    relations::insert(&mut extra, relations::project(meta, public));
     let body = markdown::project(body, Some(public)).0.trim().to_owned();
     Some((&meta.kind, &meta.name, &meta.tags, extra, picture, body))
 }
@@ -1299,7 +1357,12 @@ mod tests {
             let page = state.create_element(kind, name, Some(extra)).unwrap();
             let path = folder.path().join(&page.meta.path);
             let text = std::fs::read_to_string(&path).unwrap();
-            std::fs::write(&path, text.replace(&page.meta.updated_at, OLD)).unwrap();
+            let mut text = text.replace(&page.meta.updated_at, OLD);
+            if *kind == "secret" {
+                // The app itself never shares one.
+                text = text.replacen("---\n", "---\nshared: true\n", 1);
+            }
+            std::fs::write(&path, text).unwrap();
             ids.push(page.meta.id);
         }
         state.refresh_table().unwrap();
@@ -2168,8 +2231,19 @@ mod tests {
                 json!({ "shared": true, "secret": {}, "sheet": { "owner": A } }),
             ),
         ] {
-            let fields = serde_json::from_value(extra).unwrap();
-            let page = state.create_element(kind, "Hidden", Some(fields)).unwrap();
+            // Written by hand: the app refuses to make some of these.
+            let page = state.create_element("lore", "Hidden", None).unwrap();
+            let path = folder.path().join(&page.meta.path);
+            let mut text = std::fs::read_to_string(&path)
+                .unwrap()
+                .replace("type: lore", &format!("type: {kind}"));
+            for (key, value) in extra.as_object().unwrap() {
+                text = text.replacen("---\n", &format!("---\n{key}: {value}\n"), 1);
+            }
+            std::fs::write(&path, text).unwrap();
+            state.refresh_table().unwrap();
+            let page = state.read_element(&page.meta.id).unwrap();
+            assert_eq!(json!(page.meta.extra), extra);
             assert!(!can_edit_sheet(&page, &mira));
             ids.push(page.meta.id);
         }
@@ -2206,6 +2280,9 @@ mod tests {
         // A TV shows the same text as players, without the hidden names.
         let handout = screen_handout(&state, &open.meta.id).unwrap();
         assert!(!handout.text.contains("Name"), "{}", handout.text);
+        for id in &ids {
+            assert!(screen_handout(&state, id).is_err());
+        }
     }
 
     #[test]

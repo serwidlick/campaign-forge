@@ -50,6 +50,7 @@ async fn a_stranger_is_refused_before_their_request_is_read() {
         "PUT /api/encounters/e/tokens/t",
         "POST /api/presence",
         "POST /api/stash/claims",
+        "POST /api/theories/t/edits",
     ];
     for request in requests {
         assert_eq!(
@@ -93,6 +94,10 @@ async fn a_seat_may_send_a_page_and_only_a_gm_a_file() {
     for (request, sent) in [
         ("POST /api/presence", BODY_LIMIT + 1),
         ("POST /api/stash/claims", BODY_LIMIT + 1),
+        (
+            "POST /api/theories/t/edits",
+            crate::table::server::theories::EDIT_LIMIT + 1,
+        ),
         ("POST /api/notes", PAGE_LIMIT + 1),
         ("PATCH /api/elements/e/sheet", PAGE_LIMIT + 1),
     ] {

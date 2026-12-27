@@ -5,6 +5,9 @@ import { act } from "react";
 import { loadModule } from "./load-module.mjs";
 import { find, mount } from "./react-probe.mjs";
 
+// The panels show secrets, which ask the table store about the host.
+globalThis.HTMLElement = class {};
+
 const [
   { SessionPanel },
   { EncounterPanel },
@@ -221,6 +224,10 @@ test("rapid encounter turns keep one queued save and navigation waits for the fi
 test("encounter autosaves stay separate from a forced conflict resolution", async (t) => {
   const { writes } = await panel(t, EncounterPanel, { type: "encounter" });
   t.mock.method(storage, "listElements", async () => []);
+  t.mock.method(storage, "readElement", async (id) => ({
+    id,
+    version: "theirs",
+  }));
   const { saveElement, resolveConflict } = store.getState();
   await act(async () => {
     const before = saveElement("encounter", { body: "Revised notes" });
@@ -231,6 +238,6 @@ test("encounter autosaves stay separate from a forced conflict resolution", asyn
   });
   assert.deepEqual(
     writes.map((w) => w.baseVersion),
-    ["v0", undefined, "v2"],
+    ["v0", "theirs", "v2"],
   );
 });

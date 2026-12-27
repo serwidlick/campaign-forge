@@ -335,6 +335,35 @@ pub fn commit_character(
     state.commit_character(input).map_err(to_command_error)
 }
 
+/// One change to a secret's private record; see `storage/secrets.rs`.
+#[tauri::command]
+pub fn edit_secret(
+    state: State<'_, AppState>,
+    input: crate::storage::secrets::SecretEdit,
+) -> CommandResult<Element> {
+    state.edit_secret(input).map_err(to_command_error)
+}
+
+/// What sending a secret would show each of these players.
+#[tauri::command]
+pub fn preview_secret(
+    state: State<'_, AppState>,
+    id: String,
+    by: serde_json::Value,
+) -> CommandResult<share::secrets::Preview> {
+    share::secrets::preview(&state, &id, &by).map_err(to_command_error)
+}
+
+/// Adds a player without a device, so the GM can record what they learned.
+#[tauri::command]
+pub fn add_player(
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+) -> CommandResult<crate::table::players::PlayerRecord> {
+    crate::table::players::add(&state, &id, &name).map_err(to_command_error)
+}
+
 #[tauri::command]
 pub fn create_element(
     state: State<'_, AppState>,
