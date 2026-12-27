@@ -206,6 +206,8 @@ jobs:
 
           Update the host, GMs and installed displays together and reload browser displays. On the desktop, open older campaigns with sync paused. Keep the original and the private backup, then use the upgraded copy for future sessions.
 
+          **Since 0.8.0, chat is off until the GM switches it on.** To have it back in a campaign, open **Plugins** and set **Chat** to **Everyone**.
+
           - **Windows** — Run the `.exe` installer. Windows SmartScreen may warn about unsigned builds.
           - **macOS** — Open the `.dmg` and drag Campaign Forge to Applications.
           - **Linux** — Make the `.AppImage` executable, or install the `.deb` on Debian or Ubuntu.

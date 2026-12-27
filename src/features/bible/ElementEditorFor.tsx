@@ -7,6 +7,7 @@ import { JournalPanel } from "@/features/journal/JournalPanel";
 import { ClockPanel } from "@/features/factions/ClockPanel";
 import { EventPanel } from "@/features/timeline/EventPanel";
 import { CharacterSheet5e } from "@/features/templates/CharacterSheet5e";
+import { QuestPanel } from "@/features/quests/QuestPanel";
 import { rulesOf } from "@/features/templates/rulesets";
 import { StatBlock5e } from "@/features/templates/StatBlock5e";
 import { RandomTableBody } from "@/features/tables/RandomTableBody";
@@ -127,6 +128,13 @@ function KindEditor({ element }: { element: Element }) {
       // The players' own page: read only, and nothing to share.
       return (
         <GmTheories pageId={element.id} onOpen={(id) => void navigate(id)} />
+      );
+    case "quest":
+      return (
+        <ElementEditor
+          element={element}
+          panel={<QuestPanel element={element} />}
+        />
       );
     case "note":
       return (
