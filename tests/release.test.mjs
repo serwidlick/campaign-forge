@@ -168,6 +168,11 @@ test("one draft contains the complete installer set and four verified Tauri upda
   assert.equal(checks.mock.callCount(), 4);
   const manifest = JSON.parse(readFileSync(join(out, "latest.json")));
   assert.equal(manifest.version, version);
+  const changelog = readFileSync("CHANGELOG.md", "utf8");
+  assert.equal(
+    manifest.notes,
+    `What’s new in ${version}\n\n${changelogSection(changelog, version)}`,
+  );
   assert.deepEqual(Object.keys(manifest.platforms).sort(), [
     "darwin-aarch64",
     "linux-x86_64",

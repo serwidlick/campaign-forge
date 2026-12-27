@@ -7,6 +7,7 @@ import { Button } from "@/components/Button";
 import { ThemePicker } from "@/components/ThemePicker";
 import { BroadcastRooms } from "@/features/table/BroadcastRooms";
 import { JoinTable } from "@/features/table/JoinTable";
+import { WhatsNewButton } from "@/features/updates/WhatsNewButton";
 import { useTableStore } from "@/stores/table-store";
 
 /**
@@ -56,6 +57,7 @@ export function PlayerWelcomeScreen({
 
         <footer className="mt-auto flex items-center justify-between text-xs text-ink-500">
           <span>Campaign Forge {version ?? ""}</span>
+          <WhatsNewButton className="-my-3 -mr-2 px-2 py-3 text-ink-300" />
         </footer>
       </div>
     </div>

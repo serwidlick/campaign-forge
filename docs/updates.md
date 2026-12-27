@@ -4,13 +4,15 @@
 
 A few seconds after launch, and every few hours after that, the app asks GitHub Releases whether a newer version exists. If one does, a strip appears across the top: **Install and restart** downloads it, installs it and reopens the app. The cross dismisses it until the next version. The welcome screen also has a **Check for updates** link next to the version number.
 
+**What’s new**, beside that link, lists what changed in each version. It works offline. The Android app has it on its first screen too, on phones and TVs. When an update is offered, **What’s new** on the strip shows what it brings before you install it.
+
 Updates are signed. The app installs a package only when its signature matches the key built into the app, so a tampered download is refused.
 
 On Windows and with the Linux AppImage the update installs itself. The `.deb` is reinstalled by hand from the download page, and so is the Android app. Open the new `.apk` from the download page to install it over the old one. Player pairings carry over. Shared screens pair again each session.
 
 Copies of 0.1.0 predate the updater and need one last manual download.
 
-The [changelog](https://github.com/serwidlick/campaign-forge/blob/master/CHANGELOG.md) says what is new in each version.
+The same list is [on GitHub](https://github.com/serwidlick/campaign-forge/blob/master/CHANGELOG.md).
 
 ## Moving to 0.8.0
 
@@ -24,7 +26,7 @@ The **Pause** button is on in every campaign, older ones included. Read [what it
 
 Installers are built on GitHub Actions for Windows, macOS (Apple Silicon) and Linux, plus the Android APK, by the Release workflow. To ship a version:
 
-1. Bump the version in `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock` to the same number, in a pull request to `development`. In `CHANGELOG.md`, rename **Unreleased** to the version and date, such as `## 0.9.0 - 2027-01-31`, and add an empty **Unreleased** above it. The release page shows that section, and CI fails without it.
+1. Bump the version in `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock` to the same number, in a pull request to `development`. In `CHANGELOG.md`, rename **Unreleased** to the version and date, such as `## 0.9.0 - 2027-01-31`, and add an empty **Unreleased** above it. The release page and **What’s new** in the app show that section, and CI fails without it.
 2. Open a pull request from `development` to `master` and merge it with **Squash and merge**.
 3. Tag the promoted commit on `master` and push the tag:
 

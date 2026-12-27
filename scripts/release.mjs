@@ -107,6 +107,14 @@ export function releaseNotes(changelog, install) {
   );
 }
 
+// What the app shows under "What's new" when it offers this version. Apps up
+// to 0.7.4 show the first line on their update strip and nothing else.
+export function updateNotes(changelog) {
+  return (
+    "What’s new in " + version + "\n\n" + changelogSection(changelog, version)
+  );
+}
+
 // Tauri's macOS updater archive does not include an architecture suffix.
 // The workflow also checks the Rust host triple for every desktop builder.
 export function stageDesktop(os, bundle, out) {
@@ -191,7 +199,12 @@ export function prepareRelease(
       };
     }
   }
-  const metadata = { version, pub_date: new Date().toISOString(), platforms };
+  const metadata = {
+    version,
+    notes: updateNotes(readFileSync("CHANGELOG.md", "utf8")),
+    pub_date: new Date().toISOString(),
+    platforms,
+  };
   writeFileSync(join(out, "latest.json"), JSON.stringify(metadata, null, 2));
 }
 

@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, Keyboard, Monitor, User } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import appIcon from "@/assets/icon.png";
+import { WhatsNewButton } from "@/features/updates/WhatsNewButton";
 import { useTableStore } from "@/stores/table-store";
 
 import { PlayerWelcomeScreen } from "./PlayerWelcomeScreen";
@@ -172,6 +173,10 @@ export function TvWelcomeScreen({
         >
           <User aria-hidden className="size-4" /> Join as a player
         </button>
+        <WhatsNewButton
+          onFocus={() => (held.current = null)}
+          className={ACTION}
+        />
         <span className="ml-auto text-xs text-ink-500">
           Campaign Forge {version ?? ""}
         </span>
