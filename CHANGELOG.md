@@ -1,0 +1,258 @@
+# Changelog
+
+What changed in each version of Campaign Forge. The first part of each version is for people who use the app. **For developers** covers the code, the build and the file formats.
+
+Downloads for every version are on the [Releases page](https://github.com/serwidlick/campaign-forge/releases). To add an entry, see [Changelog entries](https://github.com/serwidlick/campaign-forge/blob/development/README.md#changelog-entries).
+
+## Unreleased
+
+## 0.8.0
+
+### Before you update
+
+- **Chat is off until the GM switches it on.** To have it back, open **Plugins** and set **Chat** to **Everyone**. You do this once for each campaign.
+- **Update every computer that hosts the campaign**, every GM and the installed player and TV apps together, and reload any browser that has the table open. Hosts on 0.7.4 or older can send a quest's new status to players.
+- The **Pause** button is on in every campaign, older ones included. Read [what it can and can't hide](https://github.com/serwidlick/campaign-forge/blob/development/docs/playing-at-the-table.md#safety) with your players first.
+
+### New
+
+- **Prep next session** gathers last time, unfinished beats, open quests and likely characters on one page. Beats you did not reach can be carried over.
+- **Loose ends** lists quiet quests, NPCs seen once and pages nothing links to.
+- Quests can be marked **Active**, **Complete** or **Dropped**. Players never see this.
+- **Random tables** roll from a page by dice, weight or equal chance. Edit the rows in a grid and add results to what you are writing.
+- **Improvise NPC** rolls a name, a want and a quirk over whatever page is open.
+- **Solo play** adds an oracle beside your journal.
+- **Capture** a line during play and sort it onto the right page later.
+- **Faction clocks** show what is due when you move the world's date, and you decide what happens.
+- Draw a **battle map** in the app from a blank sheet, with walls, rooms and terrain.
+- Import an **Obsidian vault**, or any folder of Markdown, as linked pages.
+- Hand an adventure to another GM as one file with **adventure packs**.
+- A **Plugins** menu chooses who has chat, the dice tray and the party stash.
+- The **party stash** holds shared loot and coins that players claim onto their sheets.
+- **Safety tools**: anyone can pause the table without the app showing who asked, and the group's lines and veils are in reach.
+- Players can search the pages shared with them, and see which are new or updated.
+- The Android app has a layout for Android TV and Google TV that works with the remote.
+
+### Improved
+
+- Lists with many portraits load faster.
+- The player bubbles no longer cover the buttons on a page.
+
+### Fixed
+
+- Players' devices receive only the page details meant for them. Before, they also got any the host did not know to be private, such as those added by other programs.
+- Page links open in the player reader and the assistant.
+- The table no longer offers the address of a network adapter that is down.
+
+### For developers
+
+- Players receive only the frontmatter keys listed for each kind of page. A test fails when a new field has no decision about who sees it (#170).
+- The host checks the seat before it reads a request body, and limits what a device can send (#168).
+- Plugins are registered in Rust, and each campaign's choices are saved in `campaign.json` (#132, #134).
+- One list decides which files an import may write (#172), and one helper retries settings that another GM changed first (#171).
+- The website is written in `site-src/` and built into `site/` with `pnpm site:build` (#130).
+- The macOS check in CI runs on Intel runners (#145).
+- Releases take their notes from this file.
+
+## 0.7.4 - 2026-12-18
+
+### New
+
+- Import a 5e character sheet from a PDF, and repair one that came in wrong.
+- Run live scenes straight from **Now playing**.
+
+### Improved
+
+- **Now playing** keeps its pictures, queue and map controls steady while screens update.
+
+### Fixed
+
+- Unsaved drafts and players' notes survive page changes, slow saves and pairing.
+- Scenes the GM chose stay on screen when player sharing changes.
+- Screens update when a linked map pin's page is shared or hidden.
+- 5e spell slots and repeated hit point changes are counted correctly.
+
+### For developers
+
+- Character sheet saves are versioned, so changes made at the same time are not overwritten.
+- Players and screens use the same rules for where a Markdown section ends.
+
+## 0.7.3 - 2026-12-17
+
+### Before you update
+
+- Campaigns from older versions are upgraded in a copy. Pause any cloud sync before you open one, keep the original and the backup, and use the upgraded copy from then on.
+
+### New
+
+- Fight on a **battle map** with a square grid and tokens. Players can move their own token on their turn, in the app or a browser, and the map can go on a screen.
+- Organise visual cues in groups and play several at once.
+- Add countdowns, progress trackers, world dates and private dice rolls to scenes.
+- Show a page or a cropped part of a PDF in a scene.
+- Rehearse a scene's video in private, and choose how it is framed.
+
+### Improved
+
+- Snow, embers, autumn leaves and fog look better.
+- Moving a map from **Now playing** responds at once while the screens catch up.
+
+### Fixed
+
+- Timers and cues keep running when a map or a token moves.
+
+### For developers
+
+- Scene playback uses one cue overlay and one group scheduler (#109).
+- Android releases are checked against the release keystore's certificate.
+
+## 0.7.2 - 2026-12-16
+
+### New
+
+- **Visual cues** for scenes: image and portrait cards, map highlights, and weather such as rain, fog, waves and thunder.
+- An effect library to browse, preview, save and layer your own effects.
+- Built-in ambience, and sounds linked to a cue.
+
+### Improved
+
+- The scene queue and live controls are in one place, with a preview that matches the players' screen.
+- Larger recordings can be imported, with a warning before a long transfer.
+
+### Fixed
+
+- Cues and timers keep running when you move a live map.
+- Controls in **Now playing** and the scene editor stay where they are during updates.
+
+## 0.7.1 - 2026-12-16
+
+This version also holds the work prepared as 0.7.0, which was never published.
+
+### New
+
+- Control up to eight TVs, projectors and browser displays from the GM's window.
+- **Scenes**: prepare what the screens show, run it from a queue, and edit it live.
+- **Now playing** shows the running scene, its play order, sound and screens together.
+- **Fog of war** hides the parts of a map the party has not seen.
+- Play audio and video in scenes, with playlists, sound groups and a sound check for each screen.
+- Import YouTube videos you have the right to use, on the desktop.
+- Back up a campaign to a zip file.
+- Choose which combatants a screen shows, and under what name.
+- Link encounters to the beats of a session.
+
+### Fixed
+
+- Edits are saved before you leave a page or close the app. A failed save is shown and can be retried.
+- Markdown the editor cannot show is kept, and opens as source.
+- A page whose sharing settings cannot be read stays private.
+- Calendar changes that would break existing dates are refused.
+- Removing the combatant whose turn it is moves the turn on.
+- Empty inventory rows no longer add to carried weight.
+
+### For developers
+
+- Scene editing, playback and campaign storage are separate modules (#76).
+- Compatible videos are remuxed instead of re-encoded (#75).
+
+## 0.6.0 - 2026-12-10
+
+### New
+
+- Six small games for players between scenes: Noughts & Crosses, Connect Four, Reversi, Dots & Boxes, Pig and Minesweeper.
+- A conversation for the whole table, and a mute for any conversation.
+- Players land on a **Home** screen with what the GM is showing, their character, the map and the party.
+- Continue a recent campaign and host its table in one click.
+
+### Improved
+
+- Changes made by another computer are noticed in campaign folders on network shares and USB drives.
+
+### Fixed
+
+- **Show to players** appears in the GM's player preview.
+
+## 0.5.0 - 2026-12-03
+
+### New
+
+- Bubbles show who is at the table, and whether they are active, away or disconnected.
+- Message people from their bubble. GMs can also show someone a page, make them a GM or remove them from the table.
+- Tables on the network are listed on the welcome screen, and an open one can be joined without a code.
+- **Recently deleted** keeps deleted pages for 30 days.
+- Search finds words inside notes as well as names and tags.
+- An icon rail switches between views, and a bar shows the state of the table.
+- Unpair a single device from a player.
+
+### Improved
+
+- The table updates live instead of checking for changes.
+
+### Fixed
+
+- When two tables are hosted on one network, each entry in the list opens the right one.
+
+### For developers
+
+- Live updates use WebSockets, secure where the table has TLS. Long polling is gone.
+- Work now lands on `development` and is promoted to `master` with a squash merge.
+
+## 0.4.0 - 2026-11-19
+
+### New
+
+- 5e characters can have more than one class.
+
+## 0.3.0 - 2026-11-19
+
+### New
+
+- An **Android app** for players, which joins a table on the same network.
+- **Encounters** track turn order, hit points and conditions round by round.
+- Change a page's kind from its header, without breaking links.
+- Eight colour themes, five dark and three light.
+
+### Improved
+
+- Inventory on the character sheet is easier to manage.
+- Players see each shared character's whole sheet.
+
+### For developers
+
+- Desktop-only plugins are gated with `cfg(desktop)`, and permissions are split into desktop and mobile files.
+
+## 0.2.0 - 2026-11-17
+
+### New
+
+- **5e character sheets**, which players can edit, and creature stat blocks.
+- Players see which dice to roll for checks, saves and attacks.
+- Pair a device with a player, and share a page with chosen players only.
+- Players without the app can join from a phone's browser.
+- A **Players know** section shares part of a page and keeps the rest private.
+- Add pictures and PDF documents to a campaign, and build pages from a PDF.
+- Choose icons and colours for map pins.
+- Conversations with the assistant are saved.
+- A user guide and a new welcome screen.
+
+### Fixed
+
+- Updates install on macOS.
+
+## 0.1.1 - 2026-11-03
+
+### New
+
+- The app updates itself from GitHub Releases. Copies of 0.1.0 need one last manual download.
+- Show a page to every player at the table.
+- Search for tables on the network when you want to join one.
+
+### Improved
+
+- Players are told when the GM ends the table.
+
+### For developers
+
+- macOS builds are for Apple Silicon only.
+
+## 0.1.0 - 2026-11-03
+
+The first release: a world bible of linked Markdown pages, maps with pins, routes and territories, arcs and sessions, a campaign calendar and timeline, dated journals, a connection graph, tables hosted over the local network, and an optional assistant that uses your own API key.
