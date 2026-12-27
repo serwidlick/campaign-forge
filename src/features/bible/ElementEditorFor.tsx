@@ -7,6 +7,7 @@ import { JournalPanel } from "@/features/journal/JournalPanel";
 import { ClockPanel } from "@/features/factions/ClockPanel";
 import { EventPanel } from "@/features/timeline/EventPanel";
 import { CharacterSheet5e } from "@/features/templates/CharacterSheet5e";
+import { QuestPanel } from "@/features/quests/QuestPanel";
 import { rulesOf } from "@/features/templates/rulesets";
 import { StatBlock5e } from "@/features/templates/StatBlock5e";
 import { RandomTableBody } from "@/features/tables/RandomTableBody";
@@ -119,6 +120,13 @@ function KindEditor({ element }: { element: Element }) {
         <ElementEditor
           element={element}
           panel={<MapPanel element={element} />}
+        />
+      );
+    case "quest":
+      return (
+        <ElementEditor
+          element={element}
+          panel={<QuestPanel element={element} />}
         />
       );
     case "note":

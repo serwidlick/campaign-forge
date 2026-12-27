@@ -720,6 +720,7 @@ mod tests {
             info: TableInfo {
                 playback_revision: Some(super::super::PLAYBACK_REVISION),
                 map_fog_v1: false,
+                quest_status_v1: false,
                 party_stash_v1: false,
                 search_v1: false,
                 live_protocol: None,
