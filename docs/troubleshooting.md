@@ -35,6 +35,10 @@ The GM removed the device or the player, the player reinstalled the app or clear
 
 The GM's machine stopped answering without ending the table: it went to sleep, changed network, or the app crashed. The player's app keeps trying. Either wait for the GM, or press **Leave table** and join again once the GM is back.
 
+If the GM's computer went to sleep, check **Keep this computer awake while hosting** in its Table panel and plug the laptop in: on battery, many go to sleep anyway. Closing the lid always ends in sleep unless the system's own settings say otherwise. See [Keep the computer awake](playing-at-the-table.md#keep-the-computer-awake).
+
+If it is only one phone that keeps dropping out, its screen probably locked. The Android app [keeps the screen on](playing-at-the-table.md#phones-and-tablets) while you are seated. In a browser, set a longer screen timeout on the phone.
+
 ## The update banner never appears
 
 The dev build never checks. On a release build, the banner needs a newer version on GitHub Releases, which also needs the installed version to be 0.1.1 or later. Press **Check for updates** on the welcome screen to see the result of a check, including any error.

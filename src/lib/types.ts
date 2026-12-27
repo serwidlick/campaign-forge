@@ -1177,6 +1177,8 @@ export interface HostStatus {
   gameRooms?: GameRoom[];
   /** The pause and Ask the table. Absent from hosts older than them. */
   safety?: HostSafety;
+  /** Whether the hosting computer is kept from sleeping. */
+  awake?: { state: "on" | "off" | "unavailable"; onBattery: boolean };
 }
 
 export interface FoundTable {

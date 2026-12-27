@@ -200,6 +200,7 @@ export function HostPanel({
                 </p>
               )}
               <BroadcastToggle />
+              <KeepAwakeToggle />
             </section>
 
             {browserUrl && (
@@ -241,6 +242,10 @@ export function HostPanel({
                       The page reads what is shared, opens maps, pictures and
                       PDFs, and follows Show to players. Editing a character
                       needs the app.
+                    </p>
+                    <p className="mt-2 text-xs text-ink-500">
+                      A web page cannot keep a phone's screen on. Suggest a
+                      longer screen timeout, or the Android app, which can.
                     </p>
                     <p className="mt-2 text-xs text-ink-400">
                       Your own laptop, with no install: sit down from its
@@ -926,6 +931,55 @@ function BroadcastToggle() {
   );
 }
 
+/**
+ * Whether this computer may go to sleep while it hosts, which would drop
+ * every player. A choice of the computer, so a GM's second device does not
+ * see it. The system may refuse, and many laptops do on battery.
+ */
+function KeepAwakeToggle() {
+  const hostingHere = useTableStore((s) => inTauri && s.session === null);
+  const on = useTableStore((s) => s.keepAwake);
+  const set = useTableStore((s) => s.setKeepAwake);
+  const hostBusy = useTableStore((s) => s.hostBusy);
+  const status = useTableStore((s) => s.hosting?.awake);
+  const [busy, setBusy] = useState(false);
+  if (!hostingHere) return null;
+  return (
+    <div className="mt-3">
+      <label className="flex items-center gap-2 text-sm text-ink-300">
+        <input
+          type="checkbox"
+          checked={on}
+          disabled={busy || hostBusy}
+          onChange={(e) => {
+            setBusy(true);
+            void set(e.target.checked).finally(() => setBusy(false));
+          }}
+          className="accent-ember-400"
+        />
+        Keep this computer awake while hosting
+      </label>
+      <p className="mt-1 text-xs text-ink-500">
+        {on
+          ? "The display may still turn off. Closing the lid or choosing Sleep still stops the table."
+          : "If this computer goes to sleep, every player loses the table until it wakes."}
+      </p>
+      {on && status?.state === "unavailable" && (
+        <p role="status" className="mt-1 text-xs text-amber-300/90">
+          This computer did not accept the request to stay awake. Turn off
+          automatic sleep in its power settings before you play.
+        </p>
+      )}
+      {on && status?.onBattery && (
+        <p role="status" className="mt-1 text-xs text-amber-300/90">
+          <strong>Plug in to keep the table running.</strong> On battery, this
+          computer may go to sleep anyway.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function SectionTitle({ children }: { children: React.ReactNode }) {
   return (
     <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-ink-500">
@@ -1014,6 +1068,7 @@ export function StartHosting({ onPreview }: { onPreview?: () => void }) {
           Remind me to back up before hosting on this computer
         </label>
       )}
+      <KeepAwakeToggle />
       <div className="flex flex-wrap gap-2">
         {!remote && (
           <Button

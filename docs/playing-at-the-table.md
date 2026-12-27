@@ -67,6 +67,14 @@ The **Preview** tile (the eye) at the bottom of the sidebar switches the whole w
 
 While you host, every edit or share change reaches players within about a second. **Stop hosting** ends the table; every player's app returns to its welcome screen with a note that the GM ended the table. Quitting the app while hosting does the same.
 
+### Keep the computer awake
+
+If the hosting computer goes to sleep, every player loses the table until it wakes. **Keep this computer awake while hosting**, in the Table panel, stops it from sleeping by itself for as long as the table runs. It is on by default, and each computer remembers its own choice. The display may still turn off.
+
+- **On a laptop, plug in.** Many Windows laptops ignore the request on battery and sleep a few minutes after their usual time. The panel says **Plug in to keep the table running** while you are on battery.
+- **Closing the lid or choosing Sleep** still puts the computer to sleep.
+- If the panel says the computer did not accept the request, turn off automatic sleep in the system's power settings before you play.
+
 The table is announced on the local network with mDNS, the same mechanism printers use, so players see it under **Rooms on this network** and can join it with one tap, no code. Untick **Broadcast this table on the network** (before **Start hosting**, or any time in the Table panel) to take it off those lists and require the code again: players then join by address and code, and anyone already seated (phones on `forge.local` included) stays. A device you remove needs the code to come back either way; while the table is broadcast anyone else on the network can still join with one tap, so untick Broadcast to keep someone out. Nothing leaves the network. A device that gets the code wrong five times is turned away for a minute before it may try again, and the hosting machine logs it.
 
 ## Controlling TVs and projectors
@@ -806,6 +814,8 @@ The same works from a phone or tablet joined through the web page, with no app i
 ## Phones and tablets
 
 The Android app can join as a [display](#controlling-tvs-and-projectors) or as a player. To play, use **Join your GM’s table** on the welcome page. You’ll see your character, maps, shared pages and roll requests. Once the GM pairs your device, you can join with your name alone. Opening a campaign folder, hosting and running the assistant require a computer. Android's Back goes one step at a time, from a page to its list and then to Home. On Home it leaves the app.
+
+**Keep the screen on.** While you sit at a table, the Android app keeps your screen on so that you don't miss anything. This uses more battery over a long evening. To let the phone sleep as usual, press the gear beside **Leave table** and untick **Keep the screen on at the table**; the phone remembers it. The screen may also sleep once you leave, while another app is in front, or when the GM's table has been out of reach for five minutes. A web page can't do this: in a phone's browser, set a longer screen timeout in the phone's own settings, or use the Android app.
 
 To install the app, open the [download page](https://serwidlick.github.io/campaign-forge/), download the arm64 APK and open it on a compatible device. Allow installation from that source and local network access when Android asks. To update, install the new APK over the existing app.
 

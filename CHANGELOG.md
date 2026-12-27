@@ -6,9 +6,19 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 ## Unreleased
 
+### New
+
+- The computer that hosts a table no longer goes to sleep by itself while it hosts. On battery many laptops still do, so the **Table** panel reminds you to plug in. Untick **Keep this computer awake while hosting** to go back.
+- The Android app keeps a player's screen on while they sit at a table. This uses more battery. To switch it off, press the gear beside **Leave table**.
+
 ### Fixed
 
 - The Android player app is now built to work on devices that use 16 KB memory pages.
+
+### For developers
+
+- `src-tauri/src/awake.rs` holds the request to stay awake for as long as the `Host` lives, and `HostStatus` reports it as `awake`. Linux builds now depend on `zbus` directly, and macOS builds on `core-foundation`; both were already in the tree.
+- `MainActivity.kt` has a second message channel, `campaignForgeAwake`, which takes `on` and `off`.
 
 ## 0.8.0
 

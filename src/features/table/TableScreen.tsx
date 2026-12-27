@@ -15,6 +15,7 @@ import safetyStylesheet from "@/lib/table-safety.css?url";
 import { mountTableSafety } from "@/lib/table-safety.js";
 import { useTableStore } from "@/stores/table-store";
 
+import { DeviceSettings } from "./DeviceSettings";
 import { TableGamesButton, TableGamesPanel } from "./TableGamesPanel";
 
 /** A player sitting at a GM's table: the player view, fed over the network. */
@@ -160,6 +161,7 @@ export function TableScreen() {
                     closePlugin();
                   }}
                 />
+                <DeviceSettings />
               </>
             }
             exitLabel="Leave table"

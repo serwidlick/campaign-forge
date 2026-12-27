@@ -47,9 +47,17 @@ class MainActivity : TauriActivity() {
       }
     }
     onBackPressedDispatcher.addCallback(this, back)
+    // A TV display and a seated player each ask for the screen to stay on.
+    // Neither may switch the other's off. Android drops it by itself while
+    // another app is in front.
+    var display = false
+    var seated = false
+    fun keepScreenOn() {
+      webView.keepScreenOn = display || seated
+    }
     val origins = setOf("http://tauri.localhost", "https://tauri.localhost")
     WebViewCompat.addWebMessageListener(webView, "campaignForgeDisplay", origins) {
-      view, message, _, mainFrame, reply ->
+      _, message, _, mainFrame, reply ->
       if (!mainFrame) return@addWebMessageListener
       val mode = message.data
       val immersive = when (mode) {
@@ -59,9 +67,10 @@ class MainActivity : TauriActivity() {
       }
       receiver = if (mode == "exit") null else reply
       back.isEnabled = receiver != null
-      view.keepScreenOn = mode == "display"
+      display = mode == "display"
+      keepScreenOn()
       val bars = WindowInsetsCompat.Type.systemBars()
-      val controller = WindowCompat.getInsetsController(window, view)
+      val controller = WindowCompat.getInsetsController(window, webView)
       if (immersive) {
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(bars)
@@ -69,6 +78,16 @@ class MainActivity : TauriActivity() {
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
         controller.show(bars)
       }
+    }
+    WebViewCompat.addWebMessageListener(webView, "campaignForgeAwake", origins) {
+      _, message, _, mainFrame, _ ->
+      if (!mainFrame) return@addWebMessageListener
+      seated = when (message.data) {
+        "on" -> true
+        "off" -> false
+        else -> return@addWebMessageListener
+      }
+      keepScreenOn()
     }
   }
 

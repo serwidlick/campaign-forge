@@ -77,9 +77,18 @@ keyring = "4"
 libc = "0.2"
 
 # Windows: GetDriveTypeW, to tell whether the campaign folder is on a network
-# or removable drive (see watcher.rs).
+# or removable drive (see watcher.rs). Power requests: see awake.rs.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Power", "Win32_System_Threading"] }
+
+# macOS: strings for the IOKit power calls (see awake.rs). Tauri has it already.
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+
+# Linux: asks the desktop or logind to stay awake (see awake.rs). The same
+# zbus as tauri-plugin-opener and keyring; move to 6 together with them.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5"
 
 # Live editing draws and encodes full HD frames on the host. Keep the
 # renderer and PNG checksums fast in tauri:dev without optimizing the app.
