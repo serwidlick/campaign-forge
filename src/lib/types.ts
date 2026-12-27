@@ -1177,6 +1177,18 @@ export interface HostStatus {
   gameRooms?: GameRoom[];
   /** The pause and Ask the table. Absent from hosts older than them. */
   safety?: HostSafety;
+  /** Whether the table could be resumed after a crash. Absent from hosts
+   *  older than resuming. */
+  resumable?: boolean;
+  /** Resumed on another port than before, so browsers need the new address. */
+  portChanged?: boolean;
+}
+
+/** A table that went down while hosting (`src-tauri/src/table/recovery.rs`). */
+export interface GoneTable {
+  startedAt: string;
+  /** When it was last known to be running. */
+  lastSeen: string;
 }
 
 export interface FoundTable {
@@ -1209,6 +1221,10 @@ export interface TableInfo {
   players: PlayerName[];
   /** Broadcast: a new device may sit down without the code. */
   open?: boolean;
+  /** New each time hosting starts. Missing on older hosts. */
+  run?: string | null;
+  /** The same for as long as this host serves this campaign. */
+  table?: string | null;
 }
 
 export interface PlayerName {

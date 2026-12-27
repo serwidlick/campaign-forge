@@ -1,10 +1,12 @@
 # Recover a table after a host restart
 
-**Proposed · 27 December 2026 · First of three [local table reliability](README.md#local-table-reliability) plans**
+**Implemented, not yet checked by hand on real devices · 27 December 2026 · First of three [local table reliability](README.md#local-table-reliability) plans**
 
 Ninety minutes into a session the GM's laptop crashes. They reopen the campaign, see **Your table closed unexpectedly at 20:14** and press **Resume table**. Every phone still showing "trying to reconnect" sits back down by itself, under the same name, with the same half-written note. Nobody reads out a code.
 
-## What happens today
+> **Status.** All four steps are built and covered by Rust, loopback, store and browser tests. The by-hand check at the end of [Tests](#tests) has not been done, so there are no measured return times yet. The section below describes the app before this plan.
+
+## What happened before
 
 - [`table_start_hosting`](../../src-tauri/src/table/mod.rs) makes a new code and the [server](../../src-tauri/src/table/server.rs) starts with no seats. Every old seat token gets a 401.
 - The [table store](../../src/stores/table-store.ts) and the [phone page](../../src-tauri/web/player.html) treat that 401 as final: "Your table session has ended." The player returns to the join form.
@@ -98,4 +100,4 @@ An older host sends no `run`. Clients then behave as they do now. An older clien
 
 ## Decision for the GM
 
-**Should a crash keep the old join code?** This plan says yes, so latecomers can use the code already on the whiteboard. A fresh start still makes a new one.
+**Should a crash keep the old join code?** The app does so by default, so latecomers can use the code already on the whiteboard. The GM has not confirmed this choice. A fresh start still makes a new one.

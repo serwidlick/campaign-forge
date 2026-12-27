@@ -3,6 +3,8 @@
 //!
 //! ```text
 //! GET  /api/table                       who is hosting what (no auth)
+//! GET  /api/host-proof?nonce=<hex>      the host signs which table and run
+//!                                       this is (no auth, see `proof`)
 //! POST /api/join   {name, liveProtocol, code or device proof} -> {token, info}
 //! GET  /api/elements                    shared summaries
 //! GET  /api/elements/{id}               one shared element
@@ -85,6 +87,8 @@ use crate::storage::{AppState, DiskChanges, Element, ElementSummary, MAX_DOCUMEN
 use super::discovery;
 use super::gm;
 use super::players;
+use super::proof::{self, HostIdentity, HostProof};
+use super::recovery::{self, Recovery};
 use super::share::{self, Viewer};
 
 pub(super) const LIVE_PROTOCOL: &str = "table.ws.v1";
@@ -133,6 +137,14 @@ pub struct TableInfo {
     /// the join form; the join itself decides.
     #[serde(default)]
     pub open: bool,
+    /// New each time hosting starts. A device whose seat is gone while the
+    /// run is the same was sent away; another run is a restart. Missing on
+    /// older hosts.
+    #[serde(default)]
+    pub run: Option<String>,
+    /// The same for as long as this host serves this campaign.
+    #[serde(default)]
+    pub table: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -520,11 +532,18 @@ pub struct JoinRequest {
     pub code: Option<String>,
     #[serde(default)]
     pub device: Option<DeviceProof>,
+    /// A seated device asking for its seat back after the host was started
+    /// again. The device key is the whole claim: see `Recovery`.
+    #[serde(default)]
+    pub rejoin: bool,
     /// The GM page asking: only a device already paired with a GM may sit
     /// down, and the code buys nothing.
     #[serde(default)]
     pub gm_only: bool,
 }
+
+/// Why a device the GM took off the table is not let back by itself.
+pub const SENT_AWAY: &str = "the GM took this device off the table, so it has to be joined by hand";
 
 /// Why the GM page turns a device away.
 pub const NOT_A_GM_DEVICE: &str = "This page is only for the GM's own devices. Open the table's main page in this browser, sit down with the code, then have the GM pair it and press Make GM.";
@@ -690,6 +709,10 @@ pub struct PlayerDelta {
 type Served<R = tauri::Wry> = Arc<ServerState<R>>;
 
 struct ServerState<R: tauri::Runtime> {
+    /// The host's key and this run, for `TableInfo` and the host proof.
+    host: Arc<HostIdentity>,
+    /// Who may come back by themselves after a restart.
+    recovery: Arc<Recovery>,
     screen: Arc<screen::ScreenHub>,
     secure: bool,
     tickets: Arc<Mutex<Tickets>>,
@@ -829,6 +852,16 @@ pub struct Running {
     pub safety: Arc<SafetyHub>,
     pub safety_rounds: Arc<RoundHub>,
     pub easy: Arc<EasyJoin>,
+    pub(super) recovery: Arc<Recovery>,
+}
+
+/// Where a table keeps what it needs to be resumed, and what it starts with.
+pub struct Resumable {
+    pub file: Option<std::path::PathBuf>,
+    pub campaign: String,
+    /// The port it had before, tried first.
+    pub port: Option<u16>,
+    pub start: recovery::Start,
 }
 
 /// Ports tried in order. 80 first: phones then open the table at a bare
@@ -858,6 +891,7 @@ pub async fn start(
     app: AppHandle,
     code: String,
     game_rules: games::GameRules,
+    resumable: Resumable,
 ) -> Result<Running, String> {
     let tls = load_tls().await?;
     let ports = if tls.is_some() {
@@ -866,7 +900,7 @@ pub async fn start(
         PREFERRED_PORTS
     };
     let mut listener = None;
-    for port in ports {
+    for port in resumable.port.into_iter().chain(ports) {
         if let Ok(l) = tokio::net::TcpListener::bind(("0.0.0.0", port)).await {
             listener = Some(l);
             break;
@@ -890,6 +924,17 @@ pub async fn start(
     let safety = Arc::new(SafetyHub::default());
     let safety_rounds = Arc::new(RoundHub::default());
     let easy = Arc::new(EasyJoin::default());
+    for device in &resumable.start.removed {
+        easy.turn_away(device);
+    }
+    let recovery = Arc::new(Recovery::new(
+        resumable.file,
+        resumable.campaign,
+        code.clone(),
+        port,
+        players.clone(),
+        resumable.start,
+    ));
     let screen = Arc::new(screen::ScreenHub::new(&app.state::<AppState>())?);
 
     let origin = tls.as_ref().map(|(host, _)| {
@@ -899,7 +944,15 @@ pub async fn start(
             format!("https://{host}:{port}")
         }
     });
+    // Without a key store the table still works. Devices cannot recognise
+    // this host after a restart, so they go back to their join screen.
+    let key = identity::HostKey::load_or_create().unwrap_or_else(|e| {
+        eprintln!("table: {e}; players will have to join again after a restart");
+        identity::HostKey::temporary()
+    });
     let served = Arc::new(ServerState {
+        host: Arc::new(HostIdentity::new(key)),
+        recovery: recovery.clone(),
         screen: screen.clone(),
         secure: tls.is_some(),
         tickets: Arc::default(),
@@ -936,6 +989,7 @@ pub async fn start(
         safety_rounds.clone(),
         stop_rx.clone(),
     ));
+    tauri::async_runtime::spawn(recovery::run(recovery.clone(), stop_rx.clone()));
     let mut reconcile_stop = stop.subscribe();
     let reconcile_app = served.app.clone();
     tauri::async_runtime::spawn(async move {
@@ -984,6 +1038,7 @@ pub async fn start(
         safety,
         safety_rounds,
         easy,
+        recovery,
     })
 }
 
@@ -1134,9 +1189,11 @@ fn player_routes<R: tauri::Runtime>() -> Router<Served<R>> {
         .route("/site/scrollbars.css", get(scrollbars_style))
         .route("/site/tips.css", get(tips_style))
         .route("/api/table", get(table_info))
+        .route("/api/host-proof", get(host_proof))
         .route("/api/rooms", get(rooms))
         .route("/api/challenge", get(challenge))
         .route("/table-live.js", get(live_script))
+        .route("/table-return.js", get(return_script))
         .route("/read-marks.js", get(read_marks))
         .route("/text-search.js", get(search::script))
         .route("/table-presence.js", get(presence_script))
@@ -1173,6 +1230,10 @@ async fn sheet_edits() -> Response {
 
 async fn live_script() -> Response {
     served(JS, include_str!("../../../src/lib/table-live.js"), None)
+}
+
+async fn return_script() -> Response {
+    served(JS, include_str!("../../../src/lib/table-return.js"), None)
 }
 
 async fn read_marks() -> Response {
@@ -1485,6 +1546,8 @@ fn info_of<R: tauri::Runtime>(s: &Served<R>) -> Result<TableInfo, ApiError> {
         party_stash_v1: true,
         search_v1: true,
         live_protocol: Some(LIVE_PROTOCOL.to_owned()),
+        run: Some(s.host.run().to_owned()),
+        table: Some(s.host.table(&meta.id)),
         name: meta.name,
         system: meta.system,
         calendar: meta.extra.get("calendar").cloned(),
@@ -1688,6 +1751,38 @@ async fn table_info<R: tauri::Runtime>(
     Ok(Json(info_of(&s)?))
 }
 
+#[derive(Debug, Deserialize)]
+struct ProofQuery {
+    #[serde(default)]
+    nonce: String,
+}
+
+/// Signs the asking device's nonce with the host key, so it can tell this
+/// table from another machine at the same address.
+async fn host_proof<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
+    Query(query): Query<ProofQuery>,
+) -> Result<Response, ApiError> {
+    let nonce = proof::parse_nonce(&query.nonce).ok_or_else(|| {
+        ApiError(
+            StatusCode::BAD_REQUEST,
+            "a host proof needs 32 bytes to sign, as 64 hex digits".to_owned(),
+        )
+    })?;
+    let campaign = s
+        .app
+        .state::<AppState>()
+        .current_campaign()
+        .ok_or_else(|| {
+            ApiError(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "the GM has no campaign open".to_owned(),
+            )
+        })?;
+    let proof: HostProof = s.host.prove(&campaign.id, &nonce);
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(proof)).into_response())
+}
+
 /// The tables broadcasting on this network, this one marked, for the phone
 /// page's rooms list: names and pages only, what their announcements
 /// already say to anyone listening.
@@ -1760,11 +1855,26 @@ async fn join<R: tauri::Runtime>(
             .map_err(|e| ApiError(StatusCode::CONFLICT, e))?;
     }
 
+    // After a restart: a guest who was seated then sits down as they were,
+    // without the code. Anyone else goes on to the usual rules.
+    let returning = match &device {
+        Some(d) if req.rejoin => {
+            if s.recovery.is_removed(&d.fingerprint) {
+                return Err(ApiError(StatusCode::FORBIDDEN, SENT_AWAY.to_owned()));
+            }
+            s.recovery
+                .returning(&d.fingerprint)
+                .filter(|_| known.is_none())
+        }
+        _ => None,
+    };
+
     let at = Instant::now();
     let code = req.code.as_deref().map(str::trim).unwrap_or("");
     let open = known.is_none()
-        && s.easy
-            .admits(device.as_ref().map(|d| d.fingerprint.as_str()));
+        && (returning.is_some()
+            || s.easy
+                .admits(device.as_ref().map(|d| d.fingerprint.as_str())));
     // A broadcast table asks for no code, so none typed (or a stale one)
     // can lock anyone out; the joins themselves are bounded, and once an
     // address has used them up the code still gets it in.
@@ -1782,10 +1892,10 @@ async fn join<R: tauri::Runtime>(
     // The join code also decides who gets the agreed safety list. On a
     // broadcast table it isn't needed to sit down, so a wrong one there is
     // counted like any other guess and costs only the list.
-    let mut entered_code = false;
+    let mut entered_code = returning.as_ref().is_some_and(|g| g.entered_code);
     if easy && !code.is_empty() {
         let mut failures = s.failures.lock().map_err(|_| poisoned())?;
-        entered_code =
+        entered_code |=
             code_attempt(&mut failures, peer.ip(), code == s.code, at) == Attempt::Allowed;
     }
     if !easy && known.is_none() {
@@ -1821,7 +1931,7 @@ async fn join<R: tauri::Runtime>(
 
     // The name a guest joins with is their identity for their notes, so it is
     // kept exactly as typed (trimmed); only the roster cleans it for display.
-    let typed = req.name.trim();
+    let typed = returning.as_ref().map_or(req.name.trim(), |g| &g.name);
     let name = match &known {
         Some(p) => p.name.clone(),
         None if typed.is_empty() => {
@@ -1838,6 +1948,7 @@ async fn join<R: tauri::Runtime>(
     let stamp = now();
     let player_id = known.as_ref().map(|p| p.id.clone());
     let gm = known.as_ref().is_some_and(|p| p.gm);
+    let fingerprint = device.as_ref().map(|d| d.fingerprint.clone());
     let seat = Player {
         playback_revision: req.playback_revision,
         map_fog_v1: req.map_fog_v1,
@@ -1874,6 +1985,15 @@ async fn join<R: tauri::Runtime>(
                 "the table is full".to_owned(),
             ));
         }
+        // Spent by another request since it was looked up.
+        if let Some(guest) = &returning
+            && s.recovery.returning(&guest.fingerprint).is_none()
+        {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "this device has already come back to the table".to_owned(),
+            ));
+        }
         if known.is_some() {
             seat_paired(&mut seats, token.clone(), seat, Instant::now());
         } else {
@@ -1894,7 +2014,11 @@ async fn join<R: tauri::Runtime>(
             )
             .map_err(|why| ApiError(StatusCode::CONFLICT, why.to_owned()))?;
         }
+        if let Some(fingerprint) = &fingerprint {
+            s.recovery.seated(fingerprint);
+        }
     }
+    s.recovery.touch();
     s.roster.wake();
     if let Some(p) = &known {
         let _ = players::touch(&state, &p.id);

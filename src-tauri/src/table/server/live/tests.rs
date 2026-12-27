@@ -2,8 +2,10 @@ use super::*;
 mod captures;
 mod chat_plugin;
 mod clocks;
+mod host_proof;
 mod limits;
 mod loose_ends;
+mod recovery;
 mod safety;
 mod screens;
 mod search;
@@ -186,6 +188,8 @@ async fn exercise_table(secure: bool) {
         to: None,
     });
     let served = Arc::new(ServerState {
+        host: Arc::new(HostIdentity::new(identity::HostKey::temporary())),
+        recovery: no_recovery(),
         screen: Arc::new(screen::ScreenHub::new(&campaign).unwrap()),
         secure,
         app: app.handle().clone(),
@@ -452,11 +456,19 @@ async fn players_never_receive_the_improvise_setting() {
     );
 }
 
+/// Nowhere to keep it, and nobody to come back.
+fn no_recovery() -> Arc<Recovery> {
+    Arc::new(Recovery::new(
+        None,
+        String::new(),
+        String::new(),
+        0,
+        Arc::default(),
+        crate::table::recovery::Start::default(),
+    ))
+}
+
 async fn plain_table_with_code(code: &str) -> Table {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let origin = format!("http://127.0.0.1:{port}");
     let app = tauri::test::mock_app();
     app.manage(AppState::default());
     app.manage(crate::table::TableState::default());
@@ -478,14 +490,33 @@ async fn plain_table_with_code(code: &str) -> Table {
             crate::storage::plugins::Audience::Everyone,
         )
         .unwrap();
+    let key = identity::HostKey::temporary();
+    serve(app, folder, code, key, Arc::default(), no_recovery()).await
+}
+
+/// Hosts the campaign open in `app`.
+async fn serve(
+    app: tauri::App<tauri::test::MockRuntime>,
+    folder: tempfile::TempDir,
+    code: &str,
+    key: identity::HostKey,
+    players: Players,
+    recovery: Arc<Recovery>,
+) -> Table {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let origin = format!("http://127.0.0.1:{port}");
     let (stop, closing) = watch::channel(false);
     let (spotlight_tx, spotlight) = watch::channel(Spotlight::default());
     let served = Arc::new(ServerState {
+        host: Arc::new(HostIdentity::new(key)),
+        recovery,
         screen: Arc::new(screen::ScreenHub::new(&app.state::<AppState>()).unwrap()),
         secure: false,
         app: app.handle().clone(),
         code: code.into(),
-        players: Arc::default(),
+        players,
         nonces: Arc::default(),
         failures: Arc::default(),
         tickets: Arc::default(),
@@ -626,6 +657,8 @@ impl Table {
             announce_error: None,
             broadcast: false,
             easy: self.served.easy.clone(),
+            recovery: self.served.recovery.clone(),
+            port_changed: false,
         };
         *self
             .app
@@ -774,6 +807,7 @@ async fn a_paired_device_can_rejoin_a_full_table_without_taking_another_seat() {
                 code: None,
                 device: Some(proof),
                 gm_only: false,
+                rejoin: false,
             }),
         )
         .await
@@ -1536,6 +1570,7 @@ async fn a_broadcast_table_seats_a_new_device_without_the_code() {
                 code: code.map(Into::into),
                 device,
                 gm_only: false,
+                rejoin: false,
             }),
         )
         .await

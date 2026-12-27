@@ -36,6 +36,7 @@ export default function App() {
   const campaign = useCampaignStore((s) => s.campaign);
   const restore = useCampaignStore((s) => s.restore);
   const session = useTableStore((s) => s.session);
+  const seat = useTableStore((s) => s.seat);
   const restoreTable = useTableStore((s) => s.restore);
   // True for the screen lobby; a table when one was already chosen (on a TV).
   const [asScreen, setAsScreen] = useState<ScreenTable | boolean>(false);
@@ -85,7 +86,7 @@ export default function App() {
   if (session?.gm) {
     screen = isMobile ? <GmOnPhoneScreen /> : <RemoteGmScreen />;
   } else if (session) {
-    screen = <TableScreen />;
+    screen = <TableScreen key={seat} />;
   } else if (isTv) {
     screen = (
       <TvWelcomeScreen onShowTable={setAsScreen} onEnterAddress={joinScreen} />
