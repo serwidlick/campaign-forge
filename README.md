@@ -87,7 +87,7 @@ Read the [guide in this checkout](docs/README.md) or the [published guide](https
 
 ### Making a release
 
-Installers are built by the [Release workflow](.github/workflows/release.yml) on GitHub Actions for Windows, macOS (Apple Silicon) and Linux, plus the Android APK for players and displays. Include the version bump in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` in a PR to `development`. Once the release is ready, open a PR from `development` to `master` and merge it with **Squash and merge**: the `master` ruleset allows no other method, and it also requires the branch to be up to date with `master` and every CI job to pass. After it merges, tag the promoted commit on `master`, then merge `origin/master` back into `development` so the next release PR shows only new work. For example, for version `0.5.0`:
+Installers are built by the [Release workflow](.github/workflows/release.yml) on GitHub Actions for Windows, macOS (Apple Silicon) and Linux, plus the Android APK for players and displays and, when its secrets are set, an iOS build for TestFlight. Include the version bump in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` in a PR to `development`. Once the release is ready, open a PR from `development` to `master` and merge it with **Squash and merge**: the `master` ruleset allows no other method, and it also requires the branch to be up to date with `master` and every CI job to pass. After it merges, tag the promoted commit on `master`, then merge `origin/master` back into `development` so the next release PR shows only new work. For example, for version `0.5.0`:
 
 ```bash
 git fetch origin
@@ -123,6 +123,15 @@ Losing the private key means installed copies can never update again; a new key 
 | `ANDROID_KEYSTORE_PASSWORD` | The keystore password                                           |
 | `ANDROID_KEY_ALIAS`         | The key's alias, e.g. `campaign-forge`                          |
 | `ANDROID_KEY_PASSWORD`      | The key's password (often the same as the keystore's)           |
+
+**iOS signing.** The iOS player app is built and uploaded to TestFlight when these secrets exist; without them the job is skipped. It needs a paid Apple Developer Program membership, the bundle ID `dev.campaignforge.app` registered under Identifiers at developer.apple.com, and an app with that bundle ID created in App Store Connect. The Xcode project is generated on the runner on every build (`tauri ios init`), so there is no `src-tauri/gen/apple` in the repository; `src-tauri/Info.ios.plist` holds the local network permission text that gets merged into it. Each upload's build number is the workflow run number. A pull request's CI compiles the Rust for iOS without signing.
+
+| Secret                  | Value                                                                                                            |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `APPLE_API_KEY_ID`      | The Key ID of an App Store Connect API key (Users and Access → Integrations → App Store Connect API, Admin role) |
+| `APPLE_API_ISSUER`      | The Issuer ID shown above the keys on that page                                                                  |
+| `APPLE_API_PRIVATE_KEY` | The contents of the key's `.p8` file, downloadable once when the key is made                                     |
+| `APPLE_TEAM_ID`         | The same team ID as for macOS signing                                                                            |
 
 The workflow publishes the release with all installers attached, and the download page picks it up by itself. The page lives in `site/` and is deployed to GitHub Pages by the [Pages workflow](.github/workflows/pages.yml) when changes reach `master`. For a manual Pages deployment, select `master` in **Run workflow**. Choosing another branch skips deployment. Both need the repository to be public. To build an installer for the current machine only, run `pnpm tauri:build`; it lands in `src-tauri/target/release/bundle/`.
 

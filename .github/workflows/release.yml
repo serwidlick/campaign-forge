@@ -1,7 +1,8 @@
 # Builds installers for every desktop platform plus the Android APK
 # and attaches them to a GitHub release. Trigger by pushing a tag like `v0.2.0`, or by hand from the
 # Actions tab. The release is published as soon as the installers are up, so
-# the download page picks it up without a further step.
+# the download page picks it up without a further step. The iOS app is built
+# too and sent to TestFlight when its secrets are set.
 name: Release
 
 on:
@@ -176,3 +177,88 @@ jobs:
           test -n "$apk" || { echo "no release APK found"; exit 1; }
           cp "$apk" "Campaign.Forge_${version}_arm64.apk"
           gh release upload "$tag" "Campaign.Forge_${version}_arm64.apk" --clobber
+
+  # The iOS player app, sent to TestFlight. Nothing is attached to the GitHub
+  # release: an iPhone only installs through TestFlight or the App Store. Runs
+  # only when the App Store Connect secrets are set (see README.md, "iOS
+  # signing"); without them the job passes without building. The Xcode project
+  # is generated on the runner each time, since it can only be made on a Mac.
+  ios:
+    needs: release-source
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    env:
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - name: Check for App Store Connect secrets
+        id: secrets
+        env:
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          if [ -n "$APPLE_API_KEY_ID" ] && [ -n "$APPLE_API_ISSUER" ] && [ -n "$APPLE_DEVELOPMENT_TEAM" ] && [ -n "$APPLE_API_PRIVATE_KEY" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Skipping the iOS build: APPLE_API_KEY_ID, APPLE_API_ISSUER, APPLE_API_PRIVATE_KEY and APPLE_TEAM_ID are not all set."
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.secrets.outputs.present
+
+      - uses: pnpm/action-setup@v4
+        if: steps.secrets.outputs.present
+      - uses: actions/setup-node@v4
+        if: steps.secrets.outputs.present
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.secrets.outputs.present
+        with:
+          targets: aarch64-apple-ios
+
+      - uses: swatinem/rust-cache@v2
+        if: steps.secrets.outputs.present
+        with:
+          workspaces: src-tauri
+          key: ios
+
+      - run: pnpm install --frozen-lockfile
+        if: steps.secrets.outputs.present
+
+      # Xcode signs with the API key (automatic signing), and altool looks
+      # for the same key by file name in this folder when it uploads.
+      - name: App Store Connect API key
+        if: steps.secrets.outputs.present
+        env:
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          keys="$HOME/.appstoreconnect/private_keys"
+          mkdir -p "$keys"
+          printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$keys/AuthKey_$APPLE_API_KEY_ID.p8"
+          {
+            echo "APPLE_API_KEY=$APPLE_API_KEY_ID"
+            echo "APPLE_API_KEY_PATH=$keys/AuthKey_$APPLE_API_KEY_ID.p8"
+          } >> "$GITHUB_ENV"
+
+      - name: Generate the Xcode project
+        if: steps.secrets.outputs.present
+        run: |
+          pnpm tauri ios init --ci
+          pnpm tauri icon src-tauri/icons/icon.png --ios-color '#1B1C21'
+
+      # App Store Connect refuses a build number it has seen before, so each
+      # run adds its own to the app version.
+      - name: Build the app
+        if: steps.secrets.outputs.present
+        run: pnpm tauri ios build --ci --export-method app-store-connect --build-number "$GITHUB_RUN_NUMBER"
+
+      - name: Upload to TestFlight
+        if: steps.secrets.outputs.present
+        run: |
+          ipa=$(find src-tauri/gen/apple/build -name '*.ipa' | head -n 1)
+          test -n "$ipa" || { echo "no .ipa found"; exit 1; }
+          xcrun altool --upload-app --type ios --file "$ipa" --apiKey "$APPLE_API_KEY_ID" --apiIssuer "$APPLE_API_ISSUER"

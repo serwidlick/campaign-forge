@@ -127,6 +127,26 @@ jobs:
       - run: cargo clippy -- -D warnings
         working-directory: src-tauri
 
+  # The iOS player app cannot be built on Windows or Linux, so this is the
+  # only place its Rust is compiled before a release. No Xcode project and no
+  # signing: it only proves the mobile code paths build for an iPhone.
+  ios:
+    name: cargo clippy (iOS)${{ github.event.action == 'edited' && !github.event.changes.base && ' (metadata edit)' || '' }}
+    if: github.event.action != 'edited' || github.event.changes.base
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: ios
+      - run: cargo clippy --target aarch64-apple-ios -- -D warnings
+        working-directory: src-tauri
+
   audit:
     name: cargo audit${{ github.event.action == 'edited' && !github.event.changes.base && ' (metadata edit)' || '' }}
     if: github.event.action != 'edited' || github.event.changes.base

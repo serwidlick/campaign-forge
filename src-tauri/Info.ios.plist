@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged into the iOS app's Info.plist by the Tauri CLI. iOS asks the
+     player for local network access with this wording the first time the app
+     looks for a table, and only lets it browse the service types named here. -->
+<plist version="1.0">
+<dict>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Campaign Forge looks for your game master's table on this Wi-Fi network and connects to it.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_campaignforge._tcp</string>
+  </array>
+</dict>
+</plist>
