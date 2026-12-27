@@ -16,9 +16,9 @@ use std::sync::Mutex;
 use serde::de::{DeserializeSeed, Error as _, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 
+use super::place::Place;
 use super::{Phase, Progress, Report, hex};
 use crate::storage::assets::{MAX_DOCUMENT_BYTES, MAX_IMAGE_BYTES};
-use crate::storage::links::looks_like_uuid;
 use sha2::{Digest, Sha256};
 
 pub(in crate::storage) const MANIFEST: &str = "adventure.json";
@@ -48,44 +48,23 @@ fn u32_at(b: &[u8], at: usize) -> u64 {
     u64::from(u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]))
 }
 
-fn plain(stem: &str) -> bool {
-    !stem.is_empty()
-        && stem.len() <= 120
-        && stem
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        // `file_stem` renames the names Windows keeps for devices.
-        && super::file_stem(stem) == stem
-}
-
 /// The most bytes the file at this name may have, or `None` for a name no
 /// export writes.
 pub(in crate::storage) fn limit(name: &str) -> Option<u64> {
-    let parts: Vec<&str> = name.split('/').collect();
-    let (stem, ext) = parts.last()?.split_once('.')?;
-    let picture = matches!(ext, "png" | "jpg" | "webp" | "gif");
-    match parts[..] {
-        ["elements", kind, _] if ext == "md" => {
-            (super::fields::kind(kind).is_some() && plain(stem)).then_some(MAX_TEXT)
+    match Place::of(name)? {
+        Place::Page => {
+            let kind = name.split('/').nth(1)?;
+            super::fields::kind(kind).map(|_| MAX_TEXT)
         }
-        ["scenes", _] if ext == "md" => plain(stem).then_some(MAX_TEXT),
-        ["screen-media", _] if ext == "md" => looks_like_uuid(stem).then_some(MAX_TEXT),
-        ["assets", "maps" | "images", _] if picture => {
-            plain(stem).then_some(MAX_IMAGE_BYTES as u64)
-        }
-        ["assets", "docs", _] => match ext {
-            "pdf" => plain(stem).then_some(MAX_DOCUMENT_BYTES),
-            "txt" => plain(stem).then_some(64 * 1024 * 1024),
-            _ => None,
-        },
-        ["assets", "screen", _] if looks_like_uuid(stem) => match ext {
-            "png" | "jpg" => Some(16 * 1024 * 1024),
-            "mp4" | "m4a" => Some(MAX_CLIP),
-            _ => None,
-        },
-        _ => None,
+        Place::Scene | Place::Media => Some(MAX_TEXT),
+        Place::Picture => Some(MAX_IMAGE_BYTES as u64),
+        Place::Pdf => Some(MAX_DOCUMENT_BYTES),
+        Place::PdfText => Some(64 * 1024 * 1024),
+        Place::Still => Some(16 * 1024 * 1024),
+        Place::Film | Place::Sound => Some(MAX_CLIP),
+        // Made anew on the computer that imports.
+        Place::Playback | Place::Record => None,
     }
-    .filter(|_| name == name.to_ascii_lowercase())
 }
 
 impl Archive {

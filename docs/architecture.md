@@ -77,7 +77,7 @@ List the plugin in [plugins.rs](../src-tauri/src/storage/plugins.rs) with a stab
 
 ### Importing many pages at once
 
-The [vault](../src-tauri/src/storage/import/vault.rs) and [adventure pack](../src-tauri/src/storage/import/pack.rs) readers decide what to write. Both hand it to the same [batch](../src-tauri/src/storage/import/mod.rs), which stages complete files in a hidden folder and commits them with renames while holding the campaign lock. An interrupted commit is undone at once or finished when the campaign next opens. Use the batch for any new importer.
+The [vault](../src-tauri/src/storage/import/vault.rs) and [adventure pack](../src-tauri/src/storage/import/pack.rs) readers decide what to write. Both hand it to the same [batch](../src-tauri/src/storage/import/mod.rs), which stages complete files in a hidden folder and commits them with renames while holding the campaign lock. An interrupted commit is undone at once or finished when the campaign next opens. Use the batch for any new importer. Which files a pack may hold and an import may write is decided by one [list of places](../src-tauri/src/storage/import/place.rs).
 
 ### Removing media
 

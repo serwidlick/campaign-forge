@@ -11,6 +11,7 @@ pub(super) mod clean;
 pub(super) mod fields;
 mod markdown;
 pub(crate) mod pack;
+mod place;
 mod record;
 pub(crate) mod vault;
 
@@ -27,8 +28,9 @@ use sha2::{Digest, Sha256};
 use super::elements;
 use super::links::looks_like_uuid;
 use super::model::ElementMeta;
-use super::slug::{file_stem, slugify};
+use super::slug::{file_stem, numbered, slugify};
 use super::{AppState, DiskChanges, TableEntry};
+use place::Place;
 use record::Record;
 
 pub(super) const DIR: &str = "imports";
@@ -219,12 +221,12 @@ struct Names {
 
 impl Names {
     fn free(&mut self, root: &Path, dir: &str, name: &str, ext: &str) -> String {
-        let base = format!("{dir}/{}", file_stem(name));
-        let next = self.next.entry(format!("{base}.{ext}")).or_insert(1);
+        let stem = file_stem(name);
+        let next = self.next.entry(format!("{dir}/{stem}.{ext}")).or_insert(1);
         loop {
             let path = match *next {
-                1 => format!("{base}.{ext}"),
-                n => format!("{base}-{n}.{ext}"),
+                1 => format!("{dir}/{stem}.{ext}"),
+                n => format!("{dir}/{}.{ext}", numbered(&stem, n)),
             };
             *next += 1;
             if !root.join(&path).exists() && self.taken.insert(path.clone()) {
@@ -657,12 +659,6 @@ fn staging(root: &Path) -> Vec<PathBuf> {
 /// A list read back from disk may have been changed by hand. Accept only
 /// the places an import writes to.
 fn allowed(item: &Move) -> bool {
-    let plain = |name: &str| {
-        !name.is_empty()
-            && name
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-    };
     let staged = |name: &str, ext: &str| {
         name.strip_suffix(ext)
             .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
@@ -680,36 +676,7 @@ fn allowed(item: &Move) -> bool {
     let target = match parts[..] {
         ["elements", kind, file] if updated => own(kind) && own(file) && file.ends_with(".md"),
         ["scenes", file] if updated => own(file) && file.ends_with(".md"),
-        ["elements", kind, file] => plain(kind) && file.strip_suffix(".md").is_some_and(plain),
-        ["assets", "images" | "docs", file] => file.split_once('.').is_some_and(|(stem, ext)| {
-            plain(stem)
-                && (matches!(ext, "png" | "jpg" | "webp" | "gif" | "pdf")
-                    || ext == "txt" && parts[1] == "docs")
-        }),
-        // Adventure packs also bring map pictures and a PDF's own text.
-        ["assets", "maps", file] => file.split_once('.').is_some_and(|(stem, ext)| {
-            plain(stem) && matches!(ext, "png" | "jpg" | "webp" | "gif")
-        }),
-        // And scenes with their pictures.
-        ["scenes", file] => file.strip_suffix(".md").is_some_and(plain),
-        ["screen-media", file] => file.strip_suffix(".md").is_some_and(looks_like_uuid),
-        ["assets", "screen", file] => file.split_once('.').is_some_and(|(stem, ext)| {
-            looks_like_uuid(stem) && matches!(ext, "png" | "jpg" | "mp4")
-        }),
-        ["screen-media", "cuts", clip, file] => file.split_once('.').is_some_and(|(cut, ext)| {
-            looks_like_uuid(clip)
-                && looks_like_uuid(cut)
-                && matches!(ext, "md" | "video.json" | "audio.json")
-        }),
-        ["assets", "screen", "prepared", clip, file] => {
-            file.split_once('.').is_some_and(|(cut, ext)| {
-                looks_like_uuid(clip)
-                    && looks_like_uuid(cut)
-                    && matches!(ext, "video.mp4" | "audio.mp4" | "poster.jpg")
-            })
-        }
-        [DIR, file] => file.strip_suffix(".json").is_some_and(looks_like_uuid),
-        _ => false,
+        _ => Place::of(&item.to).is_some_and(|place| place != Place::Sound),
     };
     target
         && staged(&item.from, ".new")

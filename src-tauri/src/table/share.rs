@@ -40,8 +40,9 @@
 //! - Pages for secrets and player theories are the GM's, by kind or by
 //!   frontmatter key, whatever their sharing says. Those keys and a
 //!   `status` that isn't part of play, such as a quest's, never reach a
-//!   player. No feature writes these yet: hosts must know the rule a
-//!   release earlier.
+//!   player. Hosts must know the rule a release before a feature writes the
+//!   key: a remote GM only sets a quest's status on one that reports
+//!   `questStatusV1`.
 //! - A relation ([`relations`]) needs its own `shared: true`, no audience,
 //!   valid wording, and a viewer who can see the pages at both ends. Only
 //!   its target and its two wordings are sent, never that one was withheld.

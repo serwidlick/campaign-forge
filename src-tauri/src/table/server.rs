@@ -101,6 +101,9 @@ pub struct TableInfo {
     /// write them when it does.
     #[serde(default)]
     pub relations_v1: bool,
+    /// Players never receive a quest's `status`, so a GM may set one.
+    #[serde(default)]
+    pub quest_status_v1: bool,
     /// This host answers the stash commands of a second GM.
     #[serde(default)]
     pub party_stash_v1: bool,
@@ -1439,6 +1442,7 @@ fn info_of<R: tauri::Runtime>(s: &Served<R>) -> Result<TableInfo, ApiError> {
         playback_revision: Some(super::PLAYBACK_REVISION),
         map_fog_v1: true,
         relations_v1: true,
+        quest_status_v1: true,
         party_stash_v1: true,
         search_v1: true,
         live_protocol: Some(LIVE_PROTOCOL.to_owned()),
