@@ -19,6 +19,25 @@ The [roadmap](../../ROADMAP.md) lists what version 0.8.0 has and what comes next
 | [Campaign and handout exports](campaign-and-handout-exports.md) | Proposed. Campaign backups contain private material.                                                                               | Start with a printable public handout and PDF, then add recaps, arcs and an offline HTML folder. |
 | [Map fog of war](map-fog-of-war.md)                             | Available. The host renders saved reveals for compatible players and screens.                                                      | Verify device recovery. Future public exports need their own filtered output tests.              |
 
+## Local table reliability
+
+Three plans keep a table on the local network running when something goes wrong. Build them in this order. The third needs the first step of the recovery plan, which gives the host an identity that clients can check.
+
+| Plan                                              | Implementation status                                         | Next work                                                                              |
+| ------------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| [Recover after a host restart](table-recovery.md) | Proposed. A restart sends every player back to the join form. | Add the host's identity, then return paired devices, then add **Resume table**.        |
+| [Keep devices awake](keep-devices-awake.md)       | Proposed. Only TV displays keep their screen on.              | Keep a Windows host awake and add the Android player setting. The two are independent. |
+| [Follow network changes](network-changes.md)      | Proposed. Addresses are read once, when hosting starts.       | Reproduce on two networks, then update the panel, QR code and announcement.            |
+
+## Combat on players' devices
+
+Neither plan depends on the other. Both work better once player screens stay awake. Turn alerts are the smaller of the two and need nothing new from the host.
+
+| Plan                                             | Implementation status                                              | Next work                                                              |
+| ------------------------------------------------ | ------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| ["You're up" and "you're next"](turn-alerts.md)  | Proposed. Players must open the encounter to see whose turn it is. | Write the shared turn module, then the banner and buzz.                |
+| [Initiative and roll requests](roll-requests.md) | Proposed. The GM types every initiative value.                     | Add **Roll for the rest**, then initiative requests, then other rolls. |
+
 ## Engineering work
 
 The [Now playing controls plan](now-playing-controls.md) covers the running scene controls, private TV copies, and safeguards for switching between prepared scenes.
