@@ -111,7 +111,9 @@ async function appOnPhone() {
   await old.getByLabel("Search names and tags").pressSequentially("lamp");
   await old.getByRole("button", { name: /Lamp Street/ }).waitFor();
   await old.waitForTimeout(600);
-  assert.equal(await old.getByRole("status").count(), 0);
+  // The turn banner keeps an empty one for screen readers.
+  const said = await old.getByRole("status").allTextContents();
+  assert.equal(said.join(""), "");
   assert.deepEqual(await old.evaluate(() => window.asked), []);
   await old.close();
 }
