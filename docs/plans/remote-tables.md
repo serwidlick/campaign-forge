@@ -1,0 +1,94 @@
+# Spike: joining a table from anywhere
+
+**Status, 17 December 2026.** Proposed spike. Nothing here is implemented. The findings come from reading the code at `d653014`; items marked _expected_ have not been run and are the first things the spike should confirm.
+
+## Question
+
+A GM can host a table for people on the same network. What would it take for a player in another house, on mobile data or behind a different router to join that table, and which approach should we build?
+
+## Short answer
+
+- **One setup should already work today:** port forwarding plus a real certificate, using the existing [secure table settings](../playing-at-the-table.md#secure-table-connections). It is too hard for an ordinary GM and does not work at all behind carrier-grade NAT.
+- **The table's admission rules assume a living room.** One-tap joins, a six-digit code and per-address lockouts are fine on a LAN and unsafe on a public address. This must be fixed whichever transport we choose.
+- **Recommended build:** add a peer-to-peer transport ([iroh](https://iroh.computer/blog/v1)) for the desktop and Android apps, joined with an invite link. It needs no server of ours, no port forwarding and no certificates, and it is encrypted end to end between devices that already identify themselves with the same kind of key.
+- **Browser players are the expensive part.** A browser needs a public HTTPS address to load the page from. That means either the GM runs a tunnel themselves, or we operate a relay service. Decide whether remote browser play is required before costing it.
+
+Rough size, to be corrected by the spike: about five days of spike work, then two to three days of admission hardening and one and a half to two weeks for the app-to-app transport. A relay service for browsers would be a further two to three weeks plus running costs.
+
+## What exists today
+
+| Piece       | How it works now                                                                                                                                                                                                                                    | Consequence off the LAN                                                                                                                           |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Listener    | Axum on `0.0.0.0`, plain HTTP and `ws://`, or HTTPS and `wss://` when the three `CAMPAIGN_FORGE_TLS_*` variables are set. [server.rs](../../src-tauri/src/table/server.rs#L755) · [live.rs](../../src-tauri/src/table/server/live.rs#L54)           | Reachable from outside only with a forwarded port. Plain HTTP over the internet would expose codes, session tokens and campaign content.          |
+| Discovery   | mDNS, filtered to private and link-local addresses. [discovery.rs](../../src-tauri/src/table/discovery.rs#L361)                                                                                                                                     | Cannot find a remote table, by design. Remote joins need an address or invite handed over another way.                                            |
+| Native join | The app accepts any typed `http://` or `https://` address and verifies HTTPS against public roots. All networking is in Rust. [client.rs](../../src-tauri/src/table/client.rs#L68)                                                                  | A public HTTPS name should work from the desktop and Android apps with no code change. The webview CSP and capabilities need no change.           |
+| Browser     | The host serves the player and GM pages itself. The browser's device key lives in `localStorage`, so it is tied to the page's origin. [player.html](../../src-tauri/web/player.html#L1660)                                                          | A remote browser needs a public HTTPS origin, and that origin must stay the same between evenings or every paired browser has to be paired again. |
+| Identity    | Every app and browser holds an Ed25519 key and signs a one-time challenge. A paired device joins without a code. [identity.rs](../../src-tauri/src/identity.rs)                                                                                     | Already the right shape for remote play: nothing secret is sent, and pairing survives a change of network.                                        |
+| Admission   | A six-digit code. Five wrong codes lock that address out for a minute. While the table is broadcast (the default), an unknown device joins with **no code**, limited to 12 joins per address. [server.rs](../../src-tauri/src/table/server.rs#L258) | See the next section.                                                                                                                             |
+| Payloads    | Handouts and assets over HTTP, live changes over one WebSocket with heartbeats. Screens receive PNG frames up to 10 MB and media segments up to 2 MB against a shared clock with a 1.5 s lead. [receiver.rs](../../src-tauri/src/table/receiver.rs) | Player traffic is small and tolerant of latency. Screen audio and video assume LAN bandwidth and timing.                                          |
+
+## What breaks or becomes unsafe
+
+1. **One-tap join becomes "anyone with the link".** `join` admits an unknown device without a code while the table is broadcast. On a public address that seats strangers. A table reachable from outside must always require proof: the code, an invite or a paired device.
+2. **Per-address limits stop meaning anything.** Behind a tunnel or relay every player arrives from the same address, usually loopback. Five wrong codes from one person lock out everybody, and the easy-join allowance is shared. On a directly forwarded port the opposite holds: an attacker with many addresses is not slowed, and a six-digit code derived from a UUID ([mod.rs](../../src-tauri/src/table/mod.rs#L147), "not cryptography") gives only a million possibilities.
+3. **The WebSocket origin check rejects a TLS-terminating proxy** (_expected_). The host builds the expected origin from its own listener scheme and the `Host` header ([server.rs](../../src-tauri/src/table/server.rs#L984), [live.rs](../../src-tauri/src/table/server/live.rs#L140)). Behind a tunnel the listener is HTTP while the browser sends an `https://` origin, so the live socket should get `403 unexpected table origin`. The page's CSP is built the same way and would allow `ws://` rather than `wss://`. Native clients send no `Origin` and should pass.
+4. **A remote GM device carries the whole campaign.** `/api/gm/call` is the full storage API. The stakes of a stolen session are higher over the internet than in a room.
+5. **Screens are a different problem.** Synchronised audio and video on a remote TV needs bandwidth and clock tolerance we have not designed for. Recommend leaving remote screens out of scope.
+6. **The project rules say otherwise.** `CLAUDE.md` allows network calls only for the assistant and the LAN table, and the guide tells GMs that "nothing leaves the network". Remote play changes that promise, so it must be opt-in per table and stated plainly in the host panel.
+
+## Options
+
+| Option                                         | What the GM does                                                              | Players                                    | We run a server                         | Work for us                                              | Main drawbacks                                                                                                                                              |
+| ---------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **A. Bring your own network**                  | Sets up a VPN (Tailscale, ZeroTier), a tunnel, or port forwarding with a cert | Any client; a VPN must be installed by all | No                                      | Docs, plus the fixes in the section above                | Too technical for most tables. Tunnel traffic is readable by the tunnel provider. Free tunnels change address or forbid production use.                     |
+| **B. Peer-to-peer in the apps (iroh)**         | Presses "Invite remote players" and sends a link                              | Desktop and Android apps only              | No (public relays, or one we self-host) | New transport beside HTTP, invite flow, tests on Android | No browser players. Adds a large dependency. Players and GM learn each other's IP address on a direct connection. Depends on third-party relays by default. |
+| **C. Relay service we operate**                | Presses a button and gets `https://<table>.<our-domain>`                      | Everything, including browsers             | Yes                                     | A reverse-tunnel service, abuse controls, hosting        | Ongoing cost and uptime duty. The relay terminates TLS, so it can read campaign traffic unless we add a second layer. Ends "no server".                     |
+| **D. WebRTC data channels**                    | As B                                                                          | Apps and browsers, peer to peer            | Yes (signalling and TURN)               | Rebuild the HTTP API over data channels in three clients | Most work of any option, and still needs servers.                                                                                                           |
+| **E. Automatic port mapping (UPnP / NAT-PMP)** | Nothing, when the router co-operates                                          | Any client                                 | No                                      | Small                                                    | Fails behind carrier-grade NAT and many routers. No trusted certificate, so traffic would be unencrypted or browsers would warn. Not viable alone.          |
+
+Notes on the facts behind the table:
+
+- iroh reached 1.0 in June 2026 with a stable wire protocol and API. It dials a device by its Ed25519 public key, hole-punches a direct QUIC connection where it can and falls back to an encrypted relay where it cannot. Android is a supported platform. In a browser it works only through a relay, and the page still has to be served from somewhere.
+- Cloudflare's account-free quick tunnels are documented as for testing only, have no uptime guarantee, cap in-flight requests at 200 and give a new address each run. Tailscale Funnel gives a stable HTTPS name but needs a Tailscale account, serves only on ports 443, 8443 and 10000 and has unpublished bandwidth limits.
+
+## Recommendation
+
+Build in this order. Each step is useful without the next.
+
+1. **Remote-safe admission.** Add a per-table "reachable from outside this network" state that turns one-tap joins off, replaces the six-digit code for remote joins with a long single-use invite secret, counts failures per device key and per table as well as per address, and limits how many unpaired guests may sit down. Keep `share.rs` the only judge of what is served. This is a prerequisite for every option.
+2. **Option B for the apps.** Give the host a stable iroh identity stored like the device key (never in the campaign folder). Serve the existing router over iroh streams so the HTTP API, tickets, WebSocket frames and sharing rules are reused unchanged, and key rate limits on the remote device's identity. The invite is a link or QR code carrying the host's key and an invite secret. A paired device can save the table and return without a new invite.
+3. **Option A as the supported route for browsers**, documented, once the origin and CSP handling accepts a declared public origin. Revisit option C only if remote browser play proves to be what tables want.
+
+Reject D and E. Leave remote screens out. Allow a remote GM device only when it is already paired and marked GM, as today.
+
+## Spike plan
+
+Time-boxed to about five days. Use a disposable campaign with a shared handout, a fogged map, a 10 MB picture and a PDF.
+
+| #   | Experiment                                                                                                                                                                                                                                       | Time    | Answers                                                                                                                                                                                                                                                                                                |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | **Baseline through a tunnel.** Host the current build behind a Cloudflare quick tunnel and behind Tailscale Funnel. Join from the desktop app, Android on mobile data, and phone browsers. Repeat with TLS variables plus a forwarded port.      | 0.5 day | Confirms or corrects items 1 to 3 above. Records what a patient GM can already do, and whether WebSockets survive each tunnel for a three-hour session.                                                                                                                                                |
+| 2   | **iroh, desktop to desktop.** Throwaway branch: host accepts iroh connections and feeds them to the router; client reaches it without a loopback port if possible. Join, open a handout, follow a spotlight, load the map and the 10 MB picture. | 2 days  | How `Session` should speak over a stream (`reqwest` cannot take a custom transport directly). Connect time, share of direct versus relayed connections, latency and throughput across home broadband, a phone hotspot and a restrictive network. Binary size, build time and `pnpm rust:audit` result. |
+| 3   | **iroh on Android.** Build the player app for arm64 with the prototype. Join over mobile data, switch between Wi-Fi and mobile data mid-session, lock the phone for five minutes.                                                                | 1 day   | Whether it builds with the committed Android project, what permissions change, and whether reconnect behaves like the LAN case.                                                                                                                                                                        |
+| 4   | **Relay dependence.** Read the terms and rate limits of the public iroh relays, and stand up the open-source relay on a small VPS for an afternoon.                                                                                              | 0.5 day | Whether we may ship on the public relays, what self-hosting costs, and what metadata a relay operator sees.                                                                                                                                                                                            |
+| 5   | **Admission design.** Write the remote admission rules and their test list against the existing join tests. No transport code.                                                                                                                   | 0.5 day | A reviewed design for step 1 of the recommendation, including what the invite contains and how it expires.                                                                                                                                                                                             |
+| 6   | **Browser route on paper.** Cost a minimal relay (option C) against a static player page that uses iroh in WebAssembly through a relay.                                                                                                          | 0.5 day | A go or no-go for remote browser play, with a monthly cost figure.                                                                                                                                                                                                                                     |
+
+**Done when** a short findings section is added to this file with the measurements, a build-or-drop decision for option B, and a revised estimate. Prototype code is thrown away.
+
+**Stop early if** iroh will not build for Android with the committed project, relayed connections are too slow to load a map in a few seconds, or the public relay terms rule out shipping and self-hosting is unacceptable. In any of those cases fall back to option A with better documentation and reconsider option C.
+
+## Decisions needed from the owner
+
+1. **Must remote players be able to use a browser,** or is installing the desktop or Android app acceptable for someone who is not in the room?
+2. **Is depending on third-party relay infrastructure acceptable** when a direct connection cannot be made, and if not, are we willing to run one?
+3. **Scope:** players only for the first release, with remote screens excluded and remote GM devices limited to already-paired ones?
+4. **The rule change:** agree the wording that replaces "no network calls except…" in `CLAUDE.md` and "nothing leaves the network" in the guide.
+
+## Sources
+
+- [Iroh 1.0: dial keys, not IPs](https://iroh.computer/blog/v1) and [platform compatibility](https://docs.iroh.computer/compatibility)
+- [iroh WebAssembly tracking issue](https://github.com/n0-computer/iroh/issues/2799) (browser connections are relay-only)
+- [Cloudflare quick tunnels](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/)
+- [Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel)
+- [LAN connections and live updates](table-communication.md), the design this builds on

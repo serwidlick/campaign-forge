@@ -46,3 +46,4 @@ Use the same test campaign for screens and exports. Include a fenced example bef
 - [Players and presence](table-roster.md)
 - [Table messages](table-messages.md)
 - [Table games](table-games.md)
+- [Spike: joining a table from anywhere](remote-tables.md) (proposed)
