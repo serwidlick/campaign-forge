@@ -196,6 +196,8 @@ pub fn run() {
             table::table_safety_pause,
             table::table_safety_resume,
             table::table_safety_round,
+            table::table_roll_people,
+            table::table_roll,
             table::table_chats,
             table::table_live_send,
             table::table_next_event,

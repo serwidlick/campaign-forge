@@ -1,0 +1,371 @@
+//! Roll requests over real sockets: who hears of what, and whose answers
+//! count.
+use super::*;
+use crate::table::server::rolls::RollAction;
+use crate::table::{SaveElementInput, TableState};
+use share::rolls::{MyRoll, Request, RollsFrame};
+
+impl Table {
+    async fn sit_to_roll(&self, name: &str, rolls_v1: bool) -> String {
+        let joined: JoinResponse = self
+            .http
+            .post(format!("{}/api/join", self.origin))
+            .json(&json!({"name": name, "code": self.served.code,
+                "liveProtocol": LIVE_PROTOCOL, "rollsV1": rolls_v1,
+                "playbackRevision": crate::table::PLAYBACK_REVISION}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        joined.token
+    }
+
+    /// A player's socket, once everyone can see them, and their epoch.
+    async fn roller(&self, name: &str) -> (ClientSocket, String, u64) {
+        let token = self.sit_to_roll(name, true).await;
+        let (socket, first) = self.watch(&token, true, |r| here(r, name)).await;
+        assert_eq!(first.rolls, Some(RollsFrame::default()));
+        (socket, token, first.epoch.unwrap())
+    }
+
+    fn character(&self, name: &str, owner: &str) -> Element {
+        let extra = json!({"shared": true, "sheet": {"owner": owner,
+            "abilities": {"dex": 16}}});
+        self.app
+            .state::<AppState>()
+            .create_element(
+                "character",
+                name,
+                Some(serde_json::from_value(extra).unwrap()),
+            )
+            .unwrap()
+    }
+
+    fn roll(&self, action: Value) -> Result<(), String> {
+        let action: RollAction = serde_json::from_value(action).unwrap();
+        self.app
+            .state::<TableState>()
+            .roll(&self.app.state::<AppState>(), action)
+    }
+
+    fn requests(&self) -> Vec<Request> {
+        self.served.rolls.requests()
+    }
+}
+
+async fn asked(socket: &mut ClientSocket) -> MyRoll {
+    let frame = frame_until(socket, |f| {
+        f.rolls.as_ref().is_some_and(|r| !r.mine.is_empty())
+    })
+    .await;
+    frame.rolls.unwrap().mine.remove(0)
+}
+
+fn answer(epoch: u64, roll: &MyRoll, submission: &str, reply: Value) -> Value {
+    json!({"t": "rollAnswer", "epoch": epoch, "request": roll.request,
+        "target": roll.target, "submission": submission, "reply": reply})
+}
+
+/// The host's reply to one answer, and the frame it came in.
+async fn told(socket: &mut ClientSocket) -> (Option<String>, TableChange) {
+    let frame = frame_until(socket, |f| f.roll_acks.is_some()).await;
+    let ack = frame.roll_acks.clone().unwrap().remove(0);
+    (ack.error, frame)
+}
+
+fn id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+#[tokio::test]
+async fn initiative_is_asked_answered_and_used() {
+    let table = plain_table().await;
+    table.host();
+    let ayla = table.character("Ayla", "Ana");
+    table.character("Borin", "Bo");
+    let (mut ana, token, epoch) = table.roller("Ana").await;
+    let (mut bo, _, bo_epoch) = table.roller("Bo").await;
+    drain(&mut ana).await;
+    drain(&mut bo).await;
+
+    let people = table
+        .app
+        .state::<TableState>()
+        .roll_people(&table.app.state::<AppState>())
+        .unwrap();
+    let names: Vec<_> = people.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["Ayla", "Borin"]);
+
+    table
+        .roll(json!({"do": "ask", "encounter": "secret-ambush",
+            "who": [{"character": ayla.meta.id, "row": "row-7", "had": null}]}))
+        .unwrap();
+    let roll = asked(&mut ana).await;
+    assert!(roll.initiative);
+    assert_eq!((roll.name.as_deref(), roll.modifier), (Some("Ayla"), 3));
+    let wire = serde_json::to_string(&roll).unwrap();
+    assert!(!wire.contains("ambush") && !wire.contains("row-7"));
+    silent(&mut bo).await;
+
+    // Someone else's request, and an identity from before.
+    let typed = |total: i32| json!({"how": "typed", "total": total});
+    command(&mut bo, answer(bo_epoch, &roll, &id(), typed(20))).await;
+    assert!(told(&mut bo).await.0.is_some());
+    command(&mut ana, answer(epoch + 1, &roll, &id(), typed(20))).await;
+    assert!(told(&mut ana).await.0.is_some());
+    assert_eq!(table.requests()[0].targets[0].result, None);
+
+    // The reply is lost with the connection: sent again, it counts once.
+    let submission = id();
+    let sent = answer(
+        epoch,
+        &roll,
+        &submission,
+        json!({"how": "roll", "modifier": 3, "mode": "advantage"}),
+    );
+    command(&mut ana, sent.clone()).await;
+    let mut revision = table.served.rolls.subscribe();
+    if table.requests()[0].targets[0].result.is_none() {
+        tokio::time::timeout(Duration::from_secs(5), revision.changed())
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    drop(ana);
+    let result = table.requests()[0].targets[0].result.clone().unwrap();
+    assert_eq!(result.rolls.len(), 2);
+    let mut ana = connect(&table.origin, &table.http, None, &token, true).await;
+    assert!(asked(&mut ana).await.answered);
+    // Only the roster told Bo that Ana was gone for a moment.
+    drain(&mut bo).await;
+    command(&mut ana, sent).await;
+    assert_eq!(told(&mut ana).await.0, None);
+    let held = &table.requests()[0].targets[0];
+    assert_eq!(held.result.as_ref(), Some(&result));
+    silent(&mut bo).await;
+
+    table
+        .roll(json!({"do": "use", "request": roll.request,
+            "rolls": [{"target": roll.target, "total": result.total}]}))
+        .unwrap();
+    let gone = frame_until(&mut ana, |f| f.rolls.is_some()).await;
+    assert_eq!(gone.rolls, Some(RollsFrame::default()));
+    command(&mut ana, answer(epoch, &roll, &id(), typed(20))).await;
+    assert!(told(&mut ana).await.0.is_some(), "the request is closed");
+    table.close().await;
+}
+
+#[tokio::test]
+async fn results_reach_only_whom_the_gm_chose() {
+    let table = plain_table().await;
+    table.host();
+    let ayla = table.character("Ayla", "Ana");
+    let (mut ana, _, epoch) = table.roller("Ana").await;
+    let (mut bo, ..) = table.roller("Bo").await;
+    let gm = table.sit_to_roll("Dana", true).await;
+    table.pair(&gm, "Dana", true);
+    let (mut dana, first) = table.watch(&gm, false, |r| here(r, "Dana")).await;
+    assert_eq!(first.rolls.unwrap().gm, Some(Vec::new()));
+    drain(&mut ana).await;
+    drain(&mut bo).await;
+
+    for sees in ["player", "hidden", "everyone"] {
+        table
+            .roll(json!({"do": "ask", "label": "Perception", "sees": sees,
+                "needed": 4321, "who": [{"character": ayla.meta.id}]}))
+            .unwrap();
+        let roll = asked(&mut ana).await;
+        let reply = json!({"how": "roll", "modifier": 700, "mode": "normal"});
+        command(&mut ana, answer(epoch, &roll, &id(), reply)).await;
+        let (error, frame) = told(&mut ana).await;
+        assert_eq!(error, None);
+        let own = frame.rolls.clone().unwrap().mine.remove(0);
+        assert!(own.answered);
+        assert_eq!(own.result.is_some(), sees != "hidden");
+        let wire = serde_json::to_string(&frame).unwrap();
+        assert!(!wire.contains("4321"), "{wire}");
+
+        let heard = frame_until(&mut dana, |f| {
+            f.rolls
+                .as_ref()
+                .and_then(|r| r.gm.as_ref())
+                .is_some_and(|all| all.iter().any(|r| r.targets[0].result.is_some()))
+        })
+        .await;
+        let all = heard.rolls.unwrap().gm.unwrap();
+        assert_eq!(all[0].needed, Some(4321));
+        let total = all[0].targets[0].result.as_ref().unwrap().total;
+        if sees == "everyone" {
+            let shared = frame_until(&mut bo, |f| f.rolls.is_some()).await;
+            let shared = shared.rolls.unwrap();
+            assert!(shared.mine.is_empty());
+            assert_eq!((shared.shared[0].total, shared.shared.len()), (total, 1));
+            assert_eq!(shared.shared[0].name, "Ayla");
+        } else {
+            assert!(total > 700);
+            // Not even an empty frame, whose timing would tell.
+            silent(&mut bo).await;
+        }
+        table
+            .roll(json!({"do": "close", "request": roll.request}))
+            .unwrap();
+        frame_until(&mut ana, |f| {
+            f.rolls.as_ref().is_some_and(|r| r.mine.is_empty())
+        })
+        .await;
+    }
+    table.close().await;
+}
+
+#[tokio::test]
+async fn a_request_closes_when_the_character_or_the_seat_changes() {
+    let table = plain_table().await;
+    table.host();
+    let ayla = table.character("Ayla", "Ana");
+    let (mut ana, token, epoch) = table.roller("Ana").await;
+    let ask = json!({"do": "ask", "label": "Stealth", "who": [{"character": ayla.meta.id}]});
+    table.roll(ask.clone()).unwrap();
+    let roll = asked(&mut ana).await;
+
+    let state = table.app.state::<AppState>();
+    let page = state.read_element(&ayla.meta.id).unwrap();
+    let mut extra = page.meta.extra.clone();
+    extra["sheet"]["owner"] = json!("Bo");
+    state
+        .save_element(SaveElementInput {
+            id: page.meta.id.clone(),
+            name: page.meta.name.clone(),
+            tags: Vec::new(),
+            body: page.body.clone(),
+            extra: Some(extra.clone()),
+            base_version: None,
+        })
+        .unwrap();
+    frame_until(&mut ana, |f| {
+        f.rolls.as_ref().is_some_and(|r| r.mine.is_empty())
+    })
+    .await;
+    let typed = json!({"how": "typed", "total": 20});
+    command(&mut ana, answer(epoch, &roll, &id(), typed.clone())).await;
+    assert!(told(&mut ana).await.0.is_some());
+    assert!(table.requests()[0].targets[0].gone);
+    assert!(table.roll(ask.clone()).is_err(), "Bo isn't here");
+
+    // Hers again, and then her device becomes someone else's.
+    extra["sheet"]["owner"] = json!("Ana");
+    state
+        .save_element(SaveElementInput {
+            id: page.meta.id.clone(),
+            name: page.meta.name.clone(),
+            tags: Vec::new(),
+            body: page.body,
+            extra: Some(extra),
+            base_version: None,
+        })
+        .unwrap();
+    table.roll(ask).unwrap();
+    let roll = asked(&mut ana).await;
+    table.pair(&token, "Zed", false);
+    let moved = frame_until(&mut ana, |f| f.delta.as_ref().is_some_and(|d| d.reset)).await;
+    assert_eq!(moved.rolls, Some(RollsFrame::default()));
+    command(&mut ana, answer(epoch, &roll, &id(), typed)).await;
+    assert!(told(&mut ana).await.0.is_some());
+    assert!(table.requests()[1].targets[0].gone);
+    table.close().await;
+}
+
+#[tokio::test]
+async fn an_app_without_the_card_is_noticed_and_left_alone() {
+    let table = plain_table().await;
+    table.host();
+    let token = table.sit_to_roll("Ana", false).await;
+    let (mut ana, _) = table.watch(&token, true, |r| here(r, "Ana")).await;
+    let people = table
+        .app
+        .state::<TableState>()
+        .roll_people(&table.app.state::<AppState>())
+        .unwrap();
+    assert_eq!(
+        (people[0].character.as_ref(), people[0].ready),
+        (None, false)
+    );
+    table
+        .roll(json!({"do": "ask", "label": "Luck", "dice": "2d6+1",
+            "who": [{"person": people[0].person}]}))
+        .unwrap();
+    let roll = asked(&mut ana).await;
+    assert_eq!((roll.dice.as_str(), roll.modifier), ("2d6", 1));
+    assert!(!table.requests()[0].targets[0].ready);
+    for bad in [
+        json!({"do": "ask", "label": "", "who": [{"person": people[0].person}]}),
+        json!({"do": "ask", "label": "x", "dice": "d66", "who": [{"person": people[0].person}]}),
+        json!({"do": "ask", "label": "x", "who": []}),
+        json!({"do": "ask", "label": "x", "who": [{"person": "host"}]}),
+    ] {
+        assert!(table.roll(bad.clone()).is_err(), "{bad}");
+    }
+    table.close().await;
+}
+
+#[tokio::test]
+async fn a_second_gm_can_ask_and_a_player_cannot() {
+    let table = plain_table().await;
+    table.host();
+    let ayla = table.character("Ayla", "Ana");
+    let (mut ana, token, _) = table.roller("Ana").await;
+    let gm = table.sit_to_roll("Dana", true).await;
+    table.pair(&gm, "Dana", true);
+    let ask = |token: &str| {
+        table
+            .http
+            .post(format!("{}/api/gm/call", table.origin))
+            .bearer_auth(token)
+            .json(&json!({"command": "table_roll", "args": {"action":
+                {"do": "ask", "label": "Insight", "who": [{"character": ayla.meta.id}]}}}))
+            .send()
+    };
+    assert_eq!(ask(&token).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert!(ask(&gm).await.unwrap().status().is_success());
+    assert_eq!(asked(&mut ana).await.label, "Insight");
+    table.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires node, playwright-core and a local Chromium browser"]
+async fn browser_rolls_walkthrough() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let table = plain_table().await;
+    table.host();
+    let ayla = table.character("Ayla", "Ana");
+    // Her other device, which only watches.
+    let (_app, token, _) = table.roller("Ana").await;
+    table
+        .roll(json!({"do": "ask", "label": "Stealth", "who": [{"character": ayla.meta.id}]}))
+        .unwrap();
+    let fixture = json!({"origin": table.origin, "token": token});
+    let status = tokio::task::spawn_blocking(move || {
+        let mut process = Command::new("node")
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .arg("../tests/browser/table-rolls-host.mjs")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = process.stdin.take().unwrap();
+        stdin.write_all(fixture.to_string().as_bytes()).unwrap();
+        drop(stdin);
+        process.wait().unwrap()
+    })
+    .await
+    .unwrap();
+    let requests = table.requests();
+    table.close().await;
+    assert!(status.success(), "The phone page could not answer");
+    let result = requests[0].targets[0].result.as_ref().unwrap();
+    assert_eq!((result.rolls.len(), result.modifier), (2, 3));
+}

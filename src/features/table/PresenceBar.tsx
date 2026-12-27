@@ -3,13 +3,16 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
   type PropsWithChildren,
 } from "react";
 
 import { isShared } from "@/features/player/player-model";
+import { RollDialog } from "@/features/rolls/RollDialog";
 import {
   GM_TOOLS,
   registerGmCardActions,
+  type GmEventBase,
   type GmRemoveDetail,
   type GmSetGmDetail,
   type GmShowDetail,
@@ -60,6 +63,8 @@ export function PresenceBar({ children }: PropsWithChildren) {
   const chat = useTableChat();
   const games = useTableGames();
   const tools = useGmTools();
+  // The person whose card said Ask for a roll.
+  const [askFor, setAskFor] = useState<string | null>(null);
   const bubbles = useRef<TablePresence | null>(null);
   const activeReader = useRef<{
     connect: ConnectPresence;
@@ -99,6 +104,7 @@ export function PresenceBar({ children }: PropsWithChildren) {
     };
     const stops = [
       listen("gm-show", showTo),
+      listen("gm-roll", async ({ key }: GmEventBase) => setAskFor(key)),
       listen("gm-set-gm", setGm),
       listen("gm-remove", removeFromTable),
     ];
@@ -157,7 +163,12 @@ export function PresenceBar({ children }: PropsWithChildren) {
   }, [atTable]);
 
   return (
-    <PresenceContext.Provider value={bind}>{children}</PresenceContext.Provider>
+    <PresenceContext.Provider value={bind}>
+      {children}
+      {askFor !== null && tools?.rolls && (
+        <RollDialog person={askFor} close={() => setAskFor(null)} />
+      )}
+    </PresenceContext.Provider>
   );
 }
 
@@ -172,6 +183,7 @@ function useGmTools(): GmTools | null {
     (s) => inTauri && s.hosting !== null && s.session === null,
   );
   const remote = useTableStore((s) => s.session?.gm === true);
+  const rolls = useTableStore((s) => s.hostRolls !== null);
   const campaign = useCampaignStore((s) => s.campaign);
   const selectedId = useCampaignStore((s) => s.selectedId);
   const elements = useCampaignStore((s) => s.elements);
@@ -189,8 +201,9 @@ function useGmTools(): GmTools | null {
         elementId !== null && elementName !== null
           ? { id: elementId, name: elementName }
           : null,
+      rolls,
     };
-  }, [host, remote, campaign, elementId, elementName]);
+  }, [host, remote, campaign, elementId, elementName, rolls]);
 }
 
 async function showTo(detail: GmShowDetail) {

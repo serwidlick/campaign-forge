@@ -174,6 +174,7 @@ async function app(width) {
   await mount(tab, "tests/browser/table-safety-fixture.jsx", {
     "@/lib/table-games.css?url": 'export default ""',
     "@/lib/table-safety.css?url": 'export default ""',
+    "@/lib/table-rolls.css?url": 'export default ""',
   });
   await tab.goto(origin);
   await tab.waitForFunction(() => window.sent);

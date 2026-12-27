@@ -1,0 +1,196 @@
+/*
+ * <table-rolls>: the card for roll requests. Light DOM, so every class
+ * starts with `cfr-` and every rule names one. Colours come from the
+ * theme's variables: the app's --color-ink-* or the phone page's --ink-*.
+ */
+
+table-rolls {
+  --cfr-surface: var(--color-ink-900, var(--ink-900, #15171d));
+  --cfr-raised: var(--color-ink-800, var(--ink-800, #22262f));
+  --cfr-line: var(--color-ink-600, var(--ink-600, #434a58));
+  --cfr-text: var(--color-ink-100, var(--ink-100, #eceef2));
+  --cfr-muted: var(--color-ink-300, var(--ink-300, #a3abba));
+  --cfr-accent: var(--color-ember-400, var(--ember-400, #e69a57));
+  --cfr-accent-ink: #1a1206;
+
+  display: block;
+  position: relative;
+  color: var(--cfr-text);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+table-rolls .cfr-news {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+table-rolls .cfr-card {
+  box-sizing: border-box;
+  /* Half the screen is left for the page, whatever was asked. */
+  max-height: 50dvh;
+  padding: 10px 14px;
+  overflow-y: auto;
+  border-top: 2px solid var(--cfr-accent);
+  background: var(--cfr-surface);
+}
+
+table-rolls .cfr-card[hidden],
+table-rolls .cfr-tab[hidden],
+table-rolls .cfr-foot[hidden] {
+  display: none;
+}
+
+table-rolls .cfr-item + .cfr-item {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--cfr-raised);
+}
+
+table-rolls .cfr-item:focus {
+  outline: none;
+}
+
+table-rolls p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+table-rolls .cfr-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+table-rolls .cfr-muted {
+  color: var(--cfr-muted);
+  font-size: 13px;
+}
+
+table-rolls .cfr-error {
+  color: var(--cfr-accent);
+}
+
+table-rolls .cfr-total {
+  font-size: 24px;
+  line-height: 1.2;
+}
+
+table-rolls .cfr-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+}
+
+/* The phone page styles bare fields and their labels. */
+table-rolls .cfr-row label,
+table-rolls .cfr-row input {
+  margin: 0;
+}
+
+table-rolls .cfr-row label {
+  color: inherit;
+  font: inherit;
+}
+
+table-rolls .cfr-gap {
+  flex: 1;
+}
+
+table-rolls .cfr-btn {
+  min-width: 40px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 1px solid var(--cfr-line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cfr-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+table-rolls .cfr-btn:hover,
+table-rolls .cfr-btn[aria-pressed="true"] {
+  background: var(--cfr-raised);
+}
+
+table-rolls .cfr-btn[aria-pressed="true"] {
+  border-color: var(--cfr-accent);
+  font-weight: 600;
+}
+
+table-rolls .cfr-primary,
+table-rolls .cfr-primary:hover {
+  border-color: var(--cfr-accent);
+  background: var(--cfr-accent);
+  color: var(--cfr-accent-ink);
+  font-weight: 600;
+}
+
+table-rolls .cfr-tab {
+  display: block;
+  margin: 4px auto;
+  border-color: var(--cfr-accent);
+  background: var(--cfr-surface);
+}
+
+table-rolls .cfr-input {
+  box-sizing: border-box;
+  width: 6em;
+  min-height: 40px;
+  padding: 6px 8px;
+  border: 1px solid var(--cfr-line);
+  border-radius: 8px;
+  background: var(--cfr-raised);
+  color: var(--cfr-text);
+  font: inherit;
+  /* Under 16px a phone zooms in on focus. */
+  font-size: 16px;
+  text-align: center;
+}
+
+table-rolls .cfr-small {
+  width: 4em;
+}
+
+table-rolls .cfr-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+table-rolls .cfr-others ul {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+table-rolls .cfr-others li {
+  overflow-wrap: anywhere;
+}
+
+table-rolls .cfr-items:not(:empty) + .cfr-others:not(:empty) {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--cfr-raised);
+}
+
+/* Read from across a room. */
+html[data-tv] table-rolls {
+  font-size: 1.1rem;
+}
+
+html[data-tv] table-rolls .cfr-title {
+  font-size: 1.3rem;
+}
+
+html[data-tv] table-rolls .cfr-muted,
+html[data-tv] table-rolls .cfr-input {
+  font-size: 1.1rem;
+}

@@ -22,7 +22,9 @@
   /* A full-window layer that lets every click through except on the
      bubbles. The padding keeps them clear of the screen edges and of
      notches and home indicators. A page with a fixed top bar can set
-     --table-presence-inset-top to keep the bubbles below it.
+     --table-presence-inset-top to keep the bubbles below it. A roll request
+     along the bottom says its height in --table-rolls-inset, so they never
+     sit on its buttons.
      The padding is !important: a page reset such as Tailwind's
      "* { padding: 0 }" reaches the host element and, being outer-document
      CSS, would otherwise beat it. */
@@ -36,7 +38,10 @@
         var(--tp-gap)
     )
     calc(env(safe-area-inset-right, 0px) + var(--tp-gap))
-    calc(env(safe-area-inset-bottom, 0px) + var(--tp-gap))
+    calc(
+      max(env(safe-area-inset-bottom, 0px), var(--table-rolls-inset, 0px)) +
+        var(--tp-gap)
+    )
     calc(env(safe-area-inset-left, 0px) + var(--tp-gap)) !important;
   pointer-events: none;
   font-family: inherit;

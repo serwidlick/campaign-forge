@@ -14,9 +14,12 @@ export interface GmTools {
   players: { id: string; gm: boolean }[];
   /** Open here and shared: what Show to shows. */
   element: { id: string; name: string } | null;
+  /** The host knows roll requests. */
+  rolls?: boolean;
 }
 
-export type GmTool = "show-to" | "make-gm" | "revoke-gm" | "remove";
+export type GmTool =
+  "show-to" | "ask-roll" | "make-gm" | "revoke-gm" | "remove";
 
 /** A paired player's id from their roster key, or null (host, guests). */
 export function playerIdOf(key: string): string | null;

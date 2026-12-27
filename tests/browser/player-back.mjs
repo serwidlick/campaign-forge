@@ -38,6 +38,7 @@ async function app(viewport, platform) {
   await mount(tab, "tests/browser/read-marks-fixture.jsx", {
     "@/lib/table-games.css?url": 'export default ""',
     "@/lib/table-safety.css?url": 'export default ""',
+    "@/lib/table-rolls.css?url": 'export default ""',
     "@/lib/platform": `export * from "@/lib/../lib/platform";
       export const isMobile = ${platform !== "desktop"};
       export const isTv = ${platform === "tv"};`,

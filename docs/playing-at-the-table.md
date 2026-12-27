@@ -647,6 +647,25 @@ Closing shows all entries in random order, with repeats removed. Reword each one
 
 The limits of Pause apply here too, and wording can give someone away. With one player, the GM knows who wrote everything. Someone who reloads the page or uses a second device can answer twice. A player who joins with an older app isn’t asked.
 
+### Rolls the GM asks for
+
+When the GM asks for a roll, a card comes up along the bottom of the app or the phone page. The page above it stays in reach, and anything you are typing keeps the keyboard. If you play two characters, there is a line for each.
+
+- **Roll for me** has the GM's computer roll. The modifier is filled in from a D&D 5e sheet, and starts at 0 for other systems. Change it if you need to. A single d20 also has **Advantage** and **Disadvantage**. The roll is final unless the GM asks again.
+- **Type my total** is for real dice. Include the modifier. You can **Change** the total until the GM uses it or closes the request.
+- **Not now** folds the card into a small button. The GM still sees that you haven't answered.
+
+The card says who will see the result. For a hidden roll the GM's computer always rolls, and you only see "Sent to the GM". If you lose the connection, your answer is sent when it returns and counts once. While the table is [paused](#pause-the-table), new requests wait until the GM resumes.
+
+As the GM, ask for initiative from [the encounter](encounters.md#rolling-initiative). For anything else, choose **Ask for a roll** in the Table panel or on a person's card:
+
+1. Type what it is for, such as Perception, and the dice if it isn't a d20.
+2. Tick who rolls.
+3. Choose who sees the results: **Only me**, where each player still sees their own, **Everyone** or **Hidden from the player**.
+4. If you like, write the number they need. It never leaves the GMs' devices, and the results are marked **reached** or **missed**.
+
+Results come back to the Table panel, where you can **Ask again** or **Close** the request. You can have 20 requests open. They are never saved, so they are gone when hosting stops. If someone's app is too old to answer, the list says that it needs an update. If the GM's app is older, no cards appear.
+
 ### Characters
 
 Open your own bubble and choose a name under **Characters** to go straight to one of your assigned sheets. The card lists the characters you can already open at the table. Press another player's bubble to find their shared characters. The app opens the read-only sheet, and the phone browser opens the character summary. In the GM workspace, a character shortcut opens the sheet in the World Bible.
@@ -805,7 +824,7 @@ The same works from a phone or tablet joined through the web page, with no app i
 
 ## Phones and tablets
 
-The Android app can join as a [display](#controlling-tvs-and-projectors) or as a player. To play, use **Join your GM’s table** on the welcome page. You’ll see your character, maps, shared pages and roll requests. Once the GM pairs your device, you can join with your name alone. Opening a campaign folder, hosting and running the assistant require a computer. Android's Back goes one step at a time, from a page to its list and then to Home. On Home it leaves the app.
+The Android app can join as a [display](#controlling-tvs-and-projectors) or as a player. To play, use **Join your GM’s table** on the welcome page. You’ll see your character, maps, shared pages and [roll requests](#rolls-the-gm-asks-for). Once the GM pairs your device, you can join with your name alone. Opening a campaign folder, hosting and running the assistant require a computer. Android's Back goes one step at a time, from a page to its list and then to Home. On Home it leaves the app.
 
 To install the app, open the [download page](https://serwidlick.github.io/campaign-forge/), download the arm64 APK and open it on a compatible device. Allow installation from that source and local network access when Android asks. To update, install the new APK over the existing app.
 

@@ -63,6 +63,7 @@ async function gmWindow() {
     // The harness serves one stylesheet, the app's own.
     "@/lib/table-games.css?url": 'export default ""',
     "@/lib/table-safety.css?url": 'export default ""',
+    "@/lib/table-rolls.css?url": 'export default ""',
     "@/lib/table-presence.css?url": 'export default "/table-presence.css"',
   });
   await page.route(/\/(table-presence|site\/\w+)\.css$/, asset);

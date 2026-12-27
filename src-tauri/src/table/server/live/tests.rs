@@ -4,6 +4,7 @@ mod chat_plugin;
 mod clocks;
 mod limits;
 mod loose_ends;
+mod rolls;
 mod safety;
 mod screens;
 mod search;
@@ -203,6 +204,7 @@ async fn exercise_table(secure: bool) {
         theories: Default::default(),
         safety: Arc::default(),
         safety_rounds: Arc::default(),
+        rolls: Arc::default(),
         rooms: None,
         easy: Arc::default(),
         easy_joins: Arc::default(),
@@ -501,6 +503,7 @@ async fn plain_table_with_code(code: &str) -> Table {
         theories: Default::default(),
         safety: Arc::default(),
         safety_rounds: Arc::default(),
+        rolls: Arc::default(),
         rooms: None,
         easy: Arc::default(),
         easy_joins: Arc::default(),
@@ -621,6 +624,7 @@ impl Table {
             games: self.served.games.clone(),
             safety: self.served.safety.clone(),
             safety_rounds: self.served.safety_rounds.clone(),
+            rolls: self.served.rolls.clone(),
             host_seen: Mutex::default(),
             registration: None,
             announce_error: None,
@@ -769,6 +773,7 @@ async fn a_paired_device_can_rejoin_a_full_table_without_taking_another_seat() {
                 map_fog_v1: false,
                 theories_v1: false,
                 safety_v1: false,
+                rolls_v1: false,
                 live_protocol: Some(LIVE_PROTOCOL.into()),
                 name: String::new(),
                 code: None,
@@ -1531,6 +1536,7 @@ async fn a_broadcast_table_seats_a_new_device_without_the_code() {
                 map_fog_v1: false,
                 theories_v1: false,
                 safety_v1: false,
+                rolls_v1: false,
                 live_protocol: Some(LIVE_PROTOCOL.into()),
                 name: name.into(),
                 code: code.map(Into::into),

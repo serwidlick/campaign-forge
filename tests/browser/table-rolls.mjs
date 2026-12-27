@@ -1,0 +1,665 @@
+/* global document, process, sessionStorage, window */
+// Roll requests in every client: the page the host serves to phones (under
+// its content policy), the app on a phone and on a TV, and the GM's
+// encounter. Set ROLL_SHOTS to a folder to keep pictures of them.
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { launchBrowser, mount } from "./harness.mjs";
+
+const origin = "http://127.0.0.1";
+const file = (name) =>
+  readFileSync(new URL("../../" + name, import.meta.url), "utf8");
+const browser = await launchBrowser();
+const failures = [];
+async function open(viewport) {
+  const tab = await browser.newPage({ viewport });
+  tab.setDefaultTimeout(15000);
+  tab.on("pageerror", (error) => failures.push(error.message));
+  tab.on("console", (message) => {
+    if (/Content Security Policy/.test(message.text()))
+      failures.push(message.text());
+  });
+  // A buzz, as the page would have made it.
+  await tab.addInitScript(() => {
+    window.buzzes = 0;
+    window.navigator.vibrate = () => ((window.buzzes += 1), true);
+  });
+  return tab;
+}
+const shot = (tab, name) =>
+  process.env.ROLL_SHOTS &&
+  tab.screenshot({ path: path.join(process.env.ROLL_SHOTS, name + ".png") });
+
+const roll = (over = {}) => ({
+  request: "r1",
+  target: "t1",
+  initiative: true,
+  label: "Initiative",
+  name: "Ayla",
+  dice: "d20",
+  modifier: 3,
+  sees: "player",
+  answered: false,
+  fixed: false,
+  ...over,
+});
+const NOTE = {
+  id: "n1",
+  name: "My clues",
+  type: "note",
+  author: "Tam",
+  tags: [],
+  links: [],
+  version: "1",
+  body: Array(60).fill("The bell.").join("\n\n"),
+};
+const calm = {
+  pauseEnabled: true,
+  pause: null,
+  canPause: 3,
+  listed: true,
+  lines: [],
+  veils: [],
+};
+const first = {
+  epoch: 1,
+  you: "guest:tam",
+  roster: [],
+  safety: calm,
+  delta: { reset: true, removed: [], upserts: [NOTE] },
+};
+const rolls = (mine = [], shared = []) => ({ rolls: { mine, shared } });
+const frame = (tab, extra) =>
+  tab.evaluate((extra) => window.frame(extra), extra);
+const answers = (tab) =>
+  tab.evaluate(() => window.sent.filter((c) => c.t === "rollAnswer"));
+const button = (tab, name) => tab.getByRole("button", { name, exact: true });
+const card = (tab) => tab.locator("table-rolls .cfr-card");
+const fits = async (tab) =>
+  assert.ok(
+    await tab.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+    "The page scrolls sideways",
+  );
+
+/** What every player's client does, whatever drew it. */
+async function walk(tab, name, openNote) {
+  // A host without roll requests: no card, and nothing to answer.
+  await frame(tab, first);
+  await button(tab, "Pause").waitFor();
+  assert.ok(!(await card(tab).isVisible()));
+  await frame(tab, rolls());
+
+  // A request arrives while a note is being written.
+  const note = await openNote(tab);
+  await note.focus();
+  await tab.keyboard.press("Control+End");
+  await tab.keyboard.type("Half a");
+  await frame(tab, rolls([roll()]));
+  await tab.getByText("Roll initiative for Ayla · d20 + 3").waitFor();
+  await tab.keyboard.type(" thought");
+  assert.match(await note.inputValue(), /Half a thought$/);
+  assert.ok(await note.evaluate((n) => n === document.activeElement));
+  await fits(tab);
+  await shot(tab, name + "-asked");
+  const box = await card(tab).boundingBox();
+  const { height } = tab.viewportSize();
+  assert.ok(box.y + box.height <= height + 1, "the card is off the screen");
+  assert.ok(box.y >= height / 2 - 1, "the card takes over half the screen");
+  // The page can still be scrolled clear of the card.
+  await note.evaluate((n) => n.scrollIntoView({ block: "end" }));
+  const gap = await tab.evaluate(() => {
+    const top = document
+      .querySelector("table-rolls .cfr-card")
+      .getBoundingClientRect().top;
+    const field = document.activeElement.getBoundingClientRect();
+    return top - Math.min(field.bottom, window.innerHeight);
+  });
+  assert.ok(gap >= -1, `the card covers the note by ${-gap}px`);
+
+  // Folded, and back with what was typed.
+  await button(tab, "Raise the modifier").click();
+  await button(tab, "Not now").click();
+  assert.ok(!(await card(tab).isVisible()));
+  await shot(tab, name + "-folded");
+  await button(tab, "Roll waiting").click();
+  await tab.getByText("Roll initiative for Ayla · d20 + 4").waitFor();
+  await button(tab, "Advantage").click();
+  assert.equal(
+    await button(tab, "Advantage").getAttribute("aria-pressed"),
+    "true",
+  );
+
+  // The connection goes before the reply comes: the same answer goes again.
+  await button(tab, "Roll for me").click();
+  await tab.getByText("Sending…").waitFor();
+  await tab.evaluate(() => window.drop());
+  await tab.getByText(/Your answer goes out when it is back/).waitFor();
+  await frame(tab, { ...first, epoch: 2, ...rolls([roll()]) });
+  await tab.waitForFunction(
+    () => window.sent.filter((c) => c.t === "rollAnswer").length === 2,
+  );
+  const [one, two] = await answers(tab);
+  assert.equal(one.submission, two.submission);
+  assert.deepEqual([one.epoch, two.epoch], [1, 2]);
+  assert.deepEqual(two.reply, { how: "roll", modifier: 4, mode: "advantage" });
+  const result = {
+    total: 18,
+    typed: false,
+    rolls: [14, 8],
+    kept: 14,
+    modifier: 4,
+    mode: "advantage",
+  };
+  await frame(tab, {
+    rollAcks: [{ submission: two.submission }],
+    ...rolls([roll({ answered: true, fixed: true, result })]),
+  });
+  await card(tab).getByText("18", { exact: true }).waitFor();
+  await card(tab)
+    .getByText("14 and 8 with advantage, keeping 14, then + 4")
+    .waitFor();
+  assert.equal(await button(tab, "Change").count(), 0);
+  await shot(tab, name + "-rolled");
+  await button(tab, "Done").click();
+  assert.ok(!(await card(tab).isVisible()));
+
+  // Real dice, two characters at once and markup that stays text.
+  const pair = [
+    roll({ target: "t2", request: "r2", initiative: false, label: "<b>x</b>" }),
+    roll({
+      target: "t3",
+      request: "r2",
+      initiative: false,
+      label: "<b>x</b>",
+      name: "Borin",
+      dice: "2d6",
+    }),
+  ];
+  await frame(tab, rolls(pair));
+  await tab.getByText("<b>x</b> for Borin · 2d6 + 3").waitFor();
+  assert.equal(await button(tab, "Advantage").count(), 1, "single d20 only");
+  await button(tab, "Type my total").first().click();
+  const total = tab.getByLabel("Your total, with the modifier in it");
+  assert.ok(await total.evaluate((n) => n === document.activeElement));
+  await total.fill("71");
+  // Another frame does not take the field away.
+  await frame(
+    tab,
+    rolls(pair, [
+      { id: "s", label: "Luck", name: "Bo", total: 4, typed: true },
+    ]),
+  );
+  await card(tab)
+    .getByText(/Bo · Luck 4 typed/)
+    .waitFor();
+  assert.equal(await total.inputValue(), "71");
+  await fits(tab);
+  await shot(tab, name + "-typing");
+  await total.press("Enter");
+  let last = (await answers(tab)).at(-1);
+  assert.deepEqual(last.reply, { how: "typed", total: 71 });
+  await frame(tab, {
+    rollAcks: [{ submission: last.submission }],
+    ...rolls([
+      { ...pair[0], answered: true, result: { total: 71, typed: true } },
+      pair[1],
+    ]),
+  });
+  await button(tab, "Change").click();
+  assert.equal(await total.inputValue(), "71");
+  await total.fill("17");
+  await button(tab, "Send").click();
+  last = (await answers(tab)).at(-1);
+  await frame(tab, {
+    rollAcks: [{ submission: last.submission, error: "The GM has used it." }],
+  });
+  await card(tab).getByText("The GM has used it.").waitFor();
+
+  // Closed by the GM, everything goes.
+  await frame(tab, rolls());
+  assert.ok(!(await card(tab).isVisible()));
+
+  // Out of sight: no typing, and no number.
+  const hidden = roll({
+    target: "t4",
+    initiative: false,
+    label: "Insight",
+    sees: "hidden",
+  });
+  const before = await tab.evaluate(() => window.buzzes);
+  await frame(tab, { safety: { ...calm, pause: { id: "p1" } } });
+  await tab.getByText(/Someone asked for a pause/).waitFor();
+  await frame(tab, rolls([hidden]));
+  await tab.waitForTimeout(200);
+  assert.ok(!(await card(tab).isVisible()), "a card came up in the pause");
+  await frame(tab, { safety: calm });
+  await tab.getByText("Insight for Ayla · d20 + 3").waitFor();
+  const buzzes = (await tab.evaluate(() => window.buzzes)) - before;
+  assert.ok(buzzes <= 1, `${buzzes} buzzes`);
+  await card(tab).getByText("Only the GM sees the result.").waitFor();
+  assert.equal(await button(tab, "Type my total").count(), 0);
+  await button(tab, "Roll for me").click();
+  last = (await answers(tab)).at(-1);
+  await frame(tab, {
+    rollAcks: [{ submission: last.submission }],
+    ...rolls([{ ...hidden, answered: true, fixed: true }]),
+  });
+  await card(tab).getByText("Sent to the GM.").waitFor();
+
+  // Large text, and eight characters: the page keeps half the screen.
+  await tab.evaluate(() => {
+    document.documentElement.style.fontSize = "200%";
+    document.querySelector("table-rolls .cfr-card").style.zoom = "1.6";
+  });
+  await frame(
+    tab,
+    rolls(
+      Array.from({ length: 8 }, (_, i) =>
+        roll({ target: "many" + i, name: "Somebody with a long name " + i }),
+      ),
+    ),
+  );
+  await tab.getByText(/long name 7/).waitFor({ state: "attached" });
+  await fits(tab);
+  await shot(tab, name + "-large");
+}
+
+async function phonePage() {
+  const tab = await open({ width: 360, height: 740 });
+  await tab.addInitScript(() => {
+    sessionStorage.setItem("cf.token", "seat");
+    sessionStorage.setItem("cf.name", "Tam");
+    window.sent = [];
+    const queue = [];
+    const waiting = [];
+    window.next = () =>
+      queue.length
+        ? Promise.resolve(queue.shift())
+        : new Promise((resolve, reject) => waiting.push({ resolve, reject }));
+    window.frame = (extra) => {
+      const frame = { version: 1, gm: false, spotlightSeq: 0, ...extra };
+      if (waiting.length) waiting.shift().resolve(frame);
+      else queue.push(frame);
+    };
+    window.drop = () => waiting.shift().reject(Error("offline"));
+  });
+  const html = file("src-tauri/web/player.html").replaceAll("\r\n", "\n");
+  // The policy the host sends (`page_csp` in server.rs).
+  const hashes = (tag) =>
+    [...html.matchAll(new RegExp(`<${tag}>([^]*?)</${tag}>`, "g"))]
+      .map(
+        ([, text]) =>
+          ` 'sha256-${createHash("sha256").update(text).digest("base64")}'`,
+      )
+      .join("");
+  const policy =
+    `default-src 'self'; script-src 'self'${hashes("script")}; ` +
+    `style-src 'self'${hashes("style")}; img-src 'self' blob: data:; ` +
+    "connect-src 'self'; frame-src 'self' blob:; object-src 'self' blob:; " +
+    "base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+  const served = [];
+  await tab.route("**/*", (route) => {
+    const { pathname } = new URL(route.request().url());
+    const js = (body) =>
+      route.fulfill({ body, contentType: "text/javascript" });
+    if (pathname === "/")
+      return route.fulfill({
+        body: html,
+        contentType: "text/html",
+        headers: { "Content-Security-Policy": policy },
+      });
+    if (/^\/(marked\.umd|nacl-fast\.min|purify\.min)\.js$/.test(pathname))
+      return js(file("src-tauri/web" + pathname));
+    if (pathname === "/real-live.js") return js(file("src/lib/table-live.js"));
+    if (pathname === "/table-live.js")
+      return js(`export * from "/real-live.js";
+        export const tableSocket = () => ({ close() {}, next: window.next,
+          send: (c) => (window.sent.push(c), true) });`);
+    if (pathname === "/api/table")
+      return route.fulfill({
+        json: { name: "The Salt Road", liveProtocol: "table.ws.v1" },
+      });
+    if (pathname === "/api/live/ticket")
+      return route.fulfill({ json: { ticket: "t" } });
+    if (pathname === "/api/elements/n1") return route.fulfill({ json: NOTE });
+    if (pathname.startsWith("/api/notes/"))
+      return route.fulfill({
+        json: { ...NOTE, ...route.request().postDataJSON(), version: "2" },
+      });
+    if (/^\/[\w/-]+\.(js|css)$/.test(pathname)) {
+      const name = "src/lib" + pathname;
+      served.push(pathname);
+      if (existsSync(new URL("../../" + name, import.meta.url)))
+        return route.fulfill({
+          body: file(name),
+          contentType: pathname.endsWith("css")
+            ? "text/css"
+            : "text/javascript",
+        });
+    }
+    return route.abort();
+  });
+  await tab.goto(origin);
+  await tab.waitForFunction(() => window.frame);
+  await walk(tab, "page", async () => {
+    await tab.locator("#list button").filter({ hasText: "My clues" }).click();
+    return tab.getByLabel("Note", { exact: true });
+  });
+  await bubblesStayOff(tab);
+  // Its files are ones the host serves (rolls.rs) or already served.
+  for (const name of served.filter((n) => n.startsWith("/rolls/")))
+    assert.match(name, /^\/rolls\/(control|element|wording)\.js$/);
+  await tab.evaluate(() => document.querySelector("#leave").click());
+  assert.equal(await tab.locator("table-rolls").count(), 0);
+  await tab.close();
+}
+
+/** Bubbles along the bottom move above a card, and back once it is gone. */
+async function bubblesStayOff(tab) {
+  const person = (key, name) => ({
+    key,
+    name,
+    gm: key === "host",
+    state: "active",
+    since: Date.now(),
+  });
+  await frame(tab, {
+    ...rolls([]),
+    you: "k1",
+    roster: [person("host", "GM"), person("k1", "Tam")],
+  });
+  const bubble = tab.locator("table-presence .bubble").first();
+  await bubble.waitFor();
+  const bottom = async () => {
+    await tab.waitForTimeout(400);
+    const { y, height } = await bubble.boundingBox();
+    return y + height;
+  };
+  const alone = await bottom();
+  assert.ok(alone > 740 - 60, "the bubbles start along the bottom");
+  await frame(tab, rolls([roll({ id: "bubbles" })]));
+  await button(tab, "Roll for me").waitFor();
+  const card = await tab.locator("table-rolls .cfr-card").boundingBox();
+  assert.ok((await bottom()) <= card.y, "the bubbles sit on the card");
+  await shot(tab, "page-bubbles");
+  await frame(tab, rolls([]));
+  assert.equal(await bottom(), alone);
+}
+
+async function app(viewport, query) {
+  const tab = await open(viewport);
+  await mount(tab, "tests/browser/table-rolls-fixture.jsx", {
+    // The harness serves one stylesheet, the app's own.
+    "@/lib/table-games.css?url": 'export default ""',
+    "@/lib/table-safety.css?url": 'export default "/table-safety.css"',
+    "@/lib/table-rolls.css?url": 'export default "/table-rolls.css"',
+  });
+  for (const name of ["table-safety.css", "table-rolls.css"])
+    await tab.route("**/" + name, (route) =>
+      route.fulfill({
+        body: file("src/lib/" + name),
+        contentType: "text/css",
+      }),
+    );
+  await tab.goto(origin + "/" + query);
+  await tab.waitForFunction(() => window.sent);
+  return tab;
+}
+
+async function appOnPhone() {
+  const tab = await app({ width: 375, height: 740 }, "");
+  await walk(tab, "app", async () => {
+    await tab
+      .getByRole("navigation", { name: "Player areas" })
+      .getByRole("button", { name: /Known|What do we know/ })
+      .click();
+    await tab
+      .locator("ul > li > button")
+      .filter({ hasText: "My clues" })
+      .click();
+    return tab.getByLabel("Note", { exact: true });
+  });
+  await tab.close();
+}
+
+/** The card within reach of a remote's arrows. */
+async function appOnTv() {
+  const tab = await app({ width: 1280, height: 720 }, "?tv");
+  await frame(tab, { ...first, ...rolls([roll()]) });
+  await button(tab, "Roll for me").waitFor();
+  await shot(tab, "tv");
+  await button(tab, "Pause").focus();
+  const focused = () =>
+    tab.evaluate(() => document.activeElement.textContent.trim());
+  const press = async (key, until) => {
+    for (let i = 0; !until.test(await focused()); i++) {
+      assert.ok(i < 20, `${key} never reached ${until}: ${await focused()}`);
+      await tab.keyboard.press(key);
+    }
+  };
+  await press("ArrowDown", /^(Not now|Roll for me|Type my total)$/);
+  await press("ArrowLeft", /^Roll for me$/);
+  await press("ArrowUp", /^(Advantage|Disadvantage|[−+])$/);
+  await press("ArrowDown", /^(Roll for me|Type my total)$/);
+  await press("ArrowLeft", /^Roll for me$/);
+  await tab.keyboard.press("Enter");
+  assert.equal((await answers(tab)).length, 1);
+  await tab.close();
+}
+
+async function gm() {
+  const tab = await app({ width: 1000, height: 900 }, "?gm");
+  const sent = () => tab.evaluate(() => window.sent.splice(0));
+  const host = (requests) => tab.evaluate((r) => window.host(r), requests);
+  const order = () =>
+    tab.evaluate(async () =>
+      (await window.saveEncounter()).combatants.map((c) => [
+        c.id,
+        c.initiative ?? null,
+      ]),
+    );
+  // No table: rolling for the rest works, and nobody can be asked.
+  await button(tab, "Roll for the rest").click();
+  const rolled = Object.fromEntries(await order());
+  assert.ok(rolled.goblin >= 3 && rolled.goblin <= 22, `${rolled.goblin}`);
+  assert.ok(rolled.guard >= 1 && rolled.guard <= 20);
+  assert.deepEqual([rolled.ayla, rolled.borin, rolled.cora], [null, 8, null]);
+  assert.ok(await button(tab, "Roll for the rest").isDisabled());
+  assert.equal(await button(tab, "Ask for initiative").count(), 0);
+  assert.equal(await button(tab, "Ask for a roll").count(), 0);
+
+  await host([]);
+  await button(tab, "Ask for initiative").click();
+  const list = tab.getByRole("group", { name: "Ask for initiative" });
+  await list.getByLabel(/Ayla/).waitFor();
+  assert.ok(await list.getByLabel(/Ayla/).isChecked());
+  assert.ok(!(await list.getByLabel(/Borin/).isChecked()), "has a value");
+  await list.getByText("app needs an update").waitFor();
+  assert.equal(await list.getByText("Goblin").count(), 0);
+  await list.getByLabel(/Borin/).check();
+  await shot(tab, "gm-ask");
+  await list.getByRole("button", { name: /^Ask 3/ }).click();
+  await list.waitFor({ state: "detached" });
+  assert.deepEqual(await sent(), [
+    {
+      do: "ask",
+      encounter: "gate",
+      who: [
+        { character: "p-ayla", row: "ayla", had: null },
+        { character: "p-borin", row: "borin", had: 8 },
+        { character: "p-cora", row: "cora", had: null },
+      ],
+    },
+  ]);
+
+  const target = (row, had, over) => ({
+    id: "t-" + row,
+    row,
+    had,
+    person: "player:" + row,
+    personName: row,
+    character: "p-" + row,
+    name: row[0].toUpperCase() + row.slice(1),
+    modifier: 0,
+    ready: true,
+    gone: false,
+    used: false,
+    result: null,
+    ...over,
+  });
+  const result = (total, typed) => ({
+    result: { total, typed, rolls: typed ? [] : [total], modifier: 0 },
+  });
+  const request = (targets) => ({
+    id: "r1",
+    encounter: "gate",
+    label: "Initiative",
+    dice: "d20",
+    sees: "player",
+    needed: null,
+    targets,
+  });
+  await host([
+    request([
+      target("ayla", null, result(30, true)),
+      target("borin", 8, result(25, false)),
+      target("cora", null, { ready: false }),
+    ]),
+  ]);
+  await tab.getByText("Waiting for 1 of 3 rolls.").waitFor();
+  await tab.getByText("Cora’s app needs an update").first().waitFor();
+  // Typed since asking: the GM's number stays, the roll beside it.
+  const field = (name) =>
+    tab
+      .locator("li[class*='border-l-2']")
+      .filter({ has: button(tab, name) })
+      .getByLabel("Initiative", { exact: true });
+  await field("Borin").fill("12");
+  await field("Borin").press("Enter");
+  await shot(tab, "gm-rolls");
+  await tab.evaluate(async () => {
+    await window.saveEncounter();
+    window.saves = 0;
+  });
+  await button(tab, "Use rolls and sort").click();
+  let now = await order();
+  assert.deepEqual(now[0], ["ayla", 30]);
+  assert.equal(Object.fromEntries(now).borin, 12);
+  assert.equal(await field("Ayla").inputValue(), "30", "the field follows");
+  assert.equal(await tab.evaluate(() => window.saves), 1, "saved once");
+  assert.deepEqual(await sent(), [
+    { do: "use", request: "r1", rolls: [{ target: "t-ayla", total: 30 }] },
+  ]);
+
+  // A late answer in a running fight goes in alone, and moves nobody.
+  await button(tab, "Start encounter").click();
+  const before = (await order()).map(([id]) => id);
+  await host([
+    request([
+      target("ayla", null, { used: true, ...result(30, true) }),
+      target("borin", 8, result(25, false)),
+      target("cora", null, result(40, false)),
+    ]),
+  ]);
+  await tab.getByText(/use them one by one/).waitFor();
+  assert.equal(await button(tab, "Use rolls and sort").count(), 0);
+  await button(tab, "Use the roll for Cora").click();
+  now = await order();
+  assert.deepEqual(
+    now.map(([id]) => id),
+    before,
+  );
+  assert.equal(Object.fromEntries(now).cora, 40);
+  await button(tab, "Ask Borin again").first().click();
+  await tab.evaluate(() => (window.refuse = "Nobody can roll for Borin."));
+  await button(tab, "Use the roll for Borin").click();
+  await tab.getByRole("alert").getByText("Nobody can roll").waitFor();
+  await tab.evaluate(() => (window.refuse = null));
+  assert.deepEqual(
+    (await sent()).map((a) => a.do),
+    ["use", "again", "use"],
+  );
+
+  // A combatant removed while its roll was waiting.
+  await host([request([target("goblin", null, result(5, false))])]);
+  await tab.getByText("Every roll is in.").waitFor();
+  const goblin = tab
+    .locator("li[class*='border-l-2']")
+    .filter({ has: button(tab, "Goblin") });
+  await goblin.getByLabel("Remove from encounter").click();
+  await tab.getByText("Every roll is in.").waitFor({ state: "detached" });
+  assert.equal((await order()).length, 4);
+
+  // Any other roll.
+  await host([]);
+  await button(tab, "Ask for a roll").click();
+  const dialog = tab.getByRole("dialog", { name: "Ask for a roll" });
+  assert.ok(
+    await dialog
+      .getByLabel("What for")
+      .evaluate((n) => n === document.activeElement),
+  );
+  await dialog.getByRole("button", { name: "Ask", exact: true }).click();
+  await dialog.getByText("Say what to roll for.").waitFor();
+  await dialog.getByLabel("What for").fill("Perception");
+  await dialog.getByLabel("Dice").fill("d66");
+  await dialog.getByRole("button", { name: "Ask", exact: true }).click();
+  await dialog.getByRole("alert").waitFor();
+  await dialog.getByLabel("Dice").fill("d20");
+  await dialog.getByLabel(/^Ayla/).check();
+  await dialog.getByLabel(/^Dee/).check();
+  await dialog.getByLabel(/Hidden from the player/).check();
+  await dialog.getByLabel(/Number they need/).fill("15");
+  await shot(tab, "gm-dialog");
+  await dialog.getByRole("button", { name: "Ask", exact: true }).click();
+  await tab.waitForFunction(() => window.sent.length === 1);
+  assert.deepEqual(await sent(), [
+    {
+      do: "ask",
+      label: "Perception",
+      dice: "d20",
+      sees: "hidden",
+      needed: 15,
+      who: [{ character: "p-ayla" }, { person: "guest:dee" }],
+    },
+  ]);
+  await host([
+    {
+      ...request(
+        [
+          target("x", null, { id: "a", name: "Ayla", ...result(17, false) }),
+          target("x", null, { id: "d", name: "Dee" }),
+        ].map((t) => ({ ...t, row: null })),
+      ),
+      encounter: null,
+      label: "Perception",
+      sees: "hidden",
+      needed: 15,
+    },
+  ]);
+  await dialog.getByText("reached").waitFor();
+  await dialog.getByText("waiting", { exact: true }).waitFor();
+  await shot(tab, "gm-results");
+  await fits(tab);
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await button(tab, "Close the request for Perception").click();
+  assert.deepEqual(await sent(), [{ do: "close", request: "r1" }]);
+  await tab.close();
+}
+
+try {
+  const parts = { phonePage, appOnPhone, appOnTv, gm };
+  const only = process.argv[2];
+  for (const [name, part] of Object.entries(parts)) {
+    if (only && only !== name) continue;
+    await part();
+    console.log("ok " + name);
+  }
+  assert.deepEqual(failures, []);
+} finally {
+  await browser.close();
+}

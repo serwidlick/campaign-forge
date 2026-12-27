@@ -171,6 +171,7 @@ impl Session {
                 "mapFogV1":true,
                 "theoriesV1":true,
                 "safetyV1": true,
+                "rollsV1": true,
                 "name": player_name,
                 "code": code,
                 "device": device,

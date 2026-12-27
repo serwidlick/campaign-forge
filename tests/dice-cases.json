@@ -1,0 +1,70 @@
+{
+  "valid": [
+    { "text": "d20", "count": 1, "sides": 20, "modifier": 0, "short": "d20" },
+    {
+      "text": " 1D20 ",
+      "count": 1,
+      "sides": 20,
+      "modifier": 0,
+      "short": "d20"
+    },
+    {
+      "text": "2d6+1",
+      "count": 2,
+      "sides": 6,
+      "modifier": 1,
+      "short": "2d6+1"
+    },
+    {
+      "text": "2d6 - 3",
+      "count": 2,
+      "sides": 6,
+      "modifier": -3,
+      "short": "2d6-3"
+    },
+    {
+      "text": "2d6−3",
+      "count": 2,
+      "sides": 6,
+      "modifier": -3,
+      "short": "2d6-3"
+    },
+    { "text": "d20+0", "count": 1, "sides": 20, "modifier": 0, "short": "d20" },
+    {
+      "text": "20d1000",
+      "count": 20,
+      "sides": 1000,
+      "modifier": 0,
+      "short": "20d1000"
+    },
+    { "text": "d2", "count": 1, "sides": 2, "modifier": 0, "short": "d2" },
+    {
+      "text": "02d06+09",
+      "count": 2,
+      "sides": 6,
+      "modifier": 9,
+      "short": "2d6+9"
+    }
+  ],
+  "invalid": [
+    "",
+    "20",
+    "d",
+    "d1",
+    "d1001",
+    "0d6",
+    "21d6",
+    "100d6",
+    "d66",
+    "2d66+1",
+    "d%",
+    "d20+",
+    "d20+10000",
+    "d20 + 3 + 1",
+    "d20.5",
+    "-d20",
+    "d20 adv",
+    "2 d6",
+    "２d6"
+  ]
+}

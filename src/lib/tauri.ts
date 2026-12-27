@@ -60,6 +60,9 @@ import type {
   PdfSlice,
   PdfText,
   RosterEntry,
+  RollAction,
+  RollCandidate,
+  RollRequest,
   SafetyEdit,
   SafetyRoundAction,
   SafetySettings,
@@ -1234,6 +1237,24 @@ export const safety = {
   onChange(handler: (safety: HostSafety) => void): Promise<UnlistenFn> {
     if (!inTauri) return Promise.resolve(() => {});
     return listen<HostSafety>("table://safety", (event) => {
+      if (!remoteGm) handler(event.payload);
+    });
+  },
+};
+
+/** Roll requests, for a GM: the hosting window or a joined one. */
+export const rolls = {
+  /** Everyone at the table who can be asked. */
+  people() {
+    return call<RollCandidate[]>("table_roll_people");
+  },
+  act(action: RollAction) {
+    return call<void>("table_roll", { action });
+  },
+  /** Hosting window: a request or a result changed. */
+  onChange(handler: (requests: RollRequest[]) => void): Promise<UnlistenFn> {
+    if (!inTauri) return Promise.resolve(() => {});
+    return listen<RollRequest[]>("table://rolls", (event) => {
       if (!remoteGm) handler(event.payload);
     });
   },

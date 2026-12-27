@@ -1,6 +1,10 @@
 # Initiative and roll requests
 
-**Proposed · 27 December 2026 · [Roadmap items 9 and 10](../../ROADMAP.md#daily-gm-tools)**
+**Implemented here · checks by hand pending · 27 December 2026 · [Roadmap items 9 and 10](../../ROADMAP.md#daily-gm-tools)**
+
+All five steps are built, with their Rust, loopback, frontend and browser tests. The [checks by hand](#tests) are still to do: timing four combatants against typing, a real Android phone, a screen reader and large text on a device. The guides are [Rolling initiative](../encounters.md#rolling-initiative) and [Rolls the GM asks for](../playing-at-the-table.md#rolls-the-gm-asks-for). The rest of this page is the plan as it was agreed.
+
+Two details the plan left open: **Use** on a single late roll fills in the value without sorting, and a shared result names the character only to players who can see that page, otherwise the person.
 
 The GM presses **Ask for initiative**. Each phone shows "Roll initiative for Ayla · d20 + 3". One player taps **Roll for me**. Another rolls a real die and types 17. The numbers appear beside the rows in the encounter. The GM presses **Use rolls and sort**, then **Start encounter**.
 

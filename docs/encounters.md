@@ -15,9 +15,20 @@ Above the body sits the encounter panel.
 - Each combatant row has an **initiative**, **HP** (current and maximum), **AC**, a set of **conditions**, a line of **notes**, and a skull button that marks it **out of the fight**.
 - Drag a row by its grip to reorder, or use the arrows. **Sort by initiative** puts the highest first, breaks ties on the better bonus, and leaves blanks at the end.
 
-In a D&D 5e campaign, adding a character copies its hit points and AC from the sheet, adding a creature copies them from the stat block, and the small number under the initiative box is its Dexterity modifier, so you know what to add to the roll. Roll initiative and type the result for each combatant.
+In a D&D 5e campaign, adding a character copies its hit points and AC from the sheet, adding a creature copies them from the stat block, and the small number under the initiative box is its Dexterity modifier, so you know what to add to the roll. Type the initiative for each combatant, or let the app collect it.
 
 Hit points are tracked in the encounter, not on the sheet. The sheet is never rewritten by a fight, so a character's HP in the bible stays whatever the player last set. To damage or heal quickly, type `-7` or `+5` into the HP box and press Enter; typing a plain number sets it.
+
+### Rolling initiative
+
+- **Roll for the rest** rolls a d20, plus the number under the box, for every creature, NPC and one-off that has no initiative yet. Player characters and rows with a value are left alone. It works without a table.
+- **Ask for initiative** sends a card to each player at the table whose character is in the fight. It appears while you host. Untick anyone you don't want to ask. Characters who already have a value start unticked.
+
+Players [answer on their own device](playing-at-the-table.md#rolls-the-gm-asks-for). They let the app roll or type the total of a real die. The card names only their own character, never the encounter or who else is in it, so the encounter can stay private.
+
+Each answer waits beside its row, marked **rolled in the app** or **typed**. Nothing changes until you press **Use rolls and sort**. If you typed a value after asking, yours stays and the roll is shown beside it. **Use** takes that one roll instead, and **Ask again** throws it away and sends a new card.
+
+Once the fight is running, late answers go in one at a time with **Use**, and the order stays until you sort it. **Close** stops asking and forgets the rolls you haven't used. If hosting stops, unused rolls are lost and you need to ask again.
 
 Click a combatant's name to open its sheet or stat block, Ctrl+click to open it beside the encounter.
 

@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::games::{self, GameAck};
 use super::messages::{ChatAck, ChatView, Command, GameInvite, Outgoing, Refusal};
+use super::rolls::{self, RollAck};
 use super::safety;
 use super::safety_rounds::AnswerAck;
 
@@ -257,6 +258,7 @@ async fn live<R: tauri::Runtime>(
     let mut games_revision = s.games.subscribe();
     let mut safety_changes = s.safety.subscribe();
     let mut rounds_revision = s.safety_rounds.subscribe();
+    let mut rolls_revision = s.rolls.subscribe();
     let socket_id = NEXT_SOCKET.fetch_add(1, Ordering::Relaxed);
     // What this socket has been told about its person's conversations, and
     // answers to its sends still to go out.
@@ -272,6 +274,9 @@ async fn live<R: tauri::Runtime>(
     let mut previous_safety = None;
     let mut previous_round = None;
     let mut answer_acks: Vec<AnswerAck> = Vec::new();
+    // The same for roll requests.
+    let mut previous_rolls = None;
+    let mut roll_acks: Vec<RollAck> = Vec::new();
     // The first frame always carries the roster.
     let mut roster_due = true;
     let mut view = PlayerView::default();
@@ -408,10 +413,27 @@ async fn live<R: tauri::Runtime>(
         let round_frame =
             (reset || previous_round.as_ref() != Some(&round_now)).then(|| round_now.clone());
         previous_round = Some(round_now);
+        // Only when this device's part of the requests changed: a frame for
+        // any other reason would show that somebody had answered.
+        if reset || changed {
+            rolls::reconcile(&state, &s.players, &s.rolls);
+        }
+        rolls_revision.borrow_and_update();
+        let requests = s.rolls.requests();
+        let rolls_now = if who.gm {
+            share::rolls::for_gm(&requests)
+        } else {
+            share::rolls::for_player(&requests, &who.roster_key, |id| view.0.contains_key(id))
+        };
+        let rolls_frame =
+            (reset || previous_rolls.as_ref() != Some(&rolls_now)).then(|| rolls_now.clone());
+        previous_rolls = Some(rolls_now);
         if reset
             || safety_frame.is_some()
             || round_frame.is_some()
             || !answer_acks.is_empty()
+            || rolls_frame.is_some()
+            || !roll_acks.is_empty()
             || board.is_some()
             || delta.is_some()
             || stash.is_some()
@@ -465,6 +487,8 @@ async fn live<R: tauri::Runtime>(
                 safety: safety_frame,
                 safety_round: round_frame,
                 safety_acks: (!answer_acks.is_empty()).then(|| std::mem::take(&mut answer_acks)),
+                rolls: rolls_frame,
+                roll_acks: (!roll_acks.is_empty()).then(|| std::mem::take(&mut roll_acks)),
             };
             let Ok(json) = serde_json::to_string(&response) else {
                 break;
@@ -495,6 +519,9 @@ async fn live<R: tauri::Runtime>(
                 if let Some(pending) = response.safety_acks {
                     answer_acks = pending;
                 }
+                if let Some(pending) = response.roll_acks {
+                    roll_acks = pending;
+                }
                 // The games picture goes out again with the rebuilt frame.
                 games_seen = 0;
                 continue;
@@ -522,6 +549,7 @@ async fn live<R: tauri::Runtime>(
             result = games_revision.changed() => { if result.is_err() { break; } }
             ok = safety_changes.changed() => { if !ok { break; } }
             result = rounds_revision.changed() => { if result.is_err() { break; } }
+            result = rolls_revision.changed() => { if result.is_err() { break; } }
             _ = closed.changed() => {}
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Pong(_))) => {
@@ -536,6 +564,7 @@ async fn live<R: tauri::Runtime>(
                         Some(Ack::Chat(ack)) => acks.push(ack),
                         Some(Ack::Game(ack)) => game_acks.push(ack),
                         Some(Ack::Answer(ack)) => answer_acks.push(ack),
+                        Some(Ack::Roll(ack)) => roll_acks.push(ack),
                         None => {}
                     }
                 }
@@ -561,6 +590,7 @@ enum Ack {
     Chat(ChatAck),
     Game(GameAck),
     Answer(AnswerAck),
+    Roll(RollAck),
 }
 
 /// Runs one command from a socket, under its seat's identity right now.
@@ -583,6 +613,13 @@ fn handle_command<R: tauri::Runtime>(
     // when the socket opened.
     let resumes = matches!(command, Command::SafetyResume { .. })
         && authorize(s, token, false).is_ok_and(|who| who.gm);
+    // So does whose character it is, which is in its page.
+    let may_roll = match &command {
+        Command::RollAnswer {
+            request, target, ..
+        } => rolls::may_answer(s, token, request, target),
+        _ => None,
+    };
     let seats = s.players.lock().unwrap_or_else(PoisonError::into_inner);
     // A seat removed meanwhile: the socket closes on its next check.
     let seat = seats.get(token)?;
@@ -775,6 +812,24 @@ fn handle_command<R: tauri::Runtime>(
         } => Some(Ack::Answer(
             s.safety_rounds.answer(&key, &round, submission, &entries),
         )),
+        Command::RollAnswer {
+            request,
+            target,
+            submission,
+            reply,
+            ..
+        } => Some(Ack::Roll(if stale || may_roll != Some(seat.epoch) {
+            rolls::refused(submission)
+        } else {
+            s.rolls.answer(
+                &key,
+                (&request, &target),
+                submission,
+                reply,
+                now,
+                &mut rolls::dice::os_random,
+            )
+        })),
     }
 }
 

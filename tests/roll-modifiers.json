@@ -1,0 +1,32 @@
+{
+  "sheet": {
+    "classes": [
+      { "name": "Rogue", "level": 4 },
+      { "name": "Ranger", "level": 1 }
+    ],
+    "abilities": {
+      "str": 7,
+      "dex": 17,
+      "con": 12,
+      "int": 10,
+      "wis": 14,
+      "cha": 8
+    },
+    "saves": ["dex", "int"],
+    "skills": ["perception", "stealth"],
+    "expertise": ["stealth"]
+  },
+  "rolls": [
+    ["Initiative", 3],
+    ["Perception", 5],
+    ["  stealth check ", 9],
+    ["Sleight of Hand", 3],
+    ["Athletics", -2],
+    ["Charisma", -1],
+    ["Dexterity save", 6],
+    ["Int saving throw", 3],
+    ["Wisdom saving throw", 2],
+    ["Perception save", 0],
+    ["How brave are you?", 0]
+  ]
+}

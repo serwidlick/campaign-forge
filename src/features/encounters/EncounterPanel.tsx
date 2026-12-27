@@ -2,6 +2,7 @@ import {
   ArrowDown,
   ArrowDownWideNarrow,
   ArrowUp,
+  Dices,
   GripVertical,
   MonitorUp,
   Play,
@@ -24,10 +25,23 @@ import { Portrait } from "@/features/images/Portrait";
 import { portraitOf } from "@/features/images/portrait-model";
 import { isShared } from "@/features/player/player-model";
 import { CONDITIONS, signed } from "@/features/templates/dnd5e-model";
-import { storage } from "@/lib/tauri";
-import { elementLabel, type Element, type ElementSummary } from "@/lib/types";
+import { AskInitiative } from "@/features/rolls/AskInitiative";
+import {
+  isWaiting,
+  rowRolls,
+  targetNote,
+  type RowRoll,
+} from "@/features/rolls/roll-model";
+import { errorMessage, rolls as rollsApi, storage } from "@/lib/tauri";
+import {
+  elementLabel,
+  type Element,
+  type ElementSummary,
+  type RollAction,
+} from "@/lib/types";
 import { CanReveal } from "@/features/secrets/CanReveal";
 import { useCampaignStore } from "@/stores/campaign-store";
+import { useTableStore } from "@/stores/table-store";
 
 import {
   addCombatant,
@@ -40,11 +54,14 @@ import {
   patchCombatant,
   placeToken,
   prevTurn,
+  putInRolls,
   readEncounter,
   removeCombatant,
   resetEncounter,
   restrictedRow,
   screenNameMatches,
+  rollFits,
+  rollForTheRest,
   searchPeople,
   setBattleMap,
   showAllOnScreen,
@@ -53,6 +70,7 @@ import {
   startEncounter,
   type Combatant,
   type EncounterData,
+  type InitiativeRoll,
 } from "./encounter-model";
 
 const NUM =
@@ -170,6 +188,77 @@ export function EncounterPanel({ element }: { element: Element }) {
   }
 
   const { status, round, turn, combatants } = data;
+
+  // ---- Initiative from the table --------------------------------------------
+  // Answers wait on the host and are shown beside their rows. Nothing goes
+  // into the encounter until the GM says so.
+  const requests = useTableStore((s) => s.hostRolls);
+  const [asking, setAsking] = useState(false);
+  const [rollError, setRollError] = useState<string | null>(null);
+  const byRow = useMemo(
+    () => rowRolls(requests, element.id),
+    [requests, element.id],
+  );
+  const pending = combatants.flatMap((c) => byRow.get(c.id) ?? []);
+  const ready = pending.filter((roll) => {
+    const it = asInitiative(roll);
+    return it !== null && rollFits(data, it);
+  });
+  const waiting = pending.filter(({ target }) => isWaiting(target)).length;
+
+  function act(action: RollAction) {
+    rollsApi.act(action).catch((err) => setRollError(errorMessage(err)));
+  }
+
+  /** Tells the host which totals are in the encounter now: they stand. */
+  function used(rolls: RowRoll[]) {
+    for (const request of new Set(rolls.map((r) => r.request))) {
+      act({
+        do: "use",
+        request,
+        rolls: rolls.flatMap(({ request: from, target }) =>
+          from === request && target.result
+            ? [{ target: target.id, total: target.result.total }]
+            : [],
+        ),
+      });
+    }
+  }
+
+  function applyAll() {
+    setRollError(null);
+    // Judged against the latest draft, which may be ahead of this render.
+    let fitting: RowRoll[] = [];
+    update((d) => {
+      fitting = pending.filter((roll) => {
+        const it = asInitiative(roll);
+        return it !== null && rollFits(d, it);
+      });
+      return putInRolls(
+        d,
+        fitting.flatMap((roll) => asInitiative(roll) ?? []),
+      );
+    }, "immediate");
+    used(fitting);
+  }
+
+  /** One roll, also over a value typed since. The order stays. */
+  function applyOne(roll: RowRoll) {
+    setRollError(null);
+    const it = asInitiative(roll);
+    if (!it) return;
+    update(
+      (d) => patchCombatant(d, it.row, { initiative: it.total }),
+      "immediate",
+    );
+    used([roll]);
+  }
+
+  function closeRequests() {
+    setRollError(null);
+    for (const { id, encounter } of requests ?? [])
+      if (encounter === element.id) act({ do: "close", request: id });
+  }
   const standing = combatants.filter((c) => !c.down).length;
   const selected = combatants.filter(shownOnScreen).length;
   const linkedPages = useMemo(
@@ -360,7 +449,7 @@ export function EncounterPanel({ element }: { element: Element }) {
       </div>
 
       {/* ---- Turn order ---------------------------------------------------- */}
-      <div className="mt-4 flex items-center justify-between">
+      <div className="mt-4 flex flex-wrap items-center gap-1">
         <h2 className="text-[11px] font-semibold uppercase tracking-wider text-ink-500">
           Turn order
           {combatants.length > 0 && (
@@ -379,6 +468,29 @@ export function EncounterPanel({ element }: { element: Element }) {
           >
             <MonitorUp size={14} /> Show all on screen
           </Button>
+          {requests !== null && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={combatants.length === 0}
+              aria-expanded={asking}
+              onClick={() => setAsking(!asking)}
+              title="Ask the players at the table to roll"
+            >
+              <Dices size={14} /> Ask for initiative
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={rollForTheRest(data, elements, () => 1) === data}
+            onClick={() =>
+              update((d) => rollForTheRest(d, elements), "immediate")
+            }
+            title="A d20 for every creature, NPC and one-off without a value"
+          >
+            <Dices size={14} /> Roll for the rest
+          </Button>
           <Button
             size="sm"
             variant="ghost"
@@ -390,6 +502,43 @@ export function EncounterPanel({ element }: { element: Element }) {
           </Button>
         </span>
       </div>
+
+      {asking && requests !== null && (
+        <AskInitiative
+          encounter={element.id}
+          combatants={combatants}
+          close={() => setAsking(false)}
+        />
+      )}
+      {pending.length > 0 && (
+        <div className="my-2 flex flex-wrap items-center gap-2 rounded-md border border-ink-700 bg-ink-900 px-3 py-2 text-xs text-ink-300">
+          <p role="status" className="min-w-40 flex-1">
+            {waiting > 0
+              ? `Waiting for ${waiting} of ${pending.length} rolls.`
+              : "Every roll is in."}{" "}
+            {status === "running" &&
+              "The fight has started, so use them one by one."}
+          </p>
+          {status !== "running" && (
+            <Button size="sm" disabled={ready.length === 0} onClick={applyAll}>
+              Use rolls and sort
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={closeRequests}
+            title="Stop asking, and forget the rolls not used"
+          >
+            <X size={13} /> Close
+          </Button>
+        </div>
+      )}
+      {rollError && (
+        <p role="alert" className="my-2 text-xs text-red-300">
+          {rollError}
+        </p>
+      )}
 
       {combatants.length > 0 && (
         <p className="text-xs text-ink-400">
@@ -413,6 +562,12 @@ export function EncounterPanel({ element }: { element: Element }) {
             <CombatantRow
               key={c.id}
               combatant={c}
+              roll={byRow.get(c.id)}
+              onUseRoll={applyOne}
+              onAskAgain={({ request, target }) => {
+                setRollError(null);
+                act({ do: "again", request, target: target.id });
+              }}
               missingLink={c.element !== null && !linkedPages.has(c.element)}
               page={c.element ? linkedPages.get(c.element) : undefined}
               draftAlias={aliases[c.id]}
@@ -454,6 +609,13 @@ export function EncounterPanel({ element }: { element: Element }) {
   );
 }
 
+/** A row's answer as the encounter takes it, or null while there is none. */
+function asInitiative({ target }: RowRoll): InitiativeRoll | null {
+  return target.row && target.result
+    ? { row: target.row, had: target.had, total: target.result.total }
+    : null;
+}
+
 function StatusPill({ status }: { status: EncounterData["status"] }) {
   const style =
     status === "running"
@@ -476,6 +638,9 @@ function StatusPill({ status }: { status: EncounterData["status"] }) {
 
 function CombatantRow({
   combatant: c,
+  roll,
+  onUseRoll,
+  onAskAgain,
   missingLink,
   page,
   draftAlias,
@@ -497,6 +662,10 @@ function CombatantRow({
   onOpen,
 }: {
   combatant: Combatant;
+  /** What the table was asked for this row, until it is used. */
+  roll?: RowRoll;
+  onUseRoll: (roll: RowRoll) => void;
+  onAskAgain: (roll: RowRoll) => void;
   missingLink: boolean;
   /** The page this combatant stands for, when it is in the campaign. */
   page?: ElementSummary;
@@ -524,6 +693,12 @@ function CombatantRow({
   const [initText, setInitText] = useState(
     c.initiative === null ? "" : String(c.initiative),
   );
+  // Rolls change it from outside the field.
+  const [shownInit, setShownInit] = useState(c.initiative);
+  if (shownInit !== c.initiative) {
+    setShownInit(c.initiative);
+    setInitText(c.initiative === null ? "" : String(c.initiative));
+  }
   // Only an edit can be a delta. A negative total left untouched on blur
   // must not damage the combatant a second time.
   const [hpDraft, setHpDraft] = useState<string | null>(null);
@@ -757,6 +932,40 @@ function CombatantRow({
         <p role="alert" className="mt-1 text-xs text-amber-200">
           Enter current HP before adding healing or damage.
         </p>
+      )}
+
+      {roll && (
+        <div className="mt-1 ml-[4.75rem] flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-300">
+          <span>
+            Initiative:{" "}
+            {roll.target.result && (
+              <strong className="font-mono text-sm text-ink-100">
+                {roll.target.result.total}
+              </strong>
+            )}{" "}
+            {targetNote(roll.target)}
+          </span>
+          {roll.target.result && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => onUseRoll(roll)}
+              aria-label={`Use the roll for ${c.name}`}
+            >
+              Use
+            </Button>
+          )}
+          {(roll.target.result || roll.target.gone) && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => onAskAgain(roll)}
+              aria-label={`Ask ${c.name} again`}
+            >
+              Ask again
+            </Button>
+          )}
+        </div>
       )}
 
       {/* ---- Conditions and notes ---------------------------------------- */}

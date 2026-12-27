@@ -231,6 +231,7 @@ export class TablePresence extends HTMLElement {
   }
 
   #unreadTotal = 0;
+  #room = null;
 
   /** Messages arrived live from `from`: unless their card is open, an
    *  envelope travels from their bubble to yours. */
@@ -269,6 +270,9 @@ export class TablePresence extends HTMLElement {
 
   connectedCallback() {
     if (!this.#built) this.#build();
+    // The padding follows a bar or a roll request, which comes and goes.
+    this.#room ??= new ResizeObserver(() => this.#onResize());
+    this.#room.observe(this);
     this.#narrow = window.matchMedia(NARROW);
     this.#narrow.addEventListener("change", this.#onNarrow);
     window.addEventListener("resize", this.#onResize);
@@ -288,6 +292,7 @@ export class TablePresence extends HTMLElement {
     for (const handle of this.#playing.values()) handle.stop();
     this.#playing.clear();
     this.#narrow?.removeEventListener("change", this.#onNarrow);
+    this.#room?.disconnect();
     window.removeEventListener("resize", this.#onResize);
     globalThis.visualViewport?.removeEventListener("resize", this.#onViewport);
     globalThis.visualViewport?.removeEventListener("scroll", this.#onViewport);

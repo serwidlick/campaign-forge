@@ -1,0 +1,358 @@
+/**
+ * <table-rolls>: the card for roll requests, which a page keeps along its
+ * bottom edge, clear of the bubbles. It takes room of its own instead of
+ * covering the page, and never the keyboard: only a press inside it moves
+ * the focus.
+ *
+ * Ordinary light DOM like <table-safety>, so a TV's remote reaches it.
+ * Labels and names only ever go in as text.
+ */
+
+import { el, fill } from "../games/dom.js";
+import * as words from "./wording.js";
+
+export const TAG = "table-rolls";
+
+/** How much of the window's bottom the card and the bubbles below it take,
+ *  or 0px while nothing is up. */
+const INSET = "--table-rolls-inset";
+
+let fields = 0;
+
+/** The store that keeps the logic is also loaded where there is no page. */
+const Base = globalThis.HTMLElement ?? class {};
+
+export class TableRollsElement extends Base {
+  #control = null;
+  #tab;
+  #card;
+  #list;
+  #others;
+  #foot;
+  /** Not now is beside the only request rather than below them all. */
+  #alone = false;
+  #news;
+  /** Item nodes by target, so a frame never rebuilds one being used. */
+  #nodes = new Map();
+  #othersKey = "";
+  #resized = null;
+
+  constructor() {
+    super();
+    this.#news = el("p", { class: "cfr-news", role: "status" });
+    this.#tab = el("button", {
+      type: "button",
+      class: "cfr-btn cfr-tab",
+      hidden: true,
+      onclick: () => {
+        this.#control?.unfold();
+        this.#card.querySelector("button, input")?.focus();
+      },
+    });
+    this.#list = el("div", { class: "cfr-items" });
+    this.#others = el("div", { class: "cfr-others" });
+    this.#foot = el("div", { class: "cfr-foot" }, this.#notNow());
+    this.#card = el(
+      "section",
+      { class: "cfr-card", "aria-label": "Rolls", hidden: true },
+      this.#list,
+      this.#others,
+      this.#foot,
+    );
+  }
+
+  connectedCallback() {
+    this.setAttribute("data-tv-always", "");
+    if (!this.#card.isConnected) this.append(this.#news, this.#tab, this.#card);
+    this.#resized ??= new ResizeObserver(() => this.#measure());
+    this.#resized.observe(this);
+    this.paint();
+  }
+
+  disconnectedCallback() {
+    this.#resized?.disconnect();
+    document.documentElement.style.removeProperty(INSET);
+  }
+
+  #measure() {
+    const root = document.documentElement;
+    const { top, height } = this.getBoundingClientRect();
+    const taken = height ? Math.max(0, root.clientHeight - top) : 0;
+    root.style.setProperty(INSET, Math.ceil(taken) + "px");
+  }
+
+  setControl(control) {
+    this.#control = control;
+    this.paint();
+  }
+
+  paint() {
+    if (!this.isConnected) return;
+    const c = this.#control;
+    const items = c?.ready ? c.items : [];
+    const shared = c?.ready ? c.shared : [];
+    const { folded = false, waiting = 0 } = c ?? {};
+    // Results of others still come up beside a card that was put away.
+    const shown = folded ? [] : items;
+    this.#alone = shown.length === 1;
+    this.#paintItems(shown);
+    this.#paintOthers(shared);
+    this.#foot.hidden = this.#alone || !shown.some((i) => !i.roll.answered);
+    this.#card.hidden = !shown.length && !shared.length;
+    let tab = "";
+    if (folded && waiting)
+      tab = waiting === 1 ? "Roll waiting" : `${waiting} rolls waiting`;
+    else if (c?.correctable && !shown.length) tab = "Your roll";
+    this.#tab.hidden = !tab;
+    if (this.#tab.textContent !== tab) this.#tab.textContent = tab;
+    const news = c?.news ?? "";
+    if (this.#news.textContent !== news) this.#news.textContent = news;
+  }
+
+  #paintItems(items) {
+    const kept = new Set(items.map((i) => i.roll.target));
+    for (const [target, held] of this.#nodes) {
+      if (kept.has(target)) continue;
+      held.node.remove();
+      this.#nodes.delete(target);
+    }
+    items.forEach((item, n) => {
+      const { target } = item.roll;
+      let held = this.#nodes.get(target);
+      if (!held) {
+        held = {
+          node: el("div", {
+            class: "cfr-item",
+            role: "group",
+            tabindex: "-1",
+          }),
+          key: "",
+        };
+        this.#nodes.set(target, held);
+      }
+      if (this.#list.children[n] !== held.node)
+        this.#list.insertBefore(held.node, this.#list.children[n] ?? null);
+      const key = JSON.stringify([
+        this.#alone,
+        item.roll,
+        item.mode,
+        item.typing,
+        item.error,
+        item.pending && (this.#control.online ? "sending" : "offline"),
+      ]);
+      if (key === held.key) return;
+      held.key = key;
+      const refocus = held.node.contains(document.activeElement);
+      const label = document.activeElement?.textContent;
+      fill(held.node, this.#item(item));
+      if (!refocus) return;
+      const controls = [...held.node.querySelectorAll("button, input")];
+      const next =
+        held.node.querySelector("[data-cfr-focus]") ??
+        controls.find((b) => b.textContent && b.textContent === label) ??
+        held.node.querySelector(".cfr-primary") ??
+        controls[0] ??
+        held.node;
+      next.focus({ preventScroll: true });
+    });
+  }
+
+  #item(item) {
+    const c = this.#control;
+    const { roll } = item;
+    const { target } = roll;
+    fields += 1;
+    const title = el("p", { class: "cfr-title", dir: "auto" });
+    const name = () => {
+      const modifier = c.modifierOf(item) ?? 0;
+      title.textContent =
+        `${words.askedFor(roll)} · ${roll.dice}` + words.signedPart(modifier);
+    };
+    name();
+    const error =
+      item.error && el("p", { class: "cfr-error", role: "alert" }, item.error);
+    if (item.pending) {
+      return [
+        title,
+        el(
+          "p",
+          { class: "cfr-muted" },
+          c.online
+            ? "Sending…"
+            : "The table can’t be reached. Your answer goes out when it is back.",
+        ),
+      ];
+    }
+    if (item.typing) {
+      const input = el("input", {
+        id: `cfr-total-${fields}`,
+        class: "cfr-input",
+        type: "text",
+        inputmode: "numeric",
+        autocomplete: "off",
+        maxlength: 7,
+        "data-cfr-focus": true,
+        oninput: (e) => c.draft(target, { total: e.target.value }),
+      });
+      input.value = item.total;
+      return [
+        title,
+        error,
+        el(
+          "form",
+          {
+            class: "cfr-row",
+            onsubmit: (e) => {
+              e.preventDefault();
+              c.submit(target);
+            },
+          },
+          el("label", { for: input.id }, "Your total, with the modifier in it"),
+          input,
+          el("button", { class: "cfr-btn cfr-primary" }, "Send"),
+          this.#button("Back", () => c.type(target, false)),
+        ),
+      ];
+    }
+    if (roll.answered) return [title, error, this.#result(item)];
+    const modifier = el("input", {
+      id: `cfr-modifier-${fields}`,
+      class: "cfr-input cfr-small",
+      type: "text",
+      inputmode: "numeric",
+      autocomplete: "off",
+      maxlength: 4,
+      oninput: (e) => {
+        c.draft(target, { modifier: e.target.value });
+        name();
+      },
+    });
+    modifier.value = item.modifier;
+    const step = (by) => {
+      modifier.value = c.step(target, by);
+      name();
+    };
+    const mode = (id, label) =>
+      el(
+        "button",
+        {
+          type: "button",
+          class: "cfr-btn",
+          "aria-pressed": String(item.mode === id),
+          onclick: () => c.setMode(target, id),
+        },
+        label,
+      );
+    return [
+      title,
+      el("p", { class: "cfr-muted" }, words.whoSees(roll.sees)),
+      error,
+      el(
+        "div",
+        { class: "cfr-row" },
+        el("label", { for: modifier.id }, "Modifier"),
+        this.#button("−", () => step(-1), {
+          "aria-label": "Lower the modifier",
+        }),
+        modifier,
+        this.#button("+", () => step(1), {
+          "aria-label": "Raise the modifier",
+        }),
+        roll.dice === "d20" && [
+          mode("advantage", "Advantage"),
+          mode("disadvantage", "Disadvantage"),
+        ],
+      ),
+      el(
+        "div",
+        { class: "cfr-row" },
+        this.#button("Roll for me", () => c.roll(target), {
+          class: "cfr-btn cfr-primary",
+        }),
+        roll.sees !== "hidden" &&
+          this.#button("Type my total", () => c.type(target)),
+        this.#alone && this.#notNow(),
+      ),
+    ];
+  }
+
+  #result({ roll }) {
+    const c = this.#control;
+    const { result, target } = roll;
+    const how = result ? words.workings(result) : "";
+    return el(
+      "div",
+      { class: "cfr-row" },
+      result
+        ? [
+            el("strong", { class: "cfr-total" }, result.total),
+            el(
+              "span",
+              { class: "cfr-muted" },
+              result.typed ? "Typed" : how || "Rolled",
+            ),
+          ]
+        : el("span", {}, words.SENT_TO_GM),
+      el("span", { class: "cfr-gap" }),
+      !roll.fixed && this.#button("Change", () => c.type(target)),
+      this.#button("Done", () => c.finish(target)),
+    );
+  }
+
+  #paintOthers(shared) {
+    const key = JSON.stringify(shared);
+    if (key === this.#othersKey) return;
+    this.#othersKey = key;
+    fill(
+      this.#others,
+      shared.length > 0 && [
+        el(
+          "ul",
+          {},
+          shared.map((r) =>
+            el(
+              "li",
+              { dir: "auto" },
+              `${r.name} · ${r.label} `,
+              el("strong", {}, r.total),
+              r.typed ? " typed" : " rolled in the app",
+            ),
+          ),
+        ),
+        this.#button("Clear results", () => this.#control.putAwayShared()),
+      ],
+    );
+  }
+
+  #notNow() {
+    return this.#button("Not now", () => {
+      this.#control?.notNow();
+      this.#tab.focus();
+    });
+  }
+
+  #button(label, onclick, attrs = {}) {
+    return el(
+      "button",
+      { type: "button", class: "cfr-btn", onclick, ...attrs },
+      label,
+    );
+  }
+}
+
+/** Mounts the element in `parent`, with its stylesheet once per page. */
+export function mountTableRolls({ stylesheet = "/table-rolls.css", parent }) {
+  if (!customElements.get(TAG)) customElements.define(TAG, TableRollsElement);
+  if (!document.querySelector("link[data-table-rolls]")) {
+    document.head.append(
+      el("link", {
+        rel: "stylesheet",
+        href: stylesheet,
+        "data-table-rolls": true,
+      }),
+    );
+  }
+  const node = document.createElement(TAG);
+  parent.append(node);
+  return node;
+}

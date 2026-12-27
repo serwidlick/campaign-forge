@@ -273,3 +273,17 @@ test("a confirm that fails never lets its action through", () => {
   };
   assert.equal(actionLabel(label, ava, ctx), "x");
 });
+
+test("Ask for a roll is for players, with a host that knows it", () => {
+  assert.deepEqual(gmToolsFor(guest, hostTools({ rolls: true })), [
+    "show-to",
+    "ask-roll",
+    "remove",
+  ]);
+  assert.ok(gmToolsFor(ava, remoteTools({ rolls: true })).includes("ask-roll"));
+  for (const entry of [gil, host])
+    assert.ok(
+      !gmToolsFor(entry, hostTools({ rolls: true })).includes("ask-roll"),
+    );
+  assert.ok(!gmToolsFor(ava, hostTools()).includes("ask-roll"));
+});

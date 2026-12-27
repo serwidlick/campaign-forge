@@ -9,6 +9,9 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 ### New
 
 - **Turn alerts** tell players when their character is up or next in a shared encounter, with a banner on every page and a buzz on phones that can. The bell at the top turns the alerts, or all buzzing, off on that device.
+- **Ask for initiative** in an encounter sends each player a card to roll on, or to type the total of a real die. The answers wait beside their rows until you press **Use rolls and sort**.
+- **Roll for the rest** rolls initiative for the creatures and one-offs in an encounter, with or without a table.
+- **Ask for a roll**, in the Table panel or on a person's card, asks for anything else. Results can be for you and the player, for everyone, or hidden from the player. Update the GM's computer and the players' apps to use it.
 
 ### Improved
 
@@ -26,6 +29,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 ### For developers
 
 - A picture with a battle map or a turn order is split into a still picture and small sprites. A display that says it can draw them gets a turn or a move as positions in its next poll, under the same picture revision. See [Changing what players see](https://github.com/serwidlick/campaign-forge/blob/development/docs/architecture.md#changing-what-players-see).
+- Roll requests live in memory in `table/server/rolls.rs`, and `table/share/rolls.rs` decides what each viewer gets. Clients send `rollAnswer` only after a `rolls` frame, and `rollsV1` in the join request tells the GM who can answer.
 
 ## 0.8.0
 

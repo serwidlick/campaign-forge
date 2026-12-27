@@ -11,6 +11,8 @@ import { StashLinks } from "@/features/stash/stash-links";
 import { remoteSource } from "@/features/player/player-model";
 import { readCalendar } from "@/features/timeline/calendar-model";
 import { isMobile, isTv } from "@/lib/platform";
+import rollsStylesheet from "@/lib/table-rolls.css?url";
+import { mountTableRolls } from "@/lib/table-rolls.js";
 import safetyStylesheet from "@/lib/table-safety.css?url";
 import { mountTableSafety } from "@/lib/table-safety.js";
 import { useTableStore } from "@/stores/table-store";
@@ -90,6 +92,21 @@ export function TableScreen() {
       node.remove();
     };
   }, [safety]);
+
+  // What the GM asks to have rolled comes up below everything else, in
+  // room of its own.
+  const rolls = useTableStore((s) => s.rolls);
+  const rollsBar = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const parent = rollsBar.current;
+    if (!parent || !rolls) return;
+    const node = mountTableRolls({ parent, stylesheet: rollsStylesheet });
+    rolls.attach(node);
+    return () => {
+      rolls.detach();
+      node.remove();
+    };
+  }, [rolls]);
 
   const source = useMemo(
     () =>
@@ -194,6 +211,7 @@ export function TableScreen() {
             <PlayerPluginPanel plugin={plugin} onClose={closePlugin} />
           )}
         </div>
+        <div ref={rollsBar} className="relative z-[60] shrink-0" />
       </div>
     </StashLinks.Provider>
   );

@@ -72,6 +72,9 @@
 //!   says who asked for it: nothing here knows. The agreed list goes to
 //!   paired players and people who entered the join code, as text without
 //!   ids; other guests are told they don't get it.
+//! - A roll request ([`rolls`]) reaches whoever was asked, without the
+//!   encounter, the others asked or the number the GM hopes for. A result
+//!   goes to them, to everyone or to the GM alone, as the GM chose.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -84,6 +87,7 @@ mod map;
 mod markdown;
 pub mod plugins;
 mod relations;
+pub mod rolls;
 pub mod roster;
 pub mod safety;
 pub(crate) mod scene;
@@ -835,10 +839,15 @@ pub fn delete_note(state: &AppState, id: &str, viewer: &Viewer<'_>) -> Result<bo
 /// Whether a player may edit a character's sheet: the element is shared,
 /// is a character, and its sheet names them as `owner`.
 pub fn can_edit_sheet(e: &Element, viewer: &Viewer<'_>) -> bool {
-    if e.meta.kind != "character" || !page_visible_to(&e.meta.kind, &e.meta.extra, Some(viewer)) {
+    owns_character(&e.meta, viewer)
+}
+
+/// [`can_edit_sheet`], for a page known only by its summary.
+pub(crate) fn owns_character(meta: &ElementMeta, viewer: &Viewer<'_>) -> bool {
+    if meta.kind != "character" || !page_visible_to(&meta.kind, &meta.extra, Some(viewer)) {
         return false;
     }
-    sheet_owner(&e.meta.extra).is_some_and(|o| {
+    sheet_owner(&meta.extra).is_some_and(|o| {
         let o = o.trim();
         // A paired player's stable identifier is never a guest name.
         !o.is_empty()
