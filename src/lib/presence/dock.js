@@ -51,20 +51,6 @@ export function placeOnEdge(area, spot, size) {
   }
 }
 
-/**
- * How far the docked group reaches in from each edge of a width by
- * height window: what a page leaves free so nothing sits under it. Only
- * the edge it is docked to counts.
- */
-export function roomTaken(side, { x, y }, size, { width, height }) {
-  const room = { left: 0, top: 0, right: 0, bottom: 0 };
-  if (side === "left") room.left = x + size.width;
-  else if (side === "right") room.right = width - x;
-  else if (side === "top") room.top = y + size.height;
-  else room.bottom = height - y;
-  return room;
-}
-
 /** Keeps a group of `size` with its corner at (x, y) inside the area. */
 export function clampToArea(area, size, x, y) {
   return {

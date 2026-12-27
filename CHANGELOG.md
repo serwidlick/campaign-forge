@@ -44,7 +44,6 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 ### Improved
 
 - Lists with many portraits load faster.
-- The player bubbles no longer cover the buttons on a page.
 - The graph can be used with a keyboard.
 
 ### Fixed
