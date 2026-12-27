@@ -189,6 +189,46 @@ async function notLetBack() {
   await tab.close();
 }
 
+/** The app: what is typed while the host is away stays on screen, and goes
+ *  out once the table is back. */
+async function appDraft() {
+  const tab = await open({ width: 375, height: 740 });
+  await mount(tab, "tests/browser/read-marks-fixture.jsx", {
+    "@/lib/table-games.css?url": 'export default ""',
+    "@/lib/table-safety.css?url": 'export default ""',
+  });
+  await tab.goto(origin);
+  await tab.waitForFunction(() => window.share);
+  const share = (list) => tab.evaluate((list) => window.share(list), list);
+  await share([NOTE]);
+  await tab.getByRole("button", { name: "My notes" }).click();
+  await tab.getByRole("button", { name: /My own note/ }).click();
+  const note = tab.getByLabel("Note", { exact: true });
+  await note.waitFor();
+  await tab.evaluate(() => {
+    window.away = true;
+    window.drop();
+  });
+  await tab.getByText(/Trying to reconnect/).waitFor();
+  await note.fill("Typed while the host was away");
+  await tab.getByText("Not saved", { exact: true }).waitFor();
+  assert.equal(await note.inputValue(), "Typed while the host was away");
+  await tab.evaluate(() => (window.away = false));
+  await share([NOTE]);
+  await tab.getByText(/At the table as/).waitFor();
+  assert.equal(await note.inputValue(), "Typed while the host was away");
+  await tab.getByRole("button", { name: "Retry" }).click();
+  await tab.waitForFunction(() => window.saved);
+  assert.equal(
+    await tab.evaluate(() => window.saved.body),
+    "Typed while the host was away",
+  );
+  // Taken away for real, it goes.
+  await share([]);
+  await tab.getByText("This is no longer shared.").waitFor();
+  await tab.close();
+}
+
 async function resumeCard() {
   const tab = await open({ width: 1280, height: 720 });
   await mount(tab, "tests/browser/table-return-fixture.jsx", {
@@ -216,7 +256,10 @@ async function resumeCard() {
 }
 
 try {
-  await Promise.all([sameSeat(), somebodyElse(), notLetBack(), resumeCard()]);
+  await Promise.all([sameSeat(), somebodyElse(), notLetBack()]);
+  // Bundling the app's screens in this process would starve pages loading.
+  await resumeCard();
+  await appDraft();
   assert.deepEqual(failures, []);
   console.log("Table return: all checks passed");
 } finally {

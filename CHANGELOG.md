@@ -13,6 +13,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 ### Fixed
 
+- A player's open note or character sheet no longer closes, taking unsaved typing with it, when the app loses the GM.
 - The Android player app is now built to work on devices that use 16 KB memory pages.
 
 ### For developers

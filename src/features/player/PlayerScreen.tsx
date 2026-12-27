@@ -292,7 +292,14 @@ export function PlayerScreen({
           setOpened({ id: selectedId, element, reader: source.readAsset });
       })
       .catch(() => {
-        if (!cancelled) setOpened({ id: selectedId, element: null });
+        // The host is out of reach, which says nothing about sharing: a page
+        // that is still listed stays open, with whatever is being typed.
+        if (!cancelled)
+          setOpened((last) =>
+            last?.id === selectedId && last.element
+              ? last
+              : { id: selectedId, element: null },
+          );
       });
     return () => {
       cancelled = true;

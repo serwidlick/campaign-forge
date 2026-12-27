@@ -203,8 +203,8 @@ export function HostPanel({
                 <p role="status" className="mt-3 text-xs text-amber-300/90">
                   The table is back on another port, so the old address no
                   longer works. Anyone playing in a browser has to scan the new
-                  QR code below. Players in the app find it under Rooms, or join
-                  with the new address.
+                  QR code below. Players in the app join with the new address
+                  {hosting.broadcast ? ", or under Rooms" : ""}.
                 </p>
               )}
               {hosting.resumable === false && (

@@ -73,7 +73,7 @@ The table is announced on the local network with mDNS, the same mechanism printe
 
 If the app or the computer goes down while you host, open the campaign again. It says **Your table closed unexpectedly** with the time. Hosting never starts by itself:
 
-- **Resume table** brings the table back with the same join code, the same broadcast choice and, when it is free, the same port. Paired devices and the guests who were seated sit back down by themselves within a few seconds, on the page they had open and with their unsaved typing. If a note or sheet says it was not saved, press **Retry** there. If the port was taken, the panel says so, and anyone in a browser has to scan the new QR code.
+- **Resume table** brings the table back with the same join code, the same broadcast choice and, when it is free, the same port. Paired devices and the guests who were seated sit back down by themselves, usually within 20 seconds, on the page they had open and with their unsaved typing. If a note or sheet says it was not saved, press **Retry** there. If the port was taken, the panel says so, and anyone in a browser has to scan the new QR code.
 - **Don't resume** drops the offer. If you host again, the table has a new code. Paired devices still come back by themselves, and guests join as usual.
 
 Chat, minigames, unsent messages, what you were showing and an active pause do not come back. **If the game was paused, check with the table before going on.** TVs and projectors need pairing again.

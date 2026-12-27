@@ -30,7 +30,13 @@ table.join = async (address, name) => ({
 table.search = async (query) => window.searchHost(query);
 table.leave = async () => {};
 table.discoverStop = async () => {};
+table.updateNote = async (id, input) => {
+  if (window.away) throw Error("lost the GM");
+  window.saved = input;
+  return { ...list.find((e) => e.id === id), ...input, version: "2" };
+};
 table.fetchElement = async (id) => {
+  if (window.away) throw Error("lost the GM");
   const element = list.find((e) => e.id === id);
   return element && { body: "What the party knows.", ...element };
 };
