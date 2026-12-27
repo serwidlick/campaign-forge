@@ -434,6 +434,31 @@ pub fn asset_digest(
     file_digest(&path, sizes)
 }
 
+/// Every imported original whose size is one of `sizes`, to compare several
+/// pictures in one pass. Untracked and nested files count, as they do below.
+pub fn screen_media_digests(
+    state: &AppState,
+    sizes: &[usize],
+) -> Result<HashSet<[u8; 32]>, String> {
+    let dir = folder(&state.root().map_err(error)?, ORIGINALS, false)?;
+    let mut found = HashSet::new();
+    if sizes.is_empty() || !real_path(&dir, true)? {
+        return Ok(found);
+    }
+    for entry in walkdir::WalkDir::new(&dir)
+        .follow_root_links(false)
+        .min_depth(1)
+    {
+        let entry = entry.map_err(error)?;
+        if entry.file_type().is_dir() {
+            real_path(entry.path(), true)?;
+        } else if let Some(digest) = file_digest(entry.path(), sizes)? {
+            found.insert(digest);
+        }
+    }
+    Ok(found)
+}
+
 /// Screen originals never flow through the player asset handler or a page
 /// alias. When rendering an approved import, another copy with the same
 /// bytes must also have approval. Untracked files count as private.
