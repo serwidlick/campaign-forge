@@ -21,6 +21,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 ### Fixed
 
 - The Android player app is now built to work on devices that use 16 KB memory pages.
+- The GM’s page in a browser no longer opens with an error saying “get campaign is only available in the Campaign Forge app”, and reloading it keeps your place at the table instead of joining again.
 - The phone page in a browser shows the turn order of a shared encounter. Without a battle map it showed only the title and any text.
 
 ### For developers
