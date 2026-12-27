@@ -88,17 +88,49 @@ impl ShowState {
                 if encounter.meta.kind != "encounter" {
                     return Err(invalid.into());
                 }
-                let next = turn_step(
-                    &encounter.meta.extra,
-                    self.turns.get(id).copied(),
-                    step.kind,
-                )
-                .ok_or("That turn is not available on this Show.")?;
-                self.turns.insert(id.to_owned(), next);
+                self.turn_to(id, &encounter.meta.extra, step.kind)
+                    .ok_or("That turn is not available on this Show.")?;
             }
             _ => return Err(invalid.into()),
         }
         Ok(())
+    }
+
+    fn turn_to(&mut self, id: &str, data: &Extra, kind: Kind) -> Option<()> {
+        let next = turn_step(data, self.turns.get(id).copied(), kind)?;
+        self.turns.insert(id.to_owned(), next);
+        Some(())
+    }
+
+    /// A turn on a picture that already has every turn laid out. None leaves
+    /// the step to `prepare`, which also explains why one is refused.
+    pub(crate) fn stepped(&self, scene: &Scene, stage: &Stage, step: &Step) -> Option<Self> {
+        let item = scene.items.iter().find(|item| {
+            item.id == step.id
+                && !item.hidden
+                && !item.locked
+                && matches!(item.kind.as_str(), "initiative" | "battle")
+        })?;
+        if step.kind == Kind::Day {
+            return None;
+        }
+        let id = item.source_id.as_deref()?;
+        let mut next = self.clone();
+        next.turn_to(id, stage.encounter(id)?, step.kind)?;
+        stage.has_turn(&next).then_some(next)
+    }
+
+    /// The GM's own list of an encounter on another turn.
+    pub(crate) fn step_roster(&self, id: &str, data: &Extra, roster: &mut RunningRoster) {
+        let Some(turn) = self.turns.get(id).copied() else {
+            return;
+        };
+        let can = |kind| turn_step(data, Some(turn), kind).is_some();
+        roster.running = true;
+        roster.current = roster.rows.iter().position(|&row| row == turn.index);
+        roster.can_start = can(Kind::Start);
+        roster.can_next = can(Kind::Next);
+        roster.can_previous = can(Kind::Previous);
     }
 
     pub(super) fn roster(
@@ -110,6 +142,7 @@ impl ShowState {
         let current = self.turns.get(&encounter.meta.id).copied();
         let can = |kind| turn_step(data, current, kind).is_some();
         RunningRoster {
+            rows: roster.rows,
             names: roster.names.into_iter().map(str::to_owned).collect(),
             current: roster.current,
             running: current.is_some() || data.get("status").is_some_and(|s| s == "running"),

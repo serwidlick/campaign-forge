@@ -786,7 +786,7 @@ window.project = async (input) => {
             code: "grid",
             message: "Enlarge the battle map frame.",
           });
-        return { itemId: i.id, cellPx };
+        return { itemId: i.id, cellPx, blankTokens: 3 };
       }
       return {
         itemId: i.id,

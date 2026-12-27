@@ -1,0 +1,149 @@
+/*
+ * The turn banner and its settings (turn-banner.js), in the app and on the
+ * phone page. Every class starts with `cft-`. Colours come from the theme's
+ * variables: the app's --color-ink-* or the phone page's --ink-*.
+ */
+
+.cft-slot,
+.cft-dialog {
+  --cft-surface: var(--color-ink-900, var(--ink-900, #15171d));
+  --cft-raised: var(--color-ink-800, var(--ink-800, #22262f));
+  --cft-text: var(--color-ink-100, var(--ink-100, #eceef2));
+  --cft-muted: var(--color-ink-300, var(--ink-400, #a3abba));
+  --cft-accent: var(--color-ember-500, var(--ember-500, #d9833b));
+
+  box-sizing: border-box;
+  color: var(--cft-text);
+}
+
+.cft-slot {
+  position: relative;
+  z-index: 1;
+  flex: none;
+}
+
+.cft-said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.cft-banner {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--cft-accent);
+  border-left: 4px solid var(--cft-accent);
+  background: var(--cft-surface);
+}
+
+.cft-banner[hidden] {
+  display: none;
+}
+
+.cft-banner button {
+  min-height: 40px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.cft-banner button:hover {
+  background: var(--cft-raised);
+}
+
+.cft-banner .cft-open {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 12px;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cft-banner.cft-up .cft-open {
+  font-weight: 700;
+}
+
+.cft-banner .cft-close {
+  flex: none;
+  width: 44px;
+  font-size: 20px;
+  line-height: 1;
+}
+
+.cft-bell svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.cft-dialog {
+  width: min(420px, calc(100vw - 24px));
+  margin: auto;
+  padding: 20px;
+  border: 1px solid var(--cft-raised);
+  border-radius: 14px;
+  background: var(--cft-surface);
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.cft-dialog::backdrop {
+  background: rgb(0 0 0 / 65%);
+}
+
+.cft-dialog h2 {
+  margin: 0 0 12px;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.cft-dialog .cft-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 0 14px;
+}
+
+.cft-dialog .cft-choice input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: var(--cft-accent);
+}
+
+.cft-dialog .cft-choice strong {
+  display: block;
+  font-weight: 600;
+}
+
+.cft-dialog .cft-help {
+  color: var(--cft-muted);
+  font-size: 13px;
+}
+
+.cft-dialog .cft-done {
+  display: block;
+  min-height: 36px;
+  margin-left: auto;
+  padding: 6px 14px;
+  border: 1px solid var(--cft-accent);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}

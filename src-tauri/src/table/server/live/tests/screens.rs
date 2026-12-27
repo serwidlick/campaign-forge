@@ -105,6 +105,8 @@ pub(super) async fn pair_display(
         assert!(html.contains("function createSoundTest("));
         assert!(html.contains("function createVisualCues("));
         assert!(!html.contains("./screen-cues.js"));
+        assert!(html.contains("async function openPieces("));
+        assert!(!html.contains("./screen-pieces.js"));
         assert!(html.contains("const screenEffects ="));
         assert!(!html.contains("./screen-effects.js"));
         assert!(html.contains("function particleField("));

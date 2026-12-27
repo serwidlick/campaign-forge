@@ -197,7 +197,7 @@ impl Displays {
                 .ok_or(STALE)?;
             let (first, prior) = shared.get_or_insert((item, clock));
             if slots.contains(&index)
-                || screen.revision != target.revision
+                || screen.edition() != target.revision
                 || screen.countdowns.seq != target.seq
                 || !screen.countdowns.supported
                 || &item.occurrence != occurrence

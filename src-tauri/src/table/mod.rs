@@ -573,12 +573,15 @@ pub(crate) async fn save_element(
     app: AppHandle,
     input: SaveElementInput,
 ) -> CommandResult<Element> {
-    if server::screen::source_save_candidate(&input) {
-        let table = app.state::<TableState>();
-        let hub = lock(&table.host)?.as_ref().map(|host| host.screen.clone());
-        if let Some(hub) = hub {
-            return server::screen::save_scene_source(app, hub, None, input).await;
-        }
+    let table = app.state::<TableState>();
+    // Every page saves through here. A table in trouble must not stop that.
+    let hub = lock(&table.host)
+        .ok()
+        .and_then(|host| host.as_ref().map(|host| host.screen.clone()));
+    if let Some(hub) = hub
+        && hub.needs_source_save(&input)
+    {
+        return server::screen::save_scene_source(app, hub, None, input).await;
     }
     app.state::<AppState>()
         .save_element(input)

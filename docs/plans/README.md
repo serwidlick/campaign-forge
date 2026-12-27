@@ -33,10 +33,10 @@ Three plans keep a table on the local network running when something goes wrong.
 
 Neither plan depends on the other. Both work better once player screens stay awake. Turn alerts are the smaller of the two and need nothing new from the host.
 
-| Plan                                             | Implementation status                                              | Next work                                                              |
-| ------------------------------------------------ | ------------------------------------------------------------------ | ---------------------------------------------------------------------- |
-| ["You're up" and "you're next"](turn-alerts.md)  | Proposed. Players must open the encounter to see whose turn it is. | Write the shared turn module, then the banner and buzz.                |
-| [Initiative and roll requests](roll-requests.md) | Proposed. The GM types every initiative value.                     | Add **Roll for the rest**, then initiative requests, then other rolls. |
+| Plan                                             | Implementation status                                                   | Next work                                                              |
+| ------------------------------------------------ | ----------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| ["You're up" and "you're next"](turn-alerts.md)  | Available. A banner and a buzz on every page, in the app and on phones. | Run three rounds on the Android phone and in a phone browser.          |
+| [Initiative and roll requests](roll-requests.md) | Proposed. The GM types every initiative value.                          | Add **Roll for the rest**, then initiative requests, then other rolls. |
 
 ## Engineering work
 

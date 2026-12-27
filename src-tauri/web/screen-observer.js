@@ -156,10 +156,36 @@ export function observeDisplay(
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
     return bytes;
   }
+  function approve(revision) {
+    paintedRevision = revision;
+    visuals.approveFrame({ revision });
+  }
+  // A turn can retire a read in flight without changing the picture it is
+  // for. Read that picture again under its newly approved revision.
+  async function readPicture(attempt, request) {
+    if (display.pieces !== undefined) request = { ...request, pieces: true };
+    for (;;) {
+      const { revision } = output;
+      try {
+        return [await read(request, attempt.signal, revision), revision];
+      } catch (error) {
+        if (attempt.signal.aborted || output.revision === revision) throw error;
+      }
+    }
+  }
   async function paint(attempt, request, url) {
-    const imageBytes = url
-      ? png(url)
-      : await read(request, attempt.signal, output.revision);
+    attempt.loading = true;
+    try {
+      await load(attempt, request, url);
+    } finally {
+      attempt.loading = false;
+    }
+    void pieces(attempt);
+  }
+  async function load(attempt, request, url) {
+    const [imageBytes, revision] = url
+      ? [png(url), output.revision]
+      : await readPicture(attempt, request);
     if (attempt.signal.aborted) return;
     const image = await display.decode(
       new Blob([imageBytes], { type: "image/png" }),
@@ -169,16 +195,57 @@ export function observeDisplay(
     if (attempt.signal.aborted) return;
     // The GM has already moved this map. Interpolating again on handoff
     // would rewind the camera to its previous position for one animation.
-    const frame = { ...output, nowMs: time() };
+    const frame = { ...output, revision, nowMs: time() };
     if (attempt.localCamera && localCamera()?.projected) delete frame.motion;
-    if (monitor?.revision > frame.revision) return;
+    if (monitor?.revision > output.revision) return;
     endRedraw();
     display.paint(image, frame, paintedRevision);
-    paintedRevision = output.revision;
     attempt.ready = true;
-    visuals.approveFrame({ revision: paintedRevision });
+    approve(revision);
     overlays();
     report();
+  }
+  // A turn or a move is a new revision of the picture already on show.
+  // Only its pieces change, and a running effect or film carries on.
+  async function pieces(attempt) {
+    if (attempt.moving || attempt.loading || attempt.fallback) return;
+    attempt.moving = true;
+    let misses = 0;
+    try {
+      while (
+        !attempt.signal.aborted &&
+        output.pieces &&
+        output.revision !== paintedRevision &&
+        !(monitor?.revision > output.revision)
+      ) {
+        const { pieces: next, revision } = output;
+        if (
+          display.pieces === next.tag ||
+          (await display.receivePieces(next))
+        ) {
+          if (attempt.signal.aborted) return;
+          if (!attempt.ready) continue;
+          if (output.revision === revision) endRedraw();
+          approve(revision);
+          overlays();
+          report();
+          continue;
+        }
+        if (attempt.signal.aborted) return;
+        try {
+          await paint(attempt, { frame: output.frame });
+        } catch (error) {
+          // The host refuses reads while it checks a save. The picture on
+          // show stays within its own deadline until then.
+          if (++misses > 5) throw error;
+          await new Promise((resolve) => window.setTimeout(resolve, 200));
+        }
+      }
+    } catch {
+      void failedPaint(attempt, output?.revision);
+    } finally {
+      attempt.moving = false;
+    }
   }
   async function poster(attempt) {
     if (attempt.signal.aborted || attempt.fallback) return;
@@ -289,14 +356,22 @@ export function observeDisplay(
       }
       return;
     }
+    // Only a picture that is on show, or on its way, can take new pieces.
+    const swaps =
+      !!data.pieces &&
+      display.pieces !== undefined &&
+      !!picture &&
+      !picture.fallback &&
+      (picture.loading || (picture.ready && paintedRevision !== undefined));
     const changed =
       !picture ||
       data.frame !== previous?.frame ||
-      data.revision !== previous?.revision ||
+      (data.revision !== previous?.revision && !swaps) ||
       data.still !== previous?.still ||
       data.poster !== previous?.poster;
-    const redraw = sameShow && data.revision > paintedRevision;
-    const camera = data.keepVisuals === true && data.revision > paintedRevision;
+    const later = changed && data.revision > paintedRevision;
+    const redraw = sameShow && later;
+    const camera = data.keepVisuals === true && later;
     const retained = camera && visuals.retain(data.visual);
     const timer =
       (redraw || camera) &&
@@ -334,6 +409,7 @@ export function observeDisplay(
     } else {
       overlays();
       report();
+      void pieces(attempt);
     }
   }
   return {

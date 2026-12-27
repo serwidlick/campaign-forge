@@ -46,7 +46,7 @@ function Notice({ id }: { id: string }) {
     // Above the Capture strip, and beside its box.
     <div
       role="status"
-      className={`fixed bottom-[calc(2.5rem+var(--table-presence-bottom,0px))] z-[70] flex max-w-[95vw] flex-wrap items-center gap-2 rounded-lg border border-ember-500 bg-ink-900 px-4 py-2 text-sm text-ink-100 shadow-xl ${capturing ? "right-4" : "left-1/2 -translate-x-1/2"}`}
+      className={`fixed bottom-10 z-[70] flex max-w-[95vw] flex-wrap items-center gap-2 rounded-lg border border-ember-500 bg-ink-900 px-4 py-2 text-sm text-ink-100 shadow-xl ${capturing ? "right-4" : "left-1/2 -translate-x-1/2"}`}
     >
       <strong>{safetyWords.PAUSED_TITLE}</strong>
       {error && <span className="text-red-300">{error}</span>}
