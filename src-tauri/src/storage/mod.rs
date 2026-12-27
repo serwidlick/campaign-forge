@@ -45,6 +45,7 @@ pub(crate) mod scenes;
 mod search;
 pub(crate) mod secrets;
 mod sheets;
+pub(crate) mod side_by_side;
 mod slug;
 pub(crate) mod stash;
 pub(crate) mod theories;
@@ -1973,6 +1974,40 @@ mod tests {
         let listed = state.list_elements().unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].meta.name, "Real");
+    }
+
+    #[test]
+    fn a_large_campaign_is_read_in_order_and_an_unreadable_page_still_stops_it() {
+        let root = TempRoot::new("large");
+        let state = AppState::default();
+        state
+            .create_campaign(root.path(), "Large".into(), None)
+            .unwrap();
+        let page = state.create_element("lore", "Page", None).unwrap();
+        let text = std::fs::read_to_string(root.0.join(&page.meta.path)).unwrap();
+        let lore = root.0.join("elements").join("lore");
+        std::fs::remove_file(root.0.join(&page.meta.path)).unwrap();
+        // More pages than one batch, with a stray file between them.
+        let names: Vec<_> = (0..300).map(|n| format!("page-{n:03}")).collect();
+        for name in &names {
+            let text = text.replace(&page.meta.id, name);
+            std::fs::write(lore.join(name).with_extension("md"), text).unwrap();
+        }
+        std::fs::write(lore.join("page-100-notes.md"), "# just notes\n").unwrap();
+        let visit = || {
+            let mut seen = vec![];
+            elements::visit(&root.0, |path, element| {
+                assert_eq!(path, lore.join(&element.meta.id).with_extension("md"));
+                seen.push(element.meta.id);
+                Ok(())
+            })
+            .map(|()| seen)
+        };
+        assert_eq!(visit().unwrap(), names);
+
+        // Text that is not UTF-8 must not pass for a page that is gone.
+        std::fs::write(lore.join("page-270.md"), [0xff, 0xfe]).unwrap();
+        assert!(matches!(visit(), Err(StorageError::Io { .. })));
     }
 
     fn save_input(element: &Element, body: &str, base: Option<&str>) -> SaveElementInput {

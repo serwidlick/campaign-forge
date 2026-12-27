@@ -17,6 +17,7 @@ use tiny_skia::{
 use super::raster::{self, rgba};
 use super::text::{self, Style};
 use super::*;
+use crate::storage::side_by_side::side_by_side;
 
 /// Sharp enough for a token that fills a third of a full-HD screen.
 const FACE: u32 = 320;
@@ -92,20 +93,24 @@ impl Sources {
         paths: &HashSet<String>,
         draw: bool,
     ) -> Result<HashMap<String, Face>, String> {
-        let mut sizes = Vec::new();
-        let mut faces = HashMap::new();
-        for path in paths {
-            let Ok(bytes) = scenes::read_source(state, path) else {
-                continue;
-            };
+        let paths: Vec<_> = paths.iter().collect();
+        let read = side_by_side(&paths, 1, |path| {
+            let bytes = scenes::read_source(state, path).ok()?;
             let digest: [u8; 32] = Sha256::digest(&bytes).into();
             // Decoding needs no permission. Nothing is drawn before the
             // comparison below, and a cached face still goes through it.
             let pixels = draw
                 .then(|| state.scene_faces.get(digest, || face(&bytes)).ok())
                 .flatten();
-            sizes.push(bytes.len());
-            faces.insert(path.clone(), Face { digest, pixels });
+            Some((bytes.len(), Face { digest, pixels }))
+        });
+        let mut sizes = Vec::new();
+        let mut faces = HashMap::new();
+        for (path, face) in paths.into_iter().zip(read) {
+            if let Some((size, face)) = face {
+                sizes.push(size);
+                faces.insert(path.clone(), face);
+            }
         }
         if faces.is_empty() {
             return Ok(faces);

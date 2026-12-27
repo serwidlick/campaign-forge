@@ -119,7 +119,9 @@ impl Redraw {
             picture.approved_sources.clone_from(&old.approved_sources);
         }
         // Substitute only the exact revision we saved. An unrelated change
-        // to the previously approved sources requires another preview.
+        // to the previously approved sources requires another preview. Keep
+        // this between drawing and `valid`: read any earlier, it could miss a
+        // file that changed just before it was drawn.
         if !share::scene::prior_to_source_edit(
             state,
             &old.scene,

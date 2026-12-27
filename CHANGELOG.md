@@ -16,6 +16,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - **Scenes** says how many tokens on a battle map are blank, and why.
 - **Turns and token moves appear on a TV almost at once**, and tokens slide to their new square. Pressing **Next turn** several times no longer leaves the TV catching up. Update the installed TV apps, and reload a TV that uses the browser page. Older ones still work, at the old speed.
 - Battle maps with portraits update faster on a TV when the campaign has many imported pictures, films or sounds.
+- Campaigns with many pages open faster.
 
 ### Fixed
 
