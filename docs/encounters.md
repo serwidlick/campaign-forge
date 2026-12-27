@@ -63,7 +63,7 @@ When somebody in the turn order is one of the ways to find a [secret](world-bibl
 
 ## What players see
 
-An encounter is private until you share it. Seated players can then see the names, initiative, conditions, down status and current turn of public combatants, and their tokens on the [battle map](#battle-map) if it has one. A combatant linked to a private page still has a name in that list, with no link. Hit points, AC and per-combatant notes stay private. The usual `## Players know` rule applies to the body.
+An encounter is private until you share it. Seated players can then see the names, initiative, conditions, down status and current turn of public combatants, and their tokens on the [battle map](#battle-map) if it has one. A combatant linked to a private page still has a name in that list, with no link. Hit points, AC and per-combatant notes stay private. Players see the turn order in the app and in a phone browser. The usual `## Players know` rule applies to the body.
 
 ## Turn order on a TV
 

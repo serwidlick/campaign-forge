@@ -747,6 +747,77 @@
         font-size: 13px;
         color: #f2c14e;
       }
+      .turn-order h2 {
+        margin: 22px 0 8px;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--ink-500);
+      }
+      .turn-order h2 span {
+        margin-left: 8px;
+        font-weight: 400;
+        color: var(--ink-400);
+      }
+      .turn-order ol {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        border: 1px solid var(--ink-800);
+        border-radius: 10px;
+        overflow: hidden;
+        background: var(--ink-900);
+      }
+      .turn-order li {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px 10px;
+        padding: 10px 12px;
+        font-size: 15px;
+      }
+      .turn-order li + li {
+        border-top: 1px solid var(--ink-800);
+      }
+      .turn-order li.acting {
+        background: rgba(var(--ember-rgb), 0.12);
+      }
+      .turn-order li.acting .name {
+        font-weight: 600;
+      }
+      .turn-order li.down {
+        opacity: 0.55;
+      }
+      .turn-order li.down .name {
+        text-decoration: line-through;
+      }
+      .turn-order .initiative {
+        width: 28px;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        color: var(--ink-400);
+      }
+      .turn-order .name {
+        min-width: 0;
+        max-width: calc(100% - 38px);
+        overflow-wrap: anywhere;
+      }
+      .turn-order .note {
+        font-size: 12px;
+        color: var(--ink-400);
+      }
+      .turn-order .now {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--ember-300);
+      }
+      .turn-order .condition {
+        padding: 2px 8px;
+        border: 1px solid var(--ink-700);
+        border-radius: 999px;
+        font-size: 12px;
+        color: var(--ink-200);
+        overflow-wrap: anywhere;
+      }
       .map .pin-label {
         position: absolute;
         transform: translate(-50%, -140%);
@@ -3720,6 +3791,7 @@
           }
           var board = el.type === "encounter" ? boardOf(el) : null;
           if (board) renderMap(board, r);
+          if (el.type === "encounter") renderOrder(el, r);
           if (!myNote && el.body && el.body.trim()) {
             var body = document.createElement("div");
             body.className = "body";
@@ -5812,6 +5884,66 @@
             tokens: tokens,
             encounter: el.id,
           };
+        }
+
+        // The turn order of a shared encounter, read-only, as the app shows it
+        // (EncounterOrderView.tsx).
+        function renderOrder(el, reader) {
+          var rows = (Array.isArray(el.combatants) ? el.combatants : []).filter(
+            isObj,
+          );
+          if (!rows.length) return;
+          var running = el.status === "running";
+          // `turn: null` means a hidden combatant is acting: mark nobody.
+          var acting =
+            running && el.turn !== null
+              ? clamp(num(el.turn, 0), 0, rows.length - 1)
+              : -1;
+          var box = h("section", "turn-order");
+          var title = h("h2", null, "Turn order");
+          if (running)
+            title.append(
+              " ",
+              h("span", null, "Round " + Math.max(1, num(el.round, 1))),
+            );
+          var list = h("ol");
+          rows.forEach(function (c, i) {
+            var down = c.down === true;
+            var row = h("li", down ? "down" : "");
+            if (i === acting) {
+              row.classList.add("acting");
+              row.setAttribute("aria-current", "step");
+            }
+            var initiative = num(c.initiative, null);
+            row.append(
+              h("span", "initiative", initiative === null ? "—" : initiative),
+            );
+            var page = c.element ? byId(c.element) : null;
+            var name = h(
+              page ? "a" : "span",
+              "name",
+              typeof c.name === "string" ? c.name : "",
+            );
+            if (page) {
+              name.href = "#";
+              name.onclick = function (ev) {
+                ev.preventDefault();
+                openElement(page.id);
+              };
+            }
+            row.append(name);
+            if (i === acting) row.append(h("span", "now", "Turn"));
+            if (down) row.append(h("span", "note", "down"));
+            (Array.isArray(c.conditions) ? c.conditions : []).forEach(
+              function (condition) {
+                if (typeof condition === "string")
+                  row.append(h("span", "condition", condition));
+              },
+            );
+            list.append(row);
+          });
+          box.append(title, list);
+          reader.append(box);
         }
 
         // What the GM drew on the map: a see-through fill under a round-ended
