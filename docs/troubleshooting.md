@@ -33,7 +33,15 @@ The GM removed the device or the player, the player reinstalled the app or clear
 
 ## A player is stuck on "trying to reconnect"
 
-The GM's machine stopped answering without ending the table: it went to sleep, changed network, or the app crashed. The player's app keeps trying. Either wait for the GM, or press **Leave table** and join again once the GM is back.
+The GM's machine stopped answering without ending the table: it went to sleep, changed network, or the app crashed. The player's app keeps trying. Leave it open: once the GM presses **Resume table**, it [sits back down by itself](playing-at-the-table.md#after-a-crash). You can also press **Leave table** and join again once the GM is back.
+
+## My table closed when the app or computer crashed
+
+Open the same campaign again within 12 hours and press **Resume table**. See [After a crash](playing-at-the-table.md#after-a-crash) for what comes back.
+
+- **It is not offered.** The table was stopped or the app was quit normally, more than 12 hours have passed, another campaign is open, or the panel had said "This table can't be resumed after a crash". Press **Start hosting** instead. Paired devices still come back by themselves; guests join again as usual.
+- **Phones on a browser do not come back.** If the panel says the table is on another port, the old address no longer works. They scan the new QR code, and may count as a new device.
+- **A device says it couldn't be seated again.** The reason is on its join form, with the name filled in. A device you took off the table has to join by hand. So does one that cannot confirm it reached the same GM's computer.
 
 ## The update banner never appears
 
@@ -49,4 +57,10 @@ Two machines edited the same file before the sync finished. Campaign Forge shows
 
 ## Something else
 
-The app writes nothing outside the campaign folder except its own settings: recent campaigns, the assistant's settings, and the API key in your operating system's credential store. Removing and reinstalling the app never touches a campaign.
+The app writes nothing outside the campaign folder except its own settings, two keys and one short-lived file:
+
+- recent campaigns and the assistant's settings
+- in your operating system's credential store, the assistant's API key, the key that identifies this device to a table, and the key that identifies this computer when it hosts one
+- while you host, `table-session.json` in the app's data folder, so the table can be resumed after a crash. It holds the campaign's ID, the join code, port and start time, whether the table is listed, the names and device fingerprints of seated guests, and the fingerprints of devices you removed. It holds no messages or campaign text. Stopping, quitting or choosing **Don't resume** deletes it.
+
+Removing and reinstalling the app never touches a campaign.

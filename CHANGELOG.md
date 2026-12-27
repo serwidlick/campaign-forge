@@ -6,9 +6,19 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 ## Unreleased
 
+### New
+
+- **Resume table** brings a table back after the app or the computer crashed, with the same join code. Players who were seated sit back down by themselves, with their page and their unsaved typing. Chat, minigames and an active pause do not come back.
+- If you start a new table instead, paired devices still come back to it without anyone pressing Join.
+
 ### Fixed
 
 - The Android player app is now built to work on devices that use 16 KB memory pages.
+
+### For developers
+
+- `GET /api/table` has two new optional fields, `run` and `table`. `GET /api/host-proof` returns them signed by a new host key, kept beside the device key. `JoinRequest` takes `rejoin`.
+- While hosting, the app keeps `table-session.json` in its data directory. It is deleted when hosting stops or the app quits.
 
 ## 0.8.0
 

@@ -72,16 +72,18 @@ export function JoinTable({
     return () => window.removeEventListener("keydown", navigate);
   }, []);
 
-  const [name, setName] = useState(rememberedName);
+  // Sent back here without leaving: only Sit down is left to press.
+  const [lost] = useState(() => useTableStore.getState().lostSeat);
+  const [name, setName] = useState(() => lost?.name ?? rememberedName());
   const [code, setCode] = useState("");
   // In the store, so the rooms list at the foot of the screen can open the
   // form for a table too.
   const picked = useTableStore((s) => s.pickedRoom);
   const setPicked = useTableStore((s) => s.pickRoom);
-  const [typing, setManual] = useState(false);
+  const [typing, setManual] = useState(lost !== null);
   // A room picked from the rooms list below takes over from a typed address.
   const manual = typing && picked === null;
-  const [address, setAddress] = useState("");
+  const [address, setAddress] = useState(lost?.address ?? "");
   const [searching, setSearching] = useState(false);
   const [searched, setSearched] = useState(false);
   const [device, setDevice] = useState<DeviceIdentity | null>(null);

@@ -1,0 +1,503 @@
+//! A host that goes down without a word and is started again: who comes
+//! back by themselves, as whom, and who does not.
+use super::*;
+use crate::identity::{DeviceKey, HostKey};
+use crate::table::TableState;
+use crate::table::client::{NoSeat, Session, take_seat};
+use crate::table::recovery::{FILE_NAME, SavedTable, Start, read};
+
+/// Stands between the players and the host at one fixed address. Dropping it
+/// cuts every connection without a close frame, as a crash does, and the
+/// next host is reached at the same address.
+struct Line {
+    task: tokio::task::JoinHandle<()>,
+    port: u16,
+}
+
+impl Line {
+    async fn to(table: &Table, port: u16) -> Self {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let host = table.origin.strip_prefix("http://").unwrap().to_owned();
+        let task = tokio::spawn(async move {
+            let mut lines = tokio::task::JoinSet::new();
+            loop {
+                let (mut player, _) = listener.accept().await.unwrap();
+                let host = host.clone();
+                lines.spawn(async move {
+                    let mut host = tokio::net::TcpStream::connect(host).await.unwrap();
+                    let _ = tokio::io::copy_bidirectional(&mut player, &mut host).await;
+                });
+            }
+        });
+        Self { task, port }
+    }
+
+    async fn cut(self) -> u16 {
+        self.task.abort();
+        let _ = self.task.await;
+        self.port
+    }
+
+    fn address(&self) -> String {
+        format!("127.0.0.1:{}", self.port)
+    }
+}
+
+struct Night {
+    table: Table,
+    line: Line,
+    key: HostKey,
+    file: std::path::PathBuf,
+    _data: tempfile::TempDir,
+}
+
+fn recovery_for(
+    app: &tauri::App<tauri::test::MockRuntime>,
+    file: &std::path::Path,
+    code: &str,
+    players: &Players,
+    start: Start,
+) -> Arc<Recovery> {
+    let campaign = app.state::<AppState>().current_campaign().unwrap().id;
+    Arc::new(Recovery::new(
+        Some(file.to_owned()),
+        campaign,
+        code.into(),
+        80,
+        players.clone(),
+        start,
+    ))
+}
+
+impl Night {
+    async fn begin() -> Self {
+        let made = plain_table().await;
+        made.task.abort();
+        let data = tempfile::tempdir().unwrap();
+        let file = data.path().join(FILE_NAME);
+        let key = HostKey::temporary();
+        let players = Players::default();
+        let recovery = recovery_for(&made.app, &file, "123456", &players, Start::default());
+        let table = serve(
+            made.app,
+            made._folder,
+            "123456",
+            key.clone(),
+            players,
+            recovery,
+        )
+        .await;
+        table.host();
+        let line = Line::to(&table, 0).await;
+        Self {
+            table,
+            line,
+            key,
+            file,
+            _data: data,
+        }
+    }
+
+    /// The host goes down, `meanwhile` happens to the campaign, and the GM
+    /// resumes the table or starts a fresh one.
+    async fn restart(self, resume: bool, meanwhile: impl FnOnce(&AppState)) -> Self {
+        let Night {
+            table,
+            line,
+            key,
+            file,
+            _data,
+        } = self;
+        table.served.recovery.save();
+        let port = line.cut().await;
+        table.task.abort();
+        let Table { app, _folder, .. } = table;
+        // Nothing of the first run is told that it ended.
+        std::mem::forget(app.state::<TableState>().host.lock().unwrap().take());
+        meanwhile(&app.state::<AppState>());
+        let saved = saved(&app, &file).expect("a table to resume");
+        let start = Start {
+            listed: saved.listed,
+            guests: if resume { saved.guests } else { Vec::new() },
+            removed: saved.removed,
+        };
+        let code = if resume { &saved.code } else { "654321" };
+        let players = Players::default();
+        let recovery = recovery_for(&app, &file, code, &players, start);
+        let table = serve(app, _folder, code, key.clone(), players, recovery).await;
+        table.host();
+        let line = Line::to(&table, port).await;
+        Self {
+            table,
+            line,
+            key,
+            file,
+            _data,
+        }
+    }
+
+    async fn sit(&self, key: &DeviceKey, name: &str) -> Session {
+        let key = key.clone();
+        Session::join_with(
+            move || Ok(key),
+            &self.line.address(),
+            name,
+            Some("123456"),
+            Vec::new(),
+        )
+        .await
+        .unwrap()
+    }
+
+    /// Pairs a seated device from the host panel, as a GM when asked.
+    fn pair(&self, key: &DeviceKey, gm: bool) -> String {
+        let seat = {
+            let seats = self.table.served.players.lock().unwrap();
+            seats
+                .values()
+                .find(|p| {
+                    p.device
+                        .as_ref()
+                        .is_some_and(|d| d.fingerprint == key.fingerprint())
+                })
+                .unwrap()
+                .connection_id
+                .clone()
+        };
+        let state = self.table.app.state::<TableState>();
+        state
+            .bind_device(self.table.app.handle(), &seat, None, None)
+            .unwrap();
+        let campaign = self.table.app.state::<AppState>();
+        if gm {
+            set_gm(&campaign, &key.fingerprint(), true);
+        }
+        players::find_by_device(&players::load(&campaign), &key.fingerprint())
+            .unwrap()
+            .id
+            .clone()
+    }
+
+    fn person(&self, key: &DeviceKey) -> String {
+        let seats = self.table.served.players.lock().unwrap();
+        seats
+            .values()
+            .find(|p| {
+                p.device
+                    .as_ref()
+                    .is_some_and(|d| d.fingerprint == key.fingerprint())
+            })
+            .unwrap()
+            .person_key()
+    }
+
+    /// Asks for a seat back without the client's own checks.
+    async fn ask(&self, key: &DeviceKey, name: &str) -> Result<JoinResponse, NoSeat> {
+        take_seat(&self.table.http, &self.table.origin, key, name, None, true).await
+    }
+
+    async fn close(self) {
+        self.line.cut().await;
+        self.table.close().await;
+    }
+}
+
+fn saved(app: &tauri::App<tauri::test::MockRuntime>, file: &std::path::Path) -> Option<SavedTable> {
+    let campaign = app.state::<AppState>().current_campaign().unwrap().id;
+    read(file, &campaign, chrono::Utc::now())
+}
+
+fn set_gm(state: &AppState, fingerprint: &str, gm: bool) {
+    let mut registry = players::load(state);
+    for player in &mut registry {
+        if player.devices.iter().any(|d| d.fingerprint == fingerprint) {
+            player.gm = gm;
+        }
+    }
+    players::save(state, &registry).unwrap();
+}
+
+/// The live socket fails until the restarted host says it knows no such seat.
+async fn until_unknown(session: &Session) {
+    for _ in 0..5 {
+        match session.next_event().await {
+            Err(why) if why == "TABLE_UNAUTHORIZED" => return,
+            _ => {}
+        }
+    }
+    panic!("the restarted host still knows the old seat");
+}
+
+fn refused<T>(result: Result<T, NoSeat>) -> String {
+    match result {
+        Err(NoSeat::Refused(why)) => why,
+        Err(NoSeat::Unreachable(why)) => panic!("unreachable: {why}"),
+        Ok(_) => panic!("seated"),
+    }
+}
+
+#[tokio::test]
+async fn everyone_comes_back_as_they_were_after_a_crash() {
+    let (mira, tam, gm) = (
+        DeviceKey::temporary(),
+        DeviceKey::temporary(),
+        DeviceKey::temporary(),
+    );
+    let night = Night::begin().await;
+    let sessions = [
+        night.sit(&mira, "Mira").await,
+        night.sit(&tam, "Tam").await,
+        night.sit(&gm, "Robin").await,
+    ];
+    let mira_id = night.pair(&mira, false);
+    night.pair(&gm, true);
+    for session in &sessions {
+        assert!(session.next_event().await.unwrap().delta.is_some() || !session.gm);
+    }
+    // Only the guest is in the file: the campaign lists the paired devices.
+    night.table.served.recovery.save();
+    let kept = saved(&night.table.app, &night.file).unwrap();
+    assert_eq!(kept.guests.len(), 1);
+    assert_eq!(kept.guests[0].name, "Tam");
+    assert!(kept.guests[0].entered_code);
+
+    let night = night.restart(true, |_| {}).await;
+    let mut back = Vec::new();
+    for (session, key) in sessions.iter().zip([&mira, &tam, &gm]) {
+        until_unknown(session).await;
+        let now = session.host_info().await.unwrap();
+        assert_ne!(now.run, session.info.run);
+        assert_eq!(now.table, session.info.table);
+        let again = session.rejoin_with(key).await.unwrap();
+        // Everything still works, starting with a whole snapshot.
+        let first = again.next_event().await.unwrap();
+        assert_eq!(first.gm, again.gm);
+        assert!(again.gm || first.delta.unwrap().reset);
+        back.push(again);
+    }
+    let who: Vec<_> = back
+        .iter()
+        .map(|s| (s.player_name.as_str(), s.player_id.is_some(), s.gm))
+        .collect();
+    assert_eq!(
+        who,
+        [
+            ("Mira", true, false),
+            ("Tam", false, false),
+            ("Robin", true, true)
+        ]
+    );
+    assert_eq!(back[0].player_id.as_ref(), Some(&mira_id));
+    // Tam still gets the agreed safety list.
+    assert!(
+        night
+            .table
+            .served
+            .players
+            .lock()
+            .unwrap()
+            .values()
+            .any(|p| p.name == "Tam" && p.entered_code)
+    );
+    // The saved entry was good for one return.
+    assert!(refused(night.ask(&tam, "Tam").await).contains("enter the join code"));
+    night.close().await;
+}
+
+#[tokio::test]
+async fn a_gm_whose_role_was_taken_back_meanwhile_returns_as_a_player() {
+    let gm = DeviceKey::temporary();
+    let night = Night::begin().await;
+    night.sit(&gm, "Robin").await;
+    night.pair(&gm, true);
+    let session = night.sit(&gm, "Robin").await;
+    assert!(session.gm);
+    let night = night
+        .restart(true, |state| set_gm(state, &gm.fingerprint(), false))
+        .await;
+    let back = session.rejoin_with(&gm).await.unwrap();
+    assert!(!back.gm && back.player_id.is_some());
+    assert!(!back.next_event().await.unwrap().gm);
+    night.close().await;
+}
+
+#[tokio::test]
+async fn a_fresh_table_takes_back_paired_devices_and_not_guests() {
+    let (mira, tam) = (DeviceKey::temporary(), DeviceKey::temporary());
+    let night = Night::begin().await;
+    let first = night.sit(&mira, "Mira").await;
+    let second = night.sit(&tam, "Tam").await;
+    night.pair(&mira, false);
+    let night = night.restart(false, |_| {}).await;
+    assert!(first.rejoin_with(&mira).await.unwrap().recognized);
+    assert!(refused(second.rejoin_with(&tam).await).contains("enter the join code"));
+    night.close().await;
+}
+
+#[tokio::test]
+async fn a_removed_device_is_not_let_back_before_or_after_a_restart() {
+    let (mira, tam) = (DeviceKey::temporary(), DeviceKey::temporary());
+    let night = Night::begin().await;
+    night.sit(&mira, "Mira").await;
+    let guest = night.sit(&tam, "Tam").await;
+    night.pair(&mira, false);
+    let state = night.table.app.state::<TableState>();
+    for key in [&mira, &tam] {
+        state.remove_person(&night.person(key)).unwrap();
+        // On disk before the GM hears that it is done.
+        let kept = saved(&night.table.app, &night.file).unwrap();
+        assert!(kept.removed.contains(&key.fingerprint()));
+    }
+    drop(state);
+    assert_eq!(refused(night.ask(&mira, "Mira").await), SENT_AWAY);
+    assert_eq!(refused(night.ask(&tam, "Tam").await), SENT_AWAY);
+    // The host has not been restarted, so the app does not even ask.
+    assert_eq!(guest.host_info().await.unwrap().run, guest.info.run);
+
+    for resume in [true, false] {
+        let night = Night::begin().await;
+        let session = night.sit(&mira, "Mira").await;
+        night.pair(&mira, false);
+        let person = night.person(&mira);
+        night
+            .table
+            .app
+            .state::<TableState>()
+            .remove_person(&person)
+            .unwrap();
+        let night = night.restart(resume, |_| {}).await;
+        assert_eq!(refused(session.rejoin_with(&mira).await), SENT_AWAY);
+        // By hand, under the usual rules, a paired device still gets in, and
+        // then it counts as back.
+        night.sit(&mira, "Mira").await;
+        assert!(night.ask(&mira, "Mira").await.is_ok());
+        night.close().await;
+    }
+    night.close().await;
+}
+
+#[tokio::test]
+async fn a_guests_place_needs_the_guests_own_key() {
+    let (tam, other) = (DeviceKey::temporary(), DeviceKey::temporary());
+    let night = Night::begin().await;
+    night.sit(&tam, "Tam").await;
+    let night = night.restart(true, |_| {}).await;
+    // Under their name with another key.
+    refused(night.ask(&other, "Tam").await);
+    // With their public key, so their fingerprint, but another signature.
+    let nonce: Challenge = night
+        .table
+        .http
+        .get(format!("{}/api/challenge", night.table.origin))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let forged = night
+        .table
+        .http
+        .post(format!("{}/api/join", night.table.origin))
+        .json(&json!({
+            "name": "Tam", "rejoin": true, "liveProtocol": LIVE_PROTOCOL,
+            "device": {
+                "publicKey": tam.public_key_b64(),
+                "nonce": nonce.nonce,
+                "signature": other.sign_b64(nonce.nonce.as_bytes()),
+            },
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(forged.status(), StatusCode::BAD_REQUEST);
+    // None of that used Tam's entry up.
+    assert_eq!(night.ask(&tam, "someone").await.unwrap().name, "Tam");
+    night.close().await;
+}
+
+#[tokio::test]
+async fn a_name_taken_meanwhile_is_refused_without_spending_the_entry() {
+    let (tam, other) = (DeviceKey::temporary(), DeviceKey::temporary());
+    let night = Night::begin().await;
+    night.sit(&tam, "Tam").await;
+    let night = night.restart(true, |_| {}).await;
+    night.sit(&other, "Tam").await;
+    assert!(refused(night.ask(&tam, "Tam").await).contains("already at the table"));
+    let person = night.person(&other);
+    night
+        .table
+        .app
+        .state::<TableState>()
+        .remove_person(&person)
+        .unwrap();
+    night.table.served.roster.advance(TEST_GRACE);
+    assert!(night.ask(&tam, "Tam").await.is_ok());
+    night.close().await;
+}
+
+#[tokio::test]
+async fn stopping_and_quitting_leave_nothing_to_resume() {
+    for quit in [false, true] {
+        let night = Night::begin().await;
+        night.sit(&DeviceKey::temporary(), "Tam").await;
+        night.table.served.recovery.save();
+        assert!(night.file.exists());
+        let state = night.table.app.state::<TableState>();
+        if quit {
+            state.shutdown();
+        } else {
+            *state.host.lock().unwrap() = None;
+        }
+        drop(state);
+        assert!(!night.file.exists());
+        night.table.served.recovery.save();
+        assert!(!night.file.exists());
+        night.close().await;
+    }
+}
+
+#[tokio::test]
+async fn an_impostor_with_the_right_table_id_is_only_asked_for_its_proof() {
+    let tam = DeviceKey::temporary();
+    let night = Night::begin().await;
+    let session = night.sit(&tam, "Tam").await;
+    let campaign = night
+        .table
+        .app
+        .state::<AppState>()
+        .current_campaign()
+        .unwrap()
+        .id;
+    let table_id = session.info.table.clone().unwrap();
+    let port = night.line.cut().await;
+
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let asked = seen.clone();
+    let impostor = Arc::new(HostIdentity::new(HostKey::temporary()));
+    let answers = move |request: Request| {
+        let path = request.uri().path().to_owned();
+        assert!(request.headers().get(header::AUTHORIZATION).is_none());
+        asked.lock().unwrap().push(path);
+        let nonce = request
+            .uri()
+            .query()
+            .and_then(|q| proof::parse_nonce(q.strip_prefix("nonce=")?))
+            .unwrap();
+        let mut answer = impostor.prove(&campaign, &nonce);
+        answer.table = table_id.clone();
+        async move { Json(answer) }
+    };
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let router = Router::new().fallback(answers);
+    let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    refused(session.rejoin_with(&tam).await);
+    assert_eq!(*seen.lock().unwrap(), ["/api/host-proof"]);
+    task.abort();
+    night.table.close().await;
+}

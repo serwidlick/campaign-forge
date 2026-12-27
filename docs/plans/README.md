@@ -21,13 +21,13 @@ The [roadmap](../../ROADMAP.md) lists what version 0.8.0 has and what comes next
 
 ## Local table reliability
 
-Three plans keep a table on the local network running when something goes wrong. Build them in this order. The third needs the first step of the recovery plan, which gives the host an identity that clients can check.
+Three plans keep a table on the local network running when something goes wrong. Build them in this order. The third needs the first step of the recovery plan, now built, which gives the host an identity that clients can check.
 
-| Plan                                              | Implementation status                                         | Next work                                                                              |
-| ------------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| [Recover after a host restart](table-recovery.md) | Proposed. A restart sends every player back to the join form. | Add the host's identity, then return paired devices, then add **Resume table**.        |
-| [Keep devices awake](keep-devices-awake.md)       | Proposed. Only TV displays keep their screen on.              | Keep a Windows host awake and add the Android player setting. The two are independent. |
-| [Follow network changes](network-changes.md)      | Proposed. Addresses are read once, when hosting starts.       | Reproduce on two networks, then update the panel, QR code and announcement.            |
+| Plan                                              | Implementation status                                    | Next work                                                                              |
+| ------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| [Recover after a host restart](table-recovery.md) | Implemented. **Resume table** and seated devices return. | End the app from Task Manager with real devices seated and time their return.          |
+| [Keep devices awake](keep-devices-awake.md)       | Proposed. Only TV displays keep their screen on.         | Keep a Windows host awake and add the Android player setting. The two are independent. |
+| [Follow network changes](network-changes.md)      | Proposed. Addresses are read once, when hosting starts.  | Reproduce on two networks, then update the panel, QR code and announcement.            |
 
 ## Combat on players' devices
 

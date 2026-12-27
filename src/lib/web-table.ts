@@ -12,6 +12,7 @@ import nacl from "tweetnacl";
 
 import type { ClaimState, StashClaimInput } from "./stash-types";
 import { LIVE_PROTOCOL, tableSocket } from "./table-live.js";
+import { returnToTable, type Rejoined } from "./table-return.js";
 import { playbackRevision } from "../../src-tauri/web/playback-revision.js";
 import type {
   Element,
@@ -111,6 +112,8 @@ function remember(s: Stored | null): void {
   }
 }
 
+const UNREACHABLE = "could not reach the table (is the GM still hosting?)";
+
 let current: Stored | null = stored();
 let live: ReturnType<typeof tableSocket> | undefined;
 
@@ -139,7 +142,7 @@ async function request(
   try {
     resp = await fetch(path, { ...init, headers });
   } catch {
-    throw "could not reach the table (is the GM still hosting?)";
+    throw UNREACHABLE;
   }
   if (resp.status === 405 && init.method === "PATCH" && path.endsWith("/sheet"))
     throw "This host needs an update for sheet edits. Keep your draft and retry after upgrading.";
@@ -168,6 +171,52 @@ function requireLiveHost(info: TableInfo) {
     throw "Update the host and reload this page to join as a GM.";
 }
 
+/** Sits down as a GM and remembers the seat. `rejoin` asks for it back
+ *  after the host was restarted. */
+async function sitDown(name: string, rejoin: boolean): Promise<Stored> {
+  const key = deviceKey();
+  if (!key) {
+    throw "this browser cannot make a device key, so the GM cannot pair it; try another browser";
+  }
+  const challenge = await json<{ nonce: string }>("/api/challenge");
+  const device = {
+    publicKey: b64(key.publicKey),
+    label: deviceLabel(),
+    nonce: challenge.nonce,
+    signature: b64(
+      nacl.sign.detached(
+        new TextEncoder().encode(challenge.nonce),
+        key.secretKey,
+      ),
+    ),
+  };
+  const joined = await json<JoinResponse>(
+    "/api/join",
+    postJson({
+      name,
+      device,
+      gmOnly: true,
+      rejoin,
+      playbackRevision,
+      mapFogV1: true,
+      safetyV1: true,
+      liveProtocol: LIVE_PROTOCOL,
+    }),
+  );
+  requireLiveHost(joined.info);
+  return {
+    token: joined.token,
+    session: {
+      address: location.host,
+      playerName: joined.name,
+      playerId: joined.playerId ?? null,
+      recognized: joined.recognized ?? false,
+      gm: joined.gm ?? false,
+      info: joined.info,
+    },
+  };
+}
+
 export const web = {
   /**
    * Sits down at this page's own table as a GM. The browser's key is the
@@ -179,49 +228,36 @@ export const web = {
     closeLive();
     current = null;
     requireLiveHost(await json<TableInfo>("/api/table"));
-    const key = deviceKey();
-    if (!key) {
-      throw "this browser cannot make a device key, so the GM cannot pair it; try another browser";
-    }
-    let device: Record<string, string> | undefined;
-    if (key) {
-      const challenge = await json<{ nonce: string }>("/api/challenge");
-      device = {
-        publicKey: b64(key.publicKey),
-        label: deviceLabel(),
-        nonce: challenge.nonce,
-        signature: b64(
-          nacl.sign.detached(
-            new TextEncoder().encode(challenge.nonce),
-            key.secretKey,
-          ),
-        ),
-      };
-    }
-    const joined = await json<JoinResponse>(
-      "/api/join",
-      postJson({
-        name,
-        device,
-        gmOnly: true,
-        playbackRevision,
-        mapFogV1: true,
-        safetyV1: true,
-        liveProtocol: LIVE_PROTOCOL,
-      }),
-    );
-    requireLiveHost(joined.info);
-    const session: TableSession = {
-      address: location.host,
-      playerName: joined.name,
-      playerId: joined.playerId ?? null,
-      recognized: joined.recognized ?? false,
-      gm: joined.gm ?? false,
-      info: joined.info,
-    };
-    current = { token: joined.token, session };
+    current = await sitDown(name, false);
     remember(current);
-    return session;
+    return current.session;
+  },
+
+  /** What the host says about itself now. */
+  hostInfo(): Promise<TableInfo> {
+    return json<TableInfo>("/api/table");
+  },
+
+  /**
+   * Asks a restarted host for this seat back. The page comes from the
+   * host's own address and relies on that; it does not check the host key.
+   * Throws only when the host cannot be reached.
+   */
+  async rejoin(): Promise<Rejoined<TableSession>> {
+    const seat = current;
+    if (!seat) return { refused: "this browser has left the table" };
+    let back: Stored;
+    try {
+      back = await sitDown(seat.session.playerName, true);
+    } catch (err) {
+      if (err === UNREACHABLE) throw err;
+      return { refused: String(err) };
+    }
+    if (current !== seat) return { refused: "this browser has left the table" };
+    closeLive();
+    current = back;
+    remember(back);
+    return { session: back.session };
   },
 
   /** The table joined before a reload, if its token still works. */
@@ -242,6 +278,18 @@ export const web = {
       await request("/api/elements");
     } catch (err) {
       if (current !== seat) return null;
+      if (err === "TABLE_UNAUTHORIZED") {
+        // The host may have been restarted since this page was last open.
+        const back = await returnToTable({
+          seat: seat.session.info,
+          host: web.hostInfo,
+          rejoin: web.rejoin,
+          current: () => current !== null,
+        });
+        if (back.outcome === "seated") return back.session;
+        // The sync loop goes on trying.
+        if (back.outcome === "retry") return seat.session;
+      }
       if (err === CLOSED_ERROR || err === "TABLE_UNAUTHORIZED") {
         current = null;
         remember(null);

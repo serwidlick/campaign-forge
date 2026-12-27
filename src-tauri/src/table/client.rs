@@ -18,12 +18,16 @@ use crate::storage::{Element, ImportKind};
 
 use crate::identity::{DeviceKey, device_label};
 
+use super::proof::{self, HostProof};
 use super::server::{Challenge, JoinResponse, TableChange, TableInfo};
 use super::share::NoteInput;
 use super::share::search::TextMatch;
 
 /// Error text the frontend recognises as "the table closed".
 pub const CLOSED_ERROR: &str = "TABLE_CLOSED";
+
+/// Why this device does not sit down by itself at a host it cannot recognise.
+const UNPROVEN: &str = "this could not be shown to be the same GM's computer";
 
 /// How long a GM's file upload may take on a slow Wi-Fi.
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(600);
@@ -51,6 +55,10 @@ pub struct Session {
     pub player_id: Option<String>,
     pub recognized: bool,
     pub gm: bool,
+    /// The host's public key (base64), proven when this device sat down.
+    /// Nothing goes to a table by itself unless it proves this key again.
+    /// None for an older host, or one whose proof did not hold.
+    pub host_key: Option<String>,
 }
 
 /// What the frontend keeps about the joined table.
@@ -109,8 +117,108 @@ fn require_live_host(info: &TableInfo) -> Result<(), String> {
     )
 }
 
+/// Asks whoever answers at `base` to prove which table it is. The caller
+/// compares the key with the one it knows. `Ok(None)` is an answer that
+/// proves nothing: an older host, or a forged or damaged proof. `Err` is no
+/// answer at all. Only random bytes are sent.
+async fn host_proof(http: &reqwest::Client, base: &str) -> Result<Option<HostProof>, String> {
+    let (nonce, text) = proof::new_nonce();
+    let resp = http
+        .get(format!("{base}/api/host-proof?nonce={text}"))
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(connection_error)?;
+    if !resp.status().is_success() {
+        return Ok(None);
+    }
+    let proof: Option<HostProof> = resp.json().await.ok();
+    Ok(proof.filter(|proof| proof.signed(&nonce)))
+}
+
+/// Why a device did not get a seat.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NoSeat {
+    /// The host could not be reached: worth trying again.
+    Unreachable(String),
+    /// The host answered, and that was no.
+    Refused(String),
+}
+
+impl NoSeat {
+    fn why(self) -> String {
+        match self {
+            NoSeat::Unreachable(why) | NoSeat::Refused(why) => why,
+        }
+    }
+}
+
+/// Reads an answer from the host, telling a refusal from silence.
+async fn answer<T: serde::de::DeserializeOwned>(
+    request: reqwest::RequestBuilder,
+) -> Result<T, NoSeat> {
+    let unreachable = |e| NoSeat::Unreachable(connection_error(e));
+    let resp = request.send().await.map_err(unreachable)?;
+    if !resp.status().is_success() {
+        return Err(NoSeat::Refused(describe(resp).await));
+    }
+    resp.json().await.map_err(unreachable)
+}
+
+/// Asks for a seat, proving `key` by signing the nonce the table hands out.
+pub(super) async fn take_seat(
+    http: &reqwest::Client,
+    base: &str,
+    key: &DeviceKey,
+    name: &str,
+    code: Option<&str>,
+    rejoin: bool,
+) -> Result<JoinResponse, NoSeat> {
+    let challenge: Challenge = answer(http.get(format!("{base}/api/challenge"))).await?;
+    let device = serde_json::json!({
+        "publicKey": key.public_key_b64(),
+        "label": device_label(),
+        "nonce": challenge.nonce,
+        "signature": key.sign_b64(challenge.nonce.as_bytes()),
+    });
+    let joined: JoinResponse = answer(http.post(format!("{base}/api/join")).json(
+        &serde_json::json!({
+            "liveProtocol": super::server::LIVE_PROTOCOL,
+            "playbackRevision": super::PLAYBACK_REVISION,
+            "mapFogV1":true,
+            "theoriesV1":true,
+            "safetyV1": true,
+            "name": name,
+            "code": code,
+            "device": device,
+            "rejoin": rejoin,
+        }),
+    ))
+    .await?;
+    require_live_host(&joined.info).map_err(NoSeat::Refused)?;
+    Ok(joined)
+}
+
 impl Session {
     pub async fn join(
+        address: &str,
+        player_name: &str,
+        code: Option<&str>,
+        endpoints: Vec<std::net::SocketAddr>,
+    ) -> Result<Session, String> {
+        Self::join_with(
+            DeviceKey::load_or_create,
+            address,
+            player_name,
+            code,
+            endpoints,
+        )
+        .await
+    }
+
+    /// `key` is only read once the host is known to be one we can join.
+    pub(super) async fn join_with(
+        key: impl FnOnce() -> Result<DeviceKey, String>,
         address: &str,
         player_name: &str,
         code: Option<&str>,
@@ -142,48 +250,25 @@ impl Session {
         }
         let host: TableInfo = response.json().await.map_err(|e| e.to_string())?;
         require_live_host(&host)?;
-
-        // Prove this device: sign the nonce the table hands out.
-        let challenge: Challenge = {
-            let resp = http
-                .get(format!("{base}/api/challenge"))
-                .send()
-                .await
-                .map_err(connection_error)?;
-            if !resp.status().is_success() {
-                return Err(describe(resp).await);
-            }
-            resp.json().await.map_err(|e| e.to_string())?
+        // Who this is, to know them again after a restart. Joining does not
+        // depend on it: the person has just chosen this address.
+        let proven = match host.run {
+            Some(_) => host_proof(&http, &base).await.unwrap_or(None),
+            None => None,
         };
-        let key = DeviceKey::load_or_create()?;
-        let device = serde_json::json!({
-            "publicKey": key.public_key_b64(),
-            "label": device_label(),
-            "nonce": challenge.nonce,
-            "signature": key.sign_b64(challenge.nonce.as_bytes()),
-        });
 
-        let resp = http
-            .post(format!("{base}/api/join"))
-            .json(&serde_json::json!({
-                "liveProtocol": super::server::LIVE_PROTOCOL,
-                "playbackRevision": super::PLAYBACK_REVISION,
-                "mapFogV1":true,
-                "theoriesV1":true,
-                "safetyV1": true,
-                "name": player_name,
-                "code": code,
-                "device": device,
-            }))
-            .send()
+        let key = key()?;
+        let joined = take_seat(&http, &base, &key, player_name, code, false)
             .await
-            .map_err(connection_error)?;
-        if !resp.status().is_success() {
-            return Err(describe(resp).await);
-        }
-        let joined: JoinResponse = resp.json().await.map_err(|e| e.to_string())?;
-        require_live_host(&joined.info)?;
+            .map_err(NoSeat::why)?;
+        let host_key = proven
+            .filter(|p| {
+                Some(&p.run) == joined.info.run.as_ref()
+                    && Some(&p.table) == joined.info.table.as_ref()
+            })
+            .map(|p| p.public_key);
         Ok(Session {
+            host_key,
             http,
             live: Arc::default(),
             writer: Arc::default(),
@@ -198,6 +283,63 @@ impl Session {
             recognized: joined.recognized,
             gm: joined.gm,
         })
+    }
+
+    /// What this address says about itself now.
+    pub async fn host_info(&self) -> Result<TableInfo, String> {
+        answer(self.http.get(format!("{}/api/table", self.base)))
+            .await
+            .map_err(NoSeat::why)
+    }
+
+    /// Sits down again at a table that was started again, as whoever the
+    /// host says this device is now. Nothing about this device is sent
+    /// until the host has proved the key it had when this session began.
+    pub async fn rejoin(&self) -> Result<Session, NoSeat> {
+        let key = DeviceKey::load_or_create().map_err(NoSeat::Refused)?;
+        self.rejoin_with(&key).await
+    }
+
+    pub(super) async fn rejoin_with(&self, key: &DeviceKey) -> Result<Session, NoSeat> {
+        let (Some(host), Some(table)) = (&self.host_key, &self.info.table) else {
+            return Err(NoSeat::Refused(UNPROVEN.to_owned()));
+        };
+        let proof = host_proof(&self.http, &self.base)
+            .await
+            .map_err(NoSeat::Unreachable)?
+            .filter(|proof| proof.is_from(host, table))
+            .filter(|proof| Some(&proof.run) != self.info.run.as_ref())
+            .ok_or_else(|| NoSeat::Refused(UNPROVEN.to_owned()))?;
+        // An update may have come with the restart. Find out before taking
+        // a seat this app could not use.
+        let info: TableInfo = answer(self.http.get(format!("{}/api/table", self.base))).await?;
+        require_live_host(&info).map_err(NoSeat::Refused)?;
+        let joined = take_seat(&self.http, &self.base, key, &self.player_name, None, true).await?;
+        if joined.info.run.as_ref() != Some(&proof.run) || joined.info.table.as_ref() != Some(table)
+        {
+            // Started yet again in between: the next try sees the new run.
+            return Err(NoSeat::Unreachable("the table was restarted".to_owned()));
+        }
+        Ok(Session {
+            http: self.http.clone(),
+            live: Arc::default(),
+            writer: Arc::default(),
+            stop: watch::channel(false).0,
+            base: self.base.clone(),
+            endpoints: self.endpoints.clone(),
+            token: joined.token,
+            info: joined.info,
+            address: self.address.clone(),
+            player_name: joined.name,
+            player_id: joined.player_id,
+            recognized: joined.recognized,
+            gm: joined.gm,
+            host_key: self.host_key.clone(),
+        })
+    }
+
+    pub fn same_seat(&self, other: &Session) -> bool {
+        self.token == other.token
     }
 
     pub fn disconnect(&self) {
@@ -754,7 +896,10 @@ mod tests {
                 version: 1,
                 players: Vec::new(),
                 open: false,
+                run: None,
+                table: None,
             },
+            host_key: None,
             address: address.into(),
             player_name: "Mira".into(),
             player_id: None,
