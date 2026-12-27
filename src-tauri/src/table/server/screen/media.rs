@@ -282,6 +282,7 @@ impl Picture {
             .map_err(Into::into)
     }
 
+    /// The caller must check it with `valid` before showing it.
     pub(super) fn after_source_edit(
         state: &AppState,
         scene: &Scene,
@@ -352,8 +353,12 @@ impl Picture {
             }
             same_layout(&mut disk, scene)
         };
-        let edited = previous.zip(proof).map(|(old, proof)| (&old.scene, proof));
-        share::scene::check_render(state, scene, &output.fingerprint, edited)?;
+        // A redraw after a save goes through this same check in `valid`, right
+        // before each TV gets it.
+        if mode != RenderMode::Redraw {
+            let edited = previous.zip(proof).map(|(old, proof)| (&old.scene, proof));
+            share::scene::check_render(state, scene, &output.fingerprint, edited)?;
+        }
         let image = match output.stage.take() {
             Some(stage) => Image::Staged(Staged::new(Arc::new(stage), &output.show)),
             None => Image::Flat {

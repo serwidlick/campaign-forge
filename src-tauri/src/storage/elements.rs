@@ -9,6 +9,7 @@ use super::error::StorageError;
 use super::frontmatter;
 use super::links::extract_links;
 use super::model::{Element, ElementMeta, Extra, SaveElementInput, new_id, now_rfc3339};
+use super::side_by_side::side_by_side;
 use super::slug::{file_stem, slugify};
 use crate::table::share::last_public_change;
 
@@ -17,6 +18,9 @@ thread_local! {
     /// How often this thread has read every page.
     pub(super) static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
+
+/// How many pages are held at once. A campaign can have thousands.
+const PAGES_AT_ONCE: usize = 256;
 
 /// Visit the same set of live Markdown files for indexing and duplicate checks.
 pub(super) fn visit(
@@ -30,29 +34,37 @@ pub(super) fn visit(
         return Ok(());
     }
 
+    let mut inspect_all = |paths: &mut Vec<PathBuf>| {
+        let pages = side_by_side(paths, 8, |path| read(root, path));
+        for (path, page) in paths.iter().zip(pages) {
+            match page {
+                Ok(element) => inspect(path, element)?,
+                // Skip files we cannot parse rather than failing the whole scan.
+                // The user may have a stray Markdown file in the folder.
+                Err(StorageError::InvalidFrontmatter { .. }) => {}
+                Err(other) => return Err(other),
+            }
+        }
+        paths.clear();
+        Ok(())
+    };
+    let mut paths = Vec::new();
     for entry in WalkDir::new(&dir)
         .min_depth(2)
         .max_depth(2)
         .sort_by_file_name()
     {
         let entry = entry.map_err(|e| StorageError::io(dir.clone(), std::io::Error::other(e)))?;
-        let path = entry.path();
-        let is_markdown = path.extension().and_then(|e| e.to_str()) == Some("md");
+        let is_markdown = entry.path().extension().and_then(|e| e.to_str()) == Some("md");
         if !entry.file_type().is_file() || !is_markdown {
             continue;
         }
-        match read(root, path) {
-            Ok(element) => inspect(path, element)?,
-            Err(StorageError::InvalidFrontmatter { .. }) => {
-                // Skip files we cannot parse rather than failing the whole scan.
-                // The user may have a stray Markdown file in the folder.
-                continue;
-            }
-            Err(other) => return Err(other),
+        paths.push(entry.into_path());
+        if paths.len() == PAGES_AT_ONCE {
+            inspect_all(&mut paths)?;
         }
     }
-
-    Ok(())
+    inspect_all(&mut paths)
 }
 
 /// The index only shows one path per ID. Before moving a file to or from
