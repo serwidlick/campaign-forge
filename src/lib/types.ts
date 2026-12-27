@@ -740,6 +740,8 @@ export type SceneCheckReport = {
     itemId: string;
     align?: FrameStyle["align"];
     cellPx?: number;
+    /** Placed combatants without Show on screen, drawn as plain discs. */
+    blankTokens?: number;
     displayText?: string;
     wholeBody?: boolean;
   }[];

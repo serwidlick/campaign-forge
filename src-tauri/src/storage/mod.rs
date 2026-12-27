@@ -333,6 +333,7 @@ pub struct AppState {
     pub(crate) scene_renders: tokio::sync::Semaphore,
     pub(crate) scene_thumbnails: tokio::sync::Semaphore,
     pub(crate) scene_pixels: scenes::DecodedCache,
+    pub(crate) scene_faces: scenes::FaceCache,
     clip_checks: scenes::clips::Checks,
     fog_sizes: Mutex<HashMap<String, Option<[u32; 2]>>>,
     /// Bumped after every write so long-lived readers (the table server) can
@@ -355,6 +356,7 @@ impl Default for AppState {
             scene_renders: tokio::sync::Semaphore::new(2),
             scene_thumbnails: tokio::sync::Semaphore::new(1),
             scene_pixels: Default::default(),
+            scene_faces: Default::default(),
             clip_checks: Default::default(),
             fog_sizes: Default::default(),
             changes: watch::channel(0).0,

@@ -17,6 +17,8 @@ pub(crate) struct Geometry {
     // handouts and battle grids must remain identical. Date labels are
     // checked separately so a versioned calendar edit can refresh them.
     pub(crate) map_links: super::HashSet<String>,
+    // Pages whose portrait and name decide how a token looks.
+    pub(crate) token_pages: super::HashSet<String>,
     pub(crate) reviewed: [u8; 32],
 }
 
@@ -32,6 +34,10 @@ struct Layer {
 }
 
 impl Geometry {
+    pub(crate) fn shows_token(&self, page: &str) -> bool {
+        self.token_pages.contains(&page.to_ascii_lowercase())
+    }
+
     pub(crate) fn can_sample_pan(&self) -> bool {
         self.layers.len() == 1 && self.layers[0].projection.is_some()
     }

@@ -45,6 +45,8 @@ mod initiative;
 pub(crate) use initiative::TurnOrder;
 mod show;
 pub(crate) use show::{ShowState, Step};
+mod tokens;
+pub(crate) use tokens::looks_differ;
 mod paths;
 mod pins;
 pub(super) mod raster;
@@ -123,6 +125,9 @@ struct SceneLink {
     name: Option<String>,
     is_map: bool,
     is_character: bool,
+    // For the token of a combatant the GM ticked Show on screen, on a page
+    // that can stay private.
+    likeness: Option<tokens::Likeness>,
 }
 
 #[derive(Eq, Hash, PartialEq)]
@@ -213,8 +218,9 @@ impl Sources {
                         public = map_link_visible(state, meta);
                     }
                 }
-                // A combatant needs the linked page's kind, even when the GM
-                // keeps the sheet private. Never copy a private name here.
+                // A combatant needs the linked page's kind and portrait, even
+                // when the GM keeps the sheet private. Never copy a private
+                // name into `name`: that one supplies captions.
                 if !selected.is_empty() && (public || !protected(&meta.extra)) {
                     let name = (public && meta.name.len() <= text::MAX_CAPTION_BYTES)
                         .then(|| meta.name.clone());
@@ -226,6 +232,7 @@ impl Sources {
                             name,
                             is_map,
                             is_character,
+                            likeness: tokens::Likeness::of(meta),
                         },
                     );
                 }
@@ -980,7 +987,10 @@ fn resolve_with(
                 })
             }
             "battle" => {
-                let (map, mut board) = sources.battle(item, &mut hash).map_err(String::from)?;
+                let (map, mut board) = sources
+                    .battle(state, item, &mut hash, tile.is_some())
+                    .map_err(String::from)?;
+                geometry.token_pages.extend(board.pages());
                 if let Some(turn) = show.turn(id) {
                     board.show_turn(sources.scene_page(id)?, turn);
                 }
@@ -1439,7 +1449,7 @@ pub(crate) fn inspect_layer(
     let sources = Sources::read(state, None, &selected)?;
     let output = match item.kind.as_str() {
         "battle" => {
-            let (map, board) = sources.battle(item, &mut Sha256::new())?;
+            let (map, board) = sources.battle(state, item, &mut Sha256::new(), !check_only)?;
             let picture = sources.artwork(
                 state,
                 "map",

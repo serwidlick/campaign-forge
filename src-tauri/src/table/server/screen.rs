@@ -26,7 +26,7 @@ pub(super) use media::remote_library;
 pub(super) use observer::remote_watch;
 pub(in crate::table) use observer::{Watch, read_asset, watch_screen};
 use pointer::Pointer;
-pub(in crate::table) use source_save::{patch_campaign, save_scene_source, source_save_candidate};
+pub(in crate::table) use source_save::{patch_campaign, save_scene_source};
 pub(super) use source_save::{remote_patch, remote_save};
 #[cfg(test)]
 mod tests;

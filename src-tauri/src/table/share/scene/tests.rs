@@ -2036,6 +2036,208 @@ fn a_battle_layer_draws_eligible_tokens_independently_of_page_sharing_and_follow
     assert!(fingerprint(&state, &scene).is_err());
 }
 
+/// A one-colour picture, told apart from the map and the token's own colours.
+fn flat(dir: &tempfile::TempDir, path: &str, color: [u8; 3]) {
+    let file = dir.path().join(path);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    image::RgbImage::from_pixel(40, 60, image::Rgb(color))
+        .save(file)
+        .unwrap();
+}
+
+#[test]
+fn a_token_shows_a_portrait_and_a_name_only_for_a_ticked_combatant_under_its_own_name() {
+    let (dir, state) = campaign();
+    let path = "assets/maps/hall.png";
+    let file = dir.path().join(path);
+    image::RgbImage::from_pixel(400, 200, image::Rgb([90, 90, 90]))
+        .save(&file)
+        .unwrap();
+    let face = "assets/images/face.png";
+    let green = [0, 200, 0];
+    flat(&dir, face, green);
+    let map = page(
+        &state,
+        "map",
+        json!({"image":path,"width":400,"height":200,"grid":{"size":50}}),
+    );
+    let named = |name: &str, extra: Value| {
+        state
+            .create_element(
+                "creature",
+                name,
+                Some(serde_json::from_value(extra).unwrap()),
+            )
+            .unwrap()
+    };
+    // Every page is private. The GM's tick is what puts them on the screen.
+    let kit = named("Kit Vale", json!({"shared":false,"portrait":face}));
+    let bare = named("Nell Pike", json!({"shared":false}));
+    let link = |id: &str, name: &str, col: i64, row: i64, extra: Value| {
+        let mut out = json!({"id":format!("{col}-{row}"),"name":name,"element":id,"pos":[col,row]});
+        for (key, value) in extra.as_object().unwrap() {
+            out[key] = value.clone();
+        }
+        out
+    };
+    let shown = json!({"showOnScreen":true});
+    let id = &kit.meta.id;
+    let encounter = page(
+        &state,
+        "encounter",
+        json!({"battle":{"map":map.meta.id},"combatants":[
+            link(id, "Kit Vale", 0, 0, shown.clone()),
+            link(id, "Kit Vale 2", 2, 0, json!({"showOnScreen":true,"screenName":"Kit"})),
+            link(id, "Kit Vale 3", 4, 0, json!({"showOnScreen":true,"screenName":"Hooded figure"})),
+            link(id, "Kit Vale 4", 6, 0, json!({})),
+            link(&bare.meta.id, "Nell Pike", 0, 2, shown.clone()),
+            link(id, "Kit Vale 5", 2, 2, json!({"showOnScreen":true,"hidden":true})),
+            link(id, "Kit Vale 6", 4, 2, json!({"showOnScreen":true,"down":true})),
+        ]}),
+    );
+    let board = item("battle", &encounter.meta.id);
+    let editor = || {
+        let preview = layer(&state, &board).unwrap();
+        let png = BASE64_STANDARD
+            .decode(preview["data"].as_str().unwrap())
+            .unwrap();
+        image::load_from_memory(&png).unwrap().to_rgb8()
+    };
+    let picture = editor();
+    // Above the middle, clear of the tag and of a letter.
+    let at = |picture: &image::RgbImage, col: u32, row: u32| {
+        picture.get_pixel(col * 50 + 25, row * 50 + 13).0
+    };
+    let white = |picture: &image::RgbImage, col: u32, row: u32| {
+        (0..100).any(|dx| {
+            (40..54).any(|dy| {
+                let (x, y) = ((col * 50 + dx).saturating_sub(25), row * 50 + dy);
+                x < 400 && y < 200 && picture.get_pixel(x, y).0.iter().all(|c| *c > 200)
+            })
+        })
+    };
+    let ink = [14, 15, 19];
+    assert_eq!(at(&picture, 0, 0), green, "a private page's portrait");
+    assert_eq!(at(&picture, 2, 0), green, "a shortened name keeps it");
+    assert_eq!(at(&picture, 4, 0), ink, "a disguise does not");
+    assert_eq!(at(&picture, 6, 0), ink, "nor a combatant without a tick");
+    assert_eq!(at(&picture, 0, 2), ink, "a page without a portrait");
+    assert_eq!(
+        at(&picture, 2, 2),
+        [90, 90, 90],
+        "a hidden one has no token"
+    );
+    let faded = at(&picture, 4, 2);
+    assert!(
+        faded != green && faded[1] > faded[0] + 40,
+        "a downed one is faded: {faded:?}"
+    );
+    for (col, row, tagged) in [(0, 0, true), (4, 0, true), (6, 0, false), (0, 2, true)] {
+        assert_eq!(
+            white(&picture, col, row),
+            tagged,
+            "a name under {col},{row}"
+        );
+    }
+
+    // The screen and its thumbnail come from the same drawing.
+    let scene = layout(vec![board.clone()]);
+    let rendered = render(&state, &scene).unwrap();
+    let screen = image::load_from_memory(&rendered.png).unwrap().to_rgb8();
+    let scale = f64::from(screen.width()) / 400.0;
+    let top = (f64::from(screen.height()) - 200.0 * scale) / 2.0;
+    let pixel = screen.get_pixel((25.0 * scale) as u32, (top + 13.0 * scale) as u32);
+    assert_eq!(pixel.0, green);
+    assert_eq!(rendered.fingerprint, fingerprint(&state, &scene).unwrap());
+
+    // A changed file changes the proof. A file that cannot be shown puts the
+    // letter back and leaves the board up.
+    flat(&dir, face, [0, 0, 200]);
+    assert_ne!(fingerprint(&state, &scene).unwrap(), rendered.fingerprint);
+    assert_eq!(at(&editor(), 0, 0), [0, 0, 200]);
+    fs::write(dir.path().join(face), b"not a picture").unwrap();
+    assert_eq!(at(&editor(), 0, 0), ink);
+    fs::remove_file(dir.path().join(face)).unwrap();
+    assert_eq!(at(&editor(), 0, 0), ink);
+    render(&state, &scene).unwrap();
+}
+
+#[test]
+fn a_token_never_shows_a_picture_that_belongs_to_something_protected() {
+    let (dir, state) = campaign();
+    let path = "assets/maps/hall.png";
+    let file = dir.path().join(path);
+    image::RgbImage::from_pixel(100, 100, image::Rgb([90, 90, 90]))
+        .save(&file)
+        .unwrap();
+    let green = [0, 200, 0];
+    flat(&dir, "assets/images/face.png", green);
+    let map = page(
+        &state,
+        "map",
+        json!({"image":path,"width":100,"height":100,"grid":{"size":100}}),
+    );
+    let hero = page(
+        &state,
+        "character",
+        json!({"portrait":"assets/images/face.png"}),
+    );
+    let encounter = page(
+        &state,
+        "encounter",
+        json!({"battle":{"map":map.meta.id},"combatants":[
+            {"id":"a","name":hero.meta.name,"element":hero.meta.id,"pos":[0,0],"showOnScreen":true}
+        ]}),
+    );
+    let board = item("battle", &encounter.meta.id);
+    let portrait = || {
+        let preview = layer(&state, &board).unwrap();
+        let png = BASE64_STANDARD
+            .decode(preview["data"].as_str().unwrap())
+            .unwrap();
+        let picture = image::load_from_memory(&png).unwrap().to_rgb8();
+        picture.get_pixel(50, 26).0 == green
+    };
+    assert!(portrait());
+
+    // Another page can use the very same portrait, private or not.
+    let twin = page(
+        &state,
+        "creature",
+        json!({"shared":false,"portrait":"assets/images/face.png"}),
+    );
+    assert!(portrait());
+    state.delete_element(&twin.meta.id).unwrap();
+
+    // The same picture as a private page's own copy, as a private map, or as
+    // artwork waiting for approval belongs to something not chosen here.
+    let copy = dir.path().join("assets/images/copy.png");
+    fs::copy(dir.path().join("assets/images/face.png"), &copy).unwrap();
+    for (kind, key) in [("creature", "portrait"), ("map", "image")] {
+        let other = page(
+            &state,
+            kind,
+            json!({"shared":false,key:"assets/images/copy.png"}),
+        );
+        assert!(!portrait(), "{kind} {key}");
+        state.delete_element(&other.meta.id).unwrap();
+        assert!(portrait());
+    }
+    let same = page(
+        &state,
+        "map",
+        json!({"shared":false,"image":"assets/images/face.png"}),
+    );
+    assert!(!portrait(), "a map is not a portrait, even in one file");
+    state.delete_element(&same.meta.id).unwrap();
+    let media = dir.path().join("assets/screen/waiting.png");
+    fs::create_dir_all(media.parent().unwrap()).unwrap();
+    fs::copy(&copy, &media).unwrap();
+    assert!(!portrait(), "an import that is not approved");
+    fs::remove_file(&media).unwrap();
+    assert!(portrait());
+}
+
 #[test]
 fn a_battle_layer_draws_the_public_shapes_on_its_map_and_never_a_hidden_one() {
     let (dir, state) = campaign();
