@@ -1,4 +1,4 @@
-/* global console, process, sessionStorage, window */
+/* global console, navigator, process, sessionStorage, window */
 // What a host restart looks like: the phone page the host serves, seated
 // while the host comes back with the same and with other people in its
 // seats, and the GM's offer to resume. Set RETURN_SHOTS to a folder to keep
@@ -58,17 +58,17 @@ async function phone() {
       queue.length
         ? Promise.resolve(queue.shift())
         : new Promise((resolve, reject) => waiting.push({ resolve, reject }));
-    window.share = (upserts) => {
+    window.share = (upserts, reset = true) => {
       const frame = {
         ...{ version: 1, gm: false, spotlightSeq: 0 },
-        delta: { reset: true, removed: [], upserts },
+        delta: { reset, removed: [], upserts },
       };
       if (waiting.length) waiting.shift().resolve(frame);
       else queue.push(frame);
     };
     window.drop = () => waiting.shift().reject(Error("offline"));
   });
-  await tab.route("**/*", (route) => {
+  await tab.route("**/*", async (route) => {
     const request = route.request();
     const { pathname } = new URL(request.url());
     const js = (body) =>
@@ -81,7 +81,11 @@ async function phone() {
       });
     if (/^\/(marked\.umd|nacl-fast\.min|purify\.min)\.js$/.test(pathname))
       return js(file("src-tauri/web" + pathname));
-    if (/^\/(read-marks|table-return)\.js$/.test(pathname))
+    if (
+      /^\/(read-marks|table-return|turn-(alert|banner)|presence\/haptics)\.js$/.test(
+        pathname,
+      )
+    )
       return js(file("src/lib" + pathname));
     if (pathname === "/real-live.js") return js(file("src/lib/table-live.js"));
     if (pathname === "/table-live.js")
@@ -93,7 +97,7 @@ async function phone() {
     if (pathname === "/api/join") {
       const body = request.postDataJSON();
       host.joins.push(body);
-      const answer = host.answer(body);
+      const answer = await host.answer(body);
       if (answer.error)
         return route.fulfill({ status: 403, json: { error: answer.error } });
       return route.fulfill({
@@ -189,6 +193,80 @@ async function notLetBack() {
   await tab.close();
 }
 
+const HERO = {
+  ...{ id: "ash", name: "Ash", type: "character", role: "pc" },
+  ...{ tags: [], links: [], version: "1", sheet: { owner: "Tam" } },
+};
+const fight = (turn) => ({
+  ...{ id: "gate", name: "At the gate", type: "encounter" },
+  ...{ tags: [], links: [], version: String(turn) },
+  ...{ status: "running", round: 1, turn },
+  combatants: [
+    { id: "c1", name: "Goblin", initiative: 9 },
+    { id: "c2", name: "Wolf", initiative: 7 },
+    { id: "c3", name: "Ash", initiative: 3, element: "ash" },
+  ],
+});
+
+/** The host restarts just as this player's turn comes up. The alert goes
+ *  with the host and is back with it, without a buzz. `lose` has the host
+ *  forget the seat and returns what lets it answer again. */
+async function midFight(tab, lose) {
+  const share = (list, reset) =>
+    tab.evaluate(([list, reset]) => window.share(list, reset), [list, reset]);
+  const banner = tab.locator(".cft-open");
+  await tab.evaluate(() => {
+    window.buzzes = [];
+    navigator.vibrate = (pattern) => window.buzzes.push(pattern);
+  });
+  await share([NOTE, HERO, fight(0)], true);
+  await share([fight(2)], false);
+  await banner.getByText("You’re up, Ash").waitFor();
+  const answer = await lose();
+  await banner.waitFor({ state: "hidden" });
+  await answer();
+  await share([NOTE, HERO, fight(2)], true);
+  await banner.getByText("You’re up, Ash").waitFor();
+  await tab.waitForTimeout(1000);
+  assert.deepEqual(await tab.evaluate(() => window.buzzes), []);
+  // The next turn is news again.
+  await share([fight(1)], false);
+  await banner.getByText("You’re next, Ash").waitFor();
+  await tab.waitForFunction(() => window.buzzes.length === 1);
+  await tab.close();
+}
+
+async function phoneFight() {
+  const { tab, host } = await phone();
+  await midFight(tab, async () => {
+    let answer;
+    const held = new Promise((done) => (answer = done));
+    host.answer = async () => {
+      await held;
+      return { name: "Tam", playerId: "tam" };
+    };
+    await restart(tab, host);
+    return answer;
+  });
+}
+
+async function appFight() {
+  const tab = await open({ width: 375, height: 740 });
+  await mount(tab, "tests/browser/read-marks-fixture.jsx", {
+    "@/lib/table-games.css?url": 'export default ""',
+    "@/lib/table-safety.css?url": 'export default ""',
+  });
+  await tab.goto(origin);
+  await tab.waitForFunction(() => window.share);
+  await midFight(tab, async () => {
+    await tab.evaluate(() => {
+      window.held = new Promise((done) => (window.answer = done));
+      window.lose();
+    });
+    return () => tab.evaluate(() => window.answer());
+  });
+}
+
 /** The app: what is typed while the host is away stays on screen, and goes
  *  out once the table is back. */
 async function appDraft() {
@@ -256,10 +334,11 @@ async function resumeCard() {
 }
 
 try {
-  await Promise.all([sameSeat(), somebodyElse(), notLetBack()]);
+  await Promise.all([sameSeat(), somebodyElse(), notLetBack(), phoneFight()]);
   // Bundling the app's screens in this process would starve pages loading.
   await resumeCard();
   await appDraft();
+  await appFight();
   assert.deepEqual(failures, []);
   console.log("Table return: all checks passed");
 } finally {

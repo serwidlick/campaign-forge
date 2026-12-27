@@ -10,12 +10,14 @@ export interface WatchedScreen {
 export interface WatchRequest extends WatchedScreen {
   version?: number;
   playbackId?: string;
+  /** This display moves tokens itself when only they change. */
+  pieces?: boolean;
 }
 
 export type WatchAsset = WatchedScreen & { revision: number } & DisplayAsset;
 
 export type DisplayAsset =
-  | { frame: string }
+  | { frame: string; pieces?: boolean }
   | { segment: { playbackId: string; trackId: string; index: number } }
   | { visualSeq: number }
   | { poster: true };
@@ -117,6 +119,7 @@ export function observeScreen(
           ...screen,
           version: last?.version,
           playbackId: last?.output.playback?.current?.id,
+          pieces: true,
         },
         attempt.signal,
       );

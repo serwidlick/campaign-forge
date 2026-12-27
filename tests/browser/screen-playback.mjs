@@ -93,6 +93,7 @@ const modules = new Map(
   [
     "screen-playback.js",
     "screen-display.js",
+    "screen-pieces.js",
     "screen-observer.js",
     "screen-cues.js",
     "screen-effects.js",

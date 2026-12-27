@@ -4,6 +4,7 @@ import { LayerZoom } from "./LayerZoom";
 import type { SceneItem } from "./model";
 import { choice } from "./scene-style";
 import { SceneChecks } from "./scene-checks";
+import { SceneScreens } from "./screen-context";
 import type { MapNavigation } from "./use-scene-map";
 
 export function MapControls({
@@ -23,9 +24,12 @@ export function MapControls({
   };
   const battle = item.kind === "battle";
   const checks = useContext(SceneChecks);
-  const cell = battle
-    ? checks.layouts.find((row) => row.itemId === item.id)?.cellPx
+  const open = useContext(SceneScreens)?.openSource;
+  const layout = battle
+    ? checks.layouts.find((row) => row.itemId === item.id)
     : undefined;
+  const cell = layout?.cellPx;
+  const blank = layout?.blankTokens ?? 0;
   const small = cell !== undefined && cell < 2;
   // Use the host's fitted cell size and round up to the next slider step.
   const enlarged = Math.min(
@@ -37,7 +41,13 @@ export function MapControls({
     <InspectorSection
       label={battle ? "Battle map controls" : "Map controls"}
       value={view.zoom.toFixed(1) + "×"}
-      notice={small ? "Small grid" : undefined}
+      notice={
+        small
+          ? "Small grid"
+          : blank
+            ? blank + (blank === 1 ? " blank token" : " blank tokens")
+            : undefined
+      }
     >
       {!battle && (
         <label className="flex items-start gap-2">
@@ -59,6 +69,24 @@ export function MapControls({
             ? "Double-click a location to open or focus it."
             : "Choose Interact to explore the map."}
       </p>
+      {blank > 0 && (
+        <div className="space-y-1 text-amber-200">
+          <p>
+            {blank === 1 ? "One token has" : blank + " tokens have"} no name or
+            portrait. Tick <strong>Show on screen</strong> for{" "}
+            {blank === 1 ? "it" : "them"} in the encounter’s turn order.
+          </p>
+          {open && item.sourceId && (
+            <button
+              type="button"
+              className={choice}
+              onClick={() => open(item.sourceId!)}
+            >
+              Open encounter
+            </button>
+          )}
+        </div>
+      )}
       {cell !== undefined && (
         <p className={small ? "text-amber-200" : "text-ink-300"}>
           {small && cell.toFixed(2) === "2.00" ? "< 2" : cell.toFixed(2)} px per

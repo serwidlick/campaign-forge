@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import message from "../fixtures/display-output.json" with { type: "json" };
 import { checkAtmosphere } from "./atmosphere.mjs";
 import { launchScenes } from "./scene-harness.mjs";
+import { checkPieces } from "./screen-pieces.mjs";
 import { checkMotion } from "./scene-visuals.mjs";
 
 const { browser, page, open, button, errors } = await launchScenes();
@@ -36,6 +37,7 @@ async function checkPixels(frame) {
 try {
   await open(1280, "watch&count=2");
   await checkAtmosphere(page);
+  await checkPieces(browser);
   await page.evaluate(async (data) => {
     await window.testReceiver(data);
     window.changeVisualSeat(2, {

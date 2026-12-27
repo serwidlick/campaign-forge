@@ -27,6 +27,9 @@ defineHaptic("snap", [12]);
 defineHaptic("tap", [6]);
 defineHaptic("notice", [14, 70, 14]);
 defineHaptic("warn", [30, 60, 30]);
+// Your character acts now, and acts after this one (turn-alert.js).
+defineHaptic("turn", [60, 90, 60]);
+defineHaptic("next", [25]);
 
 /** Buzzes through the Vibration API, where there is one. */
 export function vibrate(kind, pattern) {

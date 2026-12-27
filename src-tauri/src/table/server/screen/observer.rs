@@ -66,6 +66,13 @@ impl Output {
         self.source_changed();
     }
 
+    // A GM's monitor treats new pieces as any other redraw of this Show.
+    pub(super) fn swap(&mut self, keep_visuals: bool) {
+        self.keep_visuals = keep_visuals;
+        self.camera_only = false;
+        self.source_changed();
+    }
+
     // A source save can change a GM map link without changing a single
     // player-facing pixel. Invalidate the hit targets independently.
     pub(super) fn source_changed(&mut self) {
@@ -97,7 +104,7 @@ impl Session {
     pub(super) fn publish(&mut self) {
         let key = Key {
             phase: self.phase,
-            revision: self.revision,
+            revision: self.edition(),
             source_revision: self.output.source_revision,
             ack: self.ack,
             dimensions: self.dimensions,
@@ -124,10 +131,20 @@ impl Session {
         self.output.keep_visuals && self.visual.supported
     }
 
+    /// The TV's receipt also covers what it has since drawn on that picture.
+    pub(super) fn painted(&self) -> Option<LastPaint> {
+        let mut paint = self.last_paint.clone()?;
+        if paint.revision == self.revision {
+            paint.revision = self.edition();
+        }
+        Some(paint)
+    }
+
     // The GM needs to recognise a camera change even on a TV that cannot
     // retain effects. Turn and battle redraws may keep effects too.
     pub(super) fn watch_frame(&self) -> Value {
         let mut frame = self.public_frame();
+        frame["revision"] = json!(self.edition());
         if frame.get("frame").is_some() {
             frame["cameraOnly"] = json!(self.output.camera_only);
         }
@@ -178,6 +195,9 @@ impl Session {
             })
         {
             frame["motion"] = json!(motion);
+            if poll.is_none() {
+                frame["motion"]["previous"] = json!(motion.edition);
+            }
         }
     }
 }
@@ -198,6 +218,9 @@ pub struct Watch {
     address: Address,
     version: Option<u64>,
     playback_id: Option<String>,
+    /// The display moves pieces itself. An older app reads a new picture.
+    #[serde(default)]
+    pieces: bool,
 }
 
 impl ScreenHub {
@@ -314,7 +337,7 @@ impl ScreenHub {
                 }
                 let now = playback::clock();
                 let mut frame = if s.revealing || s.background {
-                    json!({"state":"blank","revision":s.revision})
+                    json!({"state":"blank","revision":s.edition()})
                 } else {
                     s.watch_frame()
                 };
@@ -326,6 +349,13 @@ impl ScreenHub {
                     });
                 let interrupted = s.playback.output_key().2 || poster;
                 if frame.get("frame").is_some() {
+                    if let Some(staged) = picture.and_then(|p| p.staged()) {
+                        if watch.pieces {
+                            frame["pieces"] = staged.json();
+                        } else {
+                            frame["frame"] = json!(format!("{}.{}", s.frame_key, staged.tag));
+                        }
+                    }
                     if poster {
                         frame["poster"] = json!(true);
                     }
@@ -344,7 +374,7 @@ impl ScreenHub {
                     "presentationId":s.item.as_ref().map(|i| &i.occurrence),
                     "sceneId":picture.map(|p| &p.scene.id),
                     "confirmed":s.ack == Some(s.revision) && !s.revealing && !s.background,
-                    "lastPaint":s.last_paint, "pending":s.playback.switching(),
+                    "lastPaint":s.painted(), "pending":s.playback.switching(),
                     "pendingId":s.playback.pending_id(),
                     "failed":s.failed || s.playback.failed_switch(), "expired":s.expired,
                     "background":s.background, "interrupted":interrupted,
@@ -416,6 +446,7 @@ pub(in crate::table::server) async fn remote_watch<R: tauri::Runtime>(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum Asset {
+    // An older app adds the pieces it wants to the key, after a dot.
     Frame(String),
     VisualSeq(u64),
     Poster(bool),
@@ -427,17 +458,19 @@ struct Read {
     #[serde(flatten)]
     address: Address,
     revision: u64,
+    #[serde(default)]
+    pieces: bool,
     #[serde(flatten)]
     asset: Asset,
 }
 
 impl Read {
     fn current<'a>(&self, s: &'a Session) -> Result<&'a Presentation, String> {
-        if s.background || s.revealing || self.revision != s.revision {
+        if s.background || s.revealing || self.revision != s.edition() {
             return Err(STALE.into());
         }
         match &self.asset {
-            Asset::Frame(key) if key == &s.frame_key => {}
+            Asset::Frame(key) if key.split('.').next() == Some(&s.frame_key) => {}
             Asset::Poster(true) => {}
             Asset::VisualSeq(seq) if s.visual.visual_asset(*seq).is_some() => {}
             _ => return Err(STALE.into()),
@@ -461,7 +494,7 @@ impl ScreenHub {
         let current = |s: &Session| {
             if s.background
                 || s.item.is_none()
-                || !(s.approved_at..=s.revision).contains(&req.revision)
+                || !(s.approved_at..=s.edition()).contains(&req.revision)
             {
                 return Err(STALE.to_owned());
             }
@@ -537,11 +570,8 @@ impl ScreenHub {
         }
         let picture = item.picture.as_ref().ok_or(STALE)?;
         let bytes = match &req.asset {
-            Asset::Frame(_) => picture.png.clone(),
-            Asset::Poster(_) => {
-                let data = picture.video_poster.as_ref().unwrap_or(&picture.thumbnail);
-                BASE64_STANDARD.decode(data).map_err(|_| STALE)?.into()
-            }
+            Asset::Frame(_) => picture.image_for(req.pieces).0,
+            Asset::Poster(_) => picture.poster()?.into(),
             Asset::VisualSeq(seq) => {
                 let (check, bytes) = image.ok_or(STALE)?;
                 if !check.valid(state, &item, *seq) {

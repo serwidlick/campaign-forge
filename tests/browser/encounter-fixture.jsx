@@ -57,6 +57,7 @@ useCampaignStore.setState({
       id: "private-character",
       name: "Count",
       type: "character",
+      portrait: "assets/images/count.png",
       tags: [],
       links: [],
       shared: false,

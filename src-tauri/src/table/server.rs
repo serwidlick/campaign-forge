@@ -1202,6 +1202,9 @@ fn player_routes<R: tauri::Runtime>() -> Router<Served<R>> {
         .route("/table-games.js", get(games_script))
         .route("/table-games.css", get(games_style))
         .route("/games/{file}", get(games_module))
+        .route("/turn-alert.js", get(turn_alert_script))
+        .route("/turn-banner.js", get(turn_banner_script))
+        .route("/turn-alert.css", get(turn_alert_style))
         .route("/table-safety.js", get(safety_script))
         .route("/table-safety.css", get(safety_style))
         .route("/safety/{file}", get(safety_module))
@@ -1342,6 +1345,19 @@ async fn games_script() -> Response {
 
 async fn games_style() -> Response {
     served(CSS, include_str!("../../../src/lib/table-games.css"), None)
+}
+
+/// "You're up" and "you're next", shared with the app the same way.
+async fn turn_alert_script() -> Response {
+    served(JS, include_str!("../../../src/lib/turn-alert.js"), None)
+}
+
+async fn turn_banner_script() -> Response {
+    served(JS, include_str!("../../../src/lib/turn-banner.js"), None)
+}
+
+async fn turn_alert_style() -> Response {
+    served(CSS, include_str!("../../../src/lib/turn-alert.css"), None)
 }
 
 /// The pause button, the agreed list and Ask the table, shared with the app

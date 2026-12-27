@@ -1,6 +1,7 @@
 import { applyDelta, livePlayerName } from "@/lib/table-live.js";
 import { create } from "zustand";
 
+import { ownsCharacter } from "@/features/player/player-model";
 import {
   discardPlayerEditors,
   flushPlayerEditors,
@@ -10,9 +11,15 @@ import { ReadMarks } from "@/lib/read-marks.js";
 import type { SharedStash } from "@/lib/stash-types";
 import { TheoryBoard } from "@/lib/theories/board.js";
 import { TableGames } from "@/lib/table-games.js";
-import { TableChat, tableStirred } from "@/lib/table-presence.js";
+import {
+  TableChat,
+  haptic,
+  setHapticsEnabled,
+  tableStirred,
+} from "@/lib/table-presence.js";
 import { ENDED, returnToTable } from "@/lib/table-return.js";
 import { TableSafety } from "@/lib/table-safety.js";
+import { TurnAlerts } from "@/lib/turn-alert.js";
 import {
   errorMessage,
   notifyFilesChanged,
@@ -96,6 +103,8 @@ interface TableState {
   /** The joined table's safety tools as a player has them: the pause, the
    *  agreed list and Ask the table. */
   safety: TableSafety | null;
+  /** "You're up" and "you're next" at the joined table; null otherwise. */
+  turns: TurnAlerts | null;
   /** The same for a GM's window, hosting or joined: whether the table is
    *  paused, and rounds. Never who paused it. */
   hostSafety: HostSafety | null;
@@ -213,6 +222,15 @@ export const useTableStore = create<TableState>((set, get) => {
     await get().refreshHost();
   }
 
+  /** Whether a shared page is a character of the joined player's. */
+  function isOwnCharacter(id: string): boolean {
+    const { elements, session } = get();
+    const page = elements.find((e) => e.id === id);
+    return (
+      !!page && ownsCharacter(page, session?.playerName, session?.playerId)
+    );
+  }
+
   /** A GM's window hears of the pause. A new one counts as input here too,
    *  as on every device, so no bubble tells who pressed. */
   function setHostSafety(next: HostSafety | null) {
@@ -312,6 +330,9 @@ export const useTableStore = create<TableState>((set, get) => {
         if (next.delta) {
           set({ elements: applyDelta(get().elements, next.delta) });
         }
+        // A GM's seat runs the turns and gets no alerts.
+        if (next.gm) get().turns?.connected(false);
+        else get().turns?.receive(next, get().elements, isOwnCharacter);
         // Every socket and every change of person starts with a reset: the
         // whole list. A GM's seat keeps no marks.
         const seated = get().session;
@@ -347,6 +368,8 @@ export const useTableStore = create<TableState>((set, get) => {
       } catch (err) {
         if (generation !== loopGeneration) return;
         if (errorMessage(err) === "TABLE_UNAUTHORIZED") {
+          // An old "You're up" must neither stay nor buzz while this waits.
+          get().turns?.connected(false);
           const back = await comeBack(generation);
           if (generation !== loopGeneration) return;
           if (back === "seated") {
@@ -372,6 +395,7 @@ export const useTableStore = create<TableState>((set, get) => {
         get().games?.connected(false);
         get().theories?.connected(false);
         get().safety?.connected(false);
+        get().turns?.connected(false);
         await sleep(RETRY_MS + Math.random() * 1000);
       }
     }
@@ -427,10 +451,12 @@ export const useTableStore = create<TableState>((set, get) => {
     get().games?.dispose();
     get().theories?.dispose();
     get().safety?.dispose();
+    get().turns?.dispose();
     set({
       chat: null,
       games: null,
       safety: null,
+      turns: null,
       gamesEnabled: false,
       gamesTurns: 0,
       plugins: [],
@@ -465,6 +491,7 @@ export const useTableStore = create<TableState>((set, get) => {
     get().games?.dispose();
     get().theories?.dispose();
     get().safety?.dispose();
+    get().turns?.dispose();
     // Seated as joined, so a pairing in the first frame is seen as one.
     const readMarks = new ReadMarks();
     if (!session.gm)
@@ -495,6 +522,7 @@ export const useTableStore = create<TableState>((set, get) => {
       safety: new TableSafety({
         send: (command: TableCommand) => table.liveSend(command),
       }),
+      turns: new TurnAlerts({ buzz: haptic, buzzing: setHapticsEnabled }),
       hostSafety: null,
       plugins: [],
       stash: null,
@@ -534,6 +562,7 @@ export const useTableStore = create<TableState>((set, get) => {
     gamesTurns: 0,
     gamesShow: 0,
     safety: null,
+    turns: null,
     hostSafety: null,
     plugins: [],
     stash: null,
