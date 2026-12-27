@@ -14,6 +14,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 - Battle maps on a TV show each combatant’s portrait and name instead of one letter, once you tick **Show on screen** in the encounter. **Show all on screen** ticks everyone at once. Combatants you ticked before get theirs as soon as you update, so check older encounters first. An alias such as “Hooded figure” keeps the portrait hidden.
 - **Scenes** says how many tokens on a battle map are blank, and why.
+- Battle maps with portraits update faster on a TV when the campaign has many imported pictures, films or sounds.
 
 ### Fixed
 

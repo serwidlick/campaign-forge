@@ -98,9 +98,6 @@ impl Sources {
             let Ok(bytes) = scenes::read_source(state, path) else {
                 continue;
             };
-            if scenes::matches_screen_media(state, &bytes, None).unwrap_or(true) {
-                continue;
-            }
             let digest: [u8; 32] = Sha256::digest(&bytes).into();
             // Decoding needs no permission. Nothing is drawn before the
             // comparison below, and a cached face still goes through it.
@@ -113,7 +110,15 @@ impl Sources {
         if faces.is_empty() {
             return Ok(faces);
         }
-        faces.retain(|_, face| !self.originals.iter().any(|(_, d)| *d == face.digest));
+        // Look through the imports once for the whole board. A large folder
+        // walked again for every portrait would hold up each turn.
+        let Ok(imported) = scenes::screen_media_digests(state, &sizes) else {
+            return Ok(HashMap::new());
+        };
+        faces.retain(|_, face| {
+            !imported.contains(&face.digest)
+                && !self.originals.iter().any(|(_, d)| *d == face.digest)
+        });
         for asset in &self.protected {
             let Some(digest) = scenes::asset_digest(state, &asset.path, &sizes)? else {
                 continue;

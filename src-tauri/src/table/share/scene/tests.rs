@@ -2230,12 +2230,17 @@ fn a_token_never_shows_a_picture_that_belongs_to_something_protected() {
     );
     assert!(!portrait(), "a map is not a portrait, even in one file");
     state.delete_element(&same.meta.id).unwrap();
-    let media = dir.path().join("assets/screen/waiting.png");
-    fs::create_dir_all(media.parent().unwrap()).unwrap();
-    fs::copy(&copy, &media).unwrap();
-    assert!(!portrait(), "an import that is not approved");
-    fs::remove_file(&media).unwrap();
-    assert!(portrait());
+    let imports = dir.path().join("assets/screen");
+    fs::create_dir_all(imports.join("older")).unwrap();
+    fs::write(imports.join("other.png"), b"another picture").unwrap();
+    assert!(portrait(), "an import with other bytes");
+    for name in ["waiting.png", "older/waiting.png"] {
+        let media = imports.join(name);
+        fs::copy(&copy, &media).unwrap();
+        assert!(!portrait(), "an import that is not approved: {name}");
+        fs::remove_file(&media).unwrap();
+        assert!(portrait());
+    }
 }
 
 #[test]
