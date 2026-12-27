@@ -418,6 +418,7 @@ pub(in crate::storage) const KINDS: &[Kind] = &[
         fields: &[("when", DATE), ("until", DATE)],
     },
     plain("lore"),
+    private("secret", "Secrets stay in the campaign."),
     private("theory", "The players' theory board stays in the campaign."),
     // Its rows are a Markdown table in the page's text, cleaned as any other.
     plain("random-table"),

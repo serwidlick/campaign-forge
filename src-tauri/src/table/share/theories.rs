@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use super::roster::display_name;
-use super::{Viewer, shared_ids, shared_versions};
+use super::{Viewer, shared_versions};
 use crate::storage::theories::{Content, KIND, Refusal};
 use crate::storage::{AppState, Extra, StorageError, looks_like_uuid};
 use crate::table::players::PlayerRecord;
@@ -132,13 +132,17 @@ pub(crate) fn for_pages(
     }))
 }
 
-/// Every page this player can open now.
+/// Every page this player can open now, a secret they have learned
+/// included. That is more than `shared_ids`, which other pages may link to.
 pub(crate) fn pages_of(
     state: &AppState,
     viewer: &Viewer<'_>,
     capable: bool,
 ) -> Result<HashSet<String>, StorageError> {
-    Ok(shared_ids(&shared_versions(state, Some(viewer), capable)?))
+    Ok(shared_versions(state, Some(viewer), capable)?
+        .into_iter()
+        .map(|page| page.summary.meta.id)
+        .collect())
 }
 
 /// Whether a refusal is about the request rather than what is on the board.

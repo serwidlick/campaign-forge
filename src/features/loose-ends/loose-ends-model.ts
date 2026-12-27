@@ -4,6 +4,7 @@
  * dismissals and the chosen number of sessions live in `campaign.json` under
  * `looseEnds`.
  */
+import { SECRET } from "@/features/secrets/secret-model";
 import { THEORY_KIND } from "@/features/theories/theory-model";
 import { readClocks } from "@/features/factions/clock-model";
 import {
@@ -182,13 +183,15 @@ function dayCreated(page: ElementSummary): string | null {
 const OVER = new Set(["complete", "dropped"]);
 
 /** Kinds that are records of their own, which nothing needs to point at.
- *  The theory board belongs to the players. */
+ *  Links to a secret are never shown to players, and the theory board is
+ *  theirs. */
 const STAND_ALONE = new Set([
   "arc",
   "session",
   "journal",
   "note",
   RANDOM_TABLE_KIND,
+  SECRET,
   THEORY_KIND,
 ]);
 

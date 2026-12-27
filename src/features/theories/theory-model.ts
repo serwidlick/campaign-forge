@@ -8,6 +8,12 @@
  */
 import { displayName } from "@/features/sessions/session-model";
 import { isShared } from "@/features/player/player-model";
+import { kindForPlayers } from "@/features/player/player-views";
+import {
+  covers,
+  holdsSecret,
+  readSecret,
+} from "@/features/secrets/secret-model";
 import { audienceOf } from "@/features/table/players-model";
 import {
   MAX_LABEL,
@@ -79,6 +85,8 @@ export function showBoard(
   missing?: string,
 ): ShownBoard {
   const pages = new Map(elements.map((e) => [e.id, e]));
+  // Only the GM's board names missing pages. Players read other kind names.
+  const kindOf = missing === undefined ? kindForPlayers : kindById;
   const cards = rows.cards.flatMap((card): ShownCard[] => {
     if (card.element === undefined) {
       const text = card.text ?? "";
@@ -93,7 +101,7 @@ export function showBoard(
           ...card,
           page,
           name: displayName(page),
-          what: kindById(page.type).label,
+          what: kindOf(page.type).label,
         },
       ];
     return missing === undefined
@@ -143,7 +151,7 @@ export function pinnable(
         !pinned.has(e.id) &&
         (!words ||
           displayName(e).toLowerCase().includes(words) ||
-          kindById(e.type).label.toLowerCase().includes(words)),
+          kindForPlayers(e.type).label.toLowerCase().includes(words)),
     )
     .sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -277,12 +285,20 @@ export function hiddenNote(
 ): Hidden | undefined {
   if (!page)
     return { note: "This page was deleted. No player sees this card." };
-  const audience = isShared(page) ? audienceOf(page) : null;
+  const secret = holdsSecret(page) && page.type !== "note";
+  const audience = isShared(page) && !secret ? audienceOf(page) : null;
   if (audience?.length === 0) return undefined;
+  // Of a secret, whoever was sent it.
+  const record = secret ? readSecret(page) : null;
+  const sent = record?.title.trim()
+    ? record.learned.filter((entry) => entry.sent)
+    : [];
+  if (sent.some((entry) => entry.by === "party")) return undefined;
   const names = players
     .filter(
       (player) =>
         audience?.includes(player.id) ||
+        sent.some((entry) => covers(entry, player.id)) ||
         (page.type === "note" && page.author === player.id),
     )
     .map((player) => player.name);

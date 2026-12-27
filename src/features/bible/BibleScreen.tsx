@@ -7,6 +7,7 @@ import {
   Eye,
   FileArchive,
   Inbox,
+  KeyRound,
   Lightbulb,
   Library,
   PanelsTopLeft,
@@ -56,6 +57,7 @@ import { portraitOf } from "@/features/images/portrait-model";
 import { OpenPrep } from "@/features/prep/open-prep";
 import { AUTO_PREP, type PrepChoice } from "@/features/prep/prep-model";
 import { SceneDialog } from "@/features/scenes/SceneDialog";
+import { useSecretsSupported } from "@/features/secrets/use-secrets";
 import { HostPanel, StartHosting } from "@/features/table/HostPanel";
 import { ScreenControls } from "@/features/table/ScreenControls";
 import { newItem, newScene, type Scene } from "@/features/scenes/model";
@@ -147,6 +149,9 @@ const PackExportPanel = deferredPanel(() =>
 const PrepPanel = deferredPanel(() =>
   import("@/features/prep/PrepPanel").then((m) => m.PrepPanel),
 );
+const SecretsView = deferredPanel(() =>
+  import("@/features/secrets/SecretsView").then((m) => m.SecretsView),
+);
 const ScenesPanel = deferredPanel(() =>
   import("@/features/scenes/ScenesPanel").then((m) => m.ScenesPanel),
 );
@@ -202,6 +207,7 @@ export function BibleScreen() {
     | "pack"
     | "export"
     | "prep"
+    | "secrets"
     | "captures"
     | "loose-ends"
     | "trash"
@@ -213,6 +219,7 @@ export function BibleScreen() {
   const setLanding = useCampaignStore((s) => s.setLanding);
   useEffect(() => setLanding(null), [setLanding]);
   const hosting = useTableStore((s) => s.hosting);
+  const secretsSupported = useSecretsSupported();
   const [connecting, setConnecting] = useState(false);
   const [screenOpen, setScreenOpen] = useState<string | null>(null);
   const [workspace, setWorkspace] = useState<{
@@ -285,7 +292,8 @@ export function BibleScreen() {
           v === "export" ||
           v === "prep" ||
           v === "loose-ends" ||
-          v === "captures"
+          v === "captures" ||
+          v === "secrets"
             ? "elements"
             : v,
         );
@@ -571,6 +579,14 @@ export function BibleScreen() {
       await createCharacter(creatingRole);
       return;
     }
+    if (creatingKind === "secret" && !secretsSupported) {
+      useCampaignStore
+        .getState()
+        .setError(
+          "The computer hosting this campaign runs an older version. Update it before you add secrets.",
+        );
+      return;
+    }
     await createElement(creatingKind, newName.trim());
     setNewName(null);
   }
@@ -787,6 +803,13 @@ export function BibleScreen() {
             icon={<Waypoints size={18} />}
             active={view === "graph"}
             onClick={() => setView("graph")}
+          />
+          <RailButton
+            label="Secrets"
+            icon={<KeyRound size={18} />}
+            title="What the players do not know yet"
+            active={view === "secrets"}
+            onClick={() => setView("secrets")}
           />
           <RailButton
             label="Journal"
@@ -1069,7 +1092,9 @@ export function BibleScreen() {
                           {ELEMENT_FAMILIES.map((family) => (
                             <optgroup key={family.id} label={family.label}>
                               {CREATABLE_KINDS.filter(
-                                (k) => k.family === family.id,
+                                (k) =>
+                                  k.family === family.id &&
+                                  (k.id !== "secret" || secretsSupported),
                               ).map((k) => (
                                 <option key={k.id} value={k.id}>
                                   {k.label}
@@ -1184,11 +1209,13 @@ export function BibleScreen() {
                                         ? "Loose ends"
                                         : view === "captures"
                                           ? "Captures"
-                                          : view === "trash"
-                                            ? "Recently deleted"
-                                            : filter
-                                              ? filterNames(filter).plural
-                                              : "Everything"}
+                                          : view === "secrets"
+                                            ? "Secrets"
+                                            : view === "trash"
+                                              ? "Recently deleted"
+                                              : filter
+                                                ? filterNames(filter).plural
+                                                : "Everything"}
               </span>
               <span className="flex-1" />
               {view === "elements" &&
@@ -1317,6 +1344,8 @@ export function BibleScreen() {
                     key={`${campaign.id}:${campaign.path}`}
                     onClose={() => setView("elements")}
                   />
+                ) : view === "secrets" ? (
+                  <SecretsView onClose={() => setView("elements")} />
                 ) : calendarOpen && view === "timeline" ? (
                   <CalendarSettings onClose={() => setCalendarOpen(false)} />
                 ) : reviewOpen && view === "timeline" ? (

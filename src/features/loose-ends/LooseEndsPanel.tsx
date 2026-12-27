@@ -221,8 +221,8 @@ export function LooseEndsPanel({ onClose }: { onClose: () => void }) {
             <>
               Pages that no other page, map, encounter, clock or party stash
               points to. Arcs, sessions, journal entries, notes, random tables,
-              the theory board, player characters and dated events are left out.{" "}
-              {sceneNote(scenes)}
+              secrets, the theory board, player characters and dated events are
+              left out. {sceneNote(scenes)}
             </>,
             scenes.state === "checking" ? <></> : undefined,
           )}

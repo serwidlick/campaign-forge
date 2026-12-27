@@ -5,6 +5,9 @@ import { act } from "react";
 import { loadModule } from "./load-module.mjs";
 import { find, mount } from "./react-probe.mjs";
 
+// The panels show secrets, which ask the table store about the host.
+globalThis.HTMLElement = class {};
+
 const [
   { SessionPanel },
   { EncounterPanel },

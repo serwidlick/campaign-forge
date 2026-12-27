@@ -3,9 +3,10 @@ import { Portrait } from "@/features/images/Portrait";
 import { portraitOf } from "@/features/images/portrait-model";
 import { displayName } from "@/features/sessions/session-model";
 import type { TextSearchState } from "@/lib/text-search.js";
-import { kindById, type ElementSummary } from "@/lib/types";
+import type { ElementSummary } from "@/lib/types";
 
 import type { PlayerSource } from "./player-model";
+import { kindForPlayers } from "./player-views";
 
 /** A listed page and the words around the match in its text. */
 export interface TextHit {
@@ -76,7 +77,7 @@ export function TextMatches({
                       {displayName(e)}
                     </span>
                     <span className="shrink-0 text-[11px] text-ink-500">
-                      {kindById(e.type).label}
+                      {kindForPlayers(e.type).label}
                     </span>
                   </span>
                   <span className="line-clamp-3 text-xs leading-snug break-words text-ink-400">

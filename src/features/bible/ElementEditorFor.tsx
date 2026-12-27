@@ -9,6 +9,7 @@ import { EventPanel } from "@/features/timeline/EventPanel";
 import { CharacterSheet5e } from "@/features/templates/CharacterSheet5e";
 import { QuestPanel } from "@/features/quests/QuestPanel";
 import { rulesOf } from "@/features/templates/rulesets";
+import { SecretPanel } from "@/features/secrets/SecretPanel";
 import { StatBlock5e } from "@/features/templates/StatBlock5e";
 import { RandomTableBody } from "@/features/tables/RandomTableBody";
 import { GmTheories } from "@/features/theories/GmTheories";
@@ -122,6 +123,13 @@ function KindEditor({ element }: { element: Element }) {
         <ElementEditor
           element={element}
           panel={<MapPanel element={element} />}
+        />
+      );
+    case "secret":
+      return (
+        <ElementEditor
+          element={element}
+          panel={<SecretPanel element={element} />}
         />
       );
     case "theory":

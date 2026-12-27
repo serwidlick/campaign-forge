@@ -61,6 +61,8 @@ export function readFog(
 }
 
 export function published(page: Record<string, unknown>) {
+  // The host never shares a secret this way, whatever its file says.
+  if (page.type === "secret" || page.secret !== undefined) return false;
   const mask = readFog(page);
   if (mask === undefined) return page.shared === true;
   return (

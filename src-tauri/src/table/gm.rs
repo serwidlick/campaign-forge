@@ -278,6 +278,39 @@ pub async fn call<R: Runtime>(
             notify(app, note);
             ok(element)
         }
+        "edit_secret" => {
+            #[derive(Deserialize)]
+            struct Edit {
+                input: crate::storage::secrets::SecretEdit,
+            }
+            let a: Edit = args(args_json)?;
+            let element = state.edit_secret(a.input).map_err(storage_error)?;
+            notify(
+                app,
+                DiskChanges::element(&element.meta.id, &element.version),
+            );
+            ok(element)
+        }
+        "preview_secret" => {
+            #[derive(Deserialize)]
+            struct Preview {
+                id: String,
+                by: Value,
+            }
+            let a: Preview = args(args_json)?;
+            ok(share::secrets::preview(&state, &a.id, &a.by).map_err(storage_error)?)
+        }
+        "add_player" => {
+            #[derive(Deserialize)]
+            struct AddPlayer {
+                id: String,
+                name: String,
+            }
+            let a: AddPlayer = args(args_json)?;
+            let added = players::add(&state, &a.id, &a.name).map_err(storage_error)?;
+            notify(app, DiskChanges::campaign());
+            ok(added)
+        }
         "create_element" => {
             let a: CreateElement = args(args_json)?;
             let element = state

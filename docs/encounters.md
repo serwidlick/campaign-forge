@@ -57,6 +57,10 @@ Share the encounter and seated players see the board above the turn order, live.
 
 This works the same in the Campaign Forge app, on desktop or Android, and for players who joined from a web browser on a phone, tablet or computer. To put the board on a TV, see [Battle map on a TV](#battle-map-on-a-tv).
 
+## Secrets they can reveal
+
+When somebody in the turn order is one of the ways to find a [secret](world-bible.md#secrets), **Can reveal** lists it above the combatants with who already knows. Press **Learned** if it comes out during the fight. Only you see this list.
+
 ## What players see
 
 An encounter is private until you share it. Seated players can then see the names, initiative, conditions, down status and current turn of public combatants, and their tokens on the [battle map](#battle-map) if it has one. A combatant linked to a private page still has a name in that list, with no link. Hit points, AC and per-combatant notes stay private. The usual `## Players know` rule applies to the body.

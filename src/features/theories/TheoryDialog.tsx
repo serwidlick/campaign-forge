@@ -14,8 +14,9 @@ import {
   MAX_TEXT,
   PIN_WARNING,
 } from "@/lib/theories/board.js";
+import { kindForPlayers } from "@/features/player/player-views";
 import { displayName } from "@/features/sessions/session-model";
-import { kindById, type ElementSummary } from "@/lib/types";
+import type { ElementSummary } from "@/lib/types";
 
 import { pinnable, type ShownBoard, type ShownCard } from "./theory-model";
 
@@ -234,7 +235,7 @@ function showNames(pages: readonly ElementSummary[]) {
   return pages.map((page) => ({
     id: page.id,
     name: displayName(page),
-    what: kindById(page.type).label,
+    what: kindForPlayers(page.type).label,
   }));
 }
 

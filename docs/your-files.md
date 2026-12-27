@@ -84,29 +84,30 @@ Cheap ale, good gossip, never ask about the cellar.
 
 The part between the `---` lines is YAML frontmatter. Keys the app knows:
 
-| Key                                                                                                    | On        | Meaning                                                                                                 |
-| ------------------------------------------------------------------------------------------------------ | --------- | ------------------------------------------------------------------------------------------------------- |
-| `id`, `type`, `name`                                                                                   | all       | Identity. Never edit `id`.                                                                              |
-| `tags`                                                                                                 | all       | List of strings.                                                                                        |
-| `shared`                                                                                               | all       | `true` shares an ordinary element. Maps with fog keep this false and use `fog.published`.               |
-| `audience`                                                                                             | all       | Paired player IDs. An empty or missing list means everyone when shared. Invalid lists block sharing.    |
-| `playerUpdatedAt`                                                                                      | all       | Kept by the app after a private edit. See below.                                                        |
-| `portrait`                                                                                             | all       | Path of the picture under `assets/images/`.                                                             |
-| `role`, `sheet`                                                                                        | character | PC or NPC role and the D&D 5e character sheet.                                                          |
-| `statblock`                                                                                            | creature  | [D&D 5e creature stats, traits and actions](world-bible.md#creature-stat-blocks).                       |
-| `arc`, `number`, `date`, `status`, `beats`, `worldDate`                                                | session   | See [sessions](sessions-and-journals.md).                                                               |
-| `status`                                                                                               | arc       | `active` or `complete`.                                                                                 |
-| `status`                                                                                               | quest     | `active`, `complete` or `dropped`. [For GMs only](sessions-and-journals.md#quest-status).               |
-| `status`, `round`, `turn`, `combatants`                                                                | encounter | See [encounters](encounters.md). Each combatant keeps its own hp, ac and conditions.                    |
-| `when`, `until`                                                                                        | event     | In-world dates `{ year, month, day }`.                                                                  |
-| `date`, `worldDate`, `scope`                                                                           | journal   | Real date, in-world date, and `{ type, id }` where type is campaign, arc or session.                    |
-| `image`, `width`, `height`, `fit`, `scale`, `grid`, `pins`, `routes`, `territories`, `drawings`, `fog` | map       | See [maps](maps.md). Pins, routes and territories each carry `shared`.                                  |
-| `file`, `fileName`, `fileBytes`                                                                        | document  | The PDF under `assets/docs/`.                                                                           |
-| `author`, `authorName`                                                                                 | note      | The player who wrote it: their player ID, or their table name before pairing, and the name to show.     |
-| `theory`                                                                                               | theory    | The players' board. See [the theory board](#the-theory-board). Players never get the key itself.        |
-| `relations`                                                                                            | all       | How this page relates to others. Players get only the relations you share. See [Relations](#relations). |
+| Key                                                                                                    | On        | Meaning                                                                                                          |
+| ------------------------------------------------------------------------------------------------------ | --------- | ---------------------------------------------------------------------------------------------------------------- |
+| `id`, `type`, `name`                                                                                   | all       | Identity. Never edit `id`.                                                                                       |
+| `tags`                                                                                                 | all       | List of strings.                                                                                                 |
+| `shared`                                                                                               | all       | `true` shares an ordinary element. Maps with fog keep this false and use `fog.published`.                        |
+| `audience`                                                                                             | all       | Paired player IDs. An empty or missing list means everyone when shared. Invalid lists block sharing.             |
+| `playerUpdatedAt`                                                                                      | all       | Kept by the app after a private edit. See below.                                                                 |
+| `portrait`                                                                                             | all       | Path of the picture under `assets/images/`.                                                                      |
+| `role`, `sheet`                                                                                        | character | PC or NPC role and the D&D 5e character sheet.                                                                   |
+| `statblock`                                                                                            | creature  | [D&D 5e creature stats, traits and actions](world-bible.md#creature-stat-blocks).                                |
+| `arc`, `number`, `date`, `status`, `beats`, `worldDate`                                                | session   | See [sessions](sessions-and-journals.md).                                                                        |
+| `status`                                                                                               | arc       | `active` or `complete`.                                                                                          |
+| `status`                                                                                               | quest     | `active`, `complete` or `dropped`. [For GMs only](sessions-and-journals.md#quest-status).                        |
+| `status`, `round`, `turn`, `combatants`                                                                | encounter | See [encounters](encounters.md). Each combatant keeps its own hp, ac and conditions.                             |
+| `when`, `until`                                                                                        | event     | In-world dates `{ year, month, day }`.                                                                           |
+| `date`, `worldDate`, `scope`                                                                           | journal   | Real date, in-world date, and `{ type, id }` where type is campaign, arc or session.                             |
+| `image`, `width`, `height`, `fit`, `scale`, `grid`, `pins`, `routes`, `territories`, `drawings`, `fog` | map       | See [maps](maps.md). Pins, routes and territories each carry `shared`.                                           |
+| `file`, `fileName`, `fileBytes`                                                                        | document  | The PDF under `assets/docs/`.                                                                                    |
+| `author`, `authorName`                                                                                 | note      | The player who wrote it: their player ID, or their table name before pairing, and the name to show.              |
+| `secret`                                                                                               | secret    | Title for players, ways to find it and who learned it. Players never get the key itself. [See below](#a-secret). |
+| `theory`                                                                                               | theory    | The players' board. See [the theory board](#the-theory-board). Players never get the key itself.                 |
+| `relations`                                                                                            | all       | How this page relates to others. Players get only the relations you share. See [Relations](#relations).          |
 
-Unknown keys are preserved, so other tools can add their own. They stay with you: when you share a page, players' devices receive only keys from this table, and only on the kinds listed. Players never receive a session's `beats`, an encounter's `battle`, a map's `fog`, a quest's `status`, or any page's `secret` or `theory`. They receive [`relations`](#relations) only as described below. In the turn order they get each combatant's name, initiative, conditions and place, and no other numbers or notes. App versions before 0.8.0 do send unknown keys on a shared page, and the oldest also send a quest's `status`, so update every computer that hosts the campaign. The app reserves `secret` for a future feature. A page with a `secret` or `theory` key, or with either as its `type`, cannot be shared. The author of a note can still read it.
+Unknown keys are preserved, so other tools can add their own. They stay with you: when you share a page, players' devices receive only keys from this table, and only on the kinds listed. Players never receive a session's `beats`, an encounter's `battle`, a map's `fog`, a quest's `status`, or any page's `secret` or `theory`. They receive [`relations`](#relations) only as described below. In the turn order they get each combatant's name, initiative, conditions and place, and no other numbers or notes. App versions before 0.8.0 do send unknown keys on a shared page, and the oldest also send a quest's `status`, so update every computer that hosts the campaign. A page with a `secret` or `theory` key, or with either as its `type`, cannot be shared. The author of a note can still read it.
 
 `playerUpdatedAt` appears when your latest edits changed nothing players can see. It holds two times separated by `/`: when players last saw the page change, and the `updatedAt` it was saved with. Players get the first as the page's date, so a private edit does not show. If the second no longer matches `updatedAt`, the app ignores the key. You never need to edit it, and it is safe to delete.
 
@@ -138,6 +139,42 @@ Players receive `element`, `label` and `inverse` of the relations they may see. 
 **Update every computer that hosts this campaign before you host again. Older versions can send private relations to players.** This also applies if you add rows by hand.
 
 A [random table](world-bible.md#random-tables) has `type: random-table` and no keys of its own. The app rolls the first Markdown table in the body, and the heading of its first column says how: dice, `Weight` or equal chances. Rolling never writes to the file. Editing rows in the app rewrites only the lines of those rows.
+
+### A secret
+
+A [secret](world-bible.md#secrets) is `elements/secret/<name>.md`. Everything private about it is under one key:
+
+```yaml
+type: secret
+name: Ivel forged the tide ledger
+secret:
+  version: 1
+  title: The tide ledger is a forgery
+  sources:
+    - id: k3v9q2
+      element: 0b9d3f52-6f0e-4b0f-8f39-6f8f4c0a7e21
+      note: If pressed about the tide tables
+    - id: m81xze
+      element: 9a7e1c44-2c55-4f7c-b0cb-3a1b8f0f5d02
+      closed: true
+  learned:
+    - id: r5t0ab
+      by: [7d1c0a52-90a4-4c39-8a0e-5a4d6a1f3c77]
+      session: c2f4e8aa-1f0b-4c43-a3b7-0f2f7f3b9e10
+      via: k3v9q2
+      at: 2027-01-09T21:14:00Z
+      sent: true
+```
+
+- `title` is the only name players get. `name`, the tags and the file name stay with you.
+- `sources` are the ways to find it, each pointing at a page by `id`.
+- `learned` records who found it out. `by` is `party` for everyone at the table, or a list of player ids from `campaign.json`. Anything else, such as an empty list or a player's name, is nobody. `session` and `via` (one of the `sources`) are optional.
+- `sent: true` puts the page on the devices of the players in `by`. Without it the entry is only your own record. The app writes it when you confirm the text players will get, so take care when adding it by hand.
+- `shared: true` has no effect on a secret, and the app removes it at the next change.
+
+Extra keys are kept. A secret with a different `version` stays private, and the app does not change its record.
+
+**Update every computer that hosts this campaign. On an older version, sharing a secret page reveals everything in it**: the name, who learned it, the ways to find it and, without a **Players know** section, the whole body. An older version that only opens the campaign keeps the `secret` key when it saves the page.
 
 ## The theory board
 

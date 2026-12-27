@@ -726,3 +726,68 @@ fn a_guest_cannot_pass_for_a_player_by_name() {
     };
     assert_eq!(share::theories::author(&player), id);
 }
+
+/// A learned secret is not on the list of pages others may link to, yet
+/// whoever learned it can open it, so it can be pinned like any page.
+#[tokio::test]
+async fn a_learned_clue_can_be_pinned_and_goes_when_it_is_unlearned() {
+    let b = Board::new().await;
+    let state = b.state();
+    let campaign = state.current_campaign().unwrap().id;
+    let secret = state.create_element("secret", "Titleword", None).unwrap();
+    let id = secret.meta.id.clone();
+    state
+        .save_element(crate::storage::SaveElementInput {
+            id: id.clone(),
+            name: secret.meta.name,
+            tags: secret.meta.tags,
+            body: "Notesword\n\n## Players know\n\nThe ring is hollow.\n".into(),
+            extra: Some(secret.meta.extra),
+            base_version: Some(secret.version),
+        })
+        .unwrap();
+    let op = |op: Value| {
+        let input = json!({ "campaignId": campaign, "id": id, "op": op });
+        state
+            .edit_secret(serde_json::from_value(input).unwrap())
+            .unwrap();
+    };
+    op(json!({ "type": "setTitle", "title": "A hollow ring" }));
+    let board = b.start(&b.tam).await;
+    let pin = json!({"op":"addCard","id":"clue","element":id,"x":1,"y":1});
+    // Nobody has learned it: the same answer as for a page that is not there.
+    assert_eq!(
+        b.edit(&b.mira, &board, pin.clone()).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let approve = share::secrets::preview(&state, &id, &json!("party"))
+        .unwrap()
+        .approve;
+    op(json!({ "type": "learn", "row": "l1", "by": [b.mira_id], "approve": approve }));
+    let card = b.add(&b.mira, &board, pin.clone()).await;
+    // Live, for the one who knows it alone.
+    let hers = board_frame(&mut b.live(&b.mira).await).await;
+    assert_eq!(hers.board.cards.len(), 1);
+    assert_eq!(hers.board.cards[0].element.as_deref(), Some(id.as_str()));
+    let his = everything(&mut b.live(&b.tam).await).await;
+    nothing_of(&his, &[&id, &card, "Titleword", "hollow"]);
+    assert_eq!(
+        b.edit(&b.tam, &board, pin).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let to = json!({"op":"moveCard","id":card,"x":2,"y":2});
+    let moved = b.edit(&b.mira, &board, to.clone()).await;
+    assert_eq!(moved.json()["board"]["cards"][0]["x"], 2);
+    nothing_of(&moved.body, &["Titleword", "Notesword"]);
+
+    op(json!({ "type": "unlearn", "row": "l1" }));
+    let hers = board_frame(&mut b.live(&b.mira).await).await;
+    assert!(hers.board.cards.is_empty());
+    assert_eq!(
+        b.edit(&b.mira, &board, to).await.status,
+        StatusCode::NOT_FOUND
+    );
+    // Hidden, not lost: the card is still in the campaign's own file.
+    assert!(String::from_utf8(b.file(&board)).unwrap().contains(&card));
+    b.table.close().await;
+}
