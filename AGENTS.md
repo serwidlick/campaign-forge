@@ -31,6 +31,10 @@ A local-first desktop campaign manager for tabletop game masters (world bible, m
 
 Commit subjects follow `type: subject` and are enforced by commitlint + husky. Types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert. Scopes are allowed by commitlint but not used here: write `feat: subject`, not `feat(map): subject`. Keep subjects imperative, lower-case, no trailing full stop. CI lints every PR's commits.
 
+## Changelog
+
+`CHANGELOG.md` serves users and developers. When either would notice a change, add a line under **Unreleased** in the same pull request, as described in README.md, "Changelog entries". Write the user sections in plain words from the user's side, and put technical changes under **For developers**. Release notes are taken from this file, and `pnpm test` fails when the current version has no section.
+
 ## Git
 
 Start work on a feature branch from `origin/development` and target `development` when opening a PR. Promote a tested release with a PR from `development` to `master`. A repository ruleset protects `master`: changes land only through a pull request that is squash-merged, up to date with `master` and passing every CI job, and the branch cannot be force-pushed or deleted. After the squash lands, merge `origin/master` back into `development` so the next promotion shows only new work. Tag releases on `master` after promotion.

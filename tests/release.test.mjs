@@ -16,8 +16,10 @@ import process from "node:process";
 import test from "node:test";
 import { rootCertificates } from "node:tls";
 import {
+  changelogSection,
   prepareRelease,
   publishRelease,
+  releaseNotes,
   stageDesktop,
   verifyAndroidSigner,
   verifyDraft,
@@ -82,6 +84,38 @@ test("publishing checks the promoted commit against the remote tag and master", 
   );
   assert.throws(() =>
     verifyTarget(ref, sha, sha, annotated.replace(sha, other)),
+  );
+});
+
+// CI runs this on every pull request, so a version bump without notes fails
+// there, and the Release workflow runs it before anything is built.
+test("the changelog has notes for the version being released", () => {
+  const changelog = readFileSync("CHANGELOG.md", "utf8");
+  const notes = releaseNotes(changelog, "Run the installer.\n");
+  assert.ok(notes.startsWith(changelogSection(changelog, version)));
+  assert.ok(notes.endsWith("\n\n## Installing\n\nRun the installer.\n"));
+});
+
+test("a changelog section is matched by its exact version", () => {
+  const changelog = [
+    "# Changelog",
+    "## Unreleased",
+    "## 1.2.10 - 2026-01-02",
+    "### New",
+    "- Ten",
+    "## 1.2.1",
+    "- One",
+    "## 1.2.0",
+    "### New",
+    "",
+  ].join("\r\n\r\n");
+  assert.equal(changelogSection(changelog, "1.2.10"), "### New\n\n- Ten");
+  assert.equal(changelogSection(changelog, "1.2.1"), "- One");
+  assert.throws(() => changelogSection(changelog, "1.2"), /needs one section/);
+  assert.throws(() => changelogSection(changelog, "1.2.0"), /Empty/);
+  assert.throws(
+    () => changelogSection(changelog + "## 1.2.1\n\n- Again\n", "1.2.1"),
+    /needs one section/,
   );
 });
 

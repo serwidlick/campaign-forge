@@ -85,6 +85,28 @@ export function verifySource(ref, head, master, existingTag) {
   return tag;
 }
 
+// The section of CHANGELOG.md for one version, without its heading. A date
+// may follow the version. An absent or empty section stops the release.
+export function changelogSection(changelog, wanted) {
+  const [, ...sections] = changelog.replace(/\r\n/g, "\n").split(/^## /m);
+  const found = sections.filter(
+    (section) => section.split("\n", 1)[0].split(" - ")[0].trim() === wanted,
+  );
+  assert.equal(found.length, 1, "CHANGELOG.md needs one section for " + wanted);
+  const text = found[0].slice(found[0].indexOf("\n")).trim();
+  assert.match(text, /^(?!#).+/m, "Empty CHANGELOG.md section for " + wanted);
+  return text;
+}
+
+export function releaseNotes(changelog, install) {
+  return (
+    changelogSection(changelog, version) +
+    "\n\n## Installing\n\n" +
+    install.trim() +
+    "\n"
+  );
+}
+
 // Tauri's macOS updater archive does not include an architecture suffix.
 // The workflow also checks the Rust host triple for every desktop builder.
 export function stageDesktop(os, bundle, out) {
@@ -334,7 +356,10 @@ if (resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
         repository: GITHUB_REPOSITORY,
         ref: GITHUB_REF,
         out: "release-assets",
-        notes: readFileSync(0),
+        notes: releaseNotes(
+          readFileSync("CHANGELOG.md", "utf8"),
+          readFileSync(0, "utf8"),
+        ),
       },
       execFileSync,
     );

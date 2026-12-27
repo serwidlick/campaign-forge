@@ -10,6 +10,8 @@ On Windows and with the Linux AppImage the update installs itself. The `.deb` is
 
 Copies of 0.1.0 predate the updater and need one last manual download.
 
+The [changelog](https://github.com/serwidlick/campaign-forge/blob/master/CHANGELOG.md) says what is new in each version.
+
 ## Moving to 0.8.0
 
 Update the computer that hosts, every GM and the installed player and TV apps together, and reload any browser that has the table open. Searching inside pages, **Updated** marks, **Pause** and the party stash need a current version on both sides.
@@ -22,7 +24,7 @@ The **Pause** button is on in every campaign, older ones included. Read [what it
 
 Installers are built on GitHub Actions for Windows, macOS (Apple Silicon) and Linux, plus the Android APK, by the Release workflow. To ship a version:
 
-1. Bump the version in `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock` to the same number, in a pull request to `development`.
+1. Bump the version in `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock` to the same number, in a pull request to `development`. In `CHANGELOG.md`, rename **Unreleased** to the version and date, such as `## 0.9.0 - 2027-01-31`, and add an empty **Unreleased** above it. The release page shows that section, and CI fails without it.
 2. Open a pull request from `development` to `master` and merge it with **Squash and merge**.
 3. Tag the promoted commit on `master` and push the tag:
 
