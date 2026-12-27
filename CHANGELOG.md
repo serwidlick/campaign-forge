@@ -6,6 +6,10 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 ## Unreleased
 
+### Fixed
+
+- The Android player app is now built to work on devices that use 16 KB memory pages.
+
 ## 0.8.0
 
 ### Before you update
