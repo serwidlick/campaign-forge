@@ -47,6 +47,7 @@ pub(crate) mod secrets;
 mod sheets;
 mod slug;
 pub(crate) mod stash;
+pub(crate) mod theories;
 mod trash;
 #[cfg(desktop)]
 pub(crate) mod upgrade;
@@ -343,6 +344,8 @@ pub struct AppState {
     /// What each recent bump was about, oldest first, so a GM working from
     /// another machine can ask "what changed since version N".
     log: Mutex<VecDeque<(u64, DiskChanges)>>,
+    /// What players took off the theory board, for Undo.
+    theory_removals: Mutex<VecDeque<theories::Removal>>,
 }
 
 impl Default for AppState {
@@ -357,6 +360,7 @@ impl Default for AppState {
             changes: watch::channel(0).0,
             captures: watch::channel(0).0,
             log: Mutex::new(VecDeque::new()),
+            theory_removals: Default::default(),
         }
     }
 }

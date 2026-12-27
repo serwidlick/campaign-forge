@@ -6,6 +6,7 @@
 import type { FrameStyle, Scene } from "@/features/scenes/model";
 import type { VisualKind } from "@/features/scenes/visual-presets";
 import type { SharedStash } from "./stash-types";
+import type { TheoryFrame } from "./theories/board.js";
 
 export interface CampaignMeta {
   id: string;
@@ -506,6 +507,8 @@ export interface ElementKind {
   label: string;
   plural: string;
   family: ElementFamily;
+  /** Made by the app itself, never from a New list or by the assistant. */
+  builtIn?: boolean;
 }
 
 export type ElementFamily = "play" | "people" | "places" | "things" | "story";
@@ -539,6 +542,13 @@ export const ELEMENT_KINDS: ElementKind[] = [
     family: "play",
   },
   {
+    id: "theory",
+    label: "Theory board",
+    plural: "Theories",
+    family: "play",
+    builtIn: true,
+  },
+  {
     id: "character",
     label: "Character",
     plural: "Characters",
@@ -555,6 +565,11 @@ export const ELEMENT_KINDS: ElementKind[] = [
   { id: "lore", label: "Lore", plural: "Lore", family: "story" },
   { id: "secret", label: "Secret", plural: "Secrets", family: "story" },
 ];
+
+/** The kinds a GM, or the assistant, can make a page of. */
+export const CREATABLE_KINDS: ElementKind[] = ELEMENT_KINDS.filter(
+  (k) => !k.builtIn,
+);
 
 export function kindById(id: string): ElementKind {
   return (
@@ -1176,6 +1191,8 @@ export interface TableInfo {
   mapFogV1?: boolean;
   /** Missing on a host that does not know secrets: it could reveal one. */
   secretsV1?: boolean;
+  /** The host keeps private relations from players. Missing on older ones. */
+  relationsV1?: boolean;
   /** The host keeps a quest's status from its players. */
   questStatusV1?: boolean;
   /** The host keeps a party stash that a GM's device can edit. */
@@ -1257,6 +1274,9 @@ export interface TableChange {
   /** The plugins switched on for this player: on the first frame and
    *  whenever the GM changes the set. Players only. */
   plugins?: SharedPlugin[];
+  /** The theory board as this player may see it: on the first frame and
+   *  whenever that view changes. */
+  theories?: TheoryFrame;
   /** The pause, its button and the agreed list: on the first frame and on
    *  every change. Hosts older than the safety tools never send it. */
   safety?: SafetyFrame;

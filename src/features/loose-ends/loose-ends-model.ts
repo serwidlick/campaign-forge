@@ -5,6 +5,7 @@
  * `looseEnds`.
  */
 import { SECRET } from "@/features/secrets/secret-model";
+import { THEORY_KIND } from "@/features/theories/theory-model";
 import { readClocks } from "@/features/factions/clock-model";
 import {
   byName,
@@ -182,7 +183,8 @@ function dayCreated(page: ElementSummary): string | null {
 const OVER = new Set(["complete", "dropped"]);
 
 /** Kinds that are records of their own, which nothing needs to point at.
- *  Links to a secret are never shown to players. */
+ *  Links to a secret are never shown to players, and the theory board is
+ *  theirs. */
 const STAND_ALONE = new Set([
   "arc",
   "session",
@@ -190,6 +192,7 @@ const STAND_ALONE = new Set([
   "note",
   RANDOM_TABLE_KIND,
   SECRET,
+  THEORY_KIND,
 ]);
 
 function standsAlone(page: ElementSummary): boolean {

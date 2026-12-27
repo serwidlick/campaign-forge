@@ -446,3 +446,58 @@ fn the_table_keeps_no_private_text_of_a_secret() {
     assert_eq!(&*kept().body, PUBLIC);
     assert!(kept().player_links.is_empty());
 }
+
+#[test]
+fn search_finds_a_learned_clue_by_its_public_text_and_nothing_else_of_it() {
+    use super::super::search::shared_search;
+    let f = Fixture::new();
+    let hits = |query: &str| {
+        viewers().map(|(_, viewer)| {
+            let found = shared_search(&f.state, query, viewer.as_ref(), true).unwrap();
+            json!(found)
+        })
+    };
+    let nothing = || [json!([]), json!([]), json!([]), json!([])];
+    assert_eq!(hits("fresh ink"), nothing());
+    f.send("r1", json!([MIRA]));
+    let clue = json!([{
+        "id": f.id, "type": "secret", "name": "A forgery", "excerpt": PUBLIC,
+    }]);
+    assert_eq!(hits("fresh ink"), [clue, json!([]), json!([]), json!([])]);
+    for private in PRIVATE.iter().chain(&["Ivel", "players know"]) {
+        assert_eq!(hits(private), nothing(), "{private}");
+    }
+    f.op(json!({ "type": "unlearn", "row": "r1" }));
+    assert_eq!(hits("fresh ink"), nothing());
+}
+
+#[test]
+fn a_shared_relation_never_leads_to_or_from_a_secret() {
+    use super::super::{shared_ids, shared_versions};
+    let f = Fixture::new();
+    let mira = Viewer {
+        name: "Mira",
+        player_id: Some(MIRA),
+    };
+    f.save(&f.npc, |meta, _| {
+        meta.extra.insert("shared".into(), json!(true));
+    });
+    f.send("r1", json!([MIRA]));
+    let before = f.wire(Some(&mira));
+    let relation = |element: &str| json!([{ "id": "x", "element": element, "label": "Rowword", "shared": true }]);
+    f.save(&f.npc, |meta, _| {
+        meta.extra.insert("relations".into(), relation(&f.id));
+    });
+    f.save(&f.id, |meta, _| {
+        meta.extra.insert("relations".into(), relation(&f.npc));
+    });
+    // Neither the pages nor their versions move, so nothing is marked.
+    assert_eq!(f.wire(Some(&mira)), before);
+    let all = shared_versions(&f.state, Some(&mira), true).unwrap();
+    let linkable = shared_ids(&all);
+    for page in &all {
+        let id = &page.summary.meta.id;
+        let opened = shared_element(&f.state, id, Some(&mira)).unwrap().unwrap();
+        assert_eq!(opened.version, page.player_version(&linkable));
+    }
+}

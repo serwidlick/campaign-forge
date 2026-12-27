@@ -523,6 +523,7 @@ async fn the_agreed_list_goes_to_paired_players_and_those_with_the_code() {
             Json(JoinRequest {
                 playback_revision: None,
                 map_fog_v1: false,
+                theories_v1: false,
                 safety_v1: true,
                 live_protocol: Some(LIVE_PROTOCOL.into()),
                 name: name.into(),

@@ -23,6 +23,7 @@ import {
 import { Button } from "@/components/Button";
 import {
   ELEMENT_FAMILIES,
+  CREATABLE_KINDS,
   ELEMENT_KINDS,
   elementIdFromHref,
   kindById,
@@ -69,6 +70,7 @@ import {
 } from "./insert-block";
 import { ImportedProperties } from "@/features/import/ImportedProperties";
 import { MentionPopup } from "./MentionPopup";
+import { RelationsSection } from "./RelationsSection";
 import { PageLinkPicker } from "./PageLinkPicker";
 import { RollOnTable } from "@/features/tables/RollOnTable";
 
@@ -728,6 +730,7 @@ export function ElementEditor({ element, panel, BodyEditor }: Props) {
           )}
         </div>
 
+        <RelationsSection element={element} />
         <ImportedProperties
           id={element.id}
           // Everything outside a Players know section goes out with a shared
@@ -819,7 +822,7 @@ function KindPicker({
         {!known && <option value={kind}>{kind}</option>}
         {ELEMENT_FAMILIES.map((family) => (
           <optgroup key={family.id} label={family.label}>
-            {ELEMENT_KINDS.filter(
+            {CREATABLE_KINDS.filter(
               (k) =>
                 k.family === family.id &&
                 (k.id !== "secret" || secrets || kind === "secret"),

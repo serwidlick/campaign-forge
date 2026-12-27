@@ -21,6 +21,8 @@ Four switches decide what the assistant may do. Off means the app refuses that k
 | Put    | Change existing elements: rename, retag, append to or replace a body, set fields.                   |
 | Delete | Delete elements (they go to Recently deleted for 30 days). Leave this off unless you have a reason. |
 
+The assistant can read the players' [theory board](playing-at-the-table.md#theories) but never create or change one.
+
 The app checks every call against the switches before running it, and the assistant is told which abilities it has. You can flip a switch mid-conversation: the next message tells the assistant what changed.
 
 ## What it is good at
@@ -32,6 +34,8 @@ The app checks every call against the switches before running it, and the assist
 - "What does the module say about the lighthouse keeper?" It reads the pages of the attached PDF.
 
 To build a whole set of elements from a book at once, use [Importing a PDF](importing-a-pdf.md) instead of asking turn by turn.
+
+It can read the [relations](world-bible.md#relations) between pages, each marked private or shared, but it cannot add, change or share them. Add the ones it suggests under **Relations** yourself.
 
 It links elements it mentions, so you can click straight to them. When it changes an element that is open, the editor reloads to show the change.
 
@@ -61,4 +65,4 @@ It can write the text of a secret. It cannot change who learned it, the ways to 
 
 ## Player-facing text
 
-The assistant knows the `## Players know` convention. Ask it to write player-facing text and it puts it under that heading.
+The assistant knows the `## Players know` convention. Ask it to write player-facing text and it puts it under that heading. It is told to keep private relations out of that text; read the result before you share it.
