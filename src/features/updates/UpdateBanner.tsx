@@ -1,10 +1,11 @@
 import { Download, X } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/components/Button";
 import { mediaBusy, useMediaWork } from "@/features/scenes/media-jobs";
 
 import { useUpdateStore } from "./updater";
+import { WhatsNewPanel } from "./WhatsNewPanel";
 
 /** Checks shortly after launch so a slow network never delays the window. */
 const FIRST_CHECK_MS = 4000;
@@ -16,6 +17,7 @@ const RECHECK_MS = 4 * 60 * 60 * 1000;
  * downloads, installs and relaunches. Dismissable until the next version.
  */
 export function UpdateBanner() {
+  const [reading, setReading] = useState(false);
   const mediaRunning = useMediaWork(mediaBusy);
   const phase = useUpdateStore((s) => s.phase);
   const update = useUpdateStore((s) => s.update);
@@ -63,14 +65,24 @@ export function UpdateBanner() {
             {phase === "ready" && " · restarting"}
           </>
         ) : (
-          <>
-            Campaign Forge {update.version} is available
-            {notes ? (
-              <span className="text-ember-200/70"> · {firstLine(notes)}</span>
-            ) : null}
-          </>
+          <>Campaign Forge {update.version} is available</>
         )}
       </span>
+      {!busy && notes && (
+        <button
+          type="button"
+          onClick={() => setReading(true)}
+          className="shrink-0 text-ember-200 underline underline-offset-2 hover:text-ember-50"
+        >
+          What’s new
+        </button>
+      )}
+      {reading && notes && (
+        <WhatsNewPanel
+          update={{ version: update.version, notes }}
+          close={() => setReading(false)}
+        />
+      )}
       {!busy && (
         <Button
           size="sm"
@@ -98,9 +110,4 @@ export function UpdateBanner() {
       )}
     </div>
   );
-}
-
-function firstLine(text: string): string {
-  const line = text.split(/\r?\n/).find((l) => l.trim()) ?? "";
-  return line.replace(/^[#*\-\s]+/, "").slice(0, 120);
 }

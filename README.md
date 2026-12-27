@@ -184,7 +184,7 @@ This repo uses [Conventional Commits](https://www.conventionalcommits.org/): `ty
 - **Before you update**, **New**, **Improved** and **Fixed** are for GMs and players. Say what they can do now or what stopped going wrong, in the words the app uses. Leave out file names, libraries and pull request numbers.
 - **For developers** covers changes to the code, build, file formats or table API that someone working on the app should know, with the pull request number.
 
-Skip changes nobody would notice, such as tests and small refactors, and fixes to something that has not been released yet. At release, **Unreleased** becomes that version, and the Release workflow puts the section on the release page above the install steps.
+Skip changes nobody would notice, such as tests and small refactors, and fixes to something that has not been released yet. At release, **Unreleased** becomes that version, and the Release workflow puts the section on the release page above the install steps and in the update manifest. The app shows the file under **What’s new**, with **For developers** folded.
 
 ## Project layout
 

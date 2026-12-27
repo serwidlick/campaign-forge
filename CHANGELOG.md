@@ -11,7 +11,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 ### Before you update
 
 - **Chat is off until the GM switches it on.** To have it back, open **Plugins** and set **Chat** to **Everyone**. You do this once for each campaign.
-- **Update every computer that hosts the campaign**, every GM and the installed player and TV apps together, and reload any browser that has the table open. Hosts on 0.7.4 or older can send quest statuses, private relations and hidden theory pins to players.
+- **Update every computer that hosts the campaign**, every GM and the installed player and TV apps together, and reload any browser that has the table open. Hosts on 0.7.4 or older can send quest statuses, private relations, secrets and hidden theory pins to players.
 - The **Pause** button is on in every campaign, older ones included. Read [what it can and can't hide](https://github.com/serwidlick/campaign-forge/blob/development/docs/playing-at-the-table.md#safety) with your players first.
 
 ### New
@@ -20,6 +20,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - **Loose ends** lists quiet quests, NPCs seen once and pages nothing links to.
 - Quests can be marked **Active**, **Complete** or **Dropped**. Players never see this.
 - **Relations** say how two pages are connected, such as _sister of_ or _owes money to_, and show on both pages and in the graph. They are private until you share them.
+- **Secrets** hold things the party can find out, with a record of who has learned each one. Players who learn one get it as a clue, without your notes.
 - **Random tables** roll from a page by dice, weight or equal chance. Edit the rows in a grid and add results to what you are writing.
 - **Improvise NPC** rolls a name, a want and a quirk over whatever page is open.
 - **Solo play** adds an oracle beside your journal.
@@ -33,6 +34,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - The **party stash** holds shared loot and coins that players claim onto their sheets.
 - **Safety tools**: anyone can pause the table without the app showing who asked, and the group's lines and veils are in reach.
 - Players can search the pages shared with them, and see which are new or updated.
+- **What’s new** on the welcome screen shows this list in the app, and the update strip shows what a new version brings before you install it.
 - The Android app has a layout for Android TV and Google TV that works with the remote.
 
 ### Improved
@@ -55,7 +57,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - One list decides which files an import may write (#172), and one helper retries settings that another GM changed first (#171).
 - The website is written in `site-src/` and built into `site/` with `pnpm site:build` (#130).
 - The macOS check in CI runs on Intel runners (#145).
-- Releases take their notes from this file.
+- Release pages, the app's **What’s new** window and the notes in `latest.json` all come from this file.
 
 ## 0.7.4 - 2026-12-18
 
