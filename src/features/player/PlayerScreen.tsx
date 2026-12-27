@@ -70,6 +70,7 @@ import { PlayerHome } from "./PlayerHome";
 import { PlayerMap } from "./PlayerMap";
 import { NewDot, PlayerRail, PlayerTabs, UpdatedMark } from "./PlayerNav";
 import { PlayerNoteEditor } from "./PlayerNoteEditor";
+import { PlayerRelations } from "./PlayerRelations";
 import {
   noteAuthorLabel,
   ownerLabel,
@@ -1257,6 +1258,12 @@ function PlayerElementView({
               <p className="text-sm text-ink-600">Nothing written here yet.</p>
             )
           )}
+
+          <PlayerRelations
+            id={element.id}
+            elements={elements}
+            onOpen={onOpen}
+          />
 
           {mentionedIn.length > 0 && (
             <section>

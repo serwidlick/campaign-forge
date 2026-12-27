@@ -97,6 +97,10 @@ pub struct TableInfo {
     pub playback_revision: Option<u32>,
     #[serde(default)]
     pub map_fog_v1: bool,
+    /// This host keeps private relations from players. A joined GM may only
+    /// write them when it does.
+    #[serde(default)]
+    pub relations_v1: bool,
     /// Players never receive a quest's `status`, so a GM may set one.
     #[serde(default)]
     pub quest_status_v1: bool,
@@ -1437,6 +1441,7 @@ fn info_of<R: tauri::Runtime>(s: &Served<R>) -> Result<TableInfo, ApiError> {
     Ok(TableInfo {
         playback_revision: Some(super::PLAYBACK_REVISION),
         map_fog_v1: true,
+        relations_v1: true,
         quest_status_v1: true,
         party_stash_v1: true,
         search_v1: true,

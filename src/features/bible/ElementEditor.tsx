@@ -66,6 +66,7 @@ import {
 } from "./insert-block";
 import { ImportedProperties } from "@/features/import/ImportedProperties";
 import { MentionPopup } from "./MentionPopup";
+import { RelationsSection } from "./RelationsSection";
 import { PageLinkPicker } from "./PageLinkPicker";
 import { RollOnTable } from "@/features/tables/RollOnTable";
 
@@ -698,6 +699,7 @@ export function ElementEditor({ element, panel, BodyEditor }: Props) {
           )}
         </div>
 
+        <RelationsSection element={element} />
         <ImportedProperties
           id={element.id}
           // Everything outside a Players know section goes out with a shared
