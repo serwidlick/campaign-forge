@@ -1176,6 +1176,8 @@ export interface TableInfo {
   mapFogV1?: boolean;
   /** Missing on a host that does not know secrets: it could reveal one. */
   secretsV1?: boolean;
+  /** The host keeps a quest's status from its players. */
+  questStatusV1?: boolean;
   /** The host keeps a party stash that a GM's device can edit. */
   partyStashV1?: boolean;
   /** The host can search the text of the shared pages. */

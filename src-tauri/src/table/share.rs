@@ -40,7 +40,9 @@
 //! - Pages for secrets and player theories are the GM's, by kind or by
 //!   frontmatter key, whatever their sharing says. Those keys, `relations`
 //!   and a `status` that isn't part of play, such as a quest's, never reach
-//!   a player.
+//!   a player. Hosts must know the rule a release before a feature writes
+//!   the key: a remote GM only sets a quest's status on one that reports
+//!   `questStatusV1`.
 //! - A secret reaches the players the GM has sent it to as a page of its
 //!   own making ([`secrets`]). For links on any other page it stays hidden:
 //!   what a viewer may open and what they may be told about elsewhere are
