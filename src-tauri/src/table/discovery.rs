@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, LazyLock, Mutex};
 
-use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
+use mdns_sd::{DaemonEvent, Receiver, ServiceDaemon, ServiceEvent, ServiceInfo};
 use serde::Serialize;
 
 pub const SERVICE_TYPE: &str = "_campaignforge._tcp.local.";
@@ -75,6 +75,11 @@ struct Advert {
 }
 
 impl Advert {
+    fn set_ips(&mut self, ips: &[Ipv4Addr]) {
+        self.ips = ips.to_vec();
+        self.listed_ips = listed_ips(ips);
+    }
+
     /// The table's own service when `listed`, else the bare host name.
     fn service_info(&self, listed: bool) -> Result<ServiceInfo, String> {
         let host = format!("{HOST_NAME}.");
@@ -164,6 +169,20 @@ fn announced_by(fullname: &str, tag: &str) -> bool {
         .is_some_and(|name| name.ends_with(' '))
 }
 
+/// A table's announcement while it is up. Dropping it withdraws it.
+pub trait Announcement: Send {
+    /// Lists the table on the network, or takes it off the lists while
+    /// keeping [`HOST_NAME`] answering.
+    fn set_listed(&mut self, listed: bool) -> Result<(), String>;
+
+    /// Announces the table at these addresses instead, under the same name
+    /// and the same listing choice, from the next [`Self::renew`].
+    fn set_addresses(&mut self, ips: &[Ipv4Addr]);
+
+    /// Called every few seconds: announces again where that is needed.
+    fn renew(&mut self);
+}
+
 /// A hosted table's registration. Unregisters on drop.
 pub struct Registration {
     daemon: ServiceDaemon,
@@ -171,15 +190,18 @@ pub struct Registration {
     listed: bool,
     /// The full name registered now: the table's, or the bare host's.
     fullname: String,
+    /// What the daemon says it noticed, for [`Announcement::renew`].
+    events: Option<Receiver<DaemonEvent>>,
+    /// The daemon has yet to be told, or told again, about this advert.
+    stale: bool,
 }
 
-impl Registration {
-    /// Lists the table on the network, or takes it off the lists while
-    /// keeping [`HOST_NAME`] answering. The new service is registered before
+impl Announcement for Registration {
+    /// The new service is registered before
     /// the old is withdrawn. The withdrawal's goodbye covers the host's
     /// address too, so `forge.local` drops out of caches briefly, until
     /// mdns-sd re-announces the new service about a second later.
-    pub fn set_listed(&mut self, listed: bool) -> Result<(), String> {
+    fn set_listed(&mut self, listed: bool) -> Result<(), String> {
         if listed == self.listed {
             return Ok(());
         }
@@ -192,6 +214,30 @@ impl Registration {
         self.listed = listed;
         let _ = self.daemon.unregister(&old);
         Ok(())
+    }
+
+    fn set_addresses(&mut self, ips: &[Ipv4Addr]) {
+        self.advert.set_ips(ips);
+        self.stale = true;
+    }
+
+    /// The daemon looks for new adapters on a timer of its own, and does not
+    /// announce a service with fixed addresses on one it finds. So a table
+    /// registered at its new address too early for the daemon, or whose
+    /// adapter went and came back unchanged, has to be registered again once
+    /// the daemon reports the address.
+    fn renew(&mut self) {
+        for event in self.events.iter().flat_map(Receiver::try_iter) {
+            if let DaemonEvent::IpAdd(IpAddr::V4(ip)) = event {
+                self.stale |= self.advert.ips.contains(&ip);
+            }
+        }
+        if self.stale
+            && let Ok(info) = self.advert.service_info(self.listed)
+        {
+            // Left stale when the daemon is too busy to take it.
+            self.stale = self.daemon.register(info).is_err();
+        }
     }
 }
 
@@ -213,7 +259,6 @@ pub fn register(
     origin: Option<&str>,
     listed: bool,
 ) -> Result<Registration, String> {
-    let daemon = ServiceDaemon::new().map_err(|e| format!("mDNS unavailable: {e}"))?;
     let advert = Advert {
         campaign: campaign.to_owned(),
         instance: instance_label(campaign, &HOST_TAG),
@@ -225,14 +270,20 @@ pub fn register(
     };
     let info = advert.service_info(listed)?;
     let fullname = info.get_fullname().to_owned();
-    daemon
-        .register(info)
-        .map_err(|e| format!("mDNS registration failed: {e}"))?;
+    let daemon = ServiceDaemon::new().map_err(|e| format!("mDNS unavailable: {e}"))?;
+    let events = daemon.monitor().ok();
+    if let Err(e) = daemon.register(info) {
+        // A failed announcement is tried again, so leave no daemon behind.
+        let _ = daemon.shutdown();
+        return Err(format!("mDNS registration failed: {e}"));
+    }
     Ok(Registration {
         daemon,
         advert,
         listed,
         fullname,
+        events,
+        stale: false,
     })
 }
 
@@ -408,33 +459,37 @@ fn instance_of(fullname: &str) -> String {
 /// This machine's LAN IPv4 addresses, most useful first: home-network
 /// ranges on physical adapters before VPN tunnels and virtual switches, so
 /// the address players are told (and the QR code) points at the Wi-Fi
-/// rather than at a VPN.
-pub fn lan_ipv4_addresses() -> Vec<Ipv4Addr> {
-    let adapters = if_addrs::get_if_addrs().unwrap_or_default();
-    usable_addresses(adapters.iter().filter_map(|adapter| match adapter.ip() {
-        IpAddr::V4(ip) => Some((adapter.name.as_str(), ip, adapter.is_oper_up())),
-        IpAddr::V6(_) => None,
-    }))
+/// rather than at a VPN. `None` when the adapters could not be read.
+pub fn lan_ipv4_addresses() -> Option<Vec<Ipv4Addr>> {
+    let adapters = if_addrs::get_if_addrs().ok()?;
+    Some(usable_addresses(adapters.iter().filter_map(
+        |adapter| match adapter.ip() {
+            IpAddr::V4(ip) => Some((adapter.name.as_str(), ip, adapter.is_oper_up())),
+            IpAddr::V6(_) => None,
+        },
+    )))
 }
 
 /// Orders `(adapter, address, up)` candidates best first. An adapter that
 /// is down can keep its last address: Windows leaves a disconnected Wi-Fi
 /// card its old lease. Nothing answers there, and a player told to dial it
-/// only times out, so those are dropped unless no adapter reports up.
+/// only times out, so those are dropped, unless nothing reports up at all,
+/// not even loopback: then the system does not say, and a guess is better.
 fn usable_addresses<'a>(
     adapters: impl IntoIterator<Item = (&'a str, Ipv4Addr, bool)>,
 ) -> Vec<Ipv4Addr> {
-    let mut found: Vec<(bool, u8, Ipv4Addr)> = adapters
+    let mut adapters: Vec<_> = adapters.into_iter().collect();
+    if adapters.iter().any(|(_, _, up)| *up) {
+        adapters.retain(|(_, _, up)| *up);
+    }
+    let mut found: Vec<(u8, Ipv4Addr)> = adapters
         .into_iter()
         .filter(|(_, ip, _)| !ip.is_loopback() && !ip.is_link_local())
-        .map(|(name, ip, up)| (up, address_rank(name, ip), ip))
+        .map(|(name, ip, _)| (address_rank(name, ip), ip))
         .collect();
-    if found.iter().any(|(up, ..)| *up) {
-        found.retain(|(up, ..)| *up);
-    }
     found.sort();
     let mut out: Vec<Ipv4Addr> = Vec::new();
-    for (.., ip) in found {
+    for (_, ip) in found {
         if !out.contains(&ip) {
             out.push(ip);
         }
@@ -508,6 +563,32 @@ mod discovery_tests {
         assert!(!unlisted.get_fullname().contains("Vault"));
     }
     #[test]
+    fn an_advert_that_moves_keeps_its_name_and_port() {
+        let home = Ipv4Addr::new(192, 168, 1, 20);
+        let hotspot = Ipv4Addr::new(172, 20, 10, 2);
+        let mut advert = Advert {
+            campaign: "Vault".to_owned(),
+            instance: instance_label("Vault", "a1b2c3"),
+            system: None,
+            ips: Vec::new(),
+            listed_ips: None,
+            port: 47530,
+            origin: None,
+        };
+        for listed in [true, false] {
+            advert.set_ips(&[home]);
+            let before = advert.service_info(listed).unwrap();
+            advert.set_ips(&[hotspot]);
+            let after = advert.service_info(listed).unwrap();
+            assert_eq!(after.get_fullname(), before.get_fullname());
+            assert_eq!(after.get_port(), before.get_port());
+            assert!(after.get_addresses_v4().into_iter().eq([&hotspot]));
+            let ips = after.get_property_val_str(IPS_KEY);
+            assert_eq!(ips, listed.then_some("172.20.10.2"));
+        }
+    }
+
+    #[test]
     fn tables_with_one_campaign_name_get_their_own_lower_case_labels() {
         assert_eq!(instance_label("The Vault", "a1"), "the vault a1");
         assert_eq!(instance_label("The Vault", "b2"), "the vault b2");
@@ -549,7 +630,16 @@ mod discovery_tests {
             ]),
             [ip("192.168.0.147"), ip("100.120.185.45")]
         );
-        // With no adapter reporting up, guessing beats offering nothing.
+        // Off the network altogether, the old lease is not an address.
+        assert!(
+            usable_addresses([
+                ("WiFi", ip("192.168.0.132"), false),
+                ("Ethernet 2", ip("169.254.10.9"), true),
+                ("Loopback", ip("127.0.0.1"), true),
+            ])
+            .is_empty()
+        );
+        // With nothing at all reporting up, guessing beats offering nothing.
         assert_eq!(
             usable_addresses([("WiFi", ip("192.168.0.132"), false)]),
             [ip("192.168.0.132")]

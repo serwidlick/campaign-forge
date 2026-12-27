@@ -241,6 +241,7 @@ impl<R: tauri::Runtime> PresenceGuard<R> {
             let mut seats = s.players.lock().unwrap_or_else(PoisonError::into_inner);
             let seat = seats.get_mut(token)?;
             seat.presence.sockets += 1;
+            seat.presence.last_opened = Some(Instant::now());
             seat.presence
                 .first_connected
                 .get_or_insert_with(Instant::now);

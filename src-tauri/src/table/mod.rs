@@ -11,6 +11,7 @@ mod client;
 mod clocks;
 mod discovery;
 mod gm;
+mod network;
 pub mod players;
 mod receiver;
 mod server;
@@ -79,6 +80,8 @@ struct Host {
     port: u16,
     code: String,
     addresses: Vec<String>,
+    /// Where this computer is on the network, followed while hosting.
+    network: network::Network,
     /// `forge.local` while the mDNS announcement is up, so browsers can use
     /// a name instead of an IP.
     host_name: Option<String>,
@@ -93,7 +96,7 @@ struct Host {
     /// The hosting window's own seen reports (their rate limit).
     host_seen: Mutex<server::messages::ChatView>,
     /// Kept alive while hosting; dropping it unregisters the service.
-    registration: Option<discovery::Registration>,
+    registration: Option<Box<dyn discovery::Announcement>>,
     announce_error: Option<String>,
     /// Whether the table is listed on the network (the GM's switch, on for
     /// every new table). Off, `forge.local` still answers.
@@ -109,6 +112,10 @@ pub struct HostStatus {
     pub code: String,
     /// `ip:port` pairs players can type if discovery fails.
     pub addresses: Vec<String>,
+    /// Whether this computer has any address on a network right now.
+    pub on_network: bool,
+    /// Set for a while after the address players were told first is gone.
+    pub address_change: Option<network::AddressChange>,
     /// mDNS name browsers can open instead of an IP, when announced.
     pub host_name: Option<String>,
     pub players: Vec<Player>,
@@ -147,6 +154,8 @@ impl Host {
             port: self.port,
             code: self.code.clone(),
             addresses: self.addresses.clone(),
+            on_network: self.network.is_up(),
+            address_change: self.address_change(std::time::Instant::now()),
             host_name: self.host_name.clone(),
             players,
             announce_error: self.announce_error.clone(),
@@ -208,24 +217,17 @@ pub async fn table_start_hosting(
         return Ok(existing.status());
     }
     let code = join_code();
-    let ips = discovery::lan_ipv4_addresses();
+    let ips = discovery::lan_ipv4_addresses().unwrap_or_default();
     let game_rules = server::games::GameRules::from_meta(&meta.extra);
     let running = server::start(app.clone(), code.clone(), game_rules).await?;
-    let addresses = if let Some(origin) = &running.origin {
-        vec![origin.clone()]
-    } else {
-        ips.iter()
-            .map(|ip| format!("{ip}:{}", running.port))
-            .collect()
-    };
-    let (registration, announce_error) = match discovery::register(
-        &meta.name,
-        meta.system.as_deref(),
-        &ips,
-        running.port,
-        running.origin.as_deref(),
-        broadcast,
-    ) {
+    let (port, origin) = (running.port, running.origin.clone());
+    let announce: network::Announce = Box::new(move |ips, listed| {
+        let system = meta.system.as_deref();
+        discovery::register(&meta.name, system, ips, port, origin.as_deref(), listed)
+            .map(|r| Box::new(r) as Box<dyn discovery::Announcement>)
+    });
+    let network = network::Network::new(port, running.origin, ips, announce);
+    let (registration, announce_error) = match network.announce(broadcast) {
         Ok(r) => (Some(r), None),
         Err(e) => (None, Some(e)),
     };
@@ -237,9 +239,9 @@ pub async fn table_start_hosting(
         screen: running.screen,
         port: running.port,
         code,
-        addresses,
-        host_name: (running.origin.is_none() && registration.is_some())
-            .then(|| discovery::HOST_NAME.to_owned()),
+        addresses: network.addresses(),
+        host_name: registration.as_ref().and_then(|_| network.host_name()),
+        network,
         players: running.players,
         stop: running.stop,
         spotlight: running.spotlight,
@@ -255,7 +257,14 @@ pub async fn table_start_hosting(
         easy: running.easy,
     };
     let status = host.status();
+    let stop = host.stop.subscribe();
     *lock(&table.host)? = Some(host);
+    tauri::async_runtime::spawn(network::follow(
+        app.clone(),
+        stop,
+        network::PACE,
+        discovery::lan_ipv4_addresses,
+    ));
     Ok(status)
 }
 

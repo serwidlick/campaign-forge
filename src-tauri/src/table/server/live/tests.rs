@@ -4,6 +4,7 @@ mod chat_plugin;
 mod clocks;
 mod limits;
 mod loose_ends;
+mod network;
 mod safety;
 mod screens;
 mod search;
@@ -612,6 +613,12 @@ impl Table {
             port: 0,
             code: self.served.code.clone(),
             addresses: Vec::new(),
+            network: crate::table::network::Network::new(
+                0,
+                None,
+                Vec::new(),
+                Box::new(|_, _| Err("not announced in tests".into())),
+            ),
             host_name: None,
             players: self.served.players.clone(),
             stop: self.stop.clone(),
