@@ -1,5 +1,6 @@
 use super::*;
 mod chat_plugin;
+mod polls;
 mod screens;
 mod sheets;
 use futures_util::{SinkExt, StreamExt};
@@ -192,6 +193,7 @@ async fn exercise_table(secure: bool) {
         roster: Arc::new(RosterHub::new(Duration::from_secs(60))),
         messages: Arc::new(MessageHub::default()),
         games: Arc::default(),
+        polls: Arc::default(),
         rooms: None,
         easy: Arc::default(),
         easy_joins: Arc::default(),
@@ -444,6 +446,7 @@ async fn scene_call(
         ))),
         "patch_campaign" => screen::remote_patch(s, &headers, who, call.args).await,
         "save_element" => screen::remote_save(s, &headers, who, call.args).await,
+        "table_poll" => polls::remote(&s, &call.args),
         _ => Err(ApiError(
             StatusCode::BAD_REQUEST,
             "Unknown test command.".into(),
@@ -496,6 +499,7 @@ async fn plain_table_with_code(code: &str) -> Table {
             enabled: true,
             ..games::GameRules::default()
         })),
+        polls: Arc::default(),
         rooms: None,
         easy: Arc::default(),
         easy_joins: Arc::default(),

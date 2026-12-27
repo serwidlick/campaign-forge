@@ -859,6 +859,8 @@ export interface HostStatus {
   gameRules?: GameRules;
   gameCatalogue?: GameInfo[];
   gameRooms?: GameRoom[];
+  /** The poll the GM is running. Absent from hosts older than polls. */
+  poll?: HostPoll | null;
 }
 
 export interface FoundTable {
@@ -933,6 +935,8 @@ export interface TableChange {
   games?: GamesFrame;
   /** Answers to this socket's game commands. */
   gameAcks?: GameAck[];
+  /** The GM's poll, whenever it changes. Players only. */
+  poll?: { current: PlayerPoll | null };
   /** The plugins switched on for this player: on the first frame and
    *  whenever the GM changes the set. Players only. */
   plugins?: SharedPlugin[];
@@ -957,6 +961,44 @@ export interface SharedPlugin {
   id: string;
   name: string;
 }
+
+// ---- Polls at the table ----------------------------------------------------
+// Mirrors src-tauri/src/table/server/polls.rs.
+
+export interface PollView {
+  id: string;
+  question: string;
+  options: { text: string; votes: number }[];
+  /** Whether votes are still taken. */
+  open: boolean;
+  voted: number;
+  /** Everyone who has voted or still could. */
+  voters: number;
+}
+
+export interface PlayerPoll extends PollView {
+  canVote: boolean;
+  /** The option this person chose. */
+  mine: number | null;
+}
+
+export interface HostPoll extends PollView {
+  onScreen: boolean;
+  screensConnected: number;
+  /** How many TVs have confirmed they have it. */
+  screensShowing: number;
+}
+
+export type PollCommand =
+  | {
+      action: "start";
+      question: string;
+      options: string[];
+      onScreen: boolean;
+    }
+  | { action: "voting"; id: string; open: boolean }
+  | { action: "screen"; id: string; on: boolean }
+  | { action: "end"; id: string };
 
 // ---- Minigames at the table ------------------------------------------------
 // Mirrors src-tauri/src/table/server/games.rs.
@@ -1096,7 +1138,8 @@ export type TableCommand =
       room: string;
       move: unknown;
     }
-  | { t: "gameWatch"; epoch: number; room: string | null };
+  | { t: "gameWatch"; epoch: number; room: string | null }
+  | { t: "pollVote"; epoch: number; poll: string; option: number };
 
 /**
  * What a player sends to write or change a note of their own at the table.

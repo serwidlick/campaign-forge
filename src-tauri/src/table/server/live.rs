@@ -221,6 +221,7 @@ async fn live<R: tauri::Runtime>(
     let mut roster = s.roster.subscribe();
     let mut chat_revision = s.messages.subscribe();
     let mut games_revision = s.games.subscribe();
+    let mut poll_revision = s.polls.subscribe();
     let socket_id = NEXT_SOCKET.fetch_add(1, Ordering::Relaxed);
     // What this socket has been told about its person's conversations, and
     // answers to its sends still to go out.
@@ -230,6 +231,8 @@ async fn live<R: tauri::Runtime>(
     // commands still to go out.
     let mut games_seen = 0;
     let mut game_acks: Vec<GameAck> = Vec::new();
+    // The poll revision this socket last saw.
+    let mut poll_seen = 0;
     // The first frame always carries the roster.
     let mut roster_due = true;
     let mut view = PlayerView::default();
@@ -286,6 +289,7 @@ async fn live<R: tauri::Runtime>(
         if reset {
             chat_view.reset();
             games_seen = 0;
+            poll_seen = 0;
         }
         // Who has chat is read from the campaign for every frame, so a
         // change by the GM is in force before anything more is sent.
@@ -299,6 +303,11 @@ async fn live<R: tauri::Runtime>(
             None
         } else {
             s.games.frame_since(&mut games_seen)
+        };
+        let poll = if who.gm {
+            None
+        } else {
+            s.polls.frame_since(&who.roster_key, &mut poll_seen)
         };
         // A player hears which plugins are on for players: all of them on a
         // new identity, then again whenever the GM changes the set.
@@ -323,6 +332,7 @@ async fn live<R: tauri::Runtime>(
             || games_frame.is_some()
             || plugins.is_some()
             || !game_acks.is_empty()
+            || poll.is_some()
         {
             let response = TableChange {
                 version: current,
@@ -354,6 +364,7 @@ async fn live<R: tauri::Runtime>(
                 games: games_frame,
                 plugins,
                 game_acks: (!game_acks.is_empty()).then(|| std::mem::take(&mut game_acks)),
+                poll,
             };
             let Ok(json) = serde_json::to_string(&response) else {
                 break;
@@ -381,8 +392,10 @@ async fn live<R: tauri::Runtime>(
                 if let Some(pending) = response.game_acks {
                     game_acks = pending;
                 }
-                // The games picture goes out again with the rebuilt frame.
+                // The games picture and the poll go out again with the
+                // rebuilt frame.
                 games_seen = 0;
+                poll_seen = 0;
                 continue;
             }
             if !send(&mut socket, Message::Text(json.into())).await {
@@ -404,6 +417,7 @@ async fn live<R: tauri::Runtime>(
             }
             result = chat_revision.changed() => { if result.is_err() { break; } }
             result = games_revision.changed() => { if result.is_err() { break; } }
+            result = poll_revision.changed() => { if result.is_err() { break; } }
             _ = closed.changed() => {}
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Pong(_))) => {
@@ -627,6 +641,14 @@ fn handle_command<R: tauri::Runtime>(
             // Looking is never anyone else's business: no identity needed,
             // and no answer.
             s.games.watch(socket, room.as_deref());
+            None
+        }
+        Command::PollVote { poll, option, .. } => {
+            // The next frame carries this person's vote, so it needs no
+            // answer. A stale device votes again once it knows who it is.
+            if !stale {
+                s.polls.vote(&key, &poll, option, now);
+            }
             None
         }
     }

@@ -59,6 +59,10 @@ static SCREEN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
             include_str!("../../../../web/screen-shaders.js"),
         )
         .replace(
+            "import { createQuestion } from \"./screen-question.js\";",
+            include_str!("../../../../web/screen-question.js"),
+        )
+        .replace(
             "import { createSoundTest } from \"./screen-sound.js\";",
             include_str!("../../../../web/screen-sound.js"),
         )
@@ -97,6 +101,7 @@ pub(in crate::table::server) fn routes<R: tauri::Runtime>() -> Router<Served<R>>
         .route("/pair", post(pair::<R>))
         .route("/poll", post(poll::<R>))
         .route("/frame", post(frame::<R>))
+        .route("/question", post(question::question::<R>))
         .route("/segment", post(segment::<R>))
         .route("/media", post(media_segment::<R>));
     Router::new()
@@ -144,11 +149,11 @@ async fn page() -> Response {
     response
 }
 
-fn private(value: Value) -> Response {
+pub(super) fn private(value: Value) -> Response {
     ([(header::CACHE_CONTROL, "no-store")], Json(value)).into_response()
 }
 
-fn check_origin<R: tauri::Runtime>(
+pub(super) fn check_origin<R: tauri::Runtime>(
     s: &Served<R>,
     uri: &Uri,
     headers: &HeaderMap,

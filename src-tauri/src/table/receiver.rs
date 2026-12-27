@@ -38,6 +38,7 @@ pub enum Action {
     Pair,
     Poll,
     Frame,
+    Question,
     Segment,
     Media,
 }
@@ -169,6 +170,7 @@ impl Receiver {
             Action::Pair => "pair",
             Action::Poll => "poll",
             Action::Frame => "frame",
+            Action::Question => "question",
             Action::Segment => "segment",
             Action::Media => "media",
         };

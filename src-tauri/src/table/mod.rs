@@ -86,6 +86,7 @@ struct Host {
     roster: std::sync::Arc<server::RosterHub>,
     messages: std::sync::Arc<server::MessageHub>,
     games: std::sync::Arc<server::GamesHub>,
+    polls: std::sync::Arc<server::PollHub>,
     /// The hosting window's own seen reports (their rate limit).
     host_seen: Mutex<server::messages::ChatView>,
     /// Kept alive while hosting; dropping it unregisters the service.
@@ -126,6 +127,8 @@ pub struct HostStatus {
     pub game_rules: server::games::GameRules,
     pub game_catalogue: &'static [server::games::GameInfo],
     pub game_rooms: Vec<server::games::RoomView>,
+    /// The poll the GM is running, if any.
+    pub poll: Option<server::polls::HostPoll>,
 }
 
 impl Host {
@@ -152,6 +155,7 @@ impl Host {
             game_rules: games.rules,
             game_catalogue: games.catalogue,
             game_rooms: games.rooms,
+            poll: self.polls.host(|shown| self.screen.question_screens(shown)),
         }
     }
 }
@@ -239,6 +243,7 @@ pub async fn table_start_hosting(
         roster: running.roster,
         messages: running.messages,
         games: running.games,
+        polls: running.polls,
         host_seen: Mutex::default(),
         registration,
         announce_error,
@@ -279,6 +284,16 @@ impl TableState {
 }
 
 impl TableState {
+    /// Starts, closes, shows or ends the GM's poll.
+    pub fn poll(&self, command: server::polls::PollCommand) -> CommandResult<HostStatus> {
+        let guard = lock(&self.host)?;
+        let host = guard
+            .as_ref()
+            .ok_or_else(|| "not hosting a table".to_owned())?;
+        host.polls.run(command, std::time::Instant::now())?;
+        Ok(host.status())
+    }
+
     pub fn host_status(&self) -> CommandResult<Option<HostStatus>> {
         Ok(lock(&self.host)?.as_ref().map(Host::status))
     }
@@ -432,9 +447,11 @@ impl TableState {
                 .values_mut()
                 .find(|p| p.connection_id == connection_id)
         {
+            let before = p.person_key();
             p.player_id = Some(record.id.clone());
             p.name = record.name.clone();
             p.gm = record.gm;
+            host.polls.rename(&before, &p.person_key());
             // A new person on this seat: commands sent as the old one are
             // refused from now on.
             p.epoch += 1;
@@ -740,6 +757,15 @@ pub fn table_game_close(table: State<'_, TableState>, room: String) -> CommandRe
         .close(None, &room, std::time::Instant::now(), server::unix_ms())
         .map_err(|why| why.message())?;
     Ok(host.status())
+}
+
+/// The GM's poll. A GM's second device sends the same command (`gm::call`).
+#[tauri::command]
+pub fn table_poll(
+    table: State<'_, TableState>,
+    command: server::polls::PollCommand,
+) -> CommandResult<HostStatus> {
+    table.poll(command)
 }
 
 /// Whether players may message each other (the GM always may, and may

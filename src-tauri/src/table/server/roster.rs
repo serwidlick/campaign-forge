@@ -204,6 +204,7 @@ fn publish<R: tauri::Runtime>(s: &Served<R>) -> Option<Instant> {
     // no longer lists, and take them out of their games.
     s.messages.set_present(&roster);
     s.games.set_present(&roster, Instant::now(), unix_ms());
+    s.polls.set_present(&roster);
     drop(seats_guard);
     let changed = s.roster.tx.send_if_modified(|current| {
         if *current == roster {

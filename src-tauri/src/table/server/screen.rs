@@ -14,6 +14,7 @@ mod media;
 mod observer;
 mod playback;
 mod pointer;
+mod question;
 mod renewal;
 mod sound_test;
 mod source_save;
@@ -365,6 +366,10 @@ struct Session {
     page: u32,
     pages: u32,
     retired: Option<(String, u64, &'static str)>,
+    // When the GM last blanked this TV. A poll put up before then stays off.
+    blanked: Option<Instant>,
+    // The poll this TV last said it shows.
+    question: Option<u64>,
 }
 
 impl Session {
@@ -410,6 +415,8 @@ impl Session {
             page: 1,
             pages: 1,
             retired: None,
+            blanked: None,
+            question: None,
         }
     }
 
@@ -613,6 +620,8 @@ impl Session {
                 self.last_seen = now;
                 self.advance();
                 self.approved_at = self.revision;
+                self.blanked = None;
+                self.question = None;
             }
             (Phase::Connected, Action::Blank) => {
                 // A test has no picture lease. Preserve the original deadline
@@ -620,6 +629,7 @@ impl Session {
                 if let Some(until) = self.sound_test.clear_deadline() {
                     self.lease = Some(until);
                 }
+                self.blanked = Some(now);
                 self.clear();
             }
             (Phase::Connected, Action::Disconnect) => {

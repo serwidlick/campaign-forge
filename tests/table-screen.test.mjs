@@ -114,6 +114,8 @@ function television(media = false, reduced = false, send, audio) {
   elements.visual.ownerDocument = document;
   const navigator = { onLine: true };
   const calls = [];
+  // The GM's poll has its own request loop beside the pictures.
+  const questions = [];
   const frames = new Map();
   let frameId = 0;
   const timers = new Set();
@@ -163,7 +165,7 @@ function television(media = false, reduced = false, send, audio) {
     clearTimeout: (timer) => timers.delete(timer),
     fetch: (url, options) =>
       new Promise((resolve, reject) => {
-        calls.push({
+        (url.endsWith("/question") ? questions : calls).push({
           url,
           ...options,
           body: JSON.parse(options.body),
@@ -208,6 +210,7 @@ function television(media = false, reduced = false, send, audio) {
     revoked,
     decode,
     calls,
+    questions,
     document,
     navigator,
     event: (name) => window.dispatchEvent(new Event(name)),
@@ -701,6 +704,45 @@ test("a delayed redraw hint cannot restart a timed-out request", async () => {
   assert.equal(tv.picture.hidden, true);
   assert.equal(tv.status.hidden, false);
   assert.equal(tv.calls.at(-1), pending);
+});
+
+const noPoll = { seq: 0, poll: null };
+
+test("a paired TV waits for the GM's poll without touching its pictures", async () => {
+  const tv = television(true);
+  assert.equal(tv.questions.length, 0, "not before pairing");
+  await tv.pair();
+  await tv.receive({ state: "blank", revision: 1 });
+  assert.equal(tv.questions.length, 1);
+  const first = tv.questions[0];
+  assert.equal(first.url, "/api/screen/v3/question");
+  assert.equal(first.headers.Authorization, "Bearer tv-only");
+  assert.deepEqual(first.body, {});
+  const pictures = tv.calls.length;
+  await first.respond(noPoll);
+  assert.deepEqual(tv.questions[1].body, { seq: 0 });
+  assert.equal(tv.calls.length, pictures);
+
+  // A lost reply is asked for again, from the start.
+  await tv.questions[1].fail();
+  assert.equal(tv.questions.length, 2);
+  tv.advance(2000);
+  assert.deepEqual(tv.questions[2].body, {});
+
+  await tv.stop();
+  assert.equal(tv.questions[2].signal.aborted, true);
+  await tv.questions[2].respond(noPoll);
+  assert.equal(tv.questions.length, 3, "nor after leaving");
+});
+
+test("a TV stops asking a host that has no polls", async () => {
+  const tv = television(true);
+  await tv.pair();
+  await tv.receive({ state: "blank", revision: 1 });
+  await tv.questions[0].respond({}, 404);
+  await tv.pictureFrame(picture);
+  assert.equal(tv.picture.hidden, false);
+  assert.equal(tv.questions.length, 1);
 });
 
 test("a retry burst cannot restart the picture hold or extend the original lease", async () => {

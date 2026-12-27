@@ -39,6 +39,7 @@ import type {
   HostStatus,
   MessageRules,
   PlayerRecord,
+  PollCommand,
   ImportedDocument,
   ImportedImage,
   NoteInput,
@@ -876,6 +877,10 @@ export const table = {
   /** Hosting: close a game room, whatever its state. */
   closeGameRoom(room: string) {
     return ipc<HostStatus>("table_game_close", { room });
+  },
+  /** GM: start a poll, open or close its voting, put it on the TVs or end it. */
+  poll(command: PollCommand) {
+    return call<HostStatus>("table_poll", { command });
   },
   /** Hosting: the GM's conversations as they are now. */
   chats() {

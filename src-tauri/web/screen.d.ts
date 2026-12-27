@@ -1,5 +1,5 @@
 export type ScreenAction =
-  "preflight" | "pair" | "poll" | "frame" | "segment" | "media";
+  "preflight" | "pair" | "poll" | "frame" | "question" | "segment" | "media";
 
 export type ScreenTransport = (
   action: ScreenAction,

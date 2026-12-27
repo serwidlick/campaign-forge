@@ -128,6 +128,7 @@ pub fn run() {
             table::table_message_rules,
             table::table_game_rules,
             table::table_game_close,
+            table::table_poll,
             table::table_chats,
             table::table_live_send,
             table::table_next_event,

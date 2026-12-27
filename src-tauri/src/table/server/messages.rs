@@ -72,8 +72,8 @@ pub const SNAPSHOT_BUDGET: usize = 256 * 1024;
 const _: () = assert!(DEDUPE_CAP >= SEND_BURST * (180 / 5));
 
 /// A command a device sends on its socket: a message command, or one for
-/// the minigames (`super::games`), which share the socket and the identity
-/// epoch.
+/// the minigames (`super::games`) or the poll (`super::polls`), which share
+/// the socket and the identity epoch.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "t", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Command {
@@ -149,6 +149,13 @@ pub enum Command {
         #[serde(default)]
         room: Option<String>,
     },
+    /// Answer the GM's poll (`super::polls`), or change the answer.
+    #[serde(rename_all = "camelCase")]
+    PollVote {
+        epoch: u64,
+        poll: String,
+        option: usize,
+    },
 }
 
 impl Command {
@@ -165,7 +172,8 @@ impl Command {
             | Command::GameLeave { epoch, .. }
             | Command::GameClose { epoch, .. }
             | Command::GameMove { epoch, .. }
-            | Command::GameWatch { epoch, .. } => *epoch,
+            | Command::GameWatch { epoch, .. }
+            | Command::PollVote { epoch, .. } => *epoch,
         }
     }
 }

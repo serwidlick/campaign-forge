@@ -125,6 +125,11 @@ struct SharedOne {
 }
 
 #[derive(Deserialize)]
+struct Poll {
+    command: super::server::polls::PollCommand,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Spotlight {
     id: Option<String>,
@@ -343,6 +348,10 @@ pub async fn call(app: &AppHandle, command: &str, args_json: Value) -> Result<Va
                 .map_err(table_error)?;
             notify(app, DiskChanges::campaign());
             ok(status)
+        }
+        "table_poll" => {
+            let a: Poll = args(args_json)?;
+            ok(table(app).poll(a.command).map_err(table_error)?)
         }
         "table_players" => ok(players::load(&state)),
         other => Err(ApiError(

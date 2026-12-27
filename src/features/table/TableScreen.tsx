@@ -12,6 +12,7 @@ import { readCalendar } from "@/features/timeline/calendar-model";
 import { useTableStore } from "@/stores/table-store";
 
 import { TableGamesButton, TableGamesPanel } from "./TableGamesPanel";
+import { PlayerPoll } from "./PlayerPoll";
 
 /** A player sitting at a GM's table: the player view, fed over the network. */
 export function TableScreen() {
@@ -115,6 +116,7 @@ export function TableScreen() {
       {plugin && !showingGames && (
         <PlayerPluginPanel plugin={plugin} onClose={closePlugin} />
       )}
+      <PlayerPoll />
     </div>
   );
 }

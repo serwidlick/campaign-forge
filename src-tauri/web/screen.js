@@ -1,6 +1,7 @@
 import { createDisplay } from "./screen-display.js";
 import { playbackRevision } from "./playback-revision.js";
 import { createSoundTest } from "./screen-sound.js";
+import { createQuestion } from "./screen-question.js";
 
 // The browser and installed app share pairing, screen leases and paint receipts.
 // In the app, use only the local display document and the native screen transport.
@@ -25,6 +26,7 @@ export function startScreen(window, send, onView) {
   const requestLimit = 7000;
   const displayLimit = 15000;
   const sound = createSoundTest(window, post);
+  const question = createQuestion(window, post);
   let redraw = null;
   let session = null;
   let request = null;
@@ -32,6 +34,10 @@ export function startScreen(window, send, onView) {
   let currentView;
 
   function show(view) {
+    // A poll can lie over a blank or presenting TV, never over pairing. Check
+    // on every call: a tab can come back to the view it was hidden on.
+    const paired = view !== "join" && view !== "status";
+    question.sync(paired && !document.hidden ? session.token : null);
     // Live frames only change the pixels. Leave the surrounding UI alone.
     if (view === currentView) return;
     currentView = view;

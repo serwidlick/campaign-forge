@@ -508,6 +508,22 @@ Changing drafts closes the previous preview, even if both scenes use the same ha
 
 If the remote GM loses contact with the host, keep the editor open. The unsent draft stays in memory. Reconnect and check the saved revision and display status before saving or presenting. The app does not replay queued changes.
 
+### Ask the table with a poll
+
+Put a question to the players and show the votes on the TVs as they come in.
+
+1. While hosting, choose **Poll** in the top bar.
+2. Write the question and two to six answers, for example "What should the party do?" with "Be a murder hobo", "Leave the poor merchant alone" and "Steal from the merchant". They are lettered A, B, C for you.
+3. Leave **Show on TVs** ticked to put it on every connected TV, over the current scene. Untick it to ask on the players' devices only.
+4. Choose **Start poll**. Players get the question in the app or on the phone page and tap an answer. They can change it while voting is open.
+5. Choose **Close voting** to settle it. The winning answer is outlined, or all of them if there is a tie. **End poll** takes it away from everyone.
+
+Everyone sees the count, but nobody sees who chose what, including you. Each person has one vote, however many devices they use, and it stays if their phone locks or they leave. The GM doesn't vote.
+
+**Blank** also takes the poll off that TV. To bring it back, open **Poll** and choose **Show on TVs**. If it says **Hide from TVs** because another TV still shows the poll, hide it and then show it again. The preview in **Now playing** shows the scene without the poll.
+
+A poll lasts for the session. Starting another replaces it, and nothing is written to the campaign folder.
+
 ### Clear or replace a display
 
 In the installed app, press a direction on the remote, tap the display or move the mouse to reveal **Leave screen**. This clears that display and releases its place at the table. Use Back to choose another table. A display uses a separate approval each time and never takes a player seat.

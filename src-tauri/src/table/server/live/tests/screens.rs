@@ -17,7 +17,10 @@ fn playback_input(mut input: Value) -> Value {
     input
 }
 
-async fn command(s: &Served<tauri::test::MockRuntime>, mut input: Value) -> Result<Value, String> {
+pub(super) async fn command(
+    s: &Served<tauri::test::MockRuntime>,
+    mut input: Value,
+) -> Result<Value, String> {
     let send = |command| {
         screen::control(
             s.app.clone(),

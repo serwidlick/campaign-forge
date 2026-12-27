@@ -43,6 +43,7 @@ import { Portrait } from "@/features/images/Portrait";
 import { portraitOf } from "@/features/images/portrait-model";
 import { SceneDialog } from "@/features/scenes/SceneDialog";
 import { HostPanel, StartHosting } from "@/features/table/HostPanel";
+import { PollButton } from "@/features/table/PollControls";
 import { ScreenControls } from "@/features/table/ScreenControls";
 import { newItem, newScene, type Scene } from "@/features/scenes/model";
 import { leaveSceneEditor } from "@/features/scenes/leave";
@@ -494,6 +495,7 @@ export function BibleScreen() {
       controller={session.controller}
       embedded={!!workspace}
       pairOnOpen={connecting}
+      tools={<PollButton />}
       open={connecting || screenOpen === hosting.code}
       onOpenScenes={() => openScenes()}
       setOpen={(open) => {

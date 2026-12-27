@@ -17,6 +17,7 @@
 //! POST /api/screen/v3/pair              request GM approval for one display
 //! POST /api/screen/v3/poll              acknowledge and refresh the presentation
 //! POST /api/screen/v3/frame             fetch only this TV's approved pixels
+//! POST /api/screen/v3/question          wait for the GM's poll and its votes
 //! GET  /api/live                        upgrade to the live table WebSocket
 //!                                       (two-way: devices send messages,
 //!                                       typing and seen marks on it; see
@@ -44,6 +45,8 @@ pub mod games;
 pub use games::GamesHub;
 pub mod messages;
 pub use messages::MessageHub;
+pub mod polls;
+pub use polls::PollHub;
 mod roster;
 pub(super) mod screen;
 use roster::ROSTER_GRACE;
@@ -602,6 +605,11 @@ pub struct TableChange {
     /// Answers to this socket's game commands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game_acks: Option<Vec<games::GameAck>>,
+    /// The GM's poll as this player sees it, on a socket's first frame and
+    /// whenever it changes. Never sent to a GM's device, which reads it from
+    /// the host status.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<polls::PollFrame>,
     /// The plugins switched on for this player, on a socket's first frame
     /// and whenever the set changes. Never sent to a GM's device, which
     /// reads the settings themselves.
@@ -639,6 +647,8 @@ struct ServerState<R: tauri::Runtime> {
     messages: Arc<MessageHub>,
     /// Minigames, in memory for the session.
     games: Arc<GamesHub>,
+    /// The GM's poll, in memory for the session.
+    polls: Arc<PollHub>,
     /// The tables broadcasting on the network, for the phone page's rooms
     /// list (a browser cannot listen for them itself). None when
     /// mDNS is unavailable here.
@@ -747,6 +757,7 @@ pub struct Running {
     pub roster: Arc<RosterHub>,
     pub messages: Arc<MessageHub>,
     pub games: Arc<GamesHub>,
+    pub polls: Arc<PollHub>,
     pub easy: Arc<EasyJoin>,
 }
 
@@ -799,6 +810,7 @@ pub async fn start(
     // Before anyone can connect: who the campaign has chat on for.
     messages.set_audience(share::chat::audience_now(&app.state::<AppState>()));
     let games = Arc::new(GamesHub::new(game_rules));
+    let polls = Arc::new(PollHub::default());
     let easy = Arc::new(EasyJoin::default());
     let screen = Arc::new(screen::ScreenHub::new(&app.state::<AppState>())?);
 
@@ -824,6 +836,7 @@ pub async fn start(
         roster: roster.clone(),
         messages: messages.clone(),
         games: games.clone(),
+        polls: polls.clone(),
         rooms: discovery::Browser::start().ok().map(Arc::new),
         easy: easy.clone(),
         easy_joins: Arc::default(),
@@ -897,6 +910,7 @@ pub async fn start(
         roster,
         messages,
         games,
+        polls,
         easy,
     })
 }
@@ -1029,6 +1043,8 @@ fn player_routes<R: tauri::Runtime>() -> Router<Served<R>> {
         .route("/table-games.js", get(games_script))
         .route("/table-games.css", get(games_style))
         .route("/games/{file}", get(games_module))
+        .route("/table-poll.js", get(poll_script))
+        .route("/table-poll.css", get(poll_style))
         .route("/sheet-5e.js", get(sheet_model))
         .route("/sheet-edits.js", get(sheet_edits))
         .route(
@@ -1194,6 +1210,15 @@ async fn games_module(Path(file): Path<String>) -> Response {
         Some((_, body)) => served(JS, *body, None),
         None => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+/// The GM's poll, shared with the app the same way.
+async fn poll_script() -> Response {
+    served(JS, include_str!("../../../src/lib/table-poll.js"), None)
+}
+
+async fn poll_style() -> Response {
+    served(CSS, include_str!("../../../src/lib/table-poll.css"), None)
 }
 
 async fn player_page<R: tauri::Runtime>(

@@ -7,6 +7,7 @@
     <link rel="icon" href="/icon.png" />
     <link rel="stylesheet" href="/site/scrollbars.css" />
     <link rel="stylesheet" href="/site/tips.css" />
+    <link rel="stylesheet" href="/table-poll.css" />
     <meta name="theme-color" content="#15171d" />
     <script>
       // The saved theme before first paint, so the page never flashes the
@@ -2005,6 +2006,7 @@
           stopWatchingIdle();
           stopChat();
           stopGames();
+          stopPoll();
           renderRoster();
           try {
             sessionStorage.removeItem("cf.token");
@@ -2226,6 +2228,45 @@
         $("games-btn").addEventListener("click", openGames);
         $("games-back").addEventListener("click", closeGames);
 
+        // ---- The GM's poll -------------------------------------------------
+        // The app's own component (src/lib/table-poll.js), loaded with the
+        // first poll. It keeps the poll; this page hands it every frame.
+        var poll = null;
+        var pollFrame = null;
+        function feedPoll(v) {
+          if (poll) {
+            poll.connected(true);
+            poll.receive(v);
+            return;
+          }
+          // Each frame carries the whole poll, so the latest is enough.
+          if (v.epoch !== undefined || v.poll)
+            pollFrame = Object.assign({}, pollFrame, {
+              epoch: v.epoch ?? pollFrame?.epoch,
+              poll: v.poll ?? pollFrame?.poll,
+            });
+          if (!v.poll || !v.poll.current) return;
+          var token = state.token;
+          import("/table-poll.js")
+            .then(function (module) {
+              if (poll || !pollFrame || state.token !== token) return;
+              poll = new module.TablePoll({
+                send: function (command) {
+                  return state.live ? state.live.send(command) : false;
+                },
+              });
+              poll.connected(!state.offline);
+              poll.receive(pollFrame);
+              poll.attach($("table"));
+            })
+            .catch(function () {});
+        }
+        function stopPoll() {
+          if (poll) poll.dispose();
+          poll = null;
+          pollFrame = null;
+        }
+
         function availableCharacters() {
           if (
             !state.token ||
@@ -2349,6 +2390,7 @@
                 feedChat(v);
                 if (games) games.connected(true);
                 feedGames(v);
+                feedPoll(v);
                 var playerId =
                   v.playerId === undefined ? state.playerId : v.playerId;
                 var playerName = module.livePlayerName(
@@ -2455,6 +2497,7 @@
               }
               if (chat) chat.connected(false);
               if (games) games.connected(false);
+              if (poll) poll.connected(false);
             } finally {
               if (socket) socket.close();
               if (state.live === socket) state.live = null;

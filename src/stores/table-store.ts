@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { flushPlayerEditors } from "@/features/player/player-saves";
 import { inTauri, isMobile } from "@/lib/platform";
 import { TableGames } from "@/lib/table-games.js";
+import { TablePoll } from "@/lib/table-poll.js";
 import { TableChat } from "@/lib/table-presence.js";
 import {
   errorMessage,
@@ -72,6 +73,8 @@ interface TableState {
   /** Grows when the games should come into view (an invitation taken up
    *  from someone's card). */
   gamesShow: number;
+  /** The joined table's poll. Lives with the connection, like the games. */
+  poll: TablePoll | null;
   /** The plugins the joined table's GM has switched on for players. */
   plugins: SharedPlugin[];
 
@@ -194,6 +197,8 @@ export const useTableStore = create<TableState>((set, get) => {
         get().chat?.receive(next);
         get().games?.connected(true);
         get().games?.receive(next);
+        get().poll?.connected(true);
+        get().poll?.receive(next);
         if (next.plugins) set({ plugins: next.plugins });
         const session = get().session;
         if (session) {
@@ -274,6 +279,7 @@ export const useTableStore = create<TableState>((set, get) => {
         }));
         get().chat?.connected(false);
         get().games?.connected(false);
+        get().poll?.connected(false);
         await sleep(RETRY_MS + Math.random() * 1000);
       }
     }
@@ -284,8 +290,10 @@ export const useTableStore = create<TableState>((set, get) => {
     loopGeneration += 1;
     get().chat?.dispose();
     get().games?.dispose();
+    get().poll?.dispose();
     set({
       chat: null,
+      poll: null,
       games: null,
       gamesEnabled: false,
       gamesTurns: 0,
@@ -312,7 +320,8 @@ export const useTableStore = create<TableState>((set, get) => {
     const generation = ++loopGeneration;
     get().chat?.dispose();
     get().games?.dispose();
-    // Message and game commands go out on the joined table's live socket.
+    get().poll?.dispose();
+    // Message, poll and game commands go out on the joined table's live socket.
     const games = new TableGames({
       send: (command: TableCommand) => table.liveSend(command),
     });
@@ -329,6 +338,9 @@ export const useTableStore = create<TableState>((set, get) => {
     });
     set({
       chat: new TableChat({
+        send: (command: TableCommand) => table.liveSend(command),
+      }),
+      poll: new TablePoll({
         send: (command: TableCommand) => table.liveSend(command),
       }),
       games,
@@ -358,6 +370,7 @@ export const useTableStore = create<TableState>((set, get) => {
 
   return {
     chat: null,
+    poll: null,
     games: null,
     gamesEnabled: false,
     gamesTurns: 0,

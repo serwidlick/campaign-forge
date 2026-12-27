@@ -8,7 +8,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 
 import { Button } from "@/components/Button";
@@ -49,11 +49,14 @@ export function ScreenControls({
   controller: shared,
   embedded = false,
   pairOnOpen = false,
+  tools,
   ...props
 }: ScreenProps & {
   controller?: Controller;
   embedded?: boolean;
   pairOnOpen?: boolean;
+  /** More of the GM's controls for the table, beside Now playing. */
+  tools?: ReactNode;
   open: boolean;
   setOpen: (open: boolean) => void;
   /** Opens Scenes through its guards; resolves false if one refuses. */
@@ -223,6 +226,7 @@ export function ScreenControls({
             </span>
           )}
           <span className="flex-1" />
+          {tools}
           <NowPlaying controller={controller} openScenes={onOpenScenes} />
           {blank}
         </div>
