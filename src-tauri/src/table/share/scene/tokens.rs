@@ -208,35 +208,37 @@ fn fit(name: &str, cell: f32, room: f32) -> Option<(String, f32)> {
         .map(|text| (text, size))
 }
 
-/// The name under a token. `gap` is how many squares away the next named
-/// token in the same row is: two long names side by side must not overlap.
+/// The name under a token, and where in its frame it goes. `gap` is how many
+/// squares away the next named token in the same row is: two long names side
+/// by side must not overlap.
 pub(super) fn tag(
-    tile: &mut Pixmap,
+    [width, height]: [f32; 2],
     name: &str,
     [x, y]: [f32; 2],
     cell: f32,
     gap: Option<i64>,
     faded: bool,
-) {
-    let (width, height) = (tile.width() as f32, tile.height() as f32);
+) -> Option<(Pixmap, [i32; 2])> {
     // A token cut off by the frame has no tag stuck to the edge.
     if !(0.0..width).contains(&x) || !(0.0..height).contains(&y) {
-        return;
+        return None;
     }
     let pad = cell * 0.1;
     let widest = gap.map_or(WIDEST, |squares| WIDEST.min(squares as f32)) * cell - cell * 0.05;
-    let Some((name, size)) = fit(name, cell, widest.min(width) - pad * 2.0) else {
-        return;
-    };
+    let (name, size) = fit(name, cell, widest.min(width) - pad * 2.0)?;
     // Smaller than this is a smudge, not a name.
     if size < 6.0 {
-        return;
+        return None;
     }
     let (w, h) = (text::measure(&name, size) + pad * 2.0, size * 1.25);
-    let left = (x - w / 2.0).clamp(0.0, (width - w).max(0.0));
+    // On whole pixels, so the same tag is the same picture on every square.
+    let left = (x - w / 2.0).clamp(0.0, (width - w).max(0.0)).round();
     // Low enough to leave the face clear. It just touches the square below.
-    let top = (y + cell * 0.66 - h).clamp(0.0, (height - h).max(0.0));
-    if let Some(plate) = raster::rounded_rect(left, top, w, h, h * 0.3) {
+    let top = (y + cell * 0.66 - h)
+        .clamp(0.0, (height - h).max(0.0))
+        .round();
+    let mut tile = Pixmap::new(w.ceil() as u32 + 1, h.ceil() as u32 + 1)?;
+    if let Some(plate) = raster::rounded_rect(0.0, 0.0, w, h, h * 0.3) {
         tile.fill_path(
             &plate,
             &rgba(INK, if faded { 150 } else { 225 }),
@@ -251,13 +253,14 @@ pub(super) fn tag(
         [249, 249, 249]
     };
     text::line(
-        tile,
+        &mut tile,
         &name,
         size,
-        left + pad,
-        top + (h - size) / 2.0 - size * 0.06,
+        pad,
+        (h - size) / 2.0 - size * 0.06,
         Style::Label(ink),
     );
+    Some((tile, [left as i32, top as i32]))
 }
 
 #[cfg(test)]

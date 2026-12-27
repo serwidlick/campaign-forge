@@ -115,4 +115,6 @@ An alias that is not the page’s own name keeps the portrait off, so a disguise
 
 To remove the token too, use the **×** on its chip below the board. The combatant keeps its place in the encounter.
 
-The picture is redrawn whenever a token is dropped, by you or by a player, when the turn moves on and when a linked page gets a new portrait. Nothing is sent while a token is being dragged. Choosing a different battle map or changing its artwork or grid takes the board off the screen until you show the scene again.
+The TV follows whenever a token is dropped, by you or by a player, when the turn moves on and when a linked page gets a new portrait. Tokens slide to their new square, unless the TV asks for reduced motion. Nothing is sent while a token is being dragged. Choosing a different battle map or changing its artwork or grid takes the board off the screen until you show the scene again.
+
+A turn or a move is quick because the TV keeps the map and the tokens and is only told where they go. TV apps and browser pages from an older version get a whole new picture each time, which is slower. Update the app, or reload the page.

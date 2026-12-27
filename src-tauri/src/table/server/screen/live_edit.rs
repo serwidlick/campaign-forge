@@ -124,6 +124,7 @@ impl Session {
         }
         Some(Motion {
             previous: self.revision,
+            edition: self.edition(),
             transform: share::scene::movement(&old.geometry, &new.geometry)?,
         })
     }
@@ -311,7 +312,7 @@ impl ScreenHub {
                     "Choose a single screen or show the same scene on all screens first.".into(),
                 );
             }
-            audience.push((i, &s.token, s.revision, s.dimensions));
+            audience.push((i, &s.token, s.edition(), s.dimensions));
         }
         let (picture, _, occurrence) = shared.ok_or(STALE)?;
         // Separate from the proof for a single preview + Show. A TV only
@@ -357,7 +358,7 @@ impl ScreenHub {
                     let revision = if target == 0 {
                         displays.group_revision()
                     } else {
-                        displays.slots[target - 1].revision
+                        displays.slots[target - 1].edition()
                     };
                     if displays.stopped || revision != sent.current.revision {
                         return Err(STALE.into());

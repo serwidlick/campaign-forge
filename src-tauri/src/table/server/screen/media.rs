@@ -1,6 +1,7 @@
 //! GM-only scene composition, library operations and media removal.
 //! Keep disk access and rendering out of the display and player locks.
 use super::*;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Emitter;
 
@@ -13,8 +14,7 @@ pub(super) struct Picture {
     pub date_labels: HashMap<String, String>,
     pub turn_rosters: share::scene::TurnRosters,
     pub review_required: bool,
-    pub thumbnail: String,
-    pub video_poster: Option<String>,
+    pub image: Image,
     pub motion_frame: bool,
     pub whole_body: bool,
     pub scene: Scene,
@@ -22,7 +22,48 @@ pub(super) struct Picture {
     pub saved: AtomicBool,
     pub digest: String,
     pub approved_sources: String,
-    pub png: Bytes,
+}
+
+/// The pixels of a picture.
+pub(super) enum Image {
+    Flat {
+        png: Bytes,
+        thumbnail: String,
+        /// The still of a film before the layers above it.
+        poster: Option<String>,
+    },
+    Staged(Staged),
+}
+
+/// A picture in pieces. Every form of it is made when it is first needed,
+/// which for the flattened one is never while each screen can use pieces.
+pub(super) struct Staged {
+    pub stage: Arc<share::scene::Stage>,
+    pub pieces: Vec<share::scene::Op>,
+    /// Names exactly these pieces on exactly this picture.
+    pub tag: String,
+    flat: OnceLock<Bytes>,
+    bundle: OnceLock<Option<Bytes>>,
+    thumbnail: OnceLock<String>,
+}
+
+impl Staged {
+    fn new(stage: Arc<share::scene::Stage>, show: &share::scene::ShowState) -> Self {
+        let pieces = stage.ops(show);
+        let digest = Sha256::digest(stage.identity(&pieces));
+        Self {
+            tag: format!("{digest:x}")[..16].to_owned(),
+            pieces,
+            stage,
+            flat: OnceLock::new(),
+            bundle: OnceLock::new(),
+            thumbnail: OnceLock::new(),
+        }
+    }
+
+    pub(super) fn json(&self) -> Value {
+        json!({"tag":self.tag,"items":share::scene::pieces_json(&self.pieces)})
+    }
 }
 
 // Only a camera pan over an unchanged, unobstructed map can be sampled
@@ -75,6 +116,7 @@ fn render(
     mode: RenderMode,
     show: &share::scene::ShowState,
     step: Option<&share::scene::Step>,
+    previous: Option<share::scene::Previous<'_>>,
 ) -> Result<share::scene::Rendered, share::scene::RenderError> {
     // A committed source edit cannot be retried by the caller. Queue behind
     // a busy preview on the blocking worker, without extending a TV lease.
@@ -102,33 +144,152 @@ fn render(
             order,
             show.clone(),
             step,
+            previous,
         )?
     };
-    if output.png.len() > 10 * 1024 * 1024 {
+    if output.png.len() > MAX_IMAGE {
         return Err("The rendered picture exceeds 10 MiB.".into());
     }
     Ok(output)
 }
 
+impl Image {
+    fn digest(&self, scene: &Scene, show: &share::scene::ShowState) -> Result<String, String> {
+        let mut hash = Sha256::new();
+        hash.update(serde_json::to_vec(scene).map_err(|e| e.to_string())?);
+        // Two private positions can have identical public pixels. Do not
+        // share their approval, source renewal or subsequent controls.
+        hash.update(serde_json::to_vec(show).map_err(|e| e.to_string())?);
+        match self {
+            Self::Flat { png, .. } => hash.update(png),
+            Self::Staged(staged) => hash.update(&staged.tag),
+        }
+        Ok(format!("{:x}", hash.finalize()))
+    }
+}
+
+/// The installed TV app refuses a larger picture.
+const MAX_IMAGE: usize = 10 * 1024 * 1024;
+
 impl Picture {
+    pub(super) fn staged(&self) -> Option<&Staged> {
+        match &self.image {
+            Image::Staged(staged) => Some(staged),
+            Image::Flat { .. } => None,
+        }
+    }
+
+    /// The whole picture as one ordinary PNG. Drawing it can take a moment,
+    /// so never ask for it first while holding the display lock.
+    pub(super) fn png(&self) -> &Bytes {
+        match &self.image {
+            Image::Flat { png, .. } => png,
+            Image::Staged(staged) => staged
+                .flat
+                .get_or_init(|| staged.stage.flat_png(&staged.pieces).into()),
+        }
+    }
+
+    /// The picture for a screen that draws the pieces itself.
+    pub(super) fn bundle(&self) -> Option<&Bytes> {
+        let staged = self.staged()?;
+        staged
+            .bundle
+            .get_or_init(|| {
+                let bundle = staged.stage.bundle(&staged.pieces, &staged.tag)?;
+                (bundle.len() <= MAX_IMAGE).then(|| bundle.into())
+            })
+            .as_ref()
+    }
+
+    /// The bytes for one screen, and whether they include its pieces.
+    pub(super) fn image_for(&self, pieces: bool) -> (Bytes, bool) {
+        if pieces && let Some(bundle) = self.bundle() {
+            return (bundle.clone(), true);
+        }
+        (self.png().clone(), false)
+    }
+
+    pub(super) fn thumbnail(&self) -> &str {
+        match &self.image {
+            Image::Flat { thumbnail, .. } => thumbnail,
+            Image::Staged(staged) => staged
+                .thumbnail
+                .get_or_init(|| BASE64_STANDARD.encode(staged.stage.thumbnail(&staged.pieces))),
+        }
+    }
+
+    /// A small picture to hold while a film loads.
+    pub(super) fn poster(&self) -> Result<Vec<u8>, String> {
+        let data = match &self.image {
+            Image::Flat {
+                thumbnail, poster, ..
+            } => poster.as_ref().unwrap_or(thumbnail),
+            Image::Staged(staged) => {
+                if let Some(poster) = staged.stage.poster() {
+                    return Ok(poster.to_vec());
+                }
+                self.thumbnail()
+            }
+        };
+        BASE64_STANDARD.decode(data).map_err(|_| STALE.into())
+    }
+
+    /// The same Show on another turn, without reading a file or drawing
+    /// anything. The caller still has to check the sources. None when this
+    /// step needs the whole picture prepared again.
+    pub(super) fn stepped(&self, step: &share::scene::Step) -> Option<Self> {
+        let stage = &self.staged()?.stage;
+        let show = self.show.stepped(&self.scene, stage, step)?;
+        let mut turn_rosters = self.turn_rosters.clone();
+        for (id, roster) in &mut turn_rosters {
+            show.step_roster(id, stage.encounter(id)?, roster);
+        }
+        // A cue has no unambiguous target on a scene with multiple boards.
+        let mut boards = self
+            .scene
+            .items
+            .iter()
+            .filter(|item| !item.hidden && item.kind == "initiative");
+        let active_turn = match (boards.next(), boards.next()) {
+            (Some(board), None) => turn_rosters
+                .get(board.source_id.as_deref()?)
+                .and_then(|roster| roster.current()),
+            _ => None,
+        };
+        let image = Image::Staged(Staged::new(stage.clone(), &show));
+        Some(Self {
+            active_turn,
+            can_advance_day: self.can_advance_day,
+            date_labels: self.date_labels.clone(),
+            turn_rosters,
+            review_required: self.review_required,
+            motion_frame: false,
+            whole_body: self.whole_body,
+            scene: self.scene.clone(),
+            geometry: self.geometry.clone(),
+            saved: AtomicBool::new(self.saved.load(Ordering::Relaxed)),
+            digest: image.digest(&self.scene, &show).ok()?,
+            approved_sources: self.approved_sources.clone(),
+            show,
+            image,
+        })
+    }
+
     pub(super) fn prepare(state: &AppState, scene: &Scene) -> Result<(Self, bool, String), String> {
-        Self::compose(
-            state,
-            scene,
-            None,
-            RenderMode::Preview,
-            &Default::default(),
-            None,
-        )
-        .map_err(Into::into)
+        let show = Default::default();
+        Self::compose(state, scene, None, RenderMode::Preview, &show, None, None)
+            .map_err(Into::into)
     }
 
     pub(super) fn after_source_edit(
         state: &AppState,
         scene: &Scene,
+        previous: &Picture,
         show: &share::scene::ShowState,
     ) -> Result<(Self, bool, String), String> {
-        Self::compose(state, scene, None, RenderMode::Redraw, show, None).map_err(Into::into)
+        let kept = Some(previous);
+        Self::compose(state, scene, kept, RenderMode::Redraw, show, None, None).map_err(Into::into)
     }
 
     pub(super) fn prepare_live(
@@ -142,7 +303,7 @@ impl Picture {
         Self::compose(
             state,
             scene,
-            Some((&previous.scene, proof)),
+            Some(previous),
             if moving && simple_pan(&previous.scene, scene) {
                 RenderMode::Motion
             } else {
@@ -150,21 +311,30 @@ impl Picture {
             },
             &previous.show,
             step,
+            Some(proof),
         )
     }
 
     fn compose(
         state: &AppState,
         scene: &Scene,
-        previous: Option<(&Scene, &str)>,
+        previous: Option<&Picture>,
         mode: RenderMode,
         show: &share::scene::ShowState,
         step: Option<&share::scene::Step>,
+        proof: Option<&str>,
     ) -> Result<(Self, bool, String), share::scene::RenderError> {
-        let mut output = render(state, scene, mode, show, step)?;
+        let kept = previous.and_then(|picture| {
+            Some(share::scene::Previous {
+                stage: &picture.staged()?.stage,
+                // An edited layout is drawn again without trying.
+                geometry: (picture.scene == *scene).then_some(&picture.geometry),
+            })
+        });
+        let mut output = render(state, scene, mode, show, step, kept)?;
         let motion_frame = mode == RenderMode::Motion;
         let motion_frame = if motion_frame && !output.geometry.can_sample_pan() {
-            output = render(state, scene, RenderMode::Live, show, step)?;
+            output = render(state, scene, RenderMode::Live, show, step, kept)?;
             false
         } else {
             motion_frame
@@ -182,14 +352,17 @@ impl Picture {
             }
             same_layout(&mut disk, scene)
         };
-        share::scene::check_render(state, scene, &output.fingerprint, previous)?;
-        let mut hash = Sha256::new();
-        hash.update(serde_json::to_vec(scene).map_err(|e| e.to_string())?);
-        // Two private positions can have identical public pixels. Do not
-        // share their approval, source renewal or subsequent controls.
-        hash.update(serde_json::to_vec(&output.show).map_err(|e| e.to_string())?);
-        hash.update(&output.png);
-        let digest = format!("{:x}", hash.finalize());
+        let edited = previous.zip(proof).map(|(old, proof)| (&old.scene, proof));
+        share::scene::check_render(state, scene, &output.fingerprint, edited)?;
+        let image = match output.stage.take() {
+            Some(stage) => Image::Staged(Staged::new(Arc::new(stage), &output.show)),
+            None => Image::Flat {
+                png: output.png.into(),
+                thumbnail: BASE64_STANDARD.encode(output.thumbnail),
+                poster: output.video_poster.map(|p| BASE64_STANDARD.encode(p)),
+            },
+        };
+        let digest = image.digest(scene, &output.show)?;
         Ok((
             Self {
                 scene: scene.clone(),
@@ -202,12 +375,10 @@ impl Picture {
                 motion_frame,
                 geometry: output.geometry,
                 whole_body: output.whole_body,
-                thumbnail: BASE64_STANDARD.encode(output.thumbnail),
-                video_poster: output.video_poster.map(|p| BASE64_STANDARD.encode(p)),
                 saved: AtomicBool::new(saved),
                 digest,
+                image,
                 approved_sources: output.fingerprint.clone(),
-                png: output.png.into(),
             },
             output.whole_body,
             output.fingerprint,
@@ -374,7 +545,7 @@ impl<'a> Removal<'a> {
                 if slot.revealing || slot.phase!=Phase::Connected || slot.ack!=Some(slot.revision){
                     return Err("Wait for each screen to confirm, or blank it before deleting.".into());
                 }
-                copies.push(json!({"target":index+1,"revision":slot.revision,"variant":pic.variant()}));
+                copies.push(json!({"target":index+1,"revision":slot.edition(),"variant":pic.variant()}));
             }
             if (!copies.is_empty() && input["epoch"].as_str()!=Some(&hub.epoch)) ||
               input.get("copies").map_or(!copies.is_empty(),|seen|seen!=&json!(copies)){
@@ -544,9 +715,11 @@ pub(in crate::table) async fn library<R: tauri::Runtime>(
                 RenderMode::Preview,
                 &Default::default(),
                 None,
+                None,
             )?;
             share::scene::check_render(&state, &scene, &output.fingerprint, None)?;
-            json!({"data":BASE64_STANDARD.encode(output.png),"wholeBody":output.whole_body})
+            let whole_body = output.whole_body;
+            json!({"data":BASE64_STANDARD.encode(output.into_png()),"wholeBody":whole_body})
         } else {
             let mut reservation = if action == "delete" {
                 if let Some(hub) = &hub {

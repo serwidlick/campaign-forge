@@ -1,5 +1,6 @@
 mod checks;
 mod counters;
+mod stage;
 mod visuals;
 use std::fs;
 
@@ -589,7 +590,7 @@ fn scene_pins_use_only_bundled_glyphs_and_public_map_links() {
     assert!(!editor.to_string().contains("private"));
 
     let mut canvas = tiny_skia::Pixmap::new(400, 200).unwrap();
-    resolve(&state, &scene, Some(&mut canvas)).unwrap();
+    resolve(&state, &scene, &mut canvas).unwrap();
     let green = |x, y| canvas.pixel(x, y).unwrap().green();
     // Dark strokes inside the coloured disc, with a wider corner on a map link.
     assert!((90..110).any(|y| (70..90).any(|x| green(x, y) < 40)));
@@ -642,7 +643,7 @@ fn only_permitted_annotations_are_projected_and_link_revocation_changes_the_proo
     assert_eq!(overlay["routes"].as_array().unwrap().len(), 1);
     assert_eq!(overlay["territories"].as_array().unwrap().len(), 1);
     let mut canvas = tiny_skia::Pixmap::new(400, 200).unwrap();
-    let (on, _, _) = resolve(&state, &scene, Some(&mut canvas)).unwrap();
+    let (on, _, _) = resolve(&state, &scene, &mut canvas).unwrap();
     assert_ne!(off, on);
     for x in [40, 80, 120] {
         assert_eq!(canvas.pixel(x, 100).unwrap().green(), 0);
@@ -844,7 +845,7 @@ fn map_detail_choices_match_editor_pixels_and_live_dependencies() {
         }
         assert_eq!(editor.get("navigation").is_some(), pins);
         let mut canvas = tiny_skia::Pixmap::new(400, 200).unwrap();
-        let (next, _, _) = resolve(&state, &scene, Some(&mut canvas)).unwrap();
+        let (next, _, _) = resolve(&state, &scene, &mut canvas).unwrap();
         assert_eq!(canvas.pixel(80, 100).unwrap().green() > 0, pins);
         assert_eq!(canvas.pixel(280, 40).unwrap().green() > 0, routes);
         assert_eq!(canvas.pixel(280, 140).unwrap().red() > 0, territories);
@@ -952,7 +953,7 @@ fn scene_paths_crossing_the_map_border_keep_their_visible_sections() {
     // connection between the two road sections or new border on the left.
     let mut canvas = tiny_skia::Pixmap::new(400, 400).unwrap();
     let scene = layout(vec![frame]);
-    resolve(&state, &scene, Some(&mut canvas)).unwrap();
+    resolve(&state, &scene, &mut canvas).unwrap();
     let green = |x, y| canvas.pixel(x, y).unwrap().green();
     assert_eq!(green(200, 120), 204);
     assert_eq!(green(200, 260), 204);
@@ -1124,7 +1125,7 @@ fn map_captions_use_public_link_names_and_keep_explicit_labels() {
     assert!(!projected.to_string().contains("secret"));
 
     let mut canvas = tiny_skia::Pixmap::new(400, 200).unwrap();
-    let proof = resolve(&state, &scene, Some(&mut canvas)).unwrap().0;
+    let proof = resolve(&state, &scene, &mut canvas).unwrap().0;
     assert_eq!(proof, fingerprint(&state, &scene).unwrap());
     // These pins are too close to the top, so both captions fall below.
     // Territory names stay centred on their areas.
@@ -1254,15 +1255,15 @@ fn excessive_annotations_only_block_a_map_when_the_overlay_is_enabled() {
     assert_eq!(projected["data"], BASE64_STANDARD.encode(bytes()));
     assert!(fingerprint(&state, &scene).is_err());
     let mut tile = tiny_skia::Pixmap::new(200, 100).unwrap();
-    assert!(resolve(&state, &scene, Some(&mut tile)).is_err());
+    assert!(resolve(&state, &scene, &mut tile).is_err());
     scene.items[0].annotations = MapAnnotations {
         pins: false,
         routes: true,
         territories: true,
     };
-    assert!(resolve(&state, &scene, Some(&mut tile)).is_ok());
+    assert!(resolve(&state, &scene, &mut tile).is_ok());
     scene.items[0].annotations = MapAnnotations::all(false);
-    let (proof, _, _) = resolve(&state, &scene, Some(&mut tile)).unwrap();
+    let (proof, _, _) = resolve(&state, &scene, &mut tile).unwrap();
     assert_eq!(proof, fingerprint(&state, &scene).unwrap());
 }
 
@@ -1327,12 +1328,12 @@ fn scene_handout_reuses_public_projection_and_warns_on_overflow_and_whole_body()
         json!({"text":"Inn\n\n(hidden)","wholeBody":false})
     );
     let mut tile = tiny_skia::Pixmap::new(640, 360).unwrap();
-    let (proof, whole_body, _) = resolve(&state, &scene, Some(&mut tile)).unwrap();
+    let (proof, whole_body, _) = resolve(&state, &scene, &mut tile).unwrap();
     assert!(!whole_body);
     let mut literal = item("text", "");
     literal.text = Some("Inn\n\n(hidden)".into());
     let mut expected = tiny_skia::Pixmap::new(640, 360).unwrap();
-    resolve(&state, &layout(vec![literal]), Some(&mut expected)).unwrap();
+    resolve(&state, &layout(vec![literal]), &mut expected).unwrap();
     // Preserve the exact public body below the title. Only the heading
     // gains the board's accent and stronger weight.
     let body = (640 * 180 * 4) as usize;
@@ -1343,12 +1344,12 @@ fn scene_handout_reuses_public_projection_and_warns_on_overflow_and_whole_body()
         layer(&state, &scene.items[0]).unwrap(),
         json!({"text":"Inn\n\nShort clue","wholeBody":true})
     );
-    let (changed, whole_body, _) = resolve(&state, &scene, Some(&mut tile)).unwrap();
+    let (changed, whole_body, _) = resolve(&state, &scene, &mut tile).unwrap();
     assert_ne!(proof, changed);
     assert!(whole_body);
     update(clue, "Long clue. ".repeat(1000));
     assert!(
-        resolve(&state, &scene, Some(&mut tile))
+        resolve(&state, &scene, &mut tile)
             .unwrap_err()
             .contains("does not fit")
     );
@@ -1366,16 +1367,16 @@ fn transparent_text_preserves_only_visible_layers_and_invalidates_the_proof() {
     label.text = Some("Inn".into());
     let mut scene = layout(vec![item("map", &map.meta.id), hidden, label]);
     let mut canvas = tiny_skia::Pixmap::new(400, 200).unwrap();
-    let (solid, _, _) = resolve(&state, &scene, Some(&mut canvas)).unwrap();
+    let (solid, _, _) = resolve(&state, &scene, &mut canvas).unwrap();
     assert_eq!(canvas.pixel(10, 10).unwrap().red(), 16);
     scene.items[2].transparent = true;
-    let (clear, _, _) = resolve(&state, &scene, Some(&mut canvas)).unwrap();
+    let (clear, _, _) = resolve(&state, &scene, &mut canvas).unwrap();
     assert_ne!(clear, solid);
     assert_eq!(clear, fingerprint(&state, &scene).unwrap());
     assert_eq!(canvas.pixel(10, 10).unwrap().red(), 255);
     assert!(canvas.pixels().iter().any(|p| p.green() > 200));
     scene.items[1].hidden = false;
-    assert!(resolve(&state, &scene, Some(&mut canvas)).is_err());
+    assert!(resolve(&state, &scene, &mut canvas).is_err());
 }
 
 #[test]
@@ -1391,7 +1392,7 @@ fn motion_only_identifies_one_unobscured_public_tile_over_a_stationary_backgroun
     let mut scene = layout(vec![background, label]);
     let render = |scene: &Scene| {
         let mut canvas = tiny_skia::Pixmap::new(640, 360).unwrap();
-        resolve(&state, scene, Some(&mut canvas)).unwrap().2
+        resolve(&state, scene, &mut canvas).unwrap().2
     };
     let before = render(&scene);
     assert!(movement(&before, &before).is_none());
@@ -1470,7 +1471,7 @@ fn text_drags_tolerate_rounded_edges_but_never_resize_or_reflow() {
     text.text = Some("Inn".into());
     let render = |scene: &Scene| {
         let mut canvas = tiny_skia::Pixmap::new(640, 360).unwrap();
-        resolve(&state, scene, Some(&mut canvas)).unwrap().2
+        resolve(&state, scene, &mut canvas).unwrap().2
     };
     for label in [text.clone(), item("handout", &clue.meta.id)] {
         let mut scene = layout(vec![label]);
@@ -1509,7 +1510,7 @@ fn motion_uses_tile_local_map_offsets_and_absolute_pixel_bounds() {
     frame.rect = [0.25, 0.5, 0.5, 0.5];
     let draw = |frame: &SceneItem| {
         let mut canvas = tiny_skia::Pixmap::new(400, 200).unwrap();
-        resolve(&state, &layout(vec![frame.clone()]), Some(&mut canvas))
+        resolve(&state, &layout(vec![frame.clone()]), &mut canvas)
             .unwrap()
             .2
     };
@@ -1565,21 +1566,21 @@ fn map_pan_interpolates_when_no_annotations_are_public() {
         hidden.hidden = true;
         let mut scene = layout(vec![hidden, frame]);
         let mut canvas = tiny_skia::Pixmap::new(400, 200).unwrap();
-        let start = resolve(&state, &scene, Some(&mut canvas)).unwrap().2;
+        let start = resolve(&state, &scene, &mut canvas).unwrap().2;
         scene.items[1].view = Some(View {
             center: [0.625, 0.5],
             zoom: 1.0,
         });
-        let end = resolve(&state, &scene, Some(&mut canvas)).unwrap().2;
+        let end = resolve(&state, &scene, &mut canvas).unwrap().2;
         assert_eq!(
             movement(&start, &end).unwrap()["pan"],
             json!([-50., 0., 1.])
         );
         // A visible layer behind this map must stay still during a pan.
         scene.items[0].hidden = false;
-        let end = resolve(&state, &scene, Some(&mut canvas)).unwrap().2;
+        let end = resolve(&state, &scene, &mut canvas).unwrap().2;
         scene.items[1].view = None;
-        let start = resolve(&state, &scene, Some(&mut canvas)).unwrap().2;
+        let start = resolve(&state, &scene, &mut canvas).unwrap().2;
         assert!(movement(&start, &end).is_none());
     }
 }
@@ -1772,7 +1773,7 @@ fn turn_board_tracks_public_positions_without_parsing_aliases_or_clipping_large_
     assert_eq!(data["board"]["current"], 1);
     let mut scene = layout(vec![board]);
     let mut tile = tiny_skia::Pixmap::new(480, 720).unwrap();
-    resolve(&state, &scene, Some(&mut tile)).unwrap();
+    resolve(&state, &scene, &mut tile).unwrap();
     let gold = |y| tile.pixel(48, y).unwrap().red() > 240;
     // The fine gold rule in the title also crosses this column.
     assert!((0..360).filter(|&y| gold(y)).count() < 5);
@@ -1787,7 +1788,16 @@ fn turn_board_tracks_public_positions_without_parsing_aliases_or_clipping_large_
     );
     scene.items[0].source_id = Some(crowded.meta.id);
     // Even a sudden expansion during a live edit must not drop the scene.
-    resolve_sources(&state, &scene, Some(&mut tile), None, TurnOrder::OnScreen).unwrap();
+    render_show(
+        &state,
+        &scene,
+        false,
+        TurnOrder::OnScreen,
+        ShowState::default(),
+        None,
+        None,
+    )
+    .unwrap();
 }
 
 #[test]
@@ -1855,7 +1865,7 @@ fn styled_frames_keep_borders_and_align_text_on_public_pixels() {
     });
     let mut scene = layout(vec![caption]);
     let mut canvas = tiny_skia::Pixmap::new(800, 450).unwrap();
-    let (old, _, geometry) = resolve(&state, &scene, Some(&mut canvas)).unwrap();
+    let (old, _, geometry) = resolve(&state, &scene, &mut canvas).unwrap();
     assert_eq!(canvas.pixel(1, 1).unwrap().red(), 232);
     let print =
         |image: &tiny_skia::Pixmap| image.pixels().iter().position(|p| p.green() > 200).unwrap();
@@ -1865,7 +1875,7 @@ fn styled_frames_keep_borders_and_align_text_on_public_pixels() {
     style.align = "left".into();
     style.placement = "top".into();
     style.border = "none".into();
-    let (new, _, moved) = resolve(&state, &scene, Some(&mut canvas)).unwrap();
+    let (new, _, moved) = resolve(&state, &scene, &mut canvas).unwrap();
     assert_ne!(new, old);
     assert!(print(&canvas) / 800 < 150 && print(&canvas) % 800 < 200);
     assert!(movement(&geometry, &moved).is_none());
@@ -1943,7 +1953,7 @@ fn a_battle_layer_draws_eligible_tokens_independently_of_page_sharing_and_follow
     let scene = layout(vec![board.clone()]);
 
     let rendered = render(&state, &scene).unwrap();
-    let picture = image::load_from_memory(&rendered.png).unwrap().to_rgba8();
+    let picture = image::load_from_memory(&rendered.png()).unwrap().to_rgba8();
     let (w, h) = (picture.width() as f64, picture.height() as f64);
     let scale = (w / 100.).min(h / 50.);
     let (left, top) = ((w - 100. * scale) / 2., (h - 50. * scale) / 2.);
@@ -2006,7 +2016,7 @@ fn a_battle_layer_draws_eligible_tokens_independently_of_page_sharing_and_follow
         &saved.version,
         &before
     ));
-    let moved = image::load_from_memory(&render(&state, &scene).unwrap().png)
+    let moved = image::load_from_memory(&render(&state, &scene).unwrap().into_png())
         .unwrap()
         .to_rgba8();
     let centre = moved.get_pixel(
@@ -2143,7 +2153,7 @@ fn a_token_shows_a_portrait_and_a_name_only_for_a_ticked_combatant_under_its_own
     // The screen and its thumbnail come from the same drawing.
     let scene = layout(vec![board.clone()]);
     let rendered = render(&state, &scene).unwrap();
-    let screen = image::load_from_memory(&rendered.png).unwrap().to_rgb8();
+    let screen = image::load_from_memory(&rendered.png()).unwrap().to_rgb8();
     let scale = f64::from(screen.width()) / 400.0;
     let top = (f64::from(screen.height()) - 200.0 * scale) / 2.0;
     let pixel = screen.get_pixel((25.0 * scale) as u32, (top + 13.0 * scale) as u32);
@@ -2327,7 +2337,9 @@ fn a_plain_map_layer_draws_the_public_shapes_under_its_details_and_its_fog() {
     plain.annotations = MapAnnotations::all(false);
     let green = [0, 255, 0];
     let shown = |item: &SceneItem| {
-        let png = render(&state, &layout(vec![item.clone()])).unwrap().png;
+        let png = render(&state, &layout(vec![item.clone()]))
+            .unwrap()
+            .into_png();
         let screen = scenes::decode(&png).unwrap().into_rgb8();
         let preview = layer(&state, item).unwrap();
         let data = BASE64_STANDARD.decode(preview["data"].as_str().unwrap());
@@ -2356,7 +2368,7 @@ fn a_plain_map_layer_draws_the_public_shapes_under_its_details_and_its_fog() {
     // A layer that shows a part of the map shows that part of the wall.
     let mut close = plain.clone();
     close.view = Some(serde_json::from_value(json!({"center":[0.6, 0.74],"zoom":4.0})).unwrap());
-    let png = render(&state, &layout(vec![close])).unwrap().png;
+    let png = render(&state, &layout(vec![close])).unwrap().into_png();
     let screen = scenes::decode(&png).unwrap().into_rgb8();
     let (w, h) = screen.dimensions();
     assert_eq!(screen.get_pixel(w / 2, h / 2).0, green);

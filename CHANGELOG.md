@@ -14,12 +14,17 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 - Battle maps on a TV show each combatant’s portrait and name instead of one letter, once you tick **Show on screen** in the encounter. **Show all on screen** ticks everyone at once. Combatants you ticked before get theirs as soon as you update, so check older encounters first. An alias such as “Hooded figure” keeps the portrait hidden.
 - **Scenes** says how many tokens on a battle map are blank, and why.
+- **Turns and token moves appear on a TV almost at once**, and tokens slide to their new square. Pressing **Next turn** several times no longer leaves the TV catching up. Update the installed TV apps, and reload a TV that uses the browser page. Older ones still work, at the old speed.
 - Battle maps with portraits update faster on a TV when the campaign has many imported pictures, films or sounds.
 
 ### Fixed
 
 - The Android player app is now built to work on devices that use 16 KB memory pages.
 - The phone page in a browser shows the turn order of a shared encounter. Without a battle map it showed only the title and any text.
+
+### For developers
+
+- A picture with a battle map or a turn order is split into a still picture and small sprites. A display that says it can draw them gets a turn or a move as positions in its next poll, under the same picture revision. See [Changing what players see](https://github.com/serwidlick/campaign-forge/blob/development/docs/architecture.md#changing-what-players-see).
 
 ## 0.8.0
 
