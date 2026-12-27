@@ -224,6 +224,81 @@ async fn changing_player_character_sharing_keeps_the_live_battle_and_turn_order(
 }
 
 #[tokio::test]
+async fn a_new_portrait_redraws_the_live_battle_and_other_edits_to_the_page_leave_it_alone() {
+    let table = plain_table().await;
+    let host = &table.served;
+    let tv = pair_display(host, &table.http, &table.origin).await;
+    let gm = table.seat("Encounter editor").await;
+    table.pair(&gm.token, "Encounter editor", true);
+    poll_media(&table, &tv, None).await;
+
+    let file = |name: &str, color: [u8; 3]| {
+        let path = format!("assets/images/{name}.png");
+        let full = table._folder.path().join(&path);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        image::RgbImage::from_pixel(64, 64, image::Rgb(color))
+            .save(full)
+            .unwrap();
+        json!(path)
+    };
+    let mut scout = table
+        .app
+        .state::<AppState>()
+        .create_element("character", "Scout", None)
+        .unwrap();
+    let (mut encounter, scene) = checks::battle_scene(&table);
+    encounter.meta.extra.get_mut("combatants").unwrap()[0]["element"] = json!(scout.meta.id);
+    save(&table, &gm.token, encounter).await;
+    let (show, letter) = review(&table, &scene, 1).await;
+    command(host, show).await.unwrap();
+    let mut live = paint(&table, 1, &tv).await;
+
+    // A sheet is edited all through a fight. The TV keeps the same frame.
+    scout
+        .meta
+        .extra
+        .insert("sheet".into(), json!({"hp":{"current":3,"max":9}}));
+    scout.body = "Lost a boot in the marsh.".into();
+    let mut scout = save(&table, &gm.token, scout).await;
+    assert_eq!(poll_media(&table, &tv, None).await, live);
+
+    // The first portrait, another one, none at all, then back under a name
+    // that is no longer the one on the screen.
+    let mut pictures = vec![letter.clone()];
+    for (portrait, name, expect_letter) in [
+        (Some(file("red", [220, 30, 30])), "Scout", false),
+        (Some(file("green", [30, 220, 30])), "Scout", false),
+        (None, "Scout", true),
+        (Some(file("red", [220, 30, 30])), "Scout", false),
+        (Some(file("red", [220, 30, 30])), "The Traitor", true),
+    ] {
+        match portrait {
+            Some(path) => scout.meta.extra.insert("portrait".into(), path),
+            None => scout.meta.extra.remove("portrait"),
+        };
+        scout.meta.name = name.into();
+        scout = save(&table, &gm.token, scout).await;
+        let next = poll_media(&table, &tv, live["revision"].as_u64()).await;
+        assert_ne!(next["revision"], live["revision"], "{name}");
+        let pixels = frame(&table, &tv, &next).await.bytes().await.unwrap();
+        let shown = BASE64_STANDARD.encode(pixels);
+        let (_, reviewed) = review(&table, &scene, 1).await;
+        assert!(shown == reviewed, "the TV and a new preview agree");
+        assert_eq!(shown == letter, expect_letter, "{name}");
+        pictures.push(shown);
+        // Confirm the paint, as a TV does before its next poll.
+        tokio::select! {
+            _ = poll_media(&table, &tv, next["revision"].as_u64()) => panic!("Missing receipt"),
+            _ = tokio::time::sleep(Duration::from_millis(50)) => {}
+        }
+        live = next;
+    }
+    assert!(pictures[1] != pictures[2]);
+    assert!(pictures[1] == pictures[4]);
+    table.close().await;
+}
+
+#[tokio::test]
 async fn sharing_a_turn_source_updates_its_map_pin_without_dropping_either_display() {
     let table = plain_table().await;
     let host = &table.served;

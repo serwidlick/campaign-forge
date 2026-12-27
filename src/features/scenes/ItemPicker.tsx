@@ -65,8 +65,8 @@ const sourceInfo = {
     hint: (
       <>
         In <strong>Encounters → Battle map</strong>, choose a map with a grid
-        without fog and place the tokens. A token shows a letter only for names
-        ticked <strong>Show on screen</strong>.
+        without fog and place the tokens. Names and portraits appear only for
+        combatants ticked <strong>Show on screen</strong>.
       </>
     ),
   },

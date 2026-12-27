@@ -20,6 +20,8 @@ struct Copy {
     item: Presentation,
     direct: bool,
     map_link: bool,
+    // A combatant's page. Only its portrait and name are on the screen.
+    token_page: bool,
 }
 impl Copy {
     fn current(&self, session: &Session) -> bool {
@@ -128,15 +130,17 @@ impl Redraw {
         }
         let turn_changed = public_turn_changed(&picture, previous, saved)
             && (old.show == picture.show || old.active_turn != picture.active_turn);
-        // Moving a token repaints this encounter without starting a turn.
-        // If a public turn disappears, still discard its queued announcement.
-        let battle_redraw = saved.meta.kind == "encounter"
-            && old.active_turn == picture.active_turn
-            && picture.scene.items.iter().any(|item| {
-                !item.hidden
-                    && item.kind == "battle"
-                    && item.source_id.as_ref() == Some(&saved.meta.id)
-            });
+        // Moving a token repaints this encounter without starting a turn, and
+        // so does a new portrait on one. If a public turn disappears, still
+        // discard its queued announcement.
+        let battle_redraw = old.active_turn == picture.active_turn
+            && (old.geometry.shows_token(&saved.meta.id)
+                || (saved.meta.kind == "encounter"
+                    && picture.scene.items.iter().any(|item| {
+                        !item.hidden
+                            && item.kind == "battle"
+                            && item.source_id.as_ref() == Some(&saved.meta.id)
+                    })));
         Some(Self {
             picture: Arc::new(picture),
             proof,
@@ -280,7 +284,8 @@ impl<'a> Renewal<'a> {
                 let map_link = key
                     .as_ref()
                     .is_some_and(|id| picture.geometry.map_links.contains(id));
-                if !direct && !map_link {
+                let token_page = source.is_some_and(|id| picture.geometry.shows_token(id));
+                if !direct && !map_link && !token_page {
                     continue;
                 }
                 debug_assert!(!s.revealing);
@@ -291,6 +296,7 @@ impl<'a> Renewal<'a> {
                     item: item.clone(),
                     direct,
                     map_link,
+                    token_page,
                 });
             }
             for copy in &copies {
@@ -309,7 +315,13 @@ impl<'a> Renewal<'a> {
     // A page may be selected directly on one TV and supply an indirect
     // map detail on another. Release unaffected copies, including any
     // paint in flight, before attempting a redraw.
-    fn retain_changed(&mut self, change: SourceChange, access_changed: bool, unreviewed_pin: bool) {
+    fn retain_changed(
+        &mut self,
+        change: SourceChange,
+        access_changed: bool,
+        unreviewed_pin: bool,
+        looks_changed: bool,
+    ) {
         let _ = self.hub.change(|displays, _| {
             self.copies.retain(|copy| {
                 let screen = &mut displays.slots[copy.slot];
@@ -326,6 +338,7 @@ impl<'a> Renewal<'a> {
                 }
                 if (copy.direct && change != SourceChange::Unchanged)
                     || (copy.map_link && access_changed)
+                    || (copy.token_page && looks_changed)
                 {
                     return true;
                 }
@@ -354,7 +367,8 @@ impl<'a> Renewal<'a> {
             && change != SourceChange::Unchanged
             && (access_changed || previous.meta.name != saved.meta.name)
             && share::scene::map_link_visible(state, &saved.meta);
-        self.retain_changed(change, access_changed, unreviewed_pin);
+        let looks_changed = share::scene::looks_differ(&previous.meta, &saved.meta);
+        self.retain_changed(change, access_changed, unreviewed_pin, looks_changed);
         if self.copies.is_empty() {
             return Vec::new();
         }
@@ -520,7 +534,10 @@ impl Drop for Renewal<'_> {
                 if !copy.current(s) {
                     continue;
                 }
-                if self.committed {
+                // A portrait that could not be redrawn is checked by the next
+                // poll like any other source. Most saves of a character do
+                // not touch it, and must not take a fight off the TV.
+                if self.committed && (copy.direct || copy.map_link) {
                     s.fail();
                 } else {
                     s.revealing = false;

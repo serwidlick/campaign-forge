@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { loadModule } from "./load-module.mjs";
 const {
@@ -6,6 +7,8 @@ const {
   patchCombatant,
   readEncounter,
   removeCombatant,
+  screenNameMatches,
+  showAllOnScreen,
   shownOnScreen,
 } = await loadModule("/src/features/encounters/encounter-model.ts");
 const encounter = {
@@ -40,6 +43,46 @@ test("TV visibility always needs explicit consent, even with a screen name", () 
   const renamed = patchCombatant(data, "2", { name: "Count" });
   assert.equal(renamed.combatants[2].screenName, "Masked rider");
   assert.equal(renamed.combatants[2].showOnScreen, undefined);
+});
+
+test("showing everyone keeps aliases and leaves hidden combatants alone", () => {
+  const rows = [
+    { name: "Guard" },
+    { name: "Count", screenName: "Masked rider" },
+    { name: "Spy", showOnScreen: false, screenName: "" },
+    { name: "Scout", showOnScreen: true, screenName: "Lookout" },
+    { name: "Lurker", hidden: true },
+    { name: "Ally", audience: ["mira"] },
+    { name: "Broken", screenName: 42 },
+  ].map((row, i) => ({ id: String(i), ...row }));
+  const data = readEncounter({ combatants: rows });
+  const all = showAllOnScreen(data, { 2: "Hooded figure" }).combatants;
+  assert.deepEqual(
+    all.map((c) => [shownOnScreen(c), c.screenName]),
+    [
+      [true, ""],
+      [true, "Masked rider"],
+      [true, "Hooded figure"],
+      [true, "Lookout"],
+      [false, undefined],
+      [false, undefined],
+      [true, ""],
+    ],
+  );
+  assert.equal(all[3], data.combatants[3]);
+});
+
+test("only a page's own name brings its portrait to a screen", async () => {
+  // The host reads the same list in table/share/scene/tokens.rs.
+  const cases = JSON.parse(
+    await readFile(new URL("./screen-names.json", import.meta.url), "utf8"),
+  );
+  for (const [shown, page, expected] of cases)
+    assert.equal(
+      screenNameMatches(shown, page),
+      expected,
+      JSON.stringify([shown, page]),
+    );
 });
 
 test("removing the last active row wraps and skips down combatants", () => {

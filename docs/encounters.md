@@ -98,7 +98,7 @@ The TV shows up to 24 names of up to 64 characters each. **Now** marks the activ
 
 The board can be a scene item, next to or instead of the turn order. Choose **New scene → Encounter** to build both layers from one encounter. Select **Both**, **Battle map** or **Turn order**, then choose **Prepare scene**.
 
-**Before presenting an older encounter**, review placed tokens, especially those linked to private pages. They can now appear on TV even with **Show on screen** unticked. Use the **×** below the map to remove any tokens you want to keep hidden.
+**Before presenting an older encounter**, review placed tokens, especially those linked to private pages. They can now appear on TV even with **Show on screen** unticked, and a ticked one brings its name and portrait. Use the **×** below the map to remove any tokens you want to keep hidden.
 
 1. Give the encounter a [battle map](#battle-map) without fog of war and place the tokens. You can keep the map, encounter and character sheets private.
 2. In [Scenes](playing-at-the-table.md#run-a-session), choose **Add item → Battle map** and select the encounter. Preview it before showing the scene.
@@ -107,8 +107,12 @@ Use **Fit** to see the whole map or **Fill** to crop it. Choose **Interact** to 
 
 Place up to 64 eligible tokens on a battle map. If an encounter save puts more on the board, the save succeeds and affected displays clear. Reduce the number of placed tokens, then **Preview** and **Show** the scene again.
 
-The TV shows the framed map with its grid and one token per eligible combatant placed on the board. Party characters are blue and everyone else red. A gold ring marks whoever acts now and a downed combatant is faded. Portraits, pins, routes and territories stay off the board. Hidden or restricted combatants and rows with missing links have no token.
+The TV shows the framed map with its grid and one token per eligible combatant placed on the board. Characters are blue and everyone else red. A gold ring marks whoever acts now and a downed combatant is faded. Pins, routes and territories stay off the board. Hidden or restricted combatants and rows with missing links have no token.
 
-**Show on screen** gives the token the initial of the displayed name or alias. Untick it to hide the name and leave a plain disc. To remove the token too, use the **×** on its chip below the board. The combatant keeps its place in the encounter.
+**Show on screen** puts the displayed name or alias under the token and the portrait of the linked page in it, even when that page is private. A page without a portrait gives the initial. **Show all on screen**, above the turn order, ticks everyone who is not hidden. Untick a combatant to hide both and leave a plain disc. In **Scenes**, **Battle map controls** counts the plain discs.
 
-The picture is redrawn whenever a token is dropped, by you or by a player, and when the turn moves on. Nothing is sent while a token is being dragged. Choosing a different battle map or changing its artwork or grid takes the board off the screen until you show the scene again.
+An alias that is not the page’s own name keeps the portrait off, so a disguise holds: "Kit" shows Kit Vale’s portrait, "Hooded figure" shows an H. The encounter tells you when a portrait is held back for this reason. A portrait that also belongs to a protected map or an unapproved import stays off too.
+
+To remove the token too, use the **×** on its chip below the board. The combatant keeps its place in the encounter.
+
+The picture is redrawn whenever a token is dropped, by you or by a player, when the turn moves on and when a linked page gets a new portrait. Nothing is sent while a token is being dragged. Choosing a different battle map or changing its artwork or grid takes the board off the screen until you show the scene again.

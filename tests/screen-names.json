@@ -1,0 +1,21 @@
+[
+  ["Kit Vale", "Kit Vale", true],
+  ["Kit", "Kit Vale", true],
+  ["kit vale", "Kit Vale", true],
+  ["Vale, Kit", "Kit Vale", true],
+  ["Glass Crab 2", "Glass Crab", true],
+  ["Crab #12", "Glass Crab", true],
+  ["Ayla", "Ayla “Ash” Brightblade", true],
+  ["Ash", "Ayla “Ash” Brightblade", true],
+  ["ÉLODIE", "Élodie Marchand", true],
+  ["R2 Unit", "Unit R2", true],
+  ["Hooded figure", "Vesper Reed", false],
+  ["Ash swarm", "Wick Moth", false],
+  ["Kit the Bold", "Kit Vale", false],
+  ["Kitty", "Kit Vale", false],
+  ["2", "Glass Crab", false],
+  ["2", "Guard 2", true],
+  ["?", "Vesper Reed", false],
+  ["", "Vesper Reed", false],
+  ["Vesper", "", false]
+]

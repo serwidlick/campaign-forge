@@ -10,6 +10,11 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 - **Turn alerts** tell players when their character is up or next in a shared encounter, with a banner on every page and a buzz on phones that can. The bell at the top turns the alerts, or all buzzing, off on that device.
 
+### Improved
+
+- Battle maps on a TV show each combatant’s portrait and name instead of one letter, once you tick **Show on screen** in the encounter. **Show all on screen** ticks everyone at once. Combatants you ticked before get theirs as soon as you update, so check older encounters first. An alias such as “Hooded figure” keeps the portrait hidden.
+- **Scenes** says how many tokens on a battle map are blank, and why.
+
 ### Fixed
 
 - The Android player app is now built to work on devices that use 16 KB memory pages.

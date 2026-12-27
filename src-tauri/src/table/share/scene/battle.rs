@@ -3,13 +3,16 @@
 //!
 //! The GM selects the encounter and its map for the screen independently
 //! of page sharing. Fogged maps are refused. Only combatants ticked Show on
-//! screen can have a letter on their token. Portraits are never drawn.
+//! screen have a name tag, and a portrait or a letter on their token.
+use std::sync::Arc;
+
 use tiny_skia::{FillRule, Mask, Paint, PathBuilder, Pixmap, Rect, Transform};
 
 use super::super::battle as rules;
 use super::super::drawing::{self, Shape};
 use super::raster::rgba;
 use super::text::{self, Style};
+use super::tokens;
 use super::*;
 
 /// More tokens than this is a mistake, not a fight.
@@ -23,8 +26,17 @@ const INK: u32 = 0x0e_0f_13;
 struct Token {
     #[serde(skip)]
     row: usize,
+    /// The linked page of a named token. Host only, to follow its portrait.
+    #[serde(skip)]
+    page: Option<String>,
+    #[serde(skip)]
+    portrait: Option<String>,
+    #[serde(skip)]
+    pixels: Option<Arc<Pixmap>>,
     cell: [i64; 2],
-    initial: Option<String>,
+    name: Option<String>,
+    /// The exact portrait file. Part of what is verified.
+    face: Option<[u8; 32]>,
     party: bool,
     down: bool,
     acting: bool,
@@ -54,6 +66,16 @@ impl Board {
                 token.acting = rules::shares_turn(rows, turn, token.row);
             }
         }
+    }
+
+    /// Tokens the GM has not ticked Show on screen for, or whose name the
+    /// screen cannot draw. The editor says why they are plain discs.
+    pub(super) fn blank(&self) -> usize {
+        self.tokens.iter().filter(|t| t.name.is_none()).count()
+    }
+
+    pub(super) fn pages(&self) -> impl Iterator<Item = String> {
+        self.tokens.iter().filter_map(|token| token.page.clone())
     }
 
     pub(super) fn cell_px(&self, canvas: [u32; 2], item: &SceneItem) -> f32 {
@@ -105,11 +127,13 @@ impl Sources {
     /// load through the ordinary picture checks, and what is drawn over it.
     pub(super) fn battle(
         &self,
+        state: &AppState,
         item: &SceneItem,
         hash: &mut Sha256,
+        draw: bool,
     ) -> Result<(&str, Board), ItemIssue> {
         let id = item.source_id.as_deref().unwrap_or_default();
-        let (map, board) = self
+        let (map, mut board) = self
             .battle_sources(id, hash)
             .map_err(|message| ItemIssue::new(item, "source", message))?;
         if board.tokens.len() > MAX_TOKENS {
@@ -118,6 +142,20 @@ impl Sources {
                 "tokens",
                 "Place at most 64 visible tokens on the battle map in Encounters.",
             ));
+        }
+        let portraits = board
+            .tokens
+            .iter()
+            .filter_map(|token| token.portrait.clone())
+            .collect();
+        let faces = self
+            .faces(state, &portraits, draw)
+            .map_err(|message| ItemIssue::new(item, "source", message))?;
+        for token in &mut board.tokens {
+            if let Some(face) = token.portrait.as_ref().and_then(|path| faces.get(path)) {
+                token.face = Some(face.digest);
+                token.pixels.clone_from(&face.pixels);
+            }
         }
         bind(hash, &board).map_err(|message| ItemIssue::new(item, "source", message))?;
         Ok((map, board))
@@ -184,7 +222,11 @@ impl Sources {
             if !super::super::public_combatant(row) {
                 continue;
             }
+            let name = initiative::display_name(row)
+                .filter(|name| text::valid_caption(name) && name.chars().count() <= 64);
             let mut party = false;
+            let mut page = None;
+            let mut portrait = None;
             if let Some(link) = row.get("element").filter(|v| !v.is_null()) {
                 let link = link.as_str().unwrap_or("");
                 let Some(is_character) = self.combatant_link(link)? else {
@@ -194,15 +236,25 @@ impl Sources {
                 // which side it is drawn on.
                 bind(hash, &link)?;
                 party = is_character;
+                if let Some(name) = name {
+                    portrait = self
+                        .links
+                        .get(&link.to_ascii_lowercase())
+                        .and_then(|page| page.likeness.as_ref())
+                        .filter(|page| tokens::own_name(name, &page.name))
+                        .map(|page| page.path.clone());
+                    // Also without a portrait: the GM can add one mid-fight.
+                    page = Some(link.to_ascii_lowercase());
+                }
             }
-            let initial = initiative::display_name(row)
-                .filter(|name| text::valid_caption(name))
-                .and_then(|name| name.chars().find(|c| c.is_alphanumeric()))
-                .map(|c| c.to_uppercase().collect());
             board.tokens.push(Token {
                 row: index,
+                page,
+                portrait,
+                pixels: None,
                 cell,
-                initial,
+                name: name.map(str::to_owned),
+                face: None,
                 party,
                 down: row.get("down") == Some(&Value::Bool(true)),
                 acting: running && rules::shares_turn(rows, turn, index),
@@ -284,13 +336,22 @@ pub(super) fn draw(tile: &mut Pixmap, board: &Board, [left, top, scale]: [f64; 3
         Some(clip)
     });
     drawing::paint(tile, &board.drawings, place, inside.as_ref());
-    for token in &board.tokens {
-        let centre = |origin: f64, offset: f64, index: i64| {
+    let centre = |token: &Token| {
+        let at = |origin: f64, offset: f64, index: i64| {
             (origin + (offset + (index as f64 + 0.5) * board.size) * scale) as f32
         };
-        let x = centre(left, board.offset[0], token.cell[0]);
-        let y = centre(top, board.offset[1], token.cell[1]);
+        [
+            at(left, board.offset[0], token.cell[0]),
+            at(top, board.offset[1], token.cell[1]),
+        ]
+    };
+    for token in &board.tokens {
+        let [x, y] = centre(token);
         let radius = cell * 0.42;
+        let outside = |at: f32, edge: u32| at + cell < 0.0 || at - cell > edge as f32;
+        if outside(x, tile.width()) || outside(y, tile.height()) {
+            continue;
+        }
         let alpha = if token.down { 115 } else { 255 };
         if token.acting {
             disc(tile, x, y, radius * 1.16, &rgba(TURN, alpha));
@@ -298,8 +359,18 @@ pub(super) fn draw(tile: &mut Pixmap, board: &Board, [left, top, scale]: [f64; 3
         let side = if token.party { PARTY } else { OTHER };
         disc(tile, x, y, radius, &rgba(INK, alpha));
         disc(tile, x, y, radius * 0.92, &rgba(side, alpha));
+        if let Some(face) = &token.pixels {
+            disc(tile, x, y, radius * 0.84, &rgba(INK, alpha));
+            tokens::portrait(tile, face, [x, y], radius * 0.82, alpha);
+            continue;
+        }
         disc(tile, x, y, radius * 0.76, &rgba(INK, alpha));
-        if let Some(initial) = &token.initial {
+        let initial: Option<String> = token
+            .name
+            .as_ref()
+            .and_then(|name| name.chars().find(|c| c.is_alphanumeric()))
+            .map(|c| c.to_uppercase().collect());
+        if let Some(initial) = &initial {
             let size = radius * 0.95;
             let advance = text::measure(initial, size);
             text::line(
@@ -311,5 +382,17 @@ pub(super) fn draw(tile: &mut Pixmap, board: &Board, [left, top, scale]: [f64; 3
                 Style::Label([232, 230, 225]),
             );
         }
+    }
+    // Above every token, so a neighbour never covers a name.
+    for token in &board.tokens {
+        let Some(name) = &token.name else { continue };
+        let gap = board
+            .tokens
+            .iter()
+            .filter(|other| other.name.is_some() && other.cell[1] == token.cell[1])
+            .map(|other| (other.cell[0] - token.cell[0]).abs())
+            .filter(|squares| *squares > 0)
+            .min();
+        tokens::tag(tile, name, centre(token), cell, gap, token.down);
     }
 }

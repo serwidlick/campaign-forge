@@ -20,6 +20,35 @@ struct Pool {
     entries: VecDeque<Entry>,
 }
 
+/// Portraits at the size of a token, by the digest of their file. Moving one
+/// token must not decode every portrait on the board again. The digest is the
+/// whole key, so nothing here goes stale. Callers check permissions first.
+#[derive(Default)]
+pub(crate) struct FaceCache(Mutex<VecDeque<([u8; 32], Arc<Pixmap>)>>);
+
+impl FaceCache {
+    pub(crate) fn get(
+        &self,
+        digest: [u8; 32],
+        decode: impl FnOnce() -> Result<Pixmap, String>,
+    ) -> Pixels {
+        if let Ok(mut faces) = self.0.lock()
+            && let Some(at) = faces.iter().position(|(key, _)| *key == digest)
+            && let Some(hit) = faces.remove(at)
+        {
+            let face = hit.1.clone();
+            faces.push_front(hit);
+            return Ok(face);
+        }
+        let face = Arc::new(decode()?);
+        if let Ok(mut faces) = self.0.lock() {
+            faces.push_front((digest, face.clone()));
+            faces.truncate(64);
+        }
+        Ok(face)
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct DecodedCache(Mutex<Pool>);
 

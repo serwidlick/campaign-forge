@@ -157,7 +157,8 @@ impl Sources {
                     .map_err(|e| ItemIssue::new(item, "roster", e))?;
             }
             "battle" => {
-                let (map, board) = self.battle(item, &mut hash)?;
+                let (map, board) = self.battle(state, item, &mut hash, false)?;
+                layout["blankTokens"] = json!(board.blank());
                 let picture = self
                     .artwork(
                         state,
