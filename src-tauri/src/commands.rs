@@ -248,6 +248,41 @@ pub fn import_document(
     state.import_document(&source).map_err(to_command_error)
 }
 
+/// What a Roll20 game export on this disk holds. Nothing is written.
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn preview_roll20(source: String) -> CommandResult<crate::storage::Roll20Preview> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::storage::preview_roll20(Path::new(&source)).map_err(to_command_error)
+    })
+    .await
+    .map_err(|e| format!("Reading the export was interrupted: {e}"))?
+}
+
+/// Builds elements in the open campaign from a Roll20 game export on this
+/// disk. The archive is large, so it is read off the main thread.
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn import_roll20(
+    app: AppHandle,
+    source: String,
+    options: crate::storage::Roll20Options,
+    progress: tauri::ipc::Channel<crate::storage::Roll20Progress>,
+) -> CommandResult<crate::storage::Roll20Report> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state
+            .import_roll20(Path::new(&source), options, &mut |update| {
+                // A closed window only stops the reports, not the import.
+                let _ = progress.send(update);
+            })
+            .map_err(to_command_error)
+    })
+    .await
+    .map_err(|e| format!("The import was interrupted: {e}"))?
+}
+
 /// Text of a PDF or plain-text file anywhere on disk, page by page, for the
 /// import wizard. A text file is cut into pseudo-pages. Nothing is copied
 /// into the campaign; `import_document` does that.

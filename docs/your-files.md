@@ -92,6 +92,7 @@ The part between the `---` lines is YAML frontmatter. Keys the app knows:
 | `date`, `worldDate`, `scope`                                                       | journal   | Real date, in-world date, and `{ type, id }` where type is campaign, arc or session.                 |
 | `image`, `width`, `height`, `fit`, `scale`, `pins`, `routes`, `territories`, `fog` | map       | See [maps](maps.md). Pins, routes and territories each carry `shared`.                               |
 | `file`, `fileName`, `fileBytes`                                                    | document  | The PDF under `assets/docs/`.                                                                        |
+| `roll20Id`                                                                         | all       | Set by the [Roll20 import](importing-a-roll20-game.md) so a second import skips the element.         |
 
 Unknown keys are preserved, so other tools can add their own.
 

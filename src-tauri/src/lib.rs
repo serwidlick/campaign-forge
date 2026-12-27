@@ -68,6 +68,10 @@ pub fn run() {
             commands::read_document_text,
             commands::slice_document_pages,
             commands::save_document_text,
+            #[cfg(desktop)]
+            commands::preview_roll20,
+            #[cfg(desktop)]
+            commands::import_roll20,
             commands::search_elements,
             commands::list_conversations,
             commands::read_conversation,

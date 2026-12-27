@@ -29,6 +29,8 @@ pub(crate) mod fog;
 mod frontmatter;
 mod links;
 mod model;
+#[cfg(desktop)]
+mod roll20;
 pub(crate) mod scenes;
 mod search;
 mod slug;
@@ -50,6 +52,10 @@ pub use links::extract_links;
 pub(crate) use links::{element_target, looks_like_uuid};
 pub use model::{
     CampaignMeta, CampaignPatch, Element, ElementMeta, ElementSummary, Extra, SaveElementInput,
+};
+#[cfg(desktop)]
+pub use roll20::{
+    Roll20Options, Roll20Preview, Roll20Progress, Roll20Report, preview as preview_roll20,
 };
 pub use search::SearchHit;
 pub use trash::TrashedElement;

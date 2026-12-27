@@ -87,7 +87,7 @@ A **Document** is an element that carries a PDF: a rulebook, a handout, a letter
 
 Because it is an element you can @-mention it, open it beside a session with Ctrl+click, and share it with players as a handout.
 
-To build elements out of a PDF rather than just keep it, see [Importing a PDF](importing-a-pdf.md).
+To build elements out of a PDF rather than just keep it, see [Importing a PDF](importing-a-pdf.md). To bring in a game you run on Roll20, see [Importing a Roll20 game](importing-a-roll20-game.md).
 
 ## Finding things
 

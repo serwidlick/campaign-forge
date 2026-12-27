@@ -6,6 +6,7 @@ import {
   Eye,
   FileArchive,
   FileUp,
+  PackageOpen,
   Library,
   PanelsTopLeft,
   MonitorPlay,
@@ -102,6 +103,11 @@ const PlayerScreen = deferredPanel(
 const ImportPdfPanel = deferredPanel(() =>
   import("@/features/import/ImportPdfPanel").then((m) => m.ImportPdfPanel),
 );
+const ImportRoll20Panel = deferredPanel(() =>
+  import("@/features/import/ImportRoll20Panel").then(
+    (m) => m.ImportRoll20Panel,
+  ),
+);
 const ScenesPanel = deferredPanel(() =>
   import("@/features/scenes/ScenesPanel").then((m) => m.ScenesPanel),
 );
@@ -145,7 +151,14 @@ export function BibleScreen() {
   // ("Continue and host"); the request is consumed here so a later campaign
   // opens on its elements as usual.
   const [view, setView] = useState<
-    "elements" | "timeline" | "graph" | "journal" | "table" | "import" | "trash"
+    | "elements"
+    | "timeline"
+    | "graph"
+    | "journal"
+    | "table"
+    | "import"
+    | "roll20"
+    | "trash"
   >(() => useCampaignStore.getState().landing ?? "elements");
   const setLanding = useCampaignStore((s) => s.setLanding);
   useEffect(() => setLanding(null), [setLanding]);
@@ -565,6 +578,7 @@ export function BibleScreen() {
   const listKind = view === "elements" ? filter?.kind : undefined;
   const bibleActive =
     view === "import" ||
+    view === "roll20" ||
     (view === "elements" && listKind !== "map" && listKind !== "encounter");
   const seated = hosting?.players.length ?? 0;
 
@@ -824,6 +838,24 @@ export function BibleScreen() {
                   >
                     <FileUp size={14} />
                   </button>
+                  {inTauri && !isMobile && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setView((v) => (v === "roll20" ? "elements" : "roll20"))
+                      }
+                      title="Import a Roll20 game export"
+                      aria-label="Import a Roll20 game"
+                      aria-pressed={view === "roll20"}
+                      className={`rounded-md p-1.5 transition-colors ${
+                        view === "roll20"
+                          ? "bg-ember-500/25 text-ember-200"
+                          : "text-ink-400 hover:bg-ink-800 hover:text-ink-200"
+                      }`}
+                    >
+                      <PackageOpen size={14} />
+                    </button>
+                  )}
                 </div>
 
                 {newName !== null && (
@@ -1131,6 +1163,8 @@ export function BibleScreen() {
                   <GraphPanel />
                 ) : view === "import" ? (
                   <ImportPdfPanel onClose={() => setView("elements")} />
+                ) : view === "roll20" ? (
+                  <ImportRoll20Panel onClose={() => setView("elements")} />
                 ) : calendarOpen && view === "timeline" ? (
                   <CalendarSettings onClose={() => setCalendarOpen(false)} />
                 ) : view === "elements" && filter === null && !selected ? (

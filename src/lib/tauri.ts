@@ -37,6 +37,10 @@ import type {
   MessageRules,
   PlayerRecord,
   ImportedDocument,
+  Roll20Options,
+  Roll20Preview,
+  Roll20Progress,
+  Roll20Report,
   ImportedImage,
   NoteInput,
   PdfSlice,
@@ -190,6 +194,12 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
     return ipc<T>("table_gm_call", { command, args: args ?? {} });
   }
   return ipc<T>(command, args);
+}
+
+/** The archive and the campaign folder are both on this computer. */
+function requireCampaignHost(): void {
+  if (!inTauri || isMobile || remoteGm)
+    throw new Error("Import on the computer that holds the campaign.");
 }
 
 const sceneCapabilities = { playbackRevision };
@@ -583,6 +593,24 @@ export const storage = {
       from: from ?? null,
       to: to ?? null,
     });
+  },
+
+  /** What a Roll20 game export on this disk holds. Nothing is written. */
+  previewRoll20(source: string) {
+    requireCampaignHost();
+    return ipc<Roll20Preview>("preview_roll20", { source });
+  },
+
+  /** Builds elements in the open campaign from a Roll20 game export. */
+  importRoll20(
+    source: string,
+    options: Roll20Options,
+    onProgress: (update: Roll20Progress) => void,
+  ) {
+    requireCampaignHost();
+    const progress = new Channel<Roll20Progress>();
+    progress.onmessage = onProgress;
+    return ipc<Roll20Report>("import_roll20", { source, options, progress });
   },
 
   /** Pages `from`..`to` of a PDF anywhere on disk as a PDF of their own,

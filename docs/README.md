@@ -13,9 +13,10 @@ Campaign Forge stores your campaign in a folder you choose. You can prepare and 
 7. [Playing at the table](playing-at-the-table.md) covers hosting, sharing with players, running the table from another device, [controlling TVs and projectors](playing-at-the-table.md#controlling-tvs-and-projectors) and [preparing scenes](playing-at-the-table.md#prepare-and-switch-scenes).
 8. [The assistant](assistant.md): an optional AI helper with your own API key and permissions you control.
 9. [Importing a PDF](importing-a-pdf.md): build a campaign's elements from a module, a setting guide or your own notes.
-10. [Your files](your-files.md): the folder layout, frontmatter keys, backups and cloud drives.
-11. [Updates and releases](updates.md): how the app updates itself and how a release is made.
-12. [Troubleshooting](troubleshooting.md): firewall prompts, macOS "damaged", tables that do not appear.
+10. [Importing a Roll20 game](importing-a-roll20-game.md): turn an exported game into handouts, creatures and maps, with no AI involved.
+11. [Your files](your-files.md): the folder layout, frontmatter keys, backups and cloud drives.
+12. [Updates and releases](updates.md): how the app updates itself and how a release is made.
+13. [Troubleshooting](troubleshooting.md): firewall prompts, macOS "damaged", tables that do not appear.
 
 ## How the pieces fit together
 

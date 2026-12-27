@@ -164,6 +164,44 @@ export interface PdfSlice {
   bytes: number;
 }
 
+/** What a Roll20 game export holds (`src-tauri/src/storage/roll20.rs`). */
+export interface Roll20Preview {
+  title: string;
+  handouts: number;
+  characters: number;
+  maps: number;
+  cards: number;
+}
+
+/** Which parts of a Roll20 export to bring in. */
+export interface Roll20Options {
+  handouts: boolean;
+  characters: boolean;
+  maps: boolean;
+  cards: boolean;
+}
+
+export interface Roll20Progress {
+  done: number;
+  total: number;
+  /** The thing being written. */
+  label: string;
+}
+
+/** What a Roll20 import made. */
+export interface Roll20Report {
+  handouts: number;
+  characters: number;
+  maps: number;
+  cards: number;
+  /** Pictures copied into the campaign. */
+  images: number;
+  /** Things an earlier import of this export already made. */
+  existing: number;
+  /** Things left out, and why. */
+  notes: string[];
+}
+
 export interface ImportedImage {
   /** Path relative to the campaign root. */
   path: string;
