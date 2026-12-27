@@ -8,13 +8,30 @@ use tauri::Emitter;
 
 // This is only a routing hint. The host checks the saved source and the
 // precise revision change before it can replace a confirmed picture.
-pub(in crate::table) fn source_save_candidate(input: &SaveElementInput) -> bool {
+fn source_save_candidate(input: &SaveElementInput) -> bool {
     input.base_version.is_some()
         && input.extra.as_ref().is_none_or(|fields| {
             ["image", "combatants", "shared", "audience", "when"]
                 .iter()
                 .any(|&key| fields.contains_key(key))
         })
+}
+
+impl ScreenHub {
+    /// A combatant's page can lose its portrait without naming the field, so
+    /// ask the screens instead of the save.
+    pub(in crate::table) fn needs_source_save(&self, input: &SaveElementInput) -> bool {
+        source_save_candidate(input)
+            || (input.base_version.is_some()
+                && self.displays.lock().is_ok_and(|displays| {
+                    displays.slots.iter().any(|slot| {
+                        slot.item
+                            .as_ref()
+                            .and_then(|item| item.picture.as_ref())
+                            .is_some_and(|picture| picture.geometry.shows_token(&input.id))
+                    })
+                }))
+    }
 }
 
 pub(in crate::table) async fn save_scene_source<R: tauri::Runtime>(
@@ -212,7 +229,7 @@ pub(in crate::table::server) async fn remote_save<R: tauri::Runtime>(
     }
     let Save { input } = serde_json::from_value(args)
         .map_err(|e| ApiError(StatusCode::BAD_REQUEST, format!("bad arguments: {e}")))?;
-    let saved = if source_save_candidate(&input) {
+    let saved = if s.screen.needs_source_save(&input) {
         let owner = Controller::remote(&s, headers, who)?;
         save_scene_source(s.app.clone(), s.screen.clone(), Some(owner), input)
             .await

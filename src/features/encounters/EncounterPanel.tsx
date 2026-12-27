@@ -3,6 +3,7 @@ import {
   ArrowDownWideNarrow,
   ArrowUp,
   GripVertical,
+  MonitorUp,
   Play,
   Plus,
   RotateCcw,
@@ -21,8 +22,8 @@ import { BattleSection } from "@/features/battle/BattleSection";
 import { useElementDraft } from "@/features/bible/use-element-draft";
 import { Portrait } from "@/features/images/Portrait";
 import { portraitOf } from "@/features/images/portrait-model";
+import { isShared } from "@/features/player/player-model";
 import { CONDITIONS, signed } from "@/features/templates/dnd5e-model";
-import { audienceOf } from "@/features/table/players-model";
 import { storage } from "@/lib/tauri";
 import { elementLabel, type Element, type ElementSummary } from "@/lib/types";
 import { CanReveal } from "@/features/secrets/CanReveal";
@@ -42,8 +43,11 @@ import {
   readEncounter,
   removeCombatant,
   resetEncounter,
+  restrictedRow,
+  screenNameMatches,
   searchPeople,
   setBattleMap,
+  showAllOnScreen,
   shownOnScreen,
   sortByInitiative,
   startEncounter,
@@ -156,15 +160,29 @@ export function EncounterPanel({ element }: { element: Element }) {
     flush();
   }
 
+  // Display names typed for unticked combatants, by id. They are only saved,
+  // and only reach a TV, together with the tick.
+  const [aliases, setAliases] = useState<Record<string, string>>({});
+
+  function showAll() {
+    update((d) => showAllOnScreen(d, aliases), "immediate");
+    setAliases({});
+  }
+
   const { status, round, turn, combatants } = data;
   const standing = combatants.filter((c) => !c.down).length;
   const selected = combatants.filter(shownOnScreen).length;
   const linkedPages = useMemo(
     () =>
-      new Set(
-        elements.filter((page) => !("fog" in page)).map((page) => page.id),
+      new Map(
+        elements
+          .filter((page) => !("fog" in page))
+          .map((page) => [page.id, page]),
       ),
     [elements],
+  );
+  const canShowMore = combatants.some(
+    (c) => !shownOnScreen(c) && !restrictedRow(c),
   );
 
   return (
@@ -231,6 +249,12 @@ export function EncounterPanel({ element }: { element: Element }) {
           </Button>
         )}
       </div>
+
+      {!isShared(element) && status !== "done" && (
+        <p className="mt-2 text-xs text-ink-500">
+          Players get turn alerts when you share this encounter.
+        </p>
+      )}
 
       <BattleSection
         data={data}
@@ -345,23 +369,36 @@ export function EncounterPanel({ element }: { element: Element }) {
             </span>
           )}
         </h2>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={combatants.length < 2}
-          onClick={() => update(sortByInitiative, "immediate")}
-          title="Highest initiative first; blanks last"
-        >
-          <ArrowDownWideNarrow size={14} /> Sort by initiative
-        </Button>
+        <span className="flex flex-wrap justify-end gap-1">
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!canShowMore}
+            onClick={showAll}
+            title="Tick Show on screen for everyone who is not hidden. A TV showing this encounter changes at once."
+          >
+            <MonitorUp size={14} /> Show all on screen
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={combatants.length < 2}
+            onClick={() => update(sortByInitiative, "immediate")}
+            title="Highest initiative first; blanks last"
+          >
+            <ArrowDownWideNarrow size={14} /> Sort by initiative
+          </Button>
+        </span>
       </div>
 
       {combatants.length > 0 && (
         <p className="text-xs text-ink-400">
-          To use an alias, enter a <strong>Display name</strong> before ticking{" "}
-          <strong>Show on screen</strong>. Ticking saves the name and can show
-          it on TV immediately, even for a private page. Seated players still
-          see the usual names in a shared encounter.
+          <strong>Show on screen</strong> puts the name on the TV, and the
+          portrait on the battle map, even for a private page. It can appear
+          immediately. To use an alias, enter a <strong>Display name</strong>{" "}
+          before ticking. A name that is not the page’s own keeps the portrait
+          hidden. Seated players still see the usual names in a shared
+          encounter.
         </p>
       )}
       {combatants.length === 0 ? (
@@ -377,6 +414,13 @@ export function EncounterPanel({ element }: { element: Element }) {
               key={c.id}
               combatant={c}
               missingLink={c.element !== null && !linkedPages.has(c.element)}
+              page={c.element ? linkedPages.get(c.element) : undefined}
+              draftAlias={aliases[c.id]}
+              onDraftAlias={(alias) =>
+                setAliases(({ [c.id]: _, ...others }) =>
+                  alias === null ? others : { ...others, [c.id]: alias },
+                )
+              }
               index={i}
               current={status === "running" && i === turn}
               isFirst={i === 0}
@@ -433,6 +477,9 @@ function StatusPill({ status }: { status: EncounterData["status"] }) {
 function CombatantRow({
   combatant: c,
   missingLink,
+  page,
+  draftAlias,
+  onDraftAlias,
   index,
   current,
   isFirst,
@@ -451,6 +498,11 @@ function CombatantRow({
 }: {
   combatant: Combatant;
   missingLink: boolean;
+  /** The page this combatant stands for, when it is in the campaign. */
+  page?: ElementSummary;
+  /** A display name typed while unticked. */
+  draftAlias?: string;
+  onDraftAlias: (alias: string | null) => void;
   index: number;
   current: boolean;
   isFirst: boolean;
@@ -508,18 +560,15 @@ function CombatantRow({
   const show = shownOnScreen(c);
   // Keep an unticked alias local, including the last one for a quick undo.
   // Publish it with the checkbox so a live TV never flashes the usual name.
-  const [draftAlias, setDraftAlias] = useState<string | null>(null);
   const alias =
     (show ? null : draftAlias) ??
     (typeof c.screenName === "string" && c.screenName.trim()
       ? c.screenName
       : "");
   const label = alias.trim() || c.name.trim();
-  const restricted =
-    (c.hidden !== undefined && c.hidden !== false) ||
-    (c.shared !== undefined && c.shared !== true) ||
-    audienceOf({ audience: c.audience })?.length !== 0;
-  const issue = restricted
+  const masked =
+    !!page && !!portraitOf(page) && !screenNameMatches(label, page.name);
+  const issue = restrictedRow(c)
     ? "This combatant is hidden or restricted and won’t appear on the TV."
     : missingLink
       ? "The linked page is missing or protected."
@@ -771,7 +820,7 @@ function CombatantRow({
               const value = event.target.value;
               const screenName = value.trim() ? value : "";
               if (show) onChange({ screenName });
-              else setDraftAlias(screenName);
+              else onDraftAlias(screenName);
             }}
             className="w-40 min-w-0 max-w-full rounded-md border border-ink-700 bg-ink-950 px-2 py-1 text-ink-100 outline-none placeholder:text-ink-400 focus:border-ember-500"
           />
@@ -784,7 +833,7 @@ function CombatantRow({
             checked={show}
             onChange={(event) => {
               const checked = event.target.checked;
-              setDraftAlias(checked ? null : alias);
+              onDraftAlias(checked ? null : alias);
               onChange(
                 {
                   showOnScreen: checked,
@@ -796,7 +845,16 @@ function CombatantRow({
           />
           Show on screen
         </label>
-        {show && issue && <span className="text-amber-300">{issue}</span>}
+        {show && issue ? (
+          <span className="text-amber-300">{issue}</span>
+        ) : (
+          show &&
+          masked && (
+            <span className="text-ink-300">
+              The portrait stays off the TV because this is not the page’s name.
+            </span>
+          )
+        )}
       </div>
     </li>
   );

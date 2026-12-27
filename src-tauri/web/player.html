@@ -7,6 +7,7 @@
     <link rel="icon" href="/icon.png" />
     <link rel="stylesheet" href="/site/scrollbars.css" />
     <link rel="stylesheet" href="/site/tips.css" />
+    <link rel="stylesheet" href="/turn-alert.css" />
     <meta name="theme-color" content="#15171d" />
     <script>
       // The saved theme before first paint, so the page never flashes the
@@ -363,45 +364,10 @@
         --table-presence-inset-top: 52px;
       }
       :root {
-        /* A field reached with the keyboard stops clear of them. */
-        scroll-padding: max(
-            var(--table-presence-inset-top),
-            var(--table-presence-top, 0px)
-          )
-          0 var(--table-presence-bottom, 0px);
-      }
-      /* The bubbles say how much of their edge they take: leave it free, so
-         they never sit on a button. The bar above them keeps its width. */
-      #table {
-        padding: 0 var(--table-presence-right, 0)
-          var(--table-presence-bottom, 0) var(--table-presence-left, 0);
-      }
-      /* Along the top or bottom, the page scrolls behind a strip of its own
-         colour rather than between the bubbles. */
-      #table::before,
-      #table::after {
-        content: "";
-        position: fixed;
-        left: 0;
-        right: 0;
-        z-index: 1;
-        background: var(--ink-900);
-      }
-      #table::before {
-        top: 0;
-        height: var(--table-presence-top, 0);
-      }
-      #table::after {
-        bottom: 0;
-        height: var(--table-presence-bottom, 0);
+        /* A field reached with the keyboard stops clear of the bar. */
+        scroll-padding-top: var(--table-presence-inset-top);
       }
       header.bar {
-        margin: 0 calc(0px - var(--table-presence-right, 0px))
-          max(
-            0px,
-            var(--table-presence-top, 0px) - var(--table-presence-inset-top)
-          )
-          calc(0px - var(--table-presence-left, 0px));
         position: sticky;
         top: 0;
         z-index: 2;
@@ -442,6 +408,12 @@
         border-bottom: 1px solid rgba(var(--ember-rgb), 0.4);
         color: var(--ember-200);
         font-size: 13px;
+      }
+      /* Stays under the bar, whatever is open and however far down. */
+      #turn-alert {
+        position: sticky;
+        top: var(--table-presence-inset-top, 0px);
+        z-index: 1;
       }
       .notice button.mini {
         margin-left: 8px;
@@ -746,6 +718,77 @@
         margin: 6px 0 0;
         font-size: 13px;
         color: #f2c14e;
+      }
+      .turn-order h2 {
+        margin: 22px 0 8px;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--ink-500);
+      }
+      .turn-order h2 span {
+        margin-left: 8px;
+        font-weight: 400;
+        color: var(--ink-400);
+      }
+      .turn-order ol {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        border: 1px solid var(--ink-800);
+        border-radius: 10px;
+        overflow: hidden;
+        background: var(--ink-900);
+      }
+      .turn-order li {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px 10px;
+        padding: 10px 12px;
+        font-size: 15px;
+      }
+      .turn-order li + li {
+        border-top: 1px solid var(--ink-800);
+      }
+      .turn-order li.acting {
+        background: rgba(var(--ember-rgb), 0.12);
+      }
+      .turn-order li.acting .name {
+        font-weight: 600;
+      }
+      .turn-order li.down {
+        opacity: 0.55;
+      }
+      .turn-order li.down .name {
+        text-decoration: line-through;
+      }
+      .turn-order .initiative {
+        width: 28px;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        color: var(--ink-400);
+      }
+      .turn-order .name {
+        min-width: 0;
+        max-width: calc(100% - 38px);
+        overflow-wrap: anywhere;
+      }
+      .turn-order .note {
+        font-size: 12px;
+        color: var(--ink-400);
+      }
+      .turn-order .now {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--ember-300);
+      }
+      .turn-order .condition {
+        padding: 2px 8px;
+        border: 1px solid var(--ink-700);
+        border-radius: 999px;
+        font-size: 12px;
+        color: var(--ink-200);
+        overflow-wrap: anywhere;
       }
       .map .pin-label {
         position: absolute;
@@ -1684,6 +1727,8 @@
              row, once the host has sent a safety frame. -->
       </header>
       <div id="notice" class="notice" hidden></div>
+      <!-- "You're up" and "you're next" (src/lib/turn-banner.js). -->
+      <div id="turn-alert"></div>
       <div id="list-view">
         <div class="list-head">
           <h2>What do we know?</h2>
@@ -2289,6 +2334,7 @@
           stopGames();
           feedStash({ delta: { reset: true } });
           stopSafety();
+          stopTurns();
           stopTheories();
           renderRoster();
           try {
@@ -2672,6 +2718,53 @@
           safetyWaiting = null;
         }
 
+        // ---- Turn alerts --------------------------------------------------
+        // Worked out here from the shared encounters (src/lib/turn-alert.js).
+        // Loaded before the first frame, which is the one that must not buzz;
+        // without it the page works as it did.
+        var turns = null;
+        var unmountTurns = [];
+        async function startTurns(token) {
+          try {
+            const [model, view, haptics] = await Promise.all([
+              import("/turn-alert.js"),
+              import("/turn-banner.js"),
+              import("/presence/haptics.js"),
+            ]);
+            if (token !== state.token || turns) return;
+            turns = new model.TurnAlerts({
+              buzz: haptics.haptic,
+              buzzing: haptics.setHapticsEnabled,
+            });
+            unmountTurns = [
+              view.mountTurnBanner({
+                parent: $("turn-alert"),
+                alerts: turns,
+                onOpen: function (id) {
+                  openElement(id, false, true);
+                },
+              }),
+              view.mountTurnSettings({
+                parent: bar,
+                before: $("leave"),
+                alerts: turns,
+              }),
+            ];
+          } catch (e) {}
+        }
+        function ownPage(id) {
+          var page = byId(id);
+          return !!page && ownsSheet(page);
+        }
+        function stopTurns() {
+          if (turns) turns.dispose();
+          turns = null;
+          unmountTurns.forEach(function (unmount) {
+            unmount();
+          });
+          unmountTurns = [];
+        }
+
         // ---- Theories -----------------------------------------------------
         // The party's board as a list (src/lib/theories/page.js), served by
         // the host and loaded once the GM has it on for players. Until then
@@ -2994,6 +3087,7 @@
             var socket;
             try {
               if (!state.marks) await startMarks(token);
+              if (!turns) await startTurns(token);
               if (!state.search) await startSearch(token);
               var module = await import("/table-live.js");
               var auth = await json("/api/live/ticket", {
@@ -3078,6 +3172,7 @@
                     openElement(state.openId, true);
                   }
                 }
+                if (turns) turns.receive(v, state.elements, ownPage);
                 feedStash(v);
                 feedTheories(v);
                 // Frames arrive in order and each socket starts with the
@@ -3137,6 +3232,7 @@
               if (chat) chat.connected(false);
               if (games) games.connected(false);
               if (safety) safety.connected(false);
+              if (turns) turns.connected(false);
               if (theories) theories.connected(false);
             } finally {
               if (socket) socket.close();
@@ -3750,6 +3846,7 @@
           }
           var board = el.type === "encounter" ? boardOf(el) : null;
           if (board) renderMap(board, r);
+          if (el.type === "encounter") renderOrder(el, r);
           if (!myNote && el.body && el.body.trim()) {
             var body = document.createElement("div");
             body.className = "body";
@@ -5842,6 +5939,66 @@
             tokens: tokens,
             encounter: el.id,
           };
+        }
+
+        // The turn order of a shared encounter, read-only, as the app shows it
+        // (EncounterOrderView.tsx).
+        function renderOrder(el, reader) {
+          var rows = (Array.isArray(el.combatants) ? el.combatants : []).filter(
+            isObj,
+          );
+          if (!rows.length) return;
+          var running = el.status === "running";
+          // `turn: null` means a hidden combatant is acting: mark nobody.
+          var acting =
+            running && el.turn !== null
+              ? clamp(num(el.turn, 0), 0, rows.length - 1)
+              : -1;
+          var box = h("section", "turn-order");
+          var title = h("h2", null, "Turn order");
+          if (running)
+            title.append(
+              " ",
+              h("span", null, "Round " + Math.max(1, num(el.round, 1))),
+            );
+          var list = h("ol");
+          rows.forEach(function (c, i) {
+            var down = c.down === true;
+            var row = h("li", down ? "down" : "");
+            if (i === acting) {
+              row.classList.add("acting");
+              row.setAttribute("aria-current", "step");
+            }
+            var initiative = num(c.initiative, null);
+            row.append(
+              h("span", "initiative", initiative === null ? "—" : initiative),
+            );
+            var page = c.element ? byId(c.element) : null;
+            var name = h(
+              page ? "a" : "span",
+              "name",
+              typeof c.name === "string" ? c.name : "",
+            );
+            if (page) {
+              name.href = "#";
+              name.onclick = function (ev) {
+                ev.preventDefault();
+                openElement(page.id);
+              };
+            }
+            row.append(name);
+            if (i === acting) row.append(h("span", "now", "Turn"));
+            if (down) row.append(h("span", "note", "down"));
+            (Array.isArray(c.conditions) ? c.conditions : []).forEach(
+              function (condition) {
+                if (typeof condition === "string")
+                  row.append(h("span", "condition", condition));
+              },
+            );
+            list.append(row);
+          });
+          box.append(title, list);
+          reader.append(box);
         }
 
         // What the GM drew on the map: a see-through fill under a round-ended

@@ -12,6 +12,7 @@ mod fog;
 mod live_edit;
 mod media;
 mod observer;
+mod pieces;
 mod playback;
 mod pointer;
 mod renewal;
@@ -26,7 +27,7 @@ pub(super) use media::remote_library;
 pub(super) use observer::remote_watch;
 pub(in crate::table) use observer::{Watch, read_asset, watch_screen};
 use pointer::Pointer;
-pub(in crate::table) use source_save::{patch_campaign, save_scene_source, source_save_candidate};
+pub(in crate::table) use source_save::{patch_campaign, save_scene_source};
 pub(super) use source_save::{remote_patch, remote_save};
 #[cfg(test)]
 mod tests;
@@ -316,6 +317,9 @@ struct Presentation {
 #[derive(Serialize)]
 struct Motion {
     previous: u64,
+    /// The same picture, as a GM's monitor numbers it.
+    #[serde(skip)]
+    edition: u64,
     #[serde(flatten)]
     transform: Value,
 }
@@ -340,13 +344,17 @@ struct Session {
     dimensions: Option<[u32; 2]>,
     frame_key: String,
     motion: Option<Motion>,
+    pieces: pieces::Pieces,
     pointer: Pointer,
     pointer_changed: watch::Sender<()>,
     last_confirmed: Option<String>,
     last_paint: Option<LastPaint>,
     failed: bool,
     changed: watch::Sender<()>,
+    // The picture this TV confirms. Turns and moves it draws on that picture
+    // count as swaps, and only a GM sees them as new revisions.
     revision: u64,
+    swaps: u64,
     phase: Phase,
     // The same timer covers both the code entry and the GM's approval.
     deadline: Instant,
@@ -387,6 +395,7 @@ impl Session {
             dimensions: None,
             frame_key: String::new(),
             motion: None,
+            pieces: Default::default(),
             pointer: Pointer::default(),
             pointer_changed: watch::channel(()).0,
             last_confirmed: None,
@@ -394,6 +403,7 @@ impl Session {
             failed: false,
             changed: watch::channel(()).0,
             revision: 0,
+            swaps: 0,
             phase: Phase::Idle,
             deadline: now,
             token: None,
@@ -413,6 +423,13 @@ impl Session {
         }
     }
 
+    /// The revision a GM's commands and monitor work with. It moves on every
+    /// visible change, so a tool, an approval or a second press made for the
+    /// turn before never applies to this one.
+    fn edition(&self) -> u64 {
+        self.revision + self.swaps
+    }
+
     fn advance(&mut self) {
         self.advance_frame(None);
     }
@@ -424,11 +441,13 @@ impl Session {
         } else {
             self.update_visual(|s| s.visual.advance_picture());
         }
-        self.revision += 1;
+        self.revision = self.edition() + 1;
+        self.swaps = 0;
         self.revealing = false;
         self.source_confirmed = false;
         self.motion = None;
         self.fade = false;
+        self.pieces = Default::default();
         self.pointer = Pointer::default();
         self.frame_key = Uuid::new_v4().to_string();
         self.sent = None;
@@ -560,7 +579,7 @@ impl Session {
             table_marks: self.table_marks,
             motion_frame: picture.is_some_and(|p| p.motion_frame),
             pairing_revision: self.approved_at,
-            last_paint: self.last_paint.clone(),
+            last_paint: self.painted(),
             live_eligibility: picture
                 .filter(|_| display == "showing")
                 .map(|p| p.live_eligibility()),
@@ -571,7 +590,7 @@ impl Session {
             failed: self.failed,
             retry_paint: self.can_retry_paint(),
             target,
-            revision: self.revision,
+            revision: self.edition(),
             phase: self.phase,
             display,
             title: self.item.as_ref().map(|p| p.title.clone()),
@@ -587,9 +606,9 @@ impl Session {
             && self.phase == Phase::Connected
             && cmd
                 .revision
-                .is_some_and(|r| r >= self.approved_at && r <= self.revision);
+                .is_some_and(|r| r >= self.approved_at && r <= self.edition());
         if cmd.epoch.as_deref() != Some(epoch)
-            || (!can_blank && cmd.revision != Some(self.revision))
+            || (!can_blank && cmd.revision != Some(self.edition()))
         {
             return Err(STALE.into());
         }
@@ -849,6 +868,7 @@ impl ScreenHub {
             }
             Ok(slots)
         };
+        let version = state.version();
         let previous = self.change(|displays, _| {
             let slots = recipients(displays)?;
             if !updating {
@@ -864,9 +884,11 @@ impl ScreenHub {
                 item.picture.clone().ok_or(STALE)?,
                 item.fingerprint.clone(),
                 cmd.moving && slots.iter().all(|i| displays.slots[*i].can_scale),
+                slots
+                    .iter()
+                    .all(|i| displays.slots[*i].checked_picture(version)),
             )))
         })?;
-        let version = state.version();
         let plan = if updating {
             None
         } else {
@@ -875,6 +897,7 @@ impl ScreenHub {
         let mut picture = None;
         let mut change = None;
         let mut public_turn_changed = false;
+        let mut stepped = false;
         let mut data = None;
         let card_approvals = Arc::new(
             cmd.scene
@@ -885,7 +908,8 @@ impl ScreenHub {
         );
         let (title, text, whole_body, fingerprint) = match (&cmd.id, &cmd.message, &cmd.scene) {
             (None, None, Some(scene)) => {
-                let (frame, whole_body, fingerprint) = if let Some((old, proof, moving)) = previous
+                let (frame, whole_body, fingerprint) = if let Some((old, proof, moving, checked)) =
+                    previous
                 {
                     if cmd.scene_step.is_some() {
                         if &old.scene != scene {
@@ -899,14 +923,27 @@ impl ScreenHub {
                             return Err(STALE.into());
                         }
                     }
-                    let result = match Picture::prepare_live(
-                        state,
-                        scene,
-                        &old,
-                        &proof,
-                        moving,
-                        cmd.scene_step.as_ref(),
-                    ) {
+                    // Every turn of this picture is already laid out. Only
+                    // its sources need a check, and not again within the
+                    // few seconds that a TV's own check covers.
+                    let turn = cmd
+                        .scene_step
+                        .as_ref()
+                        .and_then(|step| old.stepped(step))
+                        .filter(|_| checked || old.valid(state, &proof));
+                    stepped = turn.is_some();
+                    let prepared = match turn {
+                        Some(turn) => Ok((turn, old.whole_body, proof.clone())),
+                        None => Picture::prepare_live(
+                            state,
+                            scene,
+                            &old,
+                            &proof,
+                            moving,
+                            cmd.scene_step.as_ref(),
+                        ),
+                    };
+                    let result = match prepared {
                         Ok(frame) => frame,
                         Err(share::scene::RenderError::Rejected(issue)) if cmd.scene_checks => {
                             // No slot has changed yet. Only let the GM continue
@@ -950,7 +987,7 @@ impl ScreenHub {
                     Picture::prepare(state, scene)?
                 };
                 if inspecting || matches!(cmd.action, Action::Preview) {
-                    data = Some(BASE64_STANDARD.encode(&frame.png));
+                    data = Some(BASE64_STANDARD.encode(frame.png()));
                 }
                 picture = Some(Arc::new(frame));
                 (scene.name.clone(), String::new(), whole_body, fingerprint)
@@ -974,6 +1011,21 @@ impl ScreenHub {
         if !updating {
             self.refresh_variants(state, true)?;
         }
+        if matches!(cmd.action, Action::Preview) {
+            // Draw the small copies of the current pictures before the lock.
+            let live = self.change(|displays, _| {
+                let live = |s: &Session| s.item.as_ref()?.picture.clone();
+                Ok(displays.slots.iter().filter_map(live).collect::<Vec<_>>())
+            })?;
+            for picture in live {
+                picture.thumbnail();
+            }
+        }
+        let pieces = picture
+            .as_deref()
+            .filter(|_| scoped && cmd.scene_step.is_some())
+            .map(|picture| self.pack_pieces(picture))
+            .unwrap_or_default();
         self.check_campaign(state)?;
         let _seat = check_seat()?;
         self.change(|displays, now| {
@@ -1039,7 +1091,7 @@ impl ScreenHub {
                         (
                             i,
                             s.token.as_ref(),
-                            s.revision,
+                            s.edition(),
                             cmd.scene.as_ref().and(s.dimensions),
                             displays.last_copy(i, target),
                             (s.countdowns.seq, &s.countdowns.clocks),
@@ -1073,7 +1125,7 @@ impl ScreenHub {
                             let slot = &displays.slots[i];
                             let live = slot.item.as_ref()?.picture.as_ref()?;
                             (slot.ack == Some(slot.revision))
-                                .then(|| (i + 1, live.thumbnail.clone()))
+                                .then(|| (i + 1, live.thumbnail().to_owned()))
                         })
                         .collect();
                     status.preview = Some(Preview {
@@ -1143,11 +1195,18 @@ impl ScreenHub {
                         .card_approvals
                         .clone();
                 }
-                displays.slots[i].present_frame(&item, updating, scoped, now);
-                if public_turn_changed {
-                    displays.slots[i].trigger_turn(&mut cue_at);
+                let slot = &mut displays.slots[i];
+                let fresh = pieces.get(i).and_then(Option::as_ref);
+                if slot.swap_pieces(&item, fresh, true) {
+                    // The next press can rely on the check made for this one.
+                    slot.output.checked_version = stepped.then_some(version);
+                } else {
+                    slot.present_frame(&item, updating, scoped, now);
+                    slot.fade = fade;
                 }
-                displays.slots[i].fade = fade;
+                if public_turn_changed {
+                    slot.trigger_turn(&mut cue_at);
+                }
             }
             if let Some(timer) = timer {
                 displays.restore_timer(timer);

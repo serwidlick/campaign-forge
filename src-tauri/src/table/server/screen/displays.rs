@@ -40,7 +40,7 @@ impl Displays {
 
     // Slot revisions never reset, including across a disconnect and reuse.
     pub(super) fn group_revision(&self) -> u64 {
-        self.slots.iter().map(|s| s.revision).sum()
+        self.slots.iter().map(Session::edition).sum()
     }
 
     // Mirror LiveCopies: a spare TV only protects this layout after paint.

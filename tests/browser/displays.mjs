@@ -89,7 +89,7 @@ async function show(
   return receipt(target, "showing");
 }
 async function centre(page) {
-  return page.locator("#picture img").evaluate((image) => {
+  return page.locator("#picture > *").evaluate((image) => {
     const ctx = document.createElement("canvas").getContext("2d");
     ctx.drawImage(image, -image.naturalWidth / 2, -image.naturalHeight / 2);
     return Array.from(ctx.getImageData(0, 0, 1, 1).data).slice(0, 3);
@@ -389,7 +389,7 @@ try {
   await send("blank", 0);
   await Promise.all([receipt(1, "blank"), receipt(2, "blank")]);
   for (const screen of [left, right])
-    assert.equal(await screen.locator("#picture img").count(), 0);
+    assert.equal(await screen.locator("#picture > *").count(), 0);
   assert.deepEqual(errors, []);
   console.log(
     "Two browsers confirmed rapid route sharing, stale frame retries, simultaneous turn and map edits, saved geometry edits, category selection, fog exclusions, a shared live pan, mid-update disconnect and Blank on recovery.",

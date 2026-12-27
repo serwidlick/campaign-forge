@@ -14,7 +14,7 @@ pub(super) mod pack;
 mod pixels;
 #[cfg(desktop)]
 mod probe;
-pub(crate) use pixels::DecodedCache;
+pub(crate) use pixels::{DecodedCache, FaceCache};
 mod records;
 pub(crate) use records::save_beat_ids;
 mod references;
@@ -46,6 +46,7 @@ use super::{AppState, DiskChanges, OpenCampaign, frontmatter, slug::slugify};
 pub(super) use media::source_digest;
 pub use media::{
     asset_digest, decode, matches_screen_media, read_media, read_player_asset, read_source,
+    screen_media_digests,
 };
 
 const SCENES: &str = "scenes";
