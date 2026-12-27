@@ -2,11 +2,10 @@ import { getVersion } from "@tauri-apps/api/app";
 import { useEffect, useState } from "react";
 
 import { useUpdateStore } from "./updater";
-import { WhatsNewPanel } from "./WhatsNewPanel";
+import { WhatsNewButton } from "./WhatsNewButton";
 
 /** "Campaign Forge 0.1.0 · What's new · Check for updates", for the footer. */
 export function VersionLine() {
-  const [reading, setReading] = useState(false);
   const [version, setVersion] = useState<string | null>(null);
   const phase = useUpdateStore((s) => s.phase);
   const upToDate = useUpdateStore((s) => s.upToDate);
@@ -35,14 +34,7 @@ export function VersionLine() {
     <span>
       Campaign Forge {version ?? ""}
       {" · "}
-      <button
-        type="button"
-        onClick={() => setReading(true)}
-        className="text-ink-300 hover:text-ember-300"
-      >
-        What’s new
-      </button>
-      {reading && <WhatsNewPanel close={() => setReading(false)} />}
+      <WhatsNewButton className="text-ink-300 hover:text-ember-300" />
       {" · "}
       <button
         type="button"

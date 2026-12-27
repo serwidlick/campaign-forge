@@ -4,7 +4,7 @@
 
 A few seconds after launch, and every few hours after that, the app asks GitHub Releases whether a newer version exists. If one does, a strip appears across the top: **Install and restart** downloads it, installs it and reopens the app. The cross dismisses it until the next version. The welcome screen also has a **Check for updates** link next to the version number.
 
-**What’s new**, beside that link, lists what changed in each version. It works offline. When an update is offered, **What’s new** on the strip shows what it brings before you install it.
+**What’s new**, beside that link, lists what changed in each version. It works offline. The Android app has it on its first screen too, on phones and TVs. When an update is offered, **What’s new** on the strip shows what it brings before you install it.
 
 Updates are signed. The app installs a package only when its signature matches the key built into the app, so a tampered download is refused.
 

@@ -34,7 +34,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - The **party stash** holds shared loot and coins that players claim onto their sheets.
 - **Safety tools**: anyone can pause the table without the app showing who asked, and the group's lines and veils are in reach.
 - Players can search the pages shared with them, and see which are new or updated.
-- **What’s new** on the welcome screen shows this list in the app, and the update strip shows what a new version brings before you install it.
+- **What’s new** on the welcome screen shows this list in the app, on Android too. On a computer, the update strip also shows what a new version brings before you install it.
 - The Android app has a layout for Android TV and Google TV that works with the remote.
 
 ### Improved
