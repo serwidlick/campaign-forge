@@ -45,7 +45,7 @@ If the GM moved to another network, such as a phone hotspot, the player's device
 - **In a browser at `forge.local`**, wait. The page reconnects when the name points to the new address.
 - **In a browser at a number address**, such as `192.168.1.20`, scan the new code or open `forge.local`. The page says so after 30 seconds. The browser counts as a new device there, so the GM may have to pair it again.
 
-If it is only one phone that keeps dropping out, its screen probably locked. In the Android app, tick [**Keep the screen on at the table**](playing-at-the-table.md#phones-and-tablets). In a browser, set a longer screen timeout on the phone.
+If it is only one phone that keeps dropping out, its screen probably locked. In the Android app, switch on [**Keep the screen on at the table**](playing-at-the-table.md#phones-and-tablets). In a browser, set a longer screen timeout on the phone.
 
 ## The update banner never appears
 

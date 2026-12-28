@@ -63,7 +63,7 @@ The iOS build is still being set up on another branch. When it lands, use the sa
 - **The logind lock covers `sleep` only.** KDE reads an `idle` lock as "keep the display on".
 - **Known limit.** From systemd 257 a logind lock may also refuse a **Sleep** the user chose, on desktops that use it. GNOME is not affected.
 - **Windows is asked again when the display comes on.** It drops the request when the user chooses to sleep, so a request made once would be gone after a dinner break while the panel still said it was on. The display coming on means somebody is there. A resume alone does not: a laptop can wake by itself in a bag. macOS and Linux keep their locks through a sleep.
-- **The player's setting** is under a gear beside **Leave table**, since the player view had no menu. It shows only where `campaignForgeAwake` exists.
+- **The player's setting** is in the **At the table** sheet on a phone. On a tablet it is under a gear beside **Leave table**, since the shared player view had no menu. It shows only where `campaignForgeAwake` exists.
 - **Both settings** are in `localStorage`, like the backup reminder in the same panel.
 
 ## Order of work
