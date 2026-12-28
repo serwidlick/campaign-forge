@@ -98,6 +98,13 @@ impl State {
         }
     }
 
+    /// Whether a place on a map is lit up, which has to move with the map.
+    pub(in super::super) fn highlights(&self) -> bool {
+        let now = playback::clock();
+        let lit = |a: &Active| a.cue.family() == Some(scenes::VisualFamily::Highlight);
+        self.active.iter().any(|a| lit(a) && !a.expired(now))
+    }
+
     pub(in super::super) fn visual_asset(&self, seq: u64) -> Option<Bytes> {
         self.active
             .iter()

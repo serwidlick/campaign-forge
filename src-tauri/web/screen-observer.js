@@ -8,6 +8,7 @@ export function observeDisplay(
 ) {
   const { performance } = window;
   let output, picture, feedback, paintedRevision;
+  let dragging = false;
   let received = 0,
     feedbackAt = 0;
   let monitor, redrawTimer;
@@ -231,6 +232,7 @@ export function observeDisplay(
           report();
           continue;
         }
+        await dragPause(attempt.signal);
         if (attempt.signal.aborted) return;
         try {
           await paint(attempt, { frame: output.frame });
@@ -245,6 +247,15 @@ export function observeDisplay(
       void failedPaint(attempt, output?.revision);
     } finally {
       attempt.moving = false;
+    }
+  }
+  // The host sends a TV only what a drag changes. A monitor reads the whole
+  // picture, so it waits for the map to rest, or a moment at most.
+  async function dragPause(signal) {
+    for (let waits = 0; dragging && waits < 3 && !signal.aborted; waits++) {
+      const { revision } = output;
+      await new Promise((resolve) => window.setTimeout(resolve, 200));
+      dragging &&= output?.revision !== revision;
     }
   }
   async function poster(attempt) {
@@ -336,7 +347,10 @@ export function observeDisplay(
     if (data === output) return overlays();
     const previous = output;
     output = data;
+    const last = received;
     received = performance.now();
+    if (data?.revision !== previous?.revision)
+      dragging = data?.cameraOnly === true && received - last < 250;
     if (data?.state !== "present") {
       clear();
       report();

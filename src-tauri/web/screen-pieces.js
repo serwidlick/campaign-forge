@@ -1,7 +1,9 @@
 // A picture with a battle map or a turn order can arrive in pieces: a still
 // picture, and small sprites for the tokens, tags and turn marks on it. A turn
-// or a move then only says where they go. share/scene/stage.rs makes both, and
-// draws the same thing for a screen that cannot.
+// or a move then only says where they go. When the GM drags a map, this slides
+// the still picture and gets only the parts that came into view. The host makes
+// all of it in share/scene/stage.rs and change.rs, and draws the same thing for a
+// screen that cannot.
 
 // The private PNG chunk "cfPc". Every other reader of the picture skips it.
 const piecesChunk = 0x63665063;
@@ -35,11 +37,13 @@ export async function openPieces(window, still, layout, animated) {
     height = still.naturalHeight;
   const [canvas, context] = surface(width, height);
   Object.assign(canvas, { naturalWidth: width, naturalHeight: height });
-  const [base, copy] = surface(width, height);
-  copy.drawImage(still, 0, 0);
+  const [base, under] = surface(width, height);
+  under.drawImage(still, 0, 0);
   // Every sprite of this picture by number, as a part of a decoded sheet.
   const sprites = new Map();
-  let { tag, items } = layout;
+  let { tag, items, base: name } = layout;
+  // The host counts the changes to the still picture of this screen.
+  let number = 0;
   // How far each moving token still is from its place.
   let offsets = new Map();
   let frame;
@@ -53,23 +57,50 @@ export async function openPieces(window, still, layout, animated) {
     return [canvas, context];
   }
 
-  async function learn({ sheet, sprites: places }) {
-    const data =
-      typeof sheet === "string"
-        ? Uint8Array.from(window.atob(sheet), (c) => c.charCodeAt(0))
-        : sheet;
-    const url = URL.createObjectURL(new Blob([data], { type: "image/png" }));
+  // Decode an image and use it at once. It can lose its decoded pixels while
+  // it is not on the page.
+  async function decoded(data) {
+    let bytes = data;
+    if (typeof data === "string") {
+      const text = window.atob(data);
+      bytes = new Uint8Array(text.length);
+      for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+    }
+    const type = bytes[0] === 0xff ? "image/jpeg" : "image/png";
+    const url = URL.createObjectURL(new Blob([bytes], { type }));
     try {
       const image = new Image();
       image.src = url;
       await image.decode();
-      // An image can lose its decoded pixels while it is not on the page.
-      const [kept, context] = surface(image.naturalWidth, image.naturalHeight);
-      context.drawImage(image, 0, 0);
-      for (const [id, ...place] of places) sprites.set(id, [kept, ...place]);
+      return image;
     } finally {
       URL.revokeObjectURL(url);
     }
+  }
+
+  async function learn({ sheet, sprites: places }) {
+    const image = await decoded(sheet);
+    const [kept, context] = surface(image.naturalWidth, image.naturalHeight);
+    context.drawImage(image, 0, 0);
+    for (const [id, ...place] of places) sprites.set(id, [kept, ...place]);
+  }
+
+  // Slide the maps that moved, then put the new parts on top. Both leave
+  // nothing of what was there, because the picture can be see-through.
+  function change({ shift, patches }, images) {
+    for (const [x, y, w, h, dx, dy] of shift) {
+      under.save();
+      under.beginPath();
+      under.rect(x, y, w, h);
+      under.clip();
+      under.globalCompositeOperation = "copy";
+      under.drawImage(base, x, y, w, h, x + dx, y + dy, w, h);
+      under.restore();
+    }
+    patches.forEach(([x, y, w, h], n) => {
+      under.clearRect(x, y, w, h);
+      under.drawImage(images[n], x, y, w, h);
+    });
   }
 
   // Where a piece is now. The number 0 is the still picture itself.
@@ -136,10 +167,19 @@ export async function openPieces(window, still, layout, animated) {
   }
 
   function move(next) {
-    // Start from where a token is drawn, even halfway through a move.
+    // Start from where a token is drawn, even halfway through a move. A token
+    // stays on its place of a map that slides, and never glides on one that
+    // changed all over.
+    const { shift = [], patches = [] } = next.still ?? {};
     const seen = new Map();
-    for (const item of items)
-      if (item[0] && item[3]) seen.set(item[3] + ":" + item[0], placed(item));
+    for (const item of items) {
+      if (!item[0] || !item[3] || (patches.length && !shift.length)) continue;
+      const [x, y, w, h] = placed(item);
+      const middle = [x + w / 2, y + h / 2, 0, 0];
+      const under = shift.find((frame) => crosses(frame, middle));
+      const [dx, dy] = under?.slice(4) ?? [0, 0];
+      seen.set(item[3] + ":" + item[0], [x + dx, y + dy]);
+    }
     if (frame !== undefined) window.cancelAnimationFrame(frame);
     frame = undefined;
     ({ tag, items } = next);
@@ -163,11 +203,25 @@ export async function openPieces(window, still, layout, animated) {
     get tag() {
       return tag;
     },
-    /** False when a sprite is missing and the picture is needed again. */
+    get still() {
+      return number;
+    },
+    /** False when something is missing and the picture is needed again. */
     async receive(next) {
-      if (next.fresh) await learn(next.fresh);
+      const { still, fresh } = next;
+      if (still ? still.from !== number : next.base !== name) return false;
+      const [images] = await Promise.all([
+        Promise.all((still?.patches ?? []).map((patch) => decoded(patch[4]))),
+        fresh && learn(fresh),
+      ]);
       if (next.items.some(([id]) => id && !sprites.has(id))) return false;
+      if (still) {
+        change(still, images);
+        number = still.to;
+        name = next.base;
+      }
       if (next.tag !== tag) move(next);
+      else if (still) draw();
       return true;
     },
   };

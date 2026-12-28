@@ -106,18 +106,37 @@ async function checkWatch(monitor, [speaker, silent]) {
 }
 
 // Exercise both a drag and a settled zoom through the joined GM's controls.
-// The final updateLive reply includes both TVs' paint receipts.
+// The TVs slide their own maps, a moment after the reply to the GM.
 async function moveMap(page, frame, pages) {
   const zoom = page.getByRole("button", { name: "Zoom in" });
   async function move(gesture) {
-    const [response] = await Promise.all([
-      page.waitForResponse((res) => {
-        if (!res.url().endsWith("/api/gm/call")) return false;
-        const command = res.request().postDataJSON().args.input;
-        return command?.action === "updateLive" && !command.moving;
-      }),
-      gesture(),
-    ]);
+    // The last sample of a drag is also its final frame when the TVs got
+    // every pixel of it. Wait for the updates to stop, not for one of them.
+    let waiting = 0;
+    let response;
+    let last = performance.now();
+    const updates = (request) =>
+      request.url().endsWith("/api/gm/call") &&
+      request.postDataJSON().args.input?.action === "updateLive";
+    const asked = (request) => {
+      if (updates(request)) waiting++;
+    };
+    const answered = (reply) => {
+      if (!updates(reply.request())) return;
+      waiting--;
+      response = reply;
+      last = performance.now();
+    };
+    page.on("request", asked);
+    page.on("response", answered);
+    await gesture();
+    const until = performance.now() + 8000;
+    while (!response || waiting || performance.now() - last < 300) {
+      assert.ok(performance.now() < until, "The map did not settle");
+      await delay(20);
+    }
+    page.off("request", asked);
+    page.off("response", answered);
     if (!response.ok()) assert.fail(await response.text());
     const { screens } = await response.json();
     await page
@@ -135,8 +154,11 @@ async function moveMap(page, frame, pages) {
     await page.mouse.move(x + width * 0.1, y + height / 2, { steps: 6 });
     await page.mouse.up();
   });
-  for (const display of [...pages, frame])
-    assert.deepEqual(await colour(display), [0, 0, 255]);
+  for (const display of [...pages, frame]) {
+    const until = performance.now() + 5000;
+    while (String(await colour(display)) !== "0,0,255")
+      assert.ok(performance.now() < until, String(await colour(display)));
+  }
   return move(() => zoom.click());
 }
 

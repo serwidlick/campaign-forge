@@ -419,6 +419,7 @@ export function startScreen(window, send, onView) {
           motion: size && canAnimate() ? true : undefined,
           pointerSeq: size && !background ? marks.seq : undefined,
           pieces: size && !background ? display.pieces : undefined,
+          still: size && !background ? display.still : undefined,
           countdownSeq: size ? display.countdowns.seq : undefined,
           ...(size ? visuals.report() : {}),
           tableMarks: size ? true : undefined,

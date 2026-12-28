@@ -832,6 +832,10 @@ export function createDisplay(window, post, allowed, observer, readImage) {
     get pieces() {
       if (usesPieces) return stages.get(visibleImage)?.tag ?? "";
     },
+    /** The number of the still picture under them. */
+    get still() {
+      if (usesPieces) return stages.get(visibleImage)?.still ?? 0;
+    },
     /** False when the whole picture is needed again. */
     async receivePieces(next) {
       try {
