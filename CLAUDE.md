@@ -95,9 +95,9 @@ When asked to run the app, start `pnpm tauri:dev` in a tab of the user's Termina
 
 ## Testing on the phone and in the app
 
-Several agents share one phone and one desktop app. When the `test-queue` skill is available, agents never test on them directly: no `adb`, no `pnpm tauri:dev` or `pnpm android:dev`, no APK installs, no starting the built app. Add a test with the skill instead, also for a pull request screenshot and also as a subagent, and do not finish the task until its result has been read. A test runner session runs the queue and sends back a report with screenshots.
+Several agents share one phone and one desktop app. When the `test-queue` skill is available, agents never test on them directly: no `adb`, no `pnpm tauri:dev` or `pnpm android:dev`, no APK installs, no starting the built app. Add a test with the skill instead, also for a pull request screenshot and also as a subagent, and do not finish the task until its result has been read. A test runner session runs the queue and sends back a report with screenshots. Running a job that the queue gave you, with the commands of the skill, does not count as testing directly.
 
-"Running the app" above is for when the user asks to see the app themselves. Without the skill, use it for tests too, one agent at a time.
+"Running the app" above is for when the user asks to see the app themselves. On the phone that is the same installed app the tests use: pause the phone in the queue first, let a running test finish, and resume it when the user is done. Without the skill, use it for tests too, one agent at a time.
 
 ## Checks
 
