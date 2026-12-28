@@ -78,7 +78,7 @@ Pushing:
 
 Pull requests:
 
-- Rebase onto `development` before opening one, every time: `git fetch origin development`, then `git rebase origin/development`, then run the checks again on the result. Do this before the branch's first push, so nothing already pushed is rewritten. If the branch is already pushed and the rebase would rewrite it, ask first, as under "Pushing". If a conflict has no clear resolution, run `git rebase --abort` and ask.
+- Rebase your topic branch onto `development` before opening one, every time: `git fetch origin development`, then `git rebase origin/development`, then run the checks again on the result. Do this before the branch's first push, so nothing already pushed is rewritten. If the branch is already pushed and the rebase would rewrite it, ask first, as under "Pushing". If a conflict has no clear resolution, run `git rebase --abort` and ask. Never rebase a branch that merges `master` back into `development`: the rebase drops the merge without a conflict. For a branch this session did not create, ask first.
 - Target `development`. The title is a Conventional Commit subject, since pull requests are squash-merged and the title becomes the commit.
 - Never merge a pull request, enable auto-merge, or approve one.
 - Never run the Release or Pages workflows (`workflow_dispatch`), create tags, or create releases. Promotion to `master` and tagging are done by a human.
