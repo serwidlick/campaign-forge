@@ -8,6 +8,9 @@
  */
 export default {
   extends: ["@commitlint/config-conventional"],
+  // Dependabot writes its own message, and its links run past the body's
+  // line limit. The squash commit keeps this trailer, so both are let through.
+  ignores: [(message) => /^Signed-off-by: dependabot\[bot\]/m.test(message)],
   plugins: [
     {
       rules: {
