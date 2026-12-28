@@ -16,8 +16,11 @@ use crate::storage::side_by_side::side_by_side;
 
 /// Up to this many pixels are sent exactly at once.
 const SMALL: i64 = 24_000;
-/// More than this many are sent at half their size first.
+/// More than this many are sent at half their size first while a map moves.
+/// Anything else holds still, so its words have to be readable at once.
 const LARGE: i64 = 100_000;
+/// More than this many exact pixels take as long as the whole picture.
+const MAX_EXACT: i64 = 500_000;
 /// How many soft pixels to replace in one reply. A new drag waits for it.
 const STEP: i64 = 140_000;
 const STRIPS: i64 = 12;
@@ -64,6 +67,37 @@ impl Shown {
     /// The change to another picture, and what the TV shows after it. While
     /// the map rests, `sharpen` replaces some of the soft parts.
     pub(crate) fn change_to(&self, next: &Arc<Stage>, sharpen: bool) -> Option<(Value, Self)> {
+        let Compared {
+            shifts,
+            mut parts,
+            mut soft,
+        } = self.compare(next)?;
+        let changed: i64 = parts.iter().copied().map(area).sum();
+        let moving = !self.stage.moves_to(next).is_empty();
+        let mut detail = Detail::of(changed, moving);
+        if parts.is_empty() && sharpen {
+            parts = take(&mut soft, STEP);
+            detail = Detail::Exact;
+        }
+        if detail == Detail::Exact {
+            soft.retain(|part| !parts.iter().any(|exact| covers(*exact, *part)));
+        } else {
+            soft.retain(|part| !parts.iter().any(|new| covers(*new, *part)));
+            soft.extend(&parts);
+            parts = strips(&parts);
+        }
+        if soft.len() > MAX_PARTS * 2 {
+            soft = around(&soft).into_iter().collect();
+        }
+        let change = json(next, &shifts, &parts, detail)?;
+        let shown = Self {
+            stage: next.clone(),
+            soft,
+        };
+        Some((change, shown))
+    }
+
+    fn compare(&self, next: &Arc<Stage>) -> Option<Compared> {
         let mut soft = self.soft.clone();
         let mut shifts = Vec::new();
         let mut parts = Vec::new();
@@ -92,35 +126,43 @@ impl Shown {
             }
             parts.extend(differences(&expected, picture));
         }
-        let changed: i64 = parts.iter().copied().map(area).sum();
-        let mut detail = Detail::of(changed);
-        if parts.is_empty() && sharpen {
-            parts = take(&mut soft, STEP);
-            detail = Detail::Exact;
-        }
-        if detail == Detail::Exact {
-            soft.retain(|part| !parts.iter().any(|exact| covers(*exact, *part)));
-        } else {
-            soft.retain(|part| !parts.iter().any(|new| covers(*new, *part)));
-            soft.extend(&parts);
-            parts = strips(&parts);
-        }
-        if soft.len() > MAX_PARTS * 2 {
-            soft = around(&soft).into_iter().collect();
-        }
-        let images = side_by_side(&parts, 1, |part| next.part(*part, detail));
-        let patches: Option<Vec<Value>> = parts
-            .iter()
-            .zip(images)
-            .map(|([x, y, w, h], image)| Some(json!([x, y, w, h, BASE64_STANDARD.encode(image?)])))
-            .collect();
-        let change = json!({"shift": shifts, "patches": patches?});
-        let shown = Self {
-            stage: next.clone(),
+        Some(Compared {
+            shifts,
+            parts,
             soft,
-        };
-        Some((change, shown))
+        })
     }
+}
+
+/// What a TV has to do to its picture to get the next one.
+struct Compared {
+    /// A frame, and how far the map in it slid.
+    shifts: Vec<[i32; 6]>,
+    /// What to draw again after that.
+    parts: Vec<Rect>,
+    /// What was not exact before and still is not.
+    soft: Vec<Rect>,
+}
+
+fn json(next: &Stage, shifts: &[[i32; 6]], parts: &[Rect], detail: Detail) -> Option<Value> {
+    let images = side_by_side(parts, 1, |part| next.part(*part, detail));
+    let patches: Option<Vec<Value>> = parts
+        .iter()
+        .zip(images)
+        .map(|([x, y, w, h], image)| Some(json!([x, y, w, h, BASE64_STANDARD.encode(image?)])))
+        .collect();
+    Some(json!({"shift": shifts, "patches": patches?}))
+}
+
+/// The whole change in one go, for a GM's monitor. None when the picture
+/// itself is no larger.
+pub(crate) fn exact_change(shown: &Arc<Stage>, next: &Arc<Stage>) -> Option<Value> {
+    let Compared { shifts, parts, .. } = Shown::exactly(shown).compare(next)?;
+    let changed: i64 = parts.iter().copied().map(area).sum();
+    if changed > MAX_EXACT {
+        return None;
+    }
+    json(next, &shifts, &strips(&parts), Detail::Exact)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -131,10 +173,10 @@ pub(super) enum Detail {
 }
 
 impl Detail {
-    fn of(pixels: i64) -> Self {
+    fn of(pixels: i64, moving: bool) -> Self {
         if pixels <= SMALL {
             Self::Exact
-        } else if pixels <= LARGE {
+        } else if pixels <= LARGE || !moving {
             Self::Soft
         } else {
             Self::Half

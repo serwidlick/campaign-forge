@@ -206,6 +206,9 @@ export async function openPieces(window, still, layout, animated) {
     get still() {
       return number;
     },
+    get base() {
+      return name;
+    },
     /** False when something is missing and the picture is needed again. */
     async receive(next) {
       const { still, fresh } = next;
