@@ -29,7 +29,7 @@ import { isShared } from "@/features/player/player-model";
 import { CONDITIONS, signed } from "@/features/templates/dnd5e-model";
 import { AskInitiative } from "@/features/rolls/AskInitiative";
 import {
-  isWaiting,
+  progress,
   rowRolls,
   targetNote,
   type RowRoll,
@@ -191,7 +191,6 @@ export function EncounterPanel({ element }: { element: Element }) {
     const it = asInitiative(roll);
     return it !== null && rollFits(data, it);
   });
-  const waiting = pending.filter(({ target }) => isWaiting(target)).length;
 
   function act(action: RollAction) {
     rollsApi.act(action).catch((err) => setRollError(errorMessage(err)));
@@ -494,15 +493,14 @@ export function EncounterPanel({ element }: { element: Element }) {
         <AskInitiative
           encounter={element.id}
           combatants={combatants}
+          asked={byRow}
           close={() => setAsking(false)}
         />
       )}
       {pending.length > 0 && (
         <div className="my-2 flex flex-wrap items-center gap-2 rounded-md border border-ink-700 bg-ink-900 px-3 py-2 text-xs text-ink-300">
           <p role="status" className="min-w-40 flex-1">
-            {waiting > 0
-              ? `Waiting for ${waiting} of ${pending.length} rolls.`
-              : "Every roll is in."}{" "}
+            {progress(pending.map(({ target }) => target))}{" "}
             {status === "running" &&
               "The fight has started, so use them one by one."}
           </p>

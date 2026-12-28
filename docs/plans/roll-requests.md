@@ -16,7 +16,7 @@ The GM presses **Ask for initiative**. Each phone shows "Roll initiative for Ayl
 
 ## Asking for rolls
 
-**Initiative.** In an encounter, **Ask for initiative** covers every combatant that is a character with an owner at the table. The GM sees who will be asked and can untick anyone. Rows that already have a value start unticked. **Roll for the rest** fills blank rows for creatures and one-offs on the GM's device, using `initiativeBonus` or 0. It works with no table running.
+**Initiative.** In an encounter, **Ask for initiative** covers every combatant that is a character with an owner at the table. The GM sees who will be asked and can untick anyone. Rows that already have a value, or a roll that is waiting or not used yet, start unticked. **Roll for the rest** fills blank rows for creatures and one-offs on the GM's device, using `initiativeBonus` or 0. It works with no table running.
 
 The encounter can still be private. The request shows only the character's own name and the words "Roll initiative". It never names the encounter, the other combatants or how many there are.
 

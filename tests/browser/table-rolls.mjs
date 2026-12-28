@@ -245,6 +245,15 @@ async function walk(tab, name, openNote) {
   assert.ok((await low()) <= edge + 1, "the card fell from under a press");
   await tab.mouse.up();
   await tab.getByText("<b>x</b> for Borin · 2d6 + 4").waitFor();
+  // Pressed while typing elsewhere, the card must not rise either.
+  await raise.evaluate((n) => n.blur());
+  assert.equal(await low(), rest);
+  const lower = await raise.boundingBox();
+  await tab.mouse.move(lower.x + 20, lower.y + 20);
+  await tab.mouse.down();
+  assert.equal(await low(), rest, "the card rose from under a press");
+  await tab.mouse.up();
+  await tab.getByText("<b>x</b> for Borin · 2d6 + 5").waitFor();
   await keyboard(0);
   assert.equal(await low(), rest);
   await total.press("Enter");
@@ -580,6 +589,25 @@ async function gm() {
   ]);
   await tab.getByText("Waiting for 1 of 3 rolls.").waitFor();
   await tab.getByText("Cora’s app needs an update").first().waitFor();
+  // Asking again leaves alone who was asked, unless the GM ticks them.
+  await button(tab, "Ask for initiative").click();
+  await list.getByText(/answered 30/).waitFor();
+  await list.getByText(/already asked/).waitFor();
+  assert.equal(await list.getByRole("checkbox", { checked: true }).count(), 0);
+  await shot(tab, "gm-ask-more");
+  // Closed without an answer is not in, and can be asked for again.
+  await host([
+    request([
+      target("ayla", null, result(30, true)),
+      target("borin", 8, result(25, false)),
+      target("cora", null, { gone: true }),
+    ]),
+  ]);
+  await tab.getByText("1 roll can’t be answered.").waitFor();
+  assert.equal(await tab.getByText("Every roll is in.").count(), 0);
+  assert.ok(await list.getByLabel(/Cora/).isChecked());
+  assert.ok(!(await list.getByLabel(/Ayla/).isChecked()));
+  await list.getByRole("button", { name: "Cancel" }).click();
   // Typed since asking: the GM's number stays, the roll beside it.
   const field = (name) =>
     tab

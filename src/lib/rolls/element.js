@@ -86,14 +86,16 @@ export class TableRollsElement extends Base {
   /** Android lays its keyboard over the page without making the page any
    *  shorter, so the card moves up by what is covered. A page zoomed in with
    *  two fingers is left alone, and so is a field outside the card. A press
-   *  on a button takes the focus from the field before it counts as a click,
-   *  so the card must not move for that. */
+   *  on a button takes the focus before it counts as a click, so the card must
+   *  not move for that: only a field brings it up. */
   #lift = (event) => {
     const view = globalThis.visualViewport;
     if (!view || this.contains(event.relatedTarget ?? null)) return;
     const field = document.activeElement;
     const covered =
-      this.contains(field) && view.scale < 1.05
+      this.contains(field) &&
+      (this.style.transform || field.matches("input")) &&
+      view.scale < 1.05
         ? document.documentElement.clientHeight - view.offsetTop - view.height
         : 0;
     const up = Math.max(0, Math.round(covered));

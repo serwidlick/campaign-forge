@@ -91,6 +91,27 @@ test("a row's roll is found until it is used, in its own encounter", () => {
   assert.equal(rollModel.rowRolls(null, "gate").size, 0);
 });
 
+test("a roll closed without an answer is neither waiting nor in", () => {
+  const { isOpen, progress } = rollModel;
+  const waiting = { result: null, gone: false };
+  const lost = { result: null, gone: true };
+  const inside = { result: { total: 9 }, gone: false };
+  const kept = { result: { total: 9 }, gone: true };
+  assert.deepEqual([waiting, lost, inside, kept].map(isOpen), [
+    true,
+    false,
+    true,
+    true,
+  ]);
+  assert.equal(progress([inside, kept]), "Every roll is in.");
+  assert.equal(progress([inside, waiting]), "Waiting for 1 of 2 rolls.");
+  assert.equal(progress([inside, lost]), "1 roll can’t be answered.");
+  assert.equal(
+    progress([waiting, lost, lost]),
+    "Waiting for 1 of 3 rolls. 2 rolls can’t be answered.",
+  );
+});
+
 test("the GM reads how each result came about", () => {
   const note = (over) =>
     rollModel.targetNote({ name: "Ayla", ready: true, gone: false, ...over });

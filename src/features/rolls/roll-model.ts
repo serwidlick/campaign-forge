@@ -37,6 +37,23 @@ export function isWaiting(target: RollTarget): boolean {
   return !target.result && !target.gone;
 }
 
+/** Whether asking again would throw something away: an answer not used yet,
+ *  or a card the player may be filling in. */
+export function isOpen(target: RollTarget): boolean {
+  return target.result !== null || isWaiting(target);
+}
+
+/** How far a request is. A roll closed without an answer is not "in". */
+export function progress(targets: RollTarget[]): string {
+  const waiting = targets.filter(isWaiting).length;
+  const lost = targets.filter((t) => !t.result && !isWaiting(t)).length;
+  const parts = [];
+  if (waiting) parts.push(`Waiting for ${waiting} of ${targets.length} rolls.`);
+  if (lost)
+    parts.push(`${lost} ${lost === 1 ? "roll" : "rolls"} can’t be answered.`);
+  return parts.join(" ") || "Every roll is in.";
+}
+
 export interface RowRoll {
   request: string;
   target: RollTarget;
