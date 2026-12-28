@@ -6,8 +6,14 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 ## Unreleased
 
+### Improved
+
+- If the GM's computer changes network while hosting, the Table panel shows the new address and QR code within about ten seconds and says what players need to do.
+- A phone that opened the table at a number address now says when the GM may have changed network, instead of only trying again.
+
 ### Fixed
 
+- A table that could not be announced when hosting started is announced once the network allows it.
 - Pausing while you write a note at a table no longer adds empty lines to it. In the player app the next words landed on a line of their own. A space you type at the end of the title stays too.
 
 ### For developers
