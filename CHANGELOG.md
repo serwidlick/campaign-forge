@@ -72,6 +72,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - A film or soundtrack no longer gets stuck when a TV, or the preview in **Now playing**, joins it at an unlucky moment.
 - On the desktop app, saying no now stops the action when you are asked about removing every drawing from a map, replacing the image of a map with fog, importing or preparing very large media, downloading from YouTube, or cancelling a media task before you close. Before, the action went ahead without waiting for your answer.
 - The phone page in a browser shows the turn order of a shared encounter. Without a battle map it showed only the title and any text.
+- **One damaged file no longer stops a campaign opening.** A page that is not plain UTF-8 text or cannot be read, or a second copy of a screen media file left by Dropbox, OneDrive or Syncthing, is left out and the rest of the campaign opens. A notice at the top lists the files that were left out and why. They stay on disk untouched and are never sent to players. If a second copy of a damaged page is in the folder, players don’t see that copy either until you repair or remove the damaged file.
 
 ### For developers
 
@@ -88,6 +89,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - The website is written in `site-src/` and built into `site/` with `pnpm site:build` (#130).
 - The rich editor's Markdown setup lives in `src/features/bible/editor-extensions.ts`, and `tests/markdown.test.mjs` runs against it. It reads ordered lists with marked alone, has no trailing node, and writes `&`, `<` and `>` as entities only where they would be read as an entity, a tag or a quote marker.
 - The macOS check in CI runs on Intel runners (#145).
+- The element scan skips a file it cannot read or decode instead of failing, and an ordinary open skips a screen media record or playback record that is unreadable or not named by an ID. `list_skipped_files` (also a remote GM command) returns their paths and reasons. The offline scene upgrade still refuses such records.
 - Release pages, the app's **What’s new** window and the notes in `latest.json` all come from this file.
 
 ## 0.7.4 - 2026-12-18

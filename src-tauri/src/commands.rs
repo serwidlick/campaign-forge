@@ -14,7 +14,7 @@ use crate::storage::{
     AppState, CampaignMeta, CampaignPatch, Capture, CaptureList, CaptureRef, ClockDecision,
     ClockOutcome, Conversation, ConversationSummary, Element, ElementSummary, Extra, ImportKind,
     ImportedDocument, ImportedImage, MAX_IMAGE_BYTES, NewCapture, PreparedSort, SaveElementInput,
-    SearchHit, Settle, StashError, StashView, StorageError, TrashedElement,
+    SearchHit, Settle, SkippedFile, StashError, StashView, StorageError, TrashedElement,
 };
 use crate::table::share;
 use crate::watcher::FolderWatch;
@@ -191,6 +191,12 @@ pub async fn finish_recording(
 #[tauri::command]
 pub async fn list_elements(app: AppHandle) -> CommandResult<Vec<ElementSummary>> {
     off_main_thread(app, AppState::list_elements).await
+}
+
+/// Files the campaign left out because they could not be read. GM only.
+#[tauri::command]
+pub async fn list_skipped_files(app: AppHandle) -> CommandResult<Vec<SkippedFile>> {
+    off_main_thread(app, AppState::skipped_files).await
 }
 
 #[tauri::command]

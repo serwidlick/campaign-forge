@@ -48,6 +48,7 @@ import {
   type DiskChanges,
   type Element,
   type ElementSummary,
+  type SkippedFile,
   type TrashedElement,
   type SecretOp,
 } from "@/lib/types";
@@ -162,6 +163,11 @@ interface CampaignState {
   closeCampaign: () => void;
 
   refreshElements: () => Promise<void>;
+  /** Files the campaign could not read and left out, for the GM's notice. */
+  skippedFiles: SkippedFile[];
+  /** The list the GM closed the notice on. A different list shows it again. */
+  skippedDismissed: string;
+  dismissSkippedFiles: () => void;
   /** A different panel was explicitly chosen while a page was opening. */
   cancelNavigation: () => void;
   /** Hold the main column for the caller's view; returns the release. */
@@ -960,6 +966,8 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       failedNavigation: null,
       backupNotice: null,
       elements: [],
+      skippedFiles: [],
+      skippedDismissed: "",
       trash: [],
       selectedId: null,
       selected: null,
@@ -975,6 +983,8 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
   return {
     campaign: null,
     elements: [],
+    skippedFiles: [],
+    skippedDismissed: "",
     trash: [],
     selectedId: null,
     selected: null,
@@ -1113,7 +1123,20 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
         if (activeSession === session) set({ elements });
       } catch (err) {
         if (activeSession === session) set({ error: errorMessage(err) });
+        return;
       }
+      // The notice is an extra. An older host that cannot list these files
+      // must not turn a good refresh into an error.
+      try {
+        const skippedFiles = await storage.listSkippedFiles();
+        if (activeSession === session) set({ skippedFiles });
+      } catch {
+        if (activeSession === session) set({ skippedFiles: [] });
+      }
+    },
+
+    dismissSkippedFiles() {
+      set({ skippedDismissed: JSON.stringify(get().skippedFiles) });
     },
 
     cancelNavigation() {

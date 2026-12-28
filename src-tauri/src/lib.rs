@@ -66,6 +66,7 @@ pub fn run() {
             commands::table_safety,
             commands::edit_table_safety,
             commands::list_elements,
+            commands::list_skipped_files,
             commands::read_element,
             commands::create_element,
             commands::commit_character,
