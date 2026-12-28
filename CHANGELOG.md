@@ -8,7 +8,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 ### Fixed
 
-- When the GM stops hosting or quits the app, every player's device now says that the GM ended the table. Before, some kept showing “Lost the GM” and trying to reconnect.
+- When the GM stops hosting or quits the app, every connected player's device now says that the GM ended the table. Before, some of them kept showing “Lost the GM” and trying to reconnect.
 
 ### For developers
 
