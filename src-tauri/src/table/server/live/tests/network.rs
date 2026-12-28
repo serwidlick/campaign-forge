@@ -23,6 +23,10 @@ impl Announcement for Fake {
         self.0.lock().unwrap().push(format!("listed {listed}"));
         Ok(())
     }
+    fn show_to_screens(&mut self, connecting: bool) -> Result<(), String> {
+        self.0.lock().unwrap().push(format!("screens {connecting}"));
+        Ok(())
+    }
     fn set_addresses(&mut self, ips: &[Ipv4Addr]) {
         self.0.lock().unwrap().push(format!("{ips:?}"));
     }

@@ -5,7 +5,7 @@ export const markdownParser = new MarkdownManager().instance;
 // Only these escapes are restored by Tiptap's escapeMarkdownSyntax.
 const RICH_TEXT_ESCAPES = "\\`*_[]~";
 
-// Tiptap re-encodes only &amp;, &lt; and &gt;. Other references can become
+// The editor restores only &amp;, &lt; and &gt;. Other references can become
 // literal Markdown syntax or acquire an extra &amp; on save.
 const LOSSY_REFERENCE =
   /&(?!(?:amp|lt|gt);)(?:#\d+|#[xX][\da-fA-F]+|[A-Za-z][A-Za-z\d]+);/;

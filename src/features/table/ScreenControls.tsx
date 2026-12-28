@@ -94,11 +94,13 @@ export function ScreenControls({
     open && !busy && !uncertain && status?.screens?.some(soundTestRunning);
   const buffering = status?.screens?.some((s) => s.pendingPlayback);
   const playing = status?.screens?.some((s) => s.playback);
+  // Somebody presses Join on the TV and looks at the GM for the phrase.
+  const connecting = status?.screens?.some((s) => s.phase === "pairing");
   const pollDelay = waitingForPaint
     ? 120
     : buffering
       ? 250
-      : checkingSound
+      : checkingSound || connecting
         ? 500
         : playing
           ? 850
@@ -398,7 +400,9 @@ function Pairing({
   if (status.phase === "pending") {
     return (
       <>
-        <p>Does this phrase match the one on the TV?</p>
+        <p>
+          A screen wants to connect. Does this phrase match the one on the TV?
+        </p>
         <p className="rounded-lg border border-ember-500/40 bg-ember-500/10 p-4 text-center font-mono text-2xl font-semibold text-ember-200">
           {status.phrase}
         </p>
@@ -436,7 +440,7 @@ function Pairing({
             <TableQr url={screenUrl} alt="QR code for the screen address" />
             <div className="min-w-[13rem] flex-1 space-y-3">
               <label className="block text-xs text-ink-300">
-                1. Choose this table or enter its address
+                1. Choose this table in the list, or enter its address
                 <input
                   readOnly
                   value={screenUrl}
@@ -458,7 +462,8 @@ function Pairing({
               </Button>
               <div>
                 <p className="text-xs text-ink-300">
-                  2. Enter the room code within two minutes
+                  2. Press <strong>Join</strong> on the TV within two minutes,
+                  or enter the room code
                 </p>
                 <strong className="font-mono text-3xl tracking-widest text-ember-200">
                   {host.code}
