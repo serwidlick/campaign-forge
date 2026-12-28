@@ -100,7 +100,7 @@ Your campaign stays in its folder, and there is no account or server of ours. Th
 - **LAN table.** While you host, your computer serves the table to devices on your local network. Players, TVs and the Android app connect to it.
 - **Assistant.** Optional, with your own API key. When you ask it something, your message and what it reads from the campaign go to Anthropic. The same goes for a book you import with it.
 - **YouTube importer.** Only when you import a video, the desktop app contacts YouTube's servers.
-- **Pictures from the web.** Dragging a picture from a browser onto a map downloads it from its address. A Markdown image with a web address is loaded from that address when it is shown.
+- **Pictures from the web.** Dragging a picture from a browser onto a map downloads it from its address.
 
 To report a security problem, see the [security policy](SECURITY.md).
 
