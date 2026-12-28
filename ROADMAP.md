@@ -4,7 +4,7 @@ This roadmap covers version 0.8.0. **Available** means present in that version. 
 
 ## What comes next
 
-Four features are in open pull requests: [quest status](https://github.com/serwidlick/campaign-forge/pull/156), [relationships between pages](https://github.com/serwidlick/campaign-forge/pull/158), [player theories](https://github.com/serwidlick/campaign-forge/pull/159) and [secrets](https://github.com/serwidlick/campaign-forge/pull/161) store private details in a page's frontmatter. Hosts on 0.7.4 or older can send those details to players. Version 0.8.0 is the first to hold them back, so these four wait until it has been out for a full release.
+Quest status, relationships between pages, player theories and secrets store private details in a page's frontmatter. Hosts on 0.7.4 or older can send those details to players. Version 0.8.0 is the first to hold them back, so every computer that hosts a campaign has to [update together](docs/updates.md#moving-to-080).
 
 The [project structure plan](docs/plans/project-structure.md) tracks playback consistency, library reads, scene editing, screen controls and media recovery. See the [architecture guide](docs/architecture.md) for the responsibilities of each module.
 

@@ -430,32 +430,26 @@ async fn a_screen_that_cannot_slide_a_map_does_not_hold_back_the_others() {
     table.pair(&gm.token, "Author", true);
     let (_, scene) = battle(&table, &gm.token).await;
     present(&table, &scene, 0).await;
-    let (first, layout) = show_pieces(&table, 1, &new).await;
+    let (new, _) = Tv::show(&table, new).await;
     let before = paint(&table, 2, &old).await;
     let input = json!({"action":"editLive","sceneControls":true,"target":0});
     let live = command(host, input).await.unwrap();
     let mut next = drag(&live, [0.5, 0.5], 2., false);
     next["target"] = json!(0);
-    let moving = command(host, next);
-    let shown = layout["tag"].as_str().unwrap();
-    let screens = async {
-        let pictures = async {
-            tokio::join!(
-                poll(&table, &new, &first["revision"], shown),
-                poll_media(&table, &old, before["revision"].as_u64())
-            )
-        };
-        let (a, b) = pictures.await;
-        assert_eq!(a["revision"], first["revision"]);
-        assert!(a["pieces"]["still"].is_object());
-        assert_eq!(b["state"], "present");
-        assert_ne!(b["frame"], before["frame"]);
-        frame(&table, &old, &b).await.bytes().await.unwrap();
-        poll_media(&table, &old, b["revision"].as_u64()).await
+    let mut moving = Box::pin(command(host, next));
+    let both = async { tokio::join!(new.change(), next_whole(&table, &old, &before)) };
+    let (_, changed) = tokio::select! {
+        early = &mut moving => panic!("the older screen had not painted: {early:?}"),
+        both = both => both,
     };
-    tokio::select! {
-        after = moving => assert!(after.unwrap()["liveProof"].is_string()),
-        _ = screens => panic!("Missing receipt"),
-    }
+    assert_ne!(changed["frame"], before["frame"]);
+    let picture = frame(&table, &old, &changed).await;
+    picture.bytes().await.unwrap();
+    let after = tokio::select! {
+        after = &mut moving => after.unwrap(),
+        () = keep_showing(&table, &old, &changed) => unreachable!(),
+    };
+    drop(moving);
+    assert!(after["liveProof"].is_string());
     table.close().await;
 }

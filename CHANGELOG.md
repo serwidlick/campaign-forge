@@ -8,33 +8,13 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 ### New
 
-- **Turn alerts** tell players when their character is up or next in a shared encounter, with a banner on every page and a buzz on phones that can. The bell at the top turns the alerts, or all buzzing, off on that device.
 - **Ask for initiative** in an encounter sends each player a card to roll on, or to type the total of a real die. The answers wait beside their rows until you press **Use rolls and sort**.
 - **Roll for the rest** rolls initiative for the creatures and one-offs in an encounter, with or without a table.
 - **Ask for a roll**, in the Table panel or on a person's card, asks for anything else. Results can be for you and the player, for everyone, or hidden from the player. Update the GM's computer and the players' apps to use it.
 
-### Improved
-
-- Battle maps on a TV show each combatant’s portrait and name instead of one letter, once you tick **Show on screen** in the encounter. **Show all on screen** ticks everyone at once. Combatants you ticked before get theirs as soon as you update, so check older encounters first. An alias such as “Hooded figure” keeps the portrait hidden.
-- **Scenes** says how many tokens on a battle map are blank, and why.
-- **Turns and token moves appear on a TV almost at once**, and tokens slide to their new square. Pressing **Next turn** several times no longer leaves the TV catching up. Update the installed TV apps, and reload a TV that uses the browser page. Older ones still work, at the old speed.
-- **Dragging or zooming a map from Now playing moves it on the TV as you go**, instead of a few times a second. The part that comes into view can look soft for a moment and turns sharp when you stop. This needs the same TV update. The preview stays where you let go.
-- **Counters, dice, dates and text change on a TV almost at once too**, and so does anything you show, hide or edit in a running scene. The preview in **Now playing** keeps up as well. This needs the same TV update.
-- Battle maps with portraits update faster on a TV when the campaign has many imported pictures, films or sounds.
-- Campaigns with many pages open faster.
-
-### Fixed
-
-- The Android player app is now built to work on devices that use 16 KB memory pages.
-- A film or soundtrack no longer gets stuck when a TV, or the preview in **Now playing**, joins it at an unlucky moment.
-- The phone page in a browser shows the turn order of a shared encounter. Without a battle map it showed only the title and any text.
-
 ### For developers
 
-- Roll requests live in memory in `table/server/rolls.rs`, and `table/share/rolls.rs` decides what each viewer gets. Clients send `rollAnswer` only after a `rolls` frame, and `rollsV1` in the join request tells the GM who can answer.
-- Every change to a running scene goes through `Session::update_picture`, which sends a display the difference between two pictures instead of a new one. A new kind of layer gets this without code of its own, and a test fails until it has an example. See [Changing a picture that a TV shows](https://github.com/serwidlick/campaign-forge/blob/development/docs/architecture.md#changing-a-picture-that-a-tv-shows).
-- A map that is dragged or zoomed live is sent to a display as a shift and the parts that are new, worked out against the picture that display confirmed. Maps are drawn on whole pixels, with a dedicated scaling routine on several threads. Loops over every pixel live in the small `src-tauri/pixels` crate, so `pnpm tauri:dev` and the tests optimize them.
-- A picture with a map or a turn order is split into a still picture and small sprites. A display that says it can draw them gets a turn or a move as positions in its next poll, under the same picture revision.
+- Roll requests live in memory in `table/server/rolls.rs`, and `table/share/rolls.rs` decides what each viewer gets. Clients send `rollAnswer` only after a `rolls` frame, and `rollsV1` in the join request tells the GM who can answer (#193).
 
 ## 0.8.0
 
@@ -43,6 +23,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - **Chat is off until the GM switches it on.** To have it back, open **Plugins** and set **Chat** to **Everyone**. You do this once for each campaign.
 - **Update every computer that hosts the campaign**, every GM and the installed player and TV apps together, and reload any browser that has the table open. Hosts on 0.7.4 or older can send quest statuses, private relations, secrets and hidden theory pins to players.
 - The **Pause** button is on in every campaign, older ones included. Read [what it can and can't hide](https://github.com/serwidlick/campaign-forge/blob/development/docs/playing-at-the-table.md#safety) with your players first.
+- **Look through your older encounters.** Combatants you ticked **Show on screen** now appear on a TV with their portrait and name, not one letter. An alias such as “Hooded figure” keeps the portrait hidden.
 
 ### New
 
@@ -63,12 +44,17 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - **Theories** gives players a shared board to pin pages, write cards and connect them.
 - The **party stash** holds shared loot and coins that players claim onto their sheets.
 - **Safety tools**: anyone can pause the table without the app showing who asked, and the group's lines and veils are in reach.
+- **Turn alerts** tell players when their character is up or next in a shared encounter, with a banner on every page and a buzz on phones that can. The bell at the top turns the alerts, or all buzzing, off on that device.
 - Players can search the pages shared with them, and see which are new or updated.
 - **What’s new** on the welcome screen shows this list in the app, on Android too. On a computer, the update strip also shows what a new version brings before you install it.
 - The Android app has a layout for Android TV and Google TV that works with the remote.
 
 ### Improved
 
+- **A TV follows a running scene almost at once.** That goes for turns, token moves, counters, dice, dates, text, what you show or hide, and dragging or zooming a map. Tokens slide to their new square. A part of a map that comes into view can look soft for a moment and turns sharp when you stop. Update the installed TV apps, and reload a TV that uses the browser page. Older ones still work, at the old speed.
+- Battle maps on a TV show the portrait and name of each combatant you tick **Show on screen** in the encounter. **Show all on screen** ticks everyone at once.
+- **Scenes** says how many tokens on a battle map are blank, and why.
+- Campaigns with many pages open faster.
 - Lists with many portraits load faster.
 - The graph can be used with a keyboard.
 
@@ -77,9 +63,15 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - Players' devices receive only the page details meant for them. Before, they also got any the host did not know to be private, such as those added by other programs.
 - Page links open in the player reader and the assistant.
 - The table no longer offers the address of a network adapter that is down.
+- The Android player app is now built to work on devices that use 16 KB memory pages.
+- A film or soundtrack no longer gets stuck when a TV, or the preview in **Now playing**, joins it at an unlucky moment.
+- The phone page in a browser shows the turn order of a shared encounter. Without a battle map it showed only the title and any text.
 
 ### For developers
 
+- Every change to a running scene goes through `Session::update_picture`, which sends a display the difference between two pictures instead of a new one. A new kind of layer gets this without code of its own, and a test fails until it has an example. See [Changing a picture that a TV shows](https://github.com/serwidlick/campaign-forge/blob/development/docs/architecture.md#changing-a-picture-that-a-tv-shows) (#209).
+- A map that is dragged or zoomed live is sent to a display as a shift and the parts that are new, worked out against the picture that display confirmed. Maps are drawn on whole pixels, with a dedicated scaling routine on several threads. Loops over every pixel live in the small `src-tauri/pixels` crate, so `pnpm tauri:dev` and the tests optimize them (#194).
+- A picture with a map or a turn order is split into a still picture and small sprites. A display that says it can draw them gets a turn or a move as positions in its next poll, under the same picture revision (#186).
 - Players receive only the frontmatter keys listed for each kind of page. A test fails when a new field has no decision about who sees it (#170).
 - The host checks the seat before it reads a request body, and limits what a device can send (#168).
 - Plugins are registered in Rust, and each campaign's choices are saved in `campaign.json` (#132, #134).
