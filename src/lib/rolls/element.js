@@ -2,8 +2,8 @@
  * <table-rolls>: the card for roll requests, which a page keeps along its
  * bottom edge, clear of the bubbles. It takes room of its own instead of
  * covering the page, and never the keyboard: only a press inside it moves
- * the focus. While one of its own fields has the focus it sits on top of a
- * phone's keyboard, which would otherwise cover it.
+ * the focus. While it has the focus it sits on top of a phone's keyboard,
+ * which would otherwise cover it.
  *
  * Ordinary light DOM like <table-safety>, so a TV's remote reaches it.
  * Labels and names only ever go in as text.
@@ -85,13 +85,15 @@ export class TableRollsElement extends Base {
 
   /** Android lays its keyboard over the page without making the page any
    *  shorter, so the card moves up by what is covered. A page zoomed in with
-   *  two fingers is left alone, and so is a field outside the card. */
-  #lift = () => {
+   *  two fingers is left alone, and so is a field outside the card. A press
+   *  on a button takes the focus from the field before it counts as a click,
+   *  so the card must not move for that. */
+  #lift = (event) => {
     const view = globalThis.visualViewport;
-    if (!view) return;
+    if (!view || this.contains(event.relatedTarget ?? null)) return;
     const field = document.activeElement;
     const covered =
-      field?.matches("input") && this.contains(field) && view.scale < 1.05
+      this.contains(field) && view.scale < 1.05
         ? document.documentElement.clientHeight - view.offsetTop - view.height
         : 0;
     const up = Math.max(0, Math.round(covered));

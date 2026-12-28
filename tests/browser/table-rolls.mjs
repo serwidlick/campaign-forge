@@ -109,7 +109,13 @@ async function walk(tab, name, openNote) {
   const { height } = tab.viewportSize();
   assert.ok(box.y + box.height <= height + 1, "the card is off the screen");
   assert.ok(box.y >= height / 2 - 1, "the card takes over half the screen");
-  // The page can still be scrolled clear of the card.
+  // The page can still be scrolled clear of the card, once it has made room.
+  await tab.waitForFunction(
+    () =>
+      parseInt(
+        document.documentElement.style.getPropertyValue("--table-rolls-inset"),
+      ) > 0,
+  );
   await note.evaluate((n) => n.scrollIntoView({ block: "end" }));
   const gap = await tab.evaluate(() => {
     const top = document
@@ -229,6 +235,16 @@ async function walk(tab, name, openNote) {
   assert.equal(await low(), rest);
   await total.focus();
   assert.ok((await low()) <= edge + 1);
+  // A button takes the focus on the way down, and must still be there on the
+  // way up.
+  const raise = button(tab, "Raise the modifier");
+  const spot = await raise.boundingBox();
+  await tab.mouse.move(spot.x + 20, spot.y + 20);
+  await tab.mouse.down();
+  assert.ok(await raise.evaluate((n) => n === document.activeElement));
+  assert.ok((await low()) <= edge + 1, "the card fell from under a press");
+  await tab.mouse.up();
+  await tab.getByText("<b>x</b> for Borin · 2d6 + 4").waitFor();
   await keyboard(0);
   assert.equal(await low(), rest);
   await total.press("Enter");
