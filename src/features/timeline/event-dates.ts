@@ -36,9 +36,10 @@ export function commitEventDate(
     };
   }
   if (field === "until") {
-    return when && compareDates(calendar, next, when) < 0
+    const end = until || !when ? next : firstEndDate(calendar, when, next);
+    return when && compareDates(calendar, end, when) < 0
       ? { error: "The end date can't be before the start date." }
-      : { patch: { until: next } };
+      : { patch: { until: end } };
   }
   // A range that is already backwards must stay editable.
   const breaksRange =
@@ -52,6 +53,31 @@ export function commitEventDate(
           "The start date can't be after the end date. Move or remove the end date first.",
       }
     : { patch: { when: next } };
+}
+
+/**
+ * The first day or month picked in an empty end date. The picker fills the
+ * other parts in from the start date and its fields run day, month, year, so
+ * day 5 for an event that starts on the 20th would land before the start and
+ * be refused. It means the next 5th: the following month, or for an earlier
+ * month the following year. An earlier year is not moved.
+ */
+function firstEndDate(
+  calendar: Calendar,
+  when: WorldDate,
+  next: WorldDate,
+): WorldDate {
+  if (next.year !== when.year || compareDates(calendar, next, when) >= 0) {
+    return next;
+  }
+  if (next.month !== when.month) return { ...next, year: next.year + 1 };
+  const last = when.month === calendar.months.length;
+  const month = last ? 1 : when.month + 1;
+  return {
+    year: last ? when.year + 1 : when.year,
+    month,
+    day: Math.min(next.day, daysInMonth(calendar, month)),
+  };
 }
 
 /**

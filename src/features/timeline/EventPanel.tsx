@@ -41,8 +41,6 @@ export function EventPanel({ element }: { element: Element }) {
   }
 
   const fieldProps = (field: EventDateField) => ({
-    // A half-typed year belongs to one page only.
-    key: `${element.id}:${field}`,
     calendar,
     onChange: (next: typeof when) =>
       apply(commitEventDate(calendar, { when, until }, field, next)),
@@ -55,9 +53,16 @@ export function EventPanel({ element }: { element: Element }) {
   return (
     <section className="rounded-lg border border-ink-800 bg-ink-900/60 p-4">
       <div className="flex flex-wrap items-end gap-6">
-        <WorldDatePicker {...fieldProps("when")} label="When" value={when} />
+        {/* The keys: a half-typed year belongs to one page only. */}
+        <WorldDatePicker
+          key={`${element.id}:when`}
+          {...fieldProps("when")}
+          label="When"
+          value={when}
+        />
         {when && (
           <WorldDatePicker
+            key={`${element.id}:until`}
             {...fieldProps("until")}
             label="Until (optional)"
             value={until}

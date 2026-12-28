@@ -74,3 +74,41 @@ test("a new end date is built from the start date", () => {
   const result = commitEventYear(calendar, { when }, "until", "1492");
   assert.deepEqual(result.patch, { until: { ...when, year: 1492 } });
 });
+
+test("a new end date can be filled in day first", () => {
+  const start = { year: 1490, month: 3, day: 20 };
+  const pick = (from, next) =>
+    commitEventDate(calendar, { when: from }, "until", next).patch?.until;
+  // An earlier day means that day of the next month.
+  assert.deepEqual(pick(start, { ...start, day: 5 }), {
+    year: 1490,
+    month: 4,
+    day: 5,
+  });
+  // An earlier month means that month of the next year.
+  assert.deepEqual(pick(start, { ...start, month: 1 }), {
+    year: 1491,
+    month: 1,
+    day: 20,
+  });
+  // The last month rolls into the first of the next year.
+  const months = calendar.months.length;
+  const late = { year: 1490, month: months, day: 20 };
+  assert.deepEqual(pick(late, { ...late, day: 5 }), {
+    year: 1491,
+    month: 1,
+    day: 5,
+  });
+  // A day or month on or after the start is kept as picked.
+  assert.deepEqual(pick(start, { ...start, day: 25 }), { ...start, day: 25 });
+  // An earlier year is still refused, and so is a change to a stored end.
+  assert.ok(commitEventYear(calendar, { when: start }, "until", "1489").error);
+  assert.ok(
+    commitEventDate(
+      calendar,
+      { when: start, until: { ...start, day: 25 } },
+      "until",
+      { ...start, day: 5 },
+    ).error,
+  );
+});
