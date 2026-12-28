@@ -209,7 +209,7 @@ impl Displays {
             if slots.contains(&i)
                 || s.phase != Phase::Connected
                 || s.approved_at != target.pairing_revision
-                || target.revision != s.revision
+                || target.revision != s.edition()
                 || (trigger && target.seq != s.visual.seq)
                 || (!trigger
                     && (target.seq > s.visual.seq

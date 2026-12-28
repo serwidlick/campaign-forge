@@ -706,7 +706,8 @@ function ReviewStep({ transfer }: { transfer?: (p: Proposal) => void }) {
           </Button>
           <span className="text-xs text-ink-500">
             Each element cites its pages and links the others by id. Elements
-            already in the campaign get a new section appended instead.
+            already in the campaign get a new section instead, outside the part
+            players read.
           </span>
         </div>
       </section>
@@ -748,6 +749,14 @@ function ProposalRow({
                 already here · appends
               </span>
             )}
+            {p.sharedTarget && (
+              <span
+                className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-amber-200"
+                title="Players can open this page"
+              >
+                shared with players
+              </span>
+            )}
             {p.pages.length > 0 && (
               <span className="text-[11px] text-ink-500">
                 {formatPages(p.pages)}
@@ -762,6 +771,13 @@ function ProposalRow({
           {p.existingId && (
             <p className="text-xs text-ink-400">
               Append target · {p.existingId}
+            </p>
+          )}
+          {p.sharedTarget && (
+            <p className="text-xs text-amber-200">
+              Players can open this page. The book’s text goes above its Players
+              know section, where only you read it. If the page has no such
+              section, nothing is written until you add one or untick this.
             </p>
           )}
           {p.characterRows && (

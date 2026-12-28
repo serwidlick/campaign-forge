@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, LazyLock, Mutex};
 
-use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
+use mdns_sd::{DaemonEvent, Receiver, ServiceDaemon, ServiceEvent, ServiceInfo};
 use serde::Serialize;
 
 pub const SERVICE_TYPE: &str = "_campaignforge._tcp.local.";
@@ -33,6 +33,9 @@ pub struct FoundTable {
     pub addresses: Vec<String>,
     /// Resolved service endpoints used to dial a discovered TLS name.
     pub endpoints: Vec<std::net::SocketAddr>,
+    /// An unlisted table whose GM is connecting a screen: see
+    /// [`Announcement::show_to_screens`]. Not for players' lists.
+    pub screens_only: bool,
 }
 
 /// A service type nobody browses for, registered while the GM has the
@@ -48,6 +51,9 @@ const HOST_ONLY_TYPE: &str = "_forgehost._tcp.local.";
 /// so the name alone may point two tables at one machine.
 const IPS_KEY: &str = "ips";
 
+/// The TXT key on a table shown to screens only.
+const SCREENS_KEY: &str = "screens";
+
 /// The longest TXT entry mDNS takes, key and `=` included.
 const TXT_MAX: usize = 255;
 
@@ -60,6 +66,22 @@ const INSTANCE_MAX: usize = 50;
 /// two tables never share a label (which mDNS would rename).
 static HOST_TAG: LazyLock<String> =
     LazyLock::new(|| uuid::Uuid::new_v4().simple().to_string()[..6].to_owned());
+
+/// Who can find the table on the network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Audience {
+    Everyone,
+    /// Screens, while the GM is connecting one.
+    Screens,
+    /// Nobody: only the host name answers.
+    Nobody,
+}
+
+impl From<bool> for Audience {
+    fn from(listed: bool) -> Self {
+        if listed { Self::Everyone } else { Self::Nobody }
+    }
+}
 
 /// What a table announces, kept so it can announce again.
 struct Advert {
@@ -75,11 +97,26 @@ struct Advert {
 }
 
 impl Advert {
-    /// The table's own service when `listed`, else the bare host name.
-    fn service_info(&self, listed: bool) -> Result<ServiceInfo, String> {
-        let host = format!("{HOST_NAME}.");
+    fn set_ips(&mut self, ips: &[Ipv4Addr]) {
+        self.ips = ips.to_vec();
+        self.listed_ips = listed_ips(ips);
+    }
+
+    /// The table's own service, or with nobody to find it, the bare host
+    /// name. For screens it has a label and a host name of its own, so
+    /// withdrawing it leaves [`HOST_NAME`] in everyone's caches.
+    fn service_info(&self, audience: Audience) -> Result<ServiceInfo, String> {
+        let screens = audience == Audience::Screens;
+        let (host, instance) = if screens {
+            (
+                format!("forge-{}.local.", *HOST_TAG),
+                format!("tv {}", self.instance),
+            )
+        } else {
+            (format!("{HOST_NAME}."), self.instance.clone())
+        };
         let addrs: Vec<IpAddr> = self.ips.iter().copied().map(IpAddr::V4).collect();
-        let info = if listed {
+        let info = if audience != Audience::Nobody {
             let mut props: Vec<(&str, String)> = vec![("campaign", self.campaign.clone())];
             if let Some(ips) = &self.listed_ips {
                 props.push((IPS_KEY, ips.clone()));
@@ -90,9 +127,12 @@ impl Advert {
             if let Some(system) = &self.system {
                 props.push(("system", system.clone()));
             }
+            if screens {
+                props.push((SCREENS_KEY, "only".to_owned()));
+            }
             ServiceInfo::new(
                 SERVICE_TYPE,
-                &self.instance,
+                &instance,
                 &host,
                 &addrs[..],
                 self.port,
@@ -164,6 +204,24 @@ fn announced_by(fullname: &str, tag: &str) -> bool {
         .is_some_and(|name| name.ends_with(' '))
 }
 
+/// A table's announcement while it is up. Dropping it withdraws it.
+pub trait Announcement: Send {
+    /// Lists the table on the network, or takes it off the lists while
+    /// keeping [`HOST_NAME`] answering.
+    fn set_listed(&mut self, listed: bool) -> Result<(), String>;
+
+    /// While the GM connects a screen, a TV finds the table in its list even
+    /// if the GM keeps it off the players' lists.
+    fn show_to_screens(&mut self, connecting: bool) -> Result<(), String>;
+
+    /// Announces the table at these addresses instead, under the same name
+    /// and the same listing choice, from the next [`Self::renew`].
+    fn set_addresses(&mut self, ips: &[Ipv4Addr]);
+
+    /// Called every few seconds: announces again where that is needed.
+    fn renew(&mut self);
+}
+
 /// A hosted table's registration. Unregisters on drop.
 pub struct Registration {
     daemon: ServiceDaemon,
@@ -171,19 +229,24 @@ pub struct Registration {
     listed: bool,
     /// The full name registered now: the table's, or the bare host's.
     fullname: String,
+    /// What the daemon says it noticed, for [`Announcement::renew`].
+    events: Option<Receiver<DaemonEvent>>,
+    /// The daemon has yet to be told, or told again, about this advert.
+    stale: bool,
+    /// The full name shown to screens as well, while the GM connects one.
+    screens: Option<String>,
 }
 
-impl Registration {
-    /// Lists the table on the network, or takes it off the lists while
-    /// keeping [`HOST_NAME`] answering. The new service is registered before
+impl Announcement for Registration {
+    /// The new service is registered before
     /// the old is withdrawn. The withdrawal's goodbye covers the host's
     /// address too, so `forge.local` drops out of caches briefly, until
     /// mdns-sd re-announces the new service about a second later.
-    pub fn set_listed(&mut self, listed: bool) -> Result<(), String> {
+    fn set_listed(&mut self, listed: bool) -> Result<(), String> {
         if listed == self.listed {
             return Ok(());
         }
-        let info = self.advert.service_info(listed)?;
+        let info = self.advert.service_info(listed.into())?;
         let fullname = info.get_fullname().to_owned();
         self.daemon
             .register(info)
@@ -191,12 +254,64 @@ impl Registration {
         let old = std::mem::replace(&mut self.fullname, fullname);
         self.listed = listed;
         let _ = self.daemon.unregister(&old);
+        if listed {
+            self.show_to_screens(false)?;
+        }
         Ok(())
+    }
+
+    fn show_to_screens(&mut self, connecting: bool) -> Result<(), String> {
+        let show = connecting && !self.listed;
+        if show == self.screens.is_some() {
+            return Ok(());
+        }
+        if let Some(old) = self.screens.take() {
+            let _ = self.daemon.unregister(&old);
+            return Ok(());
+        }
+        let info = self.advert.service_info(Audience::Screens)?;
+        let fullname = info.get_fullname().to_owned();
+        self.daemon
+            .register(info)
+            .map_err(|e| format!("mDNS registration failed: {e}"))?;
+        self.screens = Some(fullname);
+        Ok(())
+    }
+
+    fn set_addresses(&mut self, ips: &[Ipv4Addr]) {
+        self.advert.set_ips(ips);
+        self.stale = true;
+    }
+
+    /// The daemon looks for new adapters on a timer of its own, and does not
+    /// announce a service with fixed addresses on one it finds. So a table
+    /// registered at its new address too early for the daemon, or whose
+    /// adapter went and came back unchanged, has to be registered again once
+    /// the daemon reports the address.
+    fn renew(&mut self) {
+        for event in self.events.iter().flat_map(Receiver::try_iter) {
+            if let DaemonEvent::IpAdd(IpAddr::V4(ip)) = event {
+                self.stale |= self.advert.ips.contains(&ip);
+            }
+        }
+        if self.stale {
+            let screens = self.screens.as_ref().map(|_| Audience::Screens);
+            // Left stale when the daemon is too busy to take them all.
+            self.stale = ![Some(self.listed.into()), screens]
+                .into_iter()
+                .flatten()
+                .all(|audience| {
+                    self.advert
+                        .service_info(audience)
+                        .is_ok_and(|info| self.daemon.register(info).is_ok())
+                });
+        }
     }
 }
 
 impl Drop for Registration {
     fn drop(&mut self) {
+        let _ = self.show_to_screens(false);
         let _ = self.daemon.unregister(&self.fullname);
         let _ = self.daemon.shutdown();
     }
@@ -213,7 +328,6 @@ pub fn register(
     origin: Option<&str>,
     listed: bool,
 ) -> Result<Registration, String> {
-    let daemon = ServiceDaemon::new().map_err(|e| format!("mDNS unavailable: {e}"))?;
     let advert = Advert {
         campaign: campaign.to_owned(),
         instance: instance_label(campaign, &HOST_TAG),
@@ -223,16 +337,23 @@ pub fn register(
         port,
         origin: origin.map(str::to_owned),
     };
-    let info = advert.service_info(listed)?;
+    let info = advert.service_info(listed.into())?;
     let fullname = info.get_fullname().to_owned();
-    daemon
-        .register(info)
-        .map_err(|e| format!("mDNS registration failed: {e}"))?;
+    let daemon = ServiceDaemon::new().map_err(|e| format!("mDNS unavailable: {e}"))?;
+    let events = daemon.monitor().ok();
+    if let Err(e) = daemon.register(info) {
+        // A failed announcement is tried again, so leave no daemon behind.
+        let _ = daemon.shutdown();
+        return Err(format!("mDNS registration failed: {e}"));
+    }
     Ok(Registration {
         daemon,
         advert,
         listed,
         fullname,
+        events,
+        stale: false,
+        screens: None,
     })
 }
 
@@ -267,6 +388,7 @@ impl Browser {
                             .map(str::to_owned)
                             .unwrap_or_else(|| instance_of(&fullname));
                         let system = info.get_property_val_str("system").map(str::to_owned);
+                        let screens_only = info.get_property(SCREENS_KEY).is_some();
                         if let Ok(mut map) = sink.lock() {
                             map.insert(
                                 fullname.clone(),
@@ -276,6 +398,7 @@ impl Browser {
                                     system,
                                     addresses,
                                     endpoints,
+                                    screens_only,
                                 },
                             );
                         }
@@ -404,43 +527,61 @@ fn instance_of(fullname: &str) -> String {
         .to_owned()
 }
 
-/// A DNS-safe label for this machine.
+/// One of this machine's addresses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LanAddress {
+    pub ip: Ipv4Addr,
+    /// On an adapter that looks like a VPN or a virtual switch, which can
+    /// stay up with no network behind it.
+    pub is_virtual: bool,
+}
+
 /// This machine's LAN IPv4 addresses, most useful first: home-network
 /// ranges on physical adapters before VPN tunnels and virtual switches, so
 /// the address players are told (and the QR code) points at the Wi-Fi
-/// rather than at a VPN.
-pub fn lan_ipv4_addresses() -> Vec<Ipv4Addr> {
-    let adapters = if_addrs::get_if_addrs().unwrap_or_default();
-    usable_addresses(adapters.iter().filter_map(|adapter| match adapter.ip() {
-        IpAddr::V4(ip) => Some((adapter.name.as_str(), ip, adapter.is_oper_up())),
-        IpAddr::V6(_) => None,
-    }))
+/// rather than at a VPN. `None` when the adapters could not be read.
+pub fn lan_ipv4_addresses() -> Option<Vec<LanAddress>> {
+    let adapters = if_addrs::get_if_addrs().ok()?;
+    Some(usable_addresses(adapters.iter().filter_map(
+        |adapter| match adapter.ip() {
+            IpAddr::V4(ip) => Some((adapter.name.as_str(), ip, adapter.is_oper_up())),
+            IpAddr::V6(_) => None,
+        },
+    )))
 }
 
 /// Orders `(adapter, address, up)` candidates best first. An adapter that
 /// is down can keep its last address: Windows leaves a disconnected Wi-Fi
 /// card its old lease. Nothing answers there, and a player told to dial it
-/// only times out, so those are dropped unless no adapter reports up.
+/// only times out, so those are dropped, unless nothing reports up at all,
+/// not even loopback: then the system does not say, and a guess is better.
 fn usable_addresses<'a>(
     adapters: impl IntoIterator<Item = (&'a str, Ipv4Addr, bool)>,
-) -> Vec<Ipv4Addr> {
-    let mut found: Vec<(bool, u8, Ipv4Addr)> = adapters
+) -> Vec<LanAddress> {
+    let mut adapters: Vec<_> = adapters.into_iter().collect();
+    if adapters.iter().any(|(_, _, up)| *up) {
+        adapters.retain(|(_, _, up)| *up);
+    }
+    let mut found: Vec<(u8, Ipv4Addr)> = adapters
         .into_iter()
         .filter(|(_, ip, _)| !ip.is_loopback() && !ip.is_link_local())
-        .map(|(name, ip, up)| (up, address_rank(name, ip), ip))
+        .map(|(name, ip, _)| (address_rank(name, ip), ip))
         .collect();
-    if found.iter().any(|(up, ..)| *up) {
-        found.retain(|(up, ..)| *up);
-    }
     found.sort();
-    let mut out: Vec<Ipv4Addr> = Vec::new();
-    for (.., ip) in found {
-        if !out.contains(&ip) {
-            out.push(ip);
+    let mut out: Vec<LanAddress> = Vec::new();
+    for (rank, ip) in found {
+        if out.iter().all(|known| known.ip != ip) {
+            out.push(LanAddress {
+                ip,
+                is_virtual: rank >= VIRTUAL_RANK,
+            });
         }
     }
     out
 }
+
+/// Added to the rank of a virtual adapter: see [`address_rank`].
+const VIRTUAL_RANK: u8 = 10;
 
 /// Lower is better. Adapter names that smell of VPNs or virtual machines go
 /// after everything else; within a group, 192.168.x.x beats 172.16-31.x.x
@@ -477,7 +618,11 @@ fn address_rank(adapter: &str, ip: Ipv4Addr) -> u8 {
     } else {
         3
     };
-    if is_virtual { 10 + range } else { range }
+    if is_virtual {
+        VIRTUAL_RANK + range
+    } else {
+        range
+    }
 }
 
 #[cfg(test)]
@@ -495,18 +640,99 @@ mod discovery_tests {
             port: 47530,
             origin: None,
         };
-        let listed = advert.service_info(true).unwrap();
+        let listed = advert.service_info(Audience::Everyone).unwrap();
         assert!(listed.get_fullname().ends_with(SERVICE_TYPE));
         assert_eq!(listed.get_property_val_str("campaign"), Some("Vault"));
         assert_eq!(listed.get_property_val_str(IPS_KEY), Some("192.168.1.20"));
         assert!(announced_by(listed.get_fullname(), "a1b2c3"));
         assert!(!announced_by(listed.get_fullname(), "b2c3"));
-        let unlisted = advert.service_info(false).unwrap();
+        assert!(listed.get_property(SCREENS_KEY).is_none());
+        let unlisted = advert.service_info(Audience::Nobody).unwrap();
         assert!(unlisted.get_fullname().ends_with(HOST_ONLY_TYPE));
         assert_eq!(unlisted.get_hostname(), format!("{HOST_NAME}."));
         assert!(unlisted.get_property_val_str("campaign").is_none());
         assert!(!unlisted.get_fullname().contains("Vault"));
+        // While a screen connects, both are up. Taking the second one down
+        // must not take the host name with it.
+        let screens = advert.service_info(Audience::Screens).unwrap();
+        assert!(screens.get_fullname().ends_with(SERVICE_TYPE));
+        assert_eq!(screens.get_property_val_str("campaign"), Some("Vault"));
+        assert_eq!(screens.get_property_val_str(IPS_KEY), Some("192.168.1.20"));
+        assert!(screens.get_property(SCREENS_KEY).is_some());
+        assert!(announced_by(screens.get_fullname(), "a1b2c3"));
+        assert_ne!(screens.get_fullname(), listed.get_fullname());
+        assert_ne!(screens.get_hostname(), unlisted.get_hostname());
     }
+
+    /// Uses the real network, so it is run by hand.
+    #[test]
+    #[ignore = "announces a table on this network"]
+    fn a_screen_finds_an_unlisted_table_only_while_it_connects() {
+        let browser = Browser::start().unwrap();
+        let find = |shown: bool| {
+            let start = std::time::Instant::now();
+            while start.elapsed() < std::time::Duration::from_secs(10) {
+                let found = browser.tables().into_iter().find(FoundTable::is_ours);
+                if found.is_some() == shown {
+                    println!("shown {shown} after {:?}", start.elapsed());
+                    return found;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            panic!("still not shown {shown}");
+        };
+        let found = lan_ipv4_addresses().unwrap();
+        let ips: Vec<_> = found.iter().map(|a| a.ip).collect();
+        let mut table = register("Probe", None, &ips, 47999, None, false).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        assert!(!browser.tables().iter().any(FoundTable::is_ours));
+        for _ in 0..2 {
+            table.show_to_screens(true).unwrap();
+            let found = find(true).unwrap();
+            assert!(found.screens_only);
+            assert_eq!(found.name, "Probe");
+            assert_eq!(found.endpoints[0].port(), 47999);
+            table.show_to_screens(false).unwrap();
+            find(false);
+        }
+        // Listed for everyone while a screen connects: one row, not two.
+        table.show_to_screens(true).unwrap();
+        find(true);
+        table.set_listed(true).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        let ours: Vec<_> = browser.tables();
+        let ours: Vec<_> = ours.iter().filter(|t| t.is_ours()).collect();
+        assert_eq!(ours.len(), 1);
+        assert!(!ours[0].screens_only);
+    }
+
+    #[test]
+    fn an_advert_that_moves_keeps_its_name_and_port() {
+        let home = Ipv4Addr::new(192, 168, 1, 20);
+        let hotspot = Ipv4Addr::new(172, 20, 10, 2);
+        let mut advert = Advert {
+            campaign: "Vault".to_owned(),
+            instance: instance_label("Vault", "a1b2c3"),
+            system: None,
+            ips: Vec::new(),
+            listed_ips: None,
+            port: 47530,
+            origin: None,
+        };
+        for audience in [Audience::Everyone, Audience::Screens, Audience::Nobody] {
+            advert.set_ips(&[home]);
+            let before = advert.service_info(audience).unwrap();
+            advert.set_ips(&[hotspot]);
+            let after = advert.service_info(audience).unwrap();
+            assert_eq!(after.get_fullname(), before.get_fullname());
+            assert_eq!(after.get_port(), before.get_port());
+            assert!(after.get_addresses_v4().into_iter().eq([&hotspot]));
+            let ips = after.get_property_val_str(IPS_KEY);
+            let named = audience != Audience::Nobody;
+            assert_eq!(ips, named.then_some("172.20.10.2"));
+        }
+    }
+
     #[test]
     fn tables_with_one_campaign_name_get_their_own_lower_case_labels() {
         assert_eq!(instance_label("The Vault", "a1"), "the vault a1");
@@ -516,6 +742,7 @@ mod discovery_tests {
         let long = instance_label(&"\u{e9}".repeat(40), "e5f6a7");
         assert!(long.len() <= 63, "{} bytes", long.len());
         assert!(long.ends_with(" e5f6a7"));
+        assert!(format!("tv {long}").len() <= 63);
         assert_eq!(HOST_TAG.len(), 6);
     }
 
@@ -538,6 +765,10 @@ mod discovery_tests {
     #[test]
     fn a_host_never_offers_the_address_of_an_adapter_that_is_down() {
         let ip = |s: &str| s.parse::<Ipv4Addr>().unwrap();
+        let at = |s: &str, is_virtual| LanAddress {
+            ip: ip(s),
+            is_virtual,
+        };
         // A disconnected Wi-Fi card keeps a lease that sorts before the
         // wired address players can actually reach.
         assert_eq!(
@@ -547,12 +778,21 @@ mod discovery_tests {
                 ("Tailscale", ip("100.120.185.45"), true),
                 ("Loopback", ip("127.0.0.1"), true),
             ]),
-            [ip("192.168.0.147"), ip("100.120.185.45")]
+            [at("192.168.0.147", false), at("100.120.185.45", true)]
         );
-        // With no adapter reporting up, guessing beats offering nothing.
+        // Off the network altogether, the old lease is not an address.
+        assert!(
+            usable_addresses([
+                ("WiFi", ip("192.168.0.132"), false),
+                ("Ethernet 2", ip("169.254.10.9"), true),
+                ("Loopback", ip("127.0.0.1"), true),
+            ])
+            .is_empty()
+        );
+        // With nothing at all reporting up, guessing beats offering nothing.
         assert_eq!(
             usable_addresses([("WiFi", ip("192.168.0.132"), false)]),
-            [ip("192.168.0.132")]
+            [at("192.168.0.132", false)]
         );
     }
 

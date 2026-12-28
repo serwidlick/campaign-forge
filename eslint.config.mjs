@@ -25,6 +25,27 @@ export default tseslint.config(
         "warn",
         { allowConstantExport: true },
       ],
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "JSXAttribute[name.name='onDragStart']",
+          message:
+            "HTML drag and drop does nothing in the Windows app. Use useListDrag or useDragOnto from src/components.",
+        },
+      ],
+      // The desktop's `confirm` returns a promise; see src/lib/confirm.ts.
+      "no-restricted-globals": [
+        "error",
+        { name: "confirm", message: "Await confirmAction from @/lib/confirm." },
+      ],
+      "no-restricted-properties": [
+        "error",
+        ...["window", "globalThis"].map((object) => ({
+          object,
+          property: "confirm",
+          message: "Await confirmAction from @/lib/confirm.",
+        })),
+      ],
       "@typescript-eslint/consistent-type-imports": "error",
       "@typescript-eslint/no-unused-vars": [
         "error",

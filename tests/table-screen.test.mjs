@@ -16,7 +16,7 @@ const html = readFileSync(
 
 // Run the actual TV script. The browser supplies column measurements and
 // paint frames independently of network responses and timer callbacks.
-function television(media = false, reduced = false, send, audio) {
+function television(media = false, reduced = false, send, audio, ask) {
   const elements = {};
   for (const [tag, id] of html.matchAll(/<[^>]*\bid="([^"]+)"[^>]*>/g)) {
     const classes = new Set();
@@ -116,6 +116,11 @@ function television(media = false, reduced = false, send, audio) {
   elements.visual.ownerDocument = document;
   const navigator = { onLine: true };
   const calls = [];
+  // While the code form shows, the TV asks whether the GM is ready. Keep
+  // these apart from the requests of a pairing.
+  const lookups = [];
+  const looking = (action) =>
+    action.endsWith("preflight") && !elements.join.hidden;
   const frames = new Map();
   let frameId = 0;
   const timers = new Set();
@@ -165,7 +170,7 @@ function television(media = false, reduced = false, send, audio) {
     clearTimeout: (timer) => timers.delete(timer),
     fetch: (url, options) =>
       new Promise((resolve, reject) => {
-        calls.push({
+        (looking(url) ? lookups : calls).push({
           url,
           ...options,
           body: JSON.parse(options.body),
@@ -198,9 +203,19 @@ function television(media = false, reduced = false, send, audio) {
   });
   const views = [];
   Object.assign(window, audio);
-  const stop = startScreen(window, send, (view) => views.push(view));
+  const stop = startScreen(
+    window,
+    send &&
+      ((action, body, signal, token) =>
+        looking(action)
+          ? new Promise((resolve) => lookups.push({ signal, resolve }))
+          : send(action, body, signal, token)),
+    (view) => views.push(view),
+    ask,
+  );
   return {
     views,
+    lookups,
     stop,
     frames,
     ...elements,
@@ -1047,6 +1062,7 @@ test("turns and moves keep the confirmed picture, its receipt and its lease", as
   const body = tv.calls.at(-1).body;
   assert.equal(body.ack, picture.revision);
   assert.equal(body.pieces, pieceLayout.tag);
+  assert.equal(body.still, 0);
 
   for (const [turn, tag] of [
     "fedcba9876543210",
@@ -1067,7 +1083,21 @@ test("turns and moves keep the confirmed picture, its receipt and its lease", as
     assert.equal(tv.picture.children[0], image);
     assert.equal(tv.picture.hidden, false);
   }
-  // Turns alone cannot keep a picture on the TV.
+  // A dragged map changes the picture under them in the same way.
+  await tv.calls.at(-1).respond({
+    state: "pieces",
+    revision: picture.revision,
+    pieces: {
+      tag: "2222222222222222",
+      items: [[7, 80, 10, 1]],
+      still: { from: 0, to: 9, shift: [[0, 0, 800, 900, -10, 0]], patches: [] },
+    },
+  });
+  await settled();
+  assert.equal(tv.calls.at(-1).body.still, 9);
+  assert.equal(tv.calls.at(-1).body.ack, picture.revision);
+  assert.equal(tv.picture.children[0], image);
+  // Turns and drags alone cannot keep a picture on the TV.
   tv.advance(3001);
   assert.equal(tv.picture.hidden, true);
 });
@@ -1113,7 +1143,7 @@ test("a TV that fails to draw pieces goes back to ordinary pictures", async () =
 });
 
 // What the GM's app hands its monitor. Each turn is a new revision there.
-function piecesMonitor({ supported = true, read } = {}) {
+function piecesMonitor({ supported = true, read, localCamera } = {}) {
   const tv = television(
     true,
     false,
@@ -1125,9 +1155,12 @@ function piecesMonitor({ supported = true, read } = {}) {
   let state;
   const monitor = observeDisplay(tv.window, {
     now: () => 5000 + tv.window.performance.now(),
+    localCamera,
     async read(asset, _signal, revision) {
       reads.push({ ...asset, revision });
-      const layout = await read(revision, reads.length);
+      const layout = await read(revision, reads.length, asset);
+      if (layout?.still)
+        return new TextEncoder().encode(JSON.stringify(layout));
       const bytes = await pictureOfPieces(layout).arrayBuffer();
       return new Uint8Array(bytes);
     },
@@ -1145,8 +1178,10 @@ function piecesMonitor({ supported = true, read } = {}) {
     settled,
     state: () => state,
     // The status can name a new turn before the watch delivers it.
-    async turn(revision, tag, items, known = revision) {
-      const data = { ...picture, revision, pieces: { tag, items } };
+    async turn(revision, tag, items, known = revision, drag = {}) {
+      const { base, ...rest } = drag;
+      const pieces = { tag, items, base };
+      const data = { ...picture, revision, pieces, ...rest };
       monitor.update(data, undefined, {
         presentation: "show",
         revision: known,
@@ -1227,6 +1262,150 @@ test("a monitor waits for a save before reading a piece it does not have", async
   await view.settled();
   assert.equal(view.reads.length, count);
   assert.equal(view.tv.picture.hidden, false);
+  view.monitor.dispose();
+});
+
+test("a monitor reads a dragged map once it rests, or now and then", async () => {
+  let count = 0;
+  const view = piecesMonitor({
+    read: async (revision) => ({
+      ...pieceLayout,
+      tag: "tag-" + revision,
+      base: "map-" + revision,
+    }),
+  });
+  const step = async (revision) => {
+    const drag = { base: "map-" + revision, cameraOnly: true };
+    await view.turn(
+      revision,
+      "tag-" + revision,
+      pieceLayout.items,
+      revision,
+      drag,
+    );
+  };
+  await step(4);
+  view.tv.advance(1000);
+  // One move of the map is read at once.
+  await step(5);
+  assert.equal(view.reads.length, 2);
+  view.tv.advance(1000);
+  for (let revision = 6; revision < 40; revision++) {
+    await step(revision);
+    view.tv.advance(50);
+    await view.settled();
+    assert.equal(view.tv.picture.hidden, false);
+  }
+  // Far fewer than one for each step, but the picture never gets old.
+  count = view.reads.length;
+  assert.ok(count > 3 && count < 10, String(count));
+  for (let i = 0; i < 4; i++) {
+    view.tv.advance(200);
+    await view.settled();
+  }
+  assert.equal(view.reads.at(-1).revision, 39);
+  assert.ok(view.reads.length <= count + 2);
+  assert.equal(view.state(), "ready");
+  view.monitor.dispose();
+});
+
+test("a monitor keeps the GM's own map until it has the picture of a drag", async () => {
+  const camera = {
+    revision: 4,
+    updating: false,
+    moving: true,
+    projected: true,
+  };
+  let arrives;
+  const view = piecesMonitor({
+    localCamera: () => camera,
+    async read(revision, count) {
+      if (count > 1) await new Promise((resolve) => (arrives = resolve));
+      return {
+        ...pieceLayout,
+        tag: "tag-" + revision,
+        base: "map-" + revision,
+      };
+    },
+  });
+  const step = (revision) =>
+    view.turn(revision, "tag-" + revision, pieceLayout.items, revision, {
+      base: "map-" + revision,
+      cameraOnly: true,
+    });
+  await step(4);
+  assert.equal(view.state(), "ready");
+  for (let revision = 5; revision < 9; revision++) {
+    view.tv.advance(40);
+    await step(revision);
+    assert.equal(view.state(), "loading");
+  }
+  assert.equal(view.reads.length, 1);
+  // The GM lets go. The picture of the last step is read without a pause.
+  camera.moving = false;
+  view.tv.advance(200);
+  await view.settled();
+  assert.equal(view.reads.at(-1).revision, 8);
+  assert.equal(view.state(), "loading");
+  assert.equal(view.tv.picture.hidden, false);
+  arrives();
+  await view.settled();
+  assert.equal(view.state(), "ready");
+  // A turn on the same map is drawn at once, so nothing has to wait.
+  await view.turn(9, nextTag, [[7, 90, 10, 1]], 9, { base: "map-8" });
+  assert.equal(view.state(), "ready");
+  assert.equal(view.reads.length, 2);
+  view.monitor.dispose();
+});
+
+test("a monitor gets only what changed in the picture it shows", async () => {
+  let refuse = false;
+  const view = piecesMonitor({
+    async read(revision, _count, { from }) {
+      const next = {
+        tag: "tag-" + revision,
+        base: "map-" + revision,
+        items: [[7, 80 + revision, 10, 1]],
+      };
+      if (!from) return { ...pieceLayout, ...next };
+      // A piece that this monitor does not have.
+      if (refuse) next.items = [[8, 0, 0, 1]];
+      return { ...next, still: { shift: [], patches: [] } };
+    },
+  });
+  const step = (revision) =>
+    view.turn(
+      revision,
+      "tag-" + revision,
+      [[7, 80 + revision, 10, 1]],
+      revision,
+      {
+        base: "map-" + revision,
+      },
+    );
+  await step(4);
+  const image = view.tv.picture.children[0];
+  await step(5);
+  await step(6);
+  assert.deepEqual(
+    view.reads.map((asset) => asset.from),
+    [undefined, "map-4", "map-5"],
+  );
+  assert.equal(view.tv.picture.children[0], image);
+  assert.equal(view.state(), "ready");
+  // Without a piece it needs, it reads the whole picture instead.
+  refuse = true;
+  await step(7);
+  assert.deepEqual(
+    view.reads.slice(3).map((asset) => asset.from),
+    ["map-6", undefined],
+  );
+  assert.equal(view.state(), "ready");
+  assert.equal(view.tv.picture.hidden, false);
+  refuse = false;
+  await step(8);
+  assert.equal(view.reads.at(-1).from, "map-7");
+  assert.equal(view.state(), "ready");
   view.monitor.dispose();
 });
 
@@ -2822,6 +3001,94 @@ test("each TV keeps its assigned number through pairing and blanking, never over
   assert.equal(tv.screenName.textContent, "");
   await tv.pair(2);
   assert.equal(tv.heading.textContent, "Screen 2");
+});
+
+test("a TV offers Join while the GM is ready, and joins without the code", async () => {
+  const tv = television();
+  assert.equal(tv.ask.hidden, true);
+  let focused;
+  tv.ask.focus = () => (focused = "join");
+  tv.code.focus = () => (focused = "code");
+  // Nothing is offered until the GM opens the connection, or by a host
+  // that speaks another version.
+  for (const reply of [
+    { playbackRevision: 3 },
+    { playbackRevision: 3, joinable: false },
+    { playbackRevision: 2, joinable: true },
+  ]) {
+    await tv.lookups.at(-1).respond(reply);
+    assert.equal(tv.ask.hidden, true);
+    tv.advance(2000);
+  }
+  assert.equal(focused, undefined);
+  await tv.lookups.at(-1).respond({ playbackRevision: 3, joinable: true });
+  assert.equal(tv.ask.hidden, false);
+  assert.equal(focused, "join");
+  assert.match(tv.joinHint.textContent, /Press Join, or enter the room code/);
+
+  // The GM can close it again, and the TV can lose the network.
+  tv.advance(2000);
+  await tv.lookups.at(-1).fail();
+  assert.equal(tv.ask.hidden, true);
+  assert.equal(tv.error.hidden, true);
+  tv.advance(2000);
+  await tv.lookups.at(-1).respond({ playbackRevision: 3, joinable: true });
+
+  const looked = tv.lookups.length;
+  tv.ask.dispatchEvent(new Event("click"));
+  assert.equal(tv.ask.hidden, true);
+  await tv.calls.at(-1).respond({ playbackRevision: 3, joinable: true });
+  const pair = tv.calls.at(-1);
+  assert.equal(pair.url, "/api/screen/v3/pair");
+  assert.deepEqual(pair.body, {});
+  await pair.respond({ token: "tv-only", phrase: "Golden oak", target: 1 });
+  assert.equal(tv.phrase.textContent, "Golden oak");
+  await tv.receive({ state: "blank", revision: 1 });
+  tv.advance(6000);
+  assert.equal(tv.lookups.length, looked, "a connected TV keeps looking");
+
+  // Back at the form, it looks again.
+  await tv.receive({ state: "closed", revision: 2, reason: "Bye." });
+  assert.equal(tv.error.textContent, "Bye.");
+  assert.equal(tv.lookups.length, looked + 1);
+  tv.stop();
+  assert.equal(tv.lookups.at(-1).signal.aborted, true);
+  tv.advance(20000);
+  assert.equal(tv.lookups.length, looked + 1);
+});
+
+test("Join appearing leaves a code that is being typed alone", async () => {
+  const tv = television();
+  let focused = false;
+  tv.ask.focus = () => (focused = true);
+  tv.code.value = "00";
+  await tv.lookups.at(-1).respond({ playbackRevision: 3, joinable: true });
+  assert.equal(tv.ask.hidden, false);
+  assert.equal(focused, false);
+  assert.equal(tv.code.value, "00");
+});
+
+test("a table chosen in the app is asked at once, or waits for the GM", async () => {
+  const ready = television(false, false, undefined, undefined, true);
+  assert.equal(ready.lookups.length, 0);
+  await ready.calls.at(-1).respond({ playbackRevision: 3, joinable: true });
+  assert.deepEqual(ready.calls.at(-1).body, {});
+  assert.equal(ready.calls.at(-1).url, "/api/screen/v3/pair");
+  ready.stop();
+
+  const early = television(false, false, undefined, undefined, true);
+  await early.calls.at(-1).respond({ playbackRevision: 3, joinable: false });
+  assert.equal(early.calls.length, 1, "no request before the GM is ready");
+  assert.equal(early.join.hidden, false);
+  assert.equal(early.error.hidden, true);
+  await early.lookups.at(-1).respond({ playbackRevision: 3, joinable: true });
+  assert.equal(early.ask.hidden, false);
+
+  // Pressing it a moment too late does say why.
+  early.ask.dispatchEvent(new Event("click"));
+  await early.calls.at(-1).respond({ playbackRevision: 3, joinable: false });
+  assert.match(early.error.textContent, /isn’t connecting a screen/);
+  early.stop();
 });
 
 test("a TV cannot be paired as the All screens target", async () => {

@@ -440,7 +440,12 @@ export async function checkVisualCues(left, right, scene, client) {
   const pictures = () =>
     Promise.all(
       screens.map((page) =>
-        page.locator("#picture img").evaluate((img) => img.currentSrc),
+        page.locator("#picture > *").evaluate((shown) => {
+          window.pictureNumbers ??= new Map();
+          const numbers = window.pictureNumbers;
+          if (!numbers.has(shown)) numbers.set(shown, numbers.size);
+          return numbers.get(shown);
+        }),
       ),
     );
   const before = await pictures();
@@ -454,7 +459,7 @@ export async function checkVisualCues(left, right, scene, client) {
     const position = await page
       .locator("#visual > span > span")
       .evaluate((effect) => {
-        const image = document.querySelector("#picture img");
+        const image = document.querySelector("#picture > *");
         const scale = Math.min(
           window.innerWidth / image.naturalWidth,
           window.innerHeight / image.naturalHeight,

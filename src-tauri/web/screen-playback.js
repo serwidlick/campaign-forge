@@ -272,7 +272,7 @@ function createChannel(window, program, track, load, context, fail, openLocal) {
         at - lastPosition > 500;
       lastPosition = at;
       previousStart = start;
-      if (!pastAudio || !checked) stream.seek(at, track);
+      const stranded = (!pastAudio || !checked) && stream.seek(at, track);
       if (track.video) player.hidden = !!cursor.hidden;
       if (frame) frame.hidden = !!cursor.hidden;
       if (blocked) return "blocked";
@@ -316,7 +316,7 @@ function createChannel(window, program, track, load, context, fail, openLocal) {
         (jump || requestedSeek == null || Math.abs(requestedSeek - at) > 100);
       if (
         player.readyState >= 1 &&
-        (jump || (!player.seeking && !starting)) &&
+        (jump || ((!player.seeking || stranded) && !starting)) &&
         (seekFinalFrame || (!onFinalFrame && outOfSync))
       ) {
         requestedSeek = at;

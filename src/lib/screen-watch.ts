@@ -17,7 +17,8 @@ export interface WatchRequest extends WatchedScreen {
 export type WatchAsset = WatchedScreen & { revision: number } & DisplayAsset;
 
 export type DisplayAsset =
-  | { frame: string; pieces?: boolean }
+  /** `from` names the still picture on show, to get only what changed. */
+  | { frame: string; pieces?: boolean; from?: string }
   | { segment: { playbackId: string; trackId: string; index: number } }
   | { visualSeq: number }
   | { poster: true };
