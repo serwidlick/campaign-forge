@@ -672,6 +672,17 @@ try {
   await tab.waitForTimeout(600);
   assert.ok((await bottom(button("Not now"))) <= (await bottom(rollCard)));
   await shoot("roll-many");
+  // Typing for one further down, its field is not behind that button.
+  await rollCard.getByRole("button", { name: "Type my total" }).nth(1).click();
+  await keyboard(true);
+  const second = rollCard.getByRole("textbox", { name: /Your total/ });
+  assert.ok(await second.evaluate((n) => n === document.activeElement));
+  await shoot("roll-many-typing");
+  assert.ok(
+    (await bottom(second)) <= (await button("Not now").boundingBox()).y,
+    "the field is behind Not now",
+  );
+  await keyboard(false);
   await button("Not now").click();
   await button("3 rolls waiting").waitFor();
   await fits("rolls put away");

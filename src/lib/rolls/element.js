@@ -112,7 +112,11 @@ export class TableRollsElement extends Base {
     if (!up) return;
     const { top, bottom } = field.getBoundingClientRect();
     const card = this.#card.getBoundingClientRect();
-    if (bottom > card.bottom) this.#card.scrollTop += bottom - card.bottom + 10;
+    // Not now lies over the end of the card.
+    const end = this.#foot.hidden
+      ? card.bottom
+      : this.#foot.getBoundingClientRect().top;
+    if (bottom > end) this.#card.scrollTop += bottom - end + 10;
     else if (top < card.top) this.#card.scrollTop -= card.top - top + 10;
   };
 

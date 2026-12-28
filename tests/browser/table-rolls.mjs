@@ -228,6 +228,13 @@ async function walk(tab, name, openNote) {
   const typed = await total.boundingBox();
   assert.ok(typed.y + typed.height <= edge, "the keyboard covers the field");
   assert.ok((await low()) <= edge + 1, "the keyboard covers the card");
+  // Hardly any room left: the field is above Not now, not behind it.
+  await card(tab).evaluate((n) => (n.scrollTop = 0));
+  await keyboard(615);
+  const tight = await total.boundingBox();
+  const { y: away } = await button(tab, "Not now").boundingBox();
+  assert.ok(tight.y + tight.height <= away, "the field is behind Not now");
+  await keyboard(300);
   assert.ok(await total.evaluate((n) => n === document.activeElement));
   await shot(tab, name + "-keyboard");
   // Typing elsewhere, the card does not come up over that field.
