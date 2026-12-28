@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 import type { Element } from "@/lib/types";
 import { useCampaignStore } from "@/stores/campaign-store";
@@ -11,6 +11,12 @@ import {
   readWorldDate,
   relativeToToday,
 } from "./calendar-model";
+import {
+  commitEventDate,
+  commitEventYear,
+  type EventDateField,
+  type EventDateResult,
+} from "./event-dates";
 
 /**
  * Structured part of an event: when it happens in the campaign's calendar,
@@ -26,38 +32,44 @@ export function EventPanel({ element }: { element: Element }) {
   const relative = when ? relativeToToday(calendar, when) : null;
   const spanDays =
     when && until ? compareDates(calendar, until, when) + 1 : null;
+  const [refused, setRefused] = useState<{ id: string; error: string }>();
+  const error = refused?.id === element.id ? refused.error : null;
+
+  function apply({ patch, error }: EventDateResult) {
+    setRefused(error ? { id: element.id, error } : undefined);
+    if (patch) void saveElement(element.id, patch);
+  }
+
+  const fieldProps = (field: EventDateField) => ({
+    // A half-typed year belongs to one page only.
+    key: `${element.id}:${field}`,
+    calendar,
+    onChange: (next: typeof when) =>
+      apply(commitEventDate(calendar, { when, until }, field, next)),
+    onYearCommit: (text: string, unreadable: boolean) =>
+      apply(
+        commitEventYear(calendar, { when, until }, field, text, unreadable),
+      ),
+  });
 
   return (
     <section className="rounded-lg border border-ink-800 bg-ink-900/60 p-4">
       <div className="flex flex-wrap items-end gap-6">
-        <WorldDatePicker
-          label="When"
-          calendar={calendar}
-          value={when}
-          onChange={(next) =>
-            void saveElement(element.id, {
-              when: next ?? undefined,
-              // An end date cannot survive without a start date.
-              ...(next ? {} : { until: undefined }),
-            })
-          }
-        />
+        <WorldDatePicker {...fieldProps("when")} label="When" value={when} />
         {when && (
           <WorldDatePicker
+            {...fieldProps("until")}
             label="Until (optional)"
-            calendar={calendar}
             value={until}
-            onChange={(next) =>
-              void saveElement(element.id, {
-                until:
-                  next && compareDates(calendar, next, when) >= 0
-                    ? next
-                    : undefined,
-              })
-            }
+            blankBase={when}
           />
         )}
       </div>
+      {error && (
+        <p role="alert" className="mt-2 text-xs text-red-300">
+          {error}
+        </p>
+      )}
       {when && (
         <p className="mt-3 text-xs text-ink-400">
           {formatWorldDate(calendar, when, { weekday: true })}

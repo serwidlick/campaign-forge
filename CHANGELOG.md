@@ -21,6 +21,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 ### Fixed
 
 - The Android player app is now built to work on devices that use 16 KB memory pages.
+- Typing an event’s end year no longer removes its end date. The year is saved when you leave the field or press Enter, and a date that would end before it starts is refused with a message.
 - The phone page in a browser shows the turn order of a shared encounter. Without a battle map it showed only the title and any text.
 
 ### For developers
