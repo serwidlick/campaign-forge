@@ -4,33 +4,6 @@ What changed in each version of Campaign Forge. The first part of each version i
 
 Downloads for every version are on the [Releases page](https://github.com/serwidlick/campaign-forge/releases). To add an entry, see [Changelog entries](https://github.com/serwidlick/campaign-forge/blob/development/README.md#changelog-entries).
 
-## Unreleased
-
-### New
-
-- **The Android app has a player view made for phones.** Five tabs sit under your thumb: Home, Character, Map, Known and Notes. Home opens on the picture the GM is showing, with the party and their hit points below it. Tablets, TVs and the desktop app look as they did.
-- On a phone, tap your hit points to type damage or healing, and take a short or long rest from the sheet. **Undo** takes back a slip.
-- On a phone, everyone at the table, the chat, the games, the party stash and **Leave table** are behind the faces at the top. **Pause** stays beside them on every screen.
-
-### Improved
-
-- On a phone, **You’re up** fills the screen when your turn comes. While you are writing it is only a line at the top.
-- The Android app looks for tables on the Wi-Fi as soon as you open it. Tap one to sit down. The first time at a table it asks for the GM’s code, which also shows you the agreed lines and veils. You can skip it.
-- If the GM's computer changes network while hosting, the Table panel shows the new address and QR code within about ten seconds and says what players need to do.
-- A phone that opened the table at a number address now says when the GM may have changed network, instead of only trying again.
-
-### Fixed
-
-- A table that could not be announced when hosting started is announced once the network allows it.
-- The GM’s page in a browser no longer opens with an error saying “get campaign is only available in the Campaign Forge app”, and reloading it keeps your place at the table instead of joining again.
-- Typing an event’s end year no longer removes its end date. The year is saved when you leave the field or press Enter, and a date that would end before it starts is refused with a message.
-
-### For developers
-
-- `src/features/mobile/` holds the phone's screens. `usePhone()` in `src/lib/use-phone.ts` picks them in `App.tsx`, and nothing else loads them. They share the store, the `PlayerSource` and the drafts (`use-sheet-draft.ts`, `use-note-draft.ts`) with the desktop's player view. `node tests/browser/mobile-player.mjs` walks through them (#221).
-- Editing the title or description of a pull request runs **commitlint** again instead of skipping it. The skip blocked the release pull request until it was closed and reopened (#217).
-- CI now audits JavaScript dependencies too: `pnpm js:audit` fails on a high or critical advisory, and temporary exceptions go in `pnpm-workspace.yaml`. Vite (8.3.7), DOMPurify (3.5.2, including the copies the phone page and website ship), cross-spawn and semver are updated past known advisories. (#199)
-
 ## 0.8.0 - 2026-12-28
 
 ### Before you update
