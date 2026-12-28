@@ -25,6 +25,7 @@ import { ScreenTargets } from "./ScreenTargets";
 import { NowPlaying } from "./NowPlaying";
 import { tableAddresses } from "./table-address";
 import { TableQr } from "./TableQr";
+import { useFreshHostStatus } from "./use-host-status";
 
 type Controller = ReturnType<typeof makeScreenController>;
 type ScreenProps = {
@@ -387,6 +388,8 @@ function Pairing({
   controller: Controller;
   disabled: boolean;
 }) {
+  // The Table panel may be closed, and this shows the address too.
+  useFreshHostStatus();
   const { browserUrl, browserUrls, screenUrl } = tableAddresses(host, qrChoice);
   const [copied, setCopied] = useState("");
   async function copyAddress(url: string) {

@@ -89,7 +89,7 @@ A display polls with a short permission and clears itself when it expires. The i
 - **Rust:** a fake address source covers a change, a flicker, an empty list, a VPN joining, a VPN left behind and a late first announcement. Changing addresses never changes the port, code, seats or listing choice.
 - **Loopback:** serve the same host on a second loopback address and check that the session moves with its token. Offer an impostor with the right `table` ID and the wrong key and assert that it receives only the proof request.
 - **Frontend:** the QR code follows the status, a missing hand-picked number falls back to the new number, and leaving during a search cancels it.
-- **By hand:** seat the Android phone, a phone browser at `forge.local`, a browser at the numeric address and a second computer. Move the host from home Wi-Fi to a hotspot and back. Repeat with the table unlisted and with a VPN on. Record how long each takes, including devices where `forge.local` does not resolve.
+- **By hand:** seat the Android phone, a phone browser at `forge.local`, a browser at the numeric address and a second computer. Move the host from home Wi-Fi to a hotspot and back. Repeat with the table unlisted and with a VPN on. Also move while connecting a TV to an unlisted table. Then host on Wi-Fi, plug in a cable to the same router, pull it after ten seconds and check that `forge.local` still opens on a phone: the second adapter could make mDNS rename the host. Record how long each takes, including devices where `forge.local` does not resolve.
 
 ## Not included
 

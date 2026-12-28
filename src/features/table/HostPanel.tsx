@@ -9,7 +9,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { Button } from "@/components/Button";
 import { SafetyPanel } from "@/features/safety/SafetyPanel";
@@ -34,12 +34,11 @@ import { audienceIn, onForPlayers } from "@/features/plugins/plugin-model";
 import { useCampaignStore } from "@/stores/campaign-store";
 import { useTableStore } from "@/stores/table-store";
 import { networkNotice, tableAddresses } from "./table-address";
+import { useFreshHostStatus } from "./use-host-status";
 import { TableQr } from "./TableQr";
 
 /** Longest GM name the roster shows; it cuts longer ones short anyway. */
 const GM_NAME_LIMIT = 40;
-
-const STATUS_POLL_MS = 3000;
 
 /**
  * The GM's hosting controls: start or stop the table, read out the code and
@@ -73,7 +72,6 @@ export function HostPanel({
   const hostBusy = useTableStore((s) => s.hostBusy);
   const error = useTableStore((s) => s.error);
   const stopHosting = useTableStore((s) => s.stopHosting);
-  const refreshHost = useTableStore((s) => s.refreshHost);
   const showToPlayers = useTableStore((s) => s.showToPlayers);
   const navigate = useCampaignStore((s) => s.navigate);
   const clearError = useTableStore((s) => s.clearError);
@@ -99,12 +97,7 @@ export function HostPanel({
       "one person")
     : null;
 
-  // Who is at the table, kept fresh while this panel is open.
-  useEffect(() => {
-    if (!hosting) return;
-    const id = setInterval(() => void refreshHost(), STATUS_POLL_MS);
-    return () => clearInterval(id);
-  }, [hosting, refreshHost]);
+  useFreshHostStatus();
 
   if (safetyOpen) return <SafetyPanel onClose={() => setSafetyOpen(false)} />;
 
