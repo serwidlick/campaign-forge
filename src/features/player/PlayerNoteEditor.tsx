@@ -19,10 +19,22 @@ interface Draft {
   shared: boolean;
 }
 
+/** The player's own text, without the line breaks that the note's file has
+ *  around it (`join` in storage/frontmatter.rs). */
+function textOf(body: string): string {
+  return body.replace(/^(?:\r?\n)+/, "").replace(/\n$/, "");
+}
+
+/** The way back. The file takes the last line break for its own, so one that
+ *  the player typed there needs another after it. */
+function bodyOf(text: string): string {
+  return text.endsWith("\n") ? text + "\n" : text;
+}
+
 function draftOf(element: Element): Draft {
   return {
     name: element.name,
-    body: element.body,
+    body: textOf(element.body),
     shared: element.shared === true,
   };
 }
@@ -59,12 +71,18 @@ export function PlayerNoteEditor({
   const version = useRef(element.version);
   useEffect(() => save.register(), [save]);
 
-  // The GM's copy arriving (after our own save, or an edit of theirs) is
-  // adopted only while nothing is typed here, so a draft is never lost.
+  // An edit of the GM's is adopted only while nothing is typed here, so a
+  // draft is never lost. The copy that comes back after our own save has the
+  // version that the save answered with. It brings nothing new, and the host
+  // tidies what it stores, so adopting it would move the text and the caret.
   const [seen, setSeen] = useState(element);
+  const [known, setKnown] = useState(element.version);
   if (seen !== element) {
     setSeen(element);
-    if (status === "saved") setDraft(draftOf(element));
+    if (status === "saved" && element.version !== known) {
+      setKnown(element.version);
+      setDraft(draftOf(element));
+    }
   }
   useEffect(() => {
     if (!save.busy()) version.current = element.version;
@@ -84,11 +102,12 @@ export function PlayerNoteEditor({
     try {
       const saved = await onSave({
         name: d.name,
-        body: d.body,
+        body: bodyOf(d.body),
         shared: d.shared,
         baseVersion: version.current,
       });
       version.current = saved.version;
+      setKnown(saved.version);
       if (!save.queued()) setStatus("saved");
       return true;
     } catch (err) {
@@ -151,6 +170,7 @@ export function PlayerNoteEditor({
               onClick={() => {
                 save.discard();
                 version.current = element.version;
+                setKnown(element.version);
                 setDraft(draftOf(element));
                 onNameChange?.(element.name);
                 setStatus("saved");
