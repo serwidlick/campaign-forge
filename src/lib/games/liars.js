@@ -68,6 +68,7 @@ export function render(root, room, ctx) {
   if (reveal) {
     const shown = Array.isArray(reveal.dice) ? reveal.dice : [];
     const were = reveal.actual === 1 ? "was" : "were";
+    const loser = name(reveal.loser);
     root.appendChild(
       el(
         "div",
@@ -76,7 +77,7 @@ export function render(root, room, ctx) {
           "p",
           { class: "turn-line" },
           `${name(reveal.caller)} called ${whose(name(reveal.bid.seat))} bid of ${bidText(reveal.bid)}. ` +
-            `There ${were} ${reveal.actual}: ${name(reveal.loser)} lost a die.`,
+            `There ${were} ${reveal.actual}: ${loser === "You" ? "you" : loser} lost a die.`,
         ),
         el(
           "div",
@@ -162,11 +163,14 @@ export function render(root, room, ctx) {
     return;
   }
   const lowest = lowestRaise(bid, total, sides);
-  let pick = picking.get(root);
+  // A pick lasts for one round: every call takes a die off the table, so
+  // a new total means a new round, which starts from the lowest bid.
+  const kept = picking.get(root);
+  let pick = kept?.total === total ? kept.pick : null;
   if (!raises(pick, bid, total, sides)) pick = lowest;
-  picking.set(root, pick);
+  picking.set(root, { pick, total });
   const choose = (next) => {
-    picking.set(root, next);
+    picking.set(root, { pick: next, total });
     root.replaceChildren();
     render(root, room, ctx);
   };
