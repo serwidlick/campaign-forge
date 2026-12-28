@@ -428,13 +428,14 @@ html[data-keyboard] .phone-rolls:not(:focus-within) {
 }
 
 .phone-rolls table-rolls {
+  --cfr-below: 4px;
   font-size: 15px;
 }
 
 /* It comes up where the tabs were: a tap meant for one is not an answer. */
 .phone-rolls table-rolls .cfr-card {
   max-height: calc(var(--phone-height, 100dvh) * 0.5);
-  padding: 12px 20px 4px;
+  padding: 12px 20px var(--cfr-below);
   animation: phone-rolls-wait 500ms;
 }
 

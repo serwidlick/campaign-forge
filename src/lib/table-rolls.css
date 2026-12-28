@@ -12,6 +12,7 @@ table-rolls {
   --cfr-muted: var(--color-ink-300, var(--ink-300, #a3abba));
   --cfr-accent: var(--color-ember-400, var(--ember-400, #e69a57));
   --cfr-accent-ink: #1a1206;
+  --cfr-below: 10px;
 
   display: block;
   position: relative;
@@ -34,7 +35,7 @@ table-rolls .cfr-card {
   box-sizing: border-box;
   /* Half the screen is left for the page, whatever was asked. */
   max-height: 50dvh;
-  padding: 10px 14px;
+  padding: 10px 14px var(--cfr-below);
   overflow-y: auto;
   border-top: 2px solid var(--cfr-accent);
   background: var(--cfr-surface);
@@ -159,10 +160,15 @@ table-rolls .cfr-small {
   width: 4em;
 }
 
+/* In sight however many requests there are to scroll through. */
 table-rolls .cfr-foot {
+  position: sticky;
+  bottom: calc(-1 * var(--cfr-below));
   display: flex;
   justify-content: flex-end;
-  margin-top: 8px;
+  margin-bottom: calc(-1 * var(--cfr-below));
+  padding: 8px 0 var(--cfr-below);
+  background: var(--cfr-surface);
 }
 
 table-rolls .cfr-others ul {

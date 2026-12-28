@@ -664,6 +664,18 @@ try {
   await ask({ mine: [], shared: [] });
   await rollCard.waitFor({ state: "hidden" });
   assert.equal((await rollsBar.boundingBox()).height, 0);
+  // With more than fits, putting them away is still there to press.
+  await ask({
+    mine: [1, 2, 3].map((n) => ({ ...wanted, target: "many" + n })),
+    shared: [],
+  });
+  await tab.waitForTimeout(600);
+  assert.ok((await bottom(button("Not now"))) <= (await bottom(rollCard)));
+  await shoot("roll-many");
+  await button("Not now").click();
+  await button("3 rolls waiting").waitFor();
+  await fits("rolls put away");
+  await ask({ mine: [], shared: [] });
   // A pause comes first: a new card waits until the game goes on.
   await safety({ id: "p2" });
   await button("Keep reading").click();

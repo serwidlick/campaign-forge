@@ -22,7 +22,7 @@ Hit points are tracked in the encounter, not on the sheet. The sheet is never re
 ### Rolling initiative
 
 - **Roll for the rest** rolls a d20, plus the number under the box, for every creature, NPC and one-off that has no initiative yet. Player characters and rows with a value are left alone. It works without a table.
-- **Ask for initiative** sends a card to each player at the table whose character is in the fight. It appears while you host. Untick anyone you don't want to ask. Characters who already have a value, or who were asked and whose roll you haven't used, start unticked. Ticking one of those replaces their card and any answer.
+- **Ask for initiative** sends a card to each player at the table whose character is in the fight and shared with them. It appears while you host. Untick anyone you don't want to ask. Characters who already have a value, or who were asked and whose roll you haven't used, start unticked. Ticking one of those replaces their card and any answer.
 
 Players [answer on their own device](playing-at-the-table.md#rolls-the-gm-asks-for). They let the app roll or type the total of a real die. The card names only their own character, never the encounter or who else is in it, so the encounter can stay private.
 

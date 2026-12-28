@@ -73,7 +73,8 @@ export function AskInitiative({
     >
       {people && rows.length === 0 && (
         <p className="text-xs text-ink-400">
-          No combatant here is a character whose player is at the table.
+          Nobody here can be asked. A character needs a player who is at the
+          table, and must be shared with them.
         </p>
       )}
       <ul className="space-y-1">
