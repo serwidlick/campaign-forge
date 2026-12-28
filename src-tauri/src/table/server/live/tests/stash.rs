@@ -281,8 +281,18 @@ async fn only_an_assigned_player_can_claim_and_refusals_give_nothing_away() {
     let mira = t.table.seat("Mira").await;
     let id = t.table.pair(&mira.token, "Mira", false);
     t.own(&id);
-    // Somebody using Mira's player ID as their name is still a guest.
-    let impostor = t.table.seat(&id).await;
+    // Somebody using Mira's player ID as their name is still a guest. The
+    // join refuses such a name now, so the seat is given it directly.
+    assert_eq!(t.table.join(&id).await.status(), StatusCode::BAD_REQUEST);
+    let impostor = t.table.seat("Impostor").await;
+    let seats = &t.table.served.players;
+    seats
+        .lock()
+        .unwrap()
+        .get_mut(&impostor.token)
+        .unwrap()
+        .name
+        .clone_from(&id);
     let other = t.table.seat("Taylor").await;
     let hidden = t
         .state()

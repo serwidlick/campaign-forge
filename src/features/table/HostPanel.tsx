@@ -9,7 +9,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { Button } from "@/components/Button";
 import { SafetyPanel } from "@/features/safety/SafetyPanel";
@@ -33,13 +33,12 @@ import {
 import { audienceIn, onForPlayers } from "@/features/plugins/plugin-model";
 import { useCampaignStore } from "@/stores/campaign-store";
 import { useTableStore } from "@/stores/table-store";
-import { tableAddresses } from "./table-address";
+import { networkNotice, tableAddresses } from "./table-address";
+import { useFreshHostStatus } from "./use-host-status";
 import { TableQr } from "./TableQr";
 
 /** Longest GM name the roster shows; it cuts longer ones short anyway. */
 const GM_NAME_LIMIT = 40;
-
-const STATUS_POLL_MS = 3000;
 
 /**
  * The GM's hosting controls: start or stop the table, read out the code and
@@ -73,7 +72,6 @@ export function HostPanel({
   const hostBusy = useTableStore((s) => s.hostBusy);
   const error = useTableStore((s) => s.error);
   const stopHosting = useTableStore((s) => s.stopHosting);
-  const refreshHost = useTableStore((s) => s.refreshHost);
   const showToPlayers = useTableStore((s) => s.showToPlayers);
   const navigate = useCampaignStore((s) => s.navigate);
   const clearError = useTableStore((s) => s.clearError);
@@ -89,6 +87,7 @@ export function HostPanel({
     hosting,
     qrChoice,
   );
+  const notice = networkNotice(hosting);
   const showing = hosting?.spotlight
     ? elements.find((e) => e.id === hosting.spotlight)
     : undefined;
@@ -98,12 +97,7 @@ export function HostPanel({
       "one person")
     : null;
 
-  // Who is at the table, kept fresh while this panel is open.
-  useEffect(() => {
-    if (!hosting) return;
-    const id = setInterval(() => void refreshHost(), STATUS_POLL_MS);
-    return () => clearInterval(id);
-  }, [hosting, refreshHost]);
+  useFreshHostStatus();
 
   if (safetyOpen) return <SafetyPanel onClose={() => setSafetyOpen(false)} />;
 
@@ -159,6 +153,19 @@ export function HostPanel({
           <StartHosting onPreview={onPreview} />
         ) : (
           <>
+            {notice && (
+              <div
+                role="status"
+                className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-200"
+              >
+                <p className="font-semibold">{notice.title}</p>
+                {notice.details.map((line) => (
+                  <p key={line} className="mt-1 text-xs">
+                    {line}
+                  </p>
+                ))}
+              </div>
+            )}
             <section>
               <SectionTitle>Tell your players</SectionTitle>
               <div className="flex flex-wrap items-stretch gap-4">
@@ -998,7 +1005,7 @@ export function StartHosting({ onPreview }: { onPreview?: () => void }) {
           <p className="mt-1 text-xs text-ink-500">
             {broadcast
               ? "Anyone on this Wi-Fi can join as a player without a code."
-              : "The table stays unlisted. Players need the address and room code to join."}
+              : "The table stays unlisted. Players need the address and room code to join. TVs on this network see its name only while you connect one."}
           </p>
         </div>
       )}

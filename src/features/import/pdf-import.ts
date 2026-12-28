@@ -23,6 +23,11 @@ import type { Row } from "./character-draft";
 
 import { createClient, describeError } from "@/features/agent/agent";
 import {
+  addGmText,
+  gmTextRefusal,
+  playersCanOpen,
+} from "@/features/bible/gm-text";
+import {
   PRICING,
   type Effort,
   type TurnUsage,
@@ -35,6 +40,7 @@ import {
   elementHref,
   extraOf,
   type CampaignMeta,
+  type Element,
   type ElementSummary,
   type PdfText,
 } from "@/lib/types";
@@ -508,6 +514,9 @@ export interface Proposal {
   ambiguous?: boolean;
   /** An element of this kind and name already exists: writing appends. */
   existingId: string | null;
+  /** Players can open the page it appends to. The section is kept out of
+   *  the part they read, and the GM is told before ticking. */
+  sharedTarget?: boolean;
   selected: boolean;
 }
 
@@ -579,6 +588,7 @@ export function mergeProposals(
       characterRows,
       ambiguous: matches.length > 1,
       existingId: matches.length === 1 ? matches[0]!.id : null,
+      sharedTarget: matches.length === 1 && playersCanOpen(matches[0]!),
       // Things already in the campaign are opt-in: the GM wrote those.
       selected: matches.length === 0,
     });
@@ -628,6 +638,10 @@ export interface WriteOptions {
    *  assistant can read it later. Needs `attach`. */
   pageText?: { pages: PageText; pageCount: number };
   onProgress?: (done: number, total: number) => void;
+  /** Runs each write to a page that already exists. The app passes the
+   *  campaign store's `writeOutsideEditor`, so that an open editor saves
+   *  first and shows the result. */
+  withPage?: <T>(id: string, write: () => Promise<T>) => Promise<T>;
 }
 
 /** Writes `pageText` beside the PDF at `path` (campaign-relative) as one
@@ -661,9 +675,34 @@ function version(element: { version?: string }) {
     );
   return element.version;
 }
+/** The section a book adds to a page that is already in the campaign. It is
+ *  the GM's reading, so it stays out of the part players read. */
+function appended(
+  existing: Element,
+  p: Proposal,
+  sourceLabel: string,
+  cite: string,
+): string {
+  const placed = addGmText(
+    existing,
+    `## From ${sourceLabel}\n\n${p.body || p.summary}\n\n${cite}`,
+  );
+  if ("refused" in placed)
+    throw new Error(
+      `${gmTextRefusal(existing.name, placed.refused)} The book's text would reach players at once. Add a Players know heading to the page, or untick it.`,
+    );
+  return placed.body;
+}
+
 export async function writeProposals(opts: WriteOptions): Promise<WriteResult> {
   const { campaign } = opts;
   const chosen = opts.proposals.filter((p) => p.selected);
+  const withPage = opts.withPage ?? ((_id, write) => write());
+  // Nothing is written when one of the pages cannot take its section.
+  for (const p of chosen) {
+    if (!p.existingId) continue;
+    appended(await storage.readElement(p.existingId), p, opts.sourceName, "");
+  }
   const total = chosen.length + (opts.attach ? 1 : 0);
   let done = 0;
   const tick = () => opts.onProgress?.(++done, total);
@@ -715,30 +754,34 @@ export async function writeProposals(opts: WriteOptions): Promise<WriteResult> {
     const approved =
       rules === "dnd5e" ? bookFields(p.kind, p.fields) : undefined;
     if (p.existingId) {
-      const existing = await storage.readElement(p.existingId);
-      if (
-        existing.type !== p.kind ||
-        existing.id !== p.existingId ||
-        normaliseName(existing.name) !== normaliseName(p.name)
-      )
-        throw new Error(
-          "The append target changed. Refresh and choose it again.",
-        );
-      const section = `\n\n## From ${sourceLabel}\n\n${p.body || p.summary}\n\n${cite}\n`;
-      const body = `${existing.body.trimEnd()}${section}`;
-      const extra = { ...extraOf(existing) };
-      if (approved) {
-        for (const [k, v] of Object.entries(approved)) {
-          if (!(k in extra) && v !== null && v !== undefined) extra[k] = v;
+      const target = p.existingId;
+      // Read inside the page's turn, after its editor has saved.
+      const { saved, body } = await withPage(target, async () => {
+        const existing = await storage.readElement(target);
+        if (
+          existing.type !== p.kind ||
+          existing.id !== target ||
+          normaliseName(existing.name) !== normaliseName(p.name)
+        )
+          throw new Error(
+            "The append target changed. Refresh and choose it again.",
+          );
+        const body = appended(existing, p, sourceLabel, cite);
+        const extra = { ...extraOf(existing) };
+        if (approved) {
+          for (const [k, v] of Object.entries(approved)) {
+            if (!(k in extra) && v !== null && v !== undefined) extra[k] = v;
+          }
         }
-      }
-      const saved = await storage.saveElement({
-        id: existing.id,
-        baseVersion: version(existing),
-        name: existing.name,
-        tags: unique([...existing.tags, ...p.tags]),
-        body,
-        extra,
+        const saved = await storage.saveElement({
+          id: existing.id,
+          baseVersion: version(existing),
+          name: existing.name,
+          tags: unique([...existing.tags, ...p.tags]),
+          body,
+          extra,
+        });
+        return { saved, body };
       });
       written.push({
         id: saved.id,
@@ -783,19 +826,21 @@ export async function writeProposals(opts: WriteOptions): Promise<WriteResult> {
   for (const w of written) {
     const linked = linkMentions(w.body, targets, w.id);
     if (linked !== w.body) {
-      const latest = await storage.readElement(w.id);
-      if (version(latest) !== w.version)
-        throw new Error(
-          w.name +
-            " changed before links could be added. Its edits have been kept.",
-        );
-      await storage.saveElement({
-        id: w.id,
-        name: w.name,
-        tags: w.tags,
-        body: linked,
-        extra: extraOf(latest),
-        baseVersion: w.version,
+      await withPage(w.id, async () => {
+        const latest = await storage.readElement(w.id);
+        if (version(latest) !== w.version)
+          throw new Error(
+            w.name +
+              " changed before links could be added. Its edits have been kept.",
+          );
+        await storage.saveElement({
+          id: w.id,
+          name: w.name,
+          tags: w.tags,
+          body: linked,
+          extra: extraOf(latest),
+          baseVersion: w.version,
+        });
       });
     }
   }

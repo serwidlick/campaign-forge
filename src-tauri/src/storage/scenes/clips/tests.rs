@@ -426,6 +426,65 @@ fn upgrade_reports_orphans_and_invalid_tracks_before_publication() {
 }
 
 #[test]
+fn a_conflicted_copy_or_garbled_record_does_not_stop_the_campaign_opening() {
+    let c = Campaign::new();
+    let (clip, files) = test_cut(&c.state);
+    let records = c.root.join(RECORDS);
+    let record = records.join(format!("{}.md", clip.id));
+    // What Dropbox and Syncthing leave beside a record and a playback copy,
+    // and a record whose bytes were damaged on the way.
+    let copy = records.join(format!("{} (conflicted copy).md", clip.id));
+    fs::copy(&record, &copy).unwrap();
+    let cut_copy = files
+        .record
+        .with_extension("sync-conflict-20261227-101500-ABCDEFG.md");
+    fs::copy(&files.record, &cut_copy).unwrap();
+    let garbled = records.join(format!("{}.md", Uuid::new_v4()));
+    fs::write(&garbled, [0xff, 0xfe, b'-']).unwrap();
+    let before = [&record, &copy, &cut_copy, &garbled, &files.record]
+        .map(|path| (path.clone(), fs::read(path).unwrap()));
+
+    assert!(!upgrade::needs_upgrade(&c.root).unwrap());
+    let opened = AppState::default();
+    opened
+        .open_campaign(c.root.to_str().unwrap().to_owned())
+        .unwrap();
+    // The real clip and its playback copy are still there.
+    let listed = summary(&opened, &media::original(&c.root, &clip.id).unwrap()).unwrap();
+    assert_eq!(listed.cuts.len(), 1);
+    assert!(resolve(&opened, &clip.id, &clip.cuts[0].id, false).is_ok());
+    let mut warnings = vec![];
+    let (_, clips) = media::list(Some(&opened), &c.root, &mut warnings).unwrap();
+    assert_eq!(clips.len(), 1);
+
+    // The GM is told which records were left out. Nothing can play them.
+    let skipped = opened.skipped_files().unwrap();
+    let mut expected = [&copy, &garbled]
+        .map(|path| format!("{RECORDS}/{}", path.file_name().unwrap().to_str().unwrap()));
+    expected.sort();
+    assert_eq!(
+        skipped.iter().map(|file| &file.path).collect::<Vec<_>>(),
+        expected.iter().collect::<Vec<_>>()
+    );
+    for path in [&copy, &garbled] {
+        let id = path.file_stem().unwrap().to_str().unwrap();
+        assert!(media::original(&c.root, id).is_err());
+    }
+    for (path, bytes) in before {
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+
+    // The offline upgrade converts files, so it still accounts for each one.
+    let report = upgrade::inspect(&c.root).unwrap_err();
+    assert!(report.contains("conflicted copy") && report.contains("sync-conflict"));
+
+    // A record that is merely wrong, not a stray, still stops an ordinary open.
+    let text = fs::read_to_string(&record).unwrap();
+    fs::write(&record, text.replace("version: 2", "version: 9")).unwrap();
+    assert!(upgrade::needs_upgrade(&c.root).is_err());
+}
+
+#[test]
 fn remux_upgrade_preserves_approved_profile_and_hashed_sidecars() {
     let c = Campaign::new();
     let (clip, id, _) = test_video_clip(&c.state, [1, 2, 3]);

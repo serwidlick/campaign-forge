@@ -96,6 +96,13 @@
       }
       button[type="submit"] {
         width: 100%;
+      }
+      #ask {
+        width: min(100%, 18rem);
+      }
+      /* Join is the main button while it is offered, and Connect otherwise. */
+      #ask,
+      #ask[hidden] ~ form button {
         color: #20160d;
         background: var(--gold);
         border-color: var(--gold);
@@ -346,7 +353,8 @@
         </div>
         <div id="join">
           <h1>Connect this screen</h1>
-          <p>Ask the GM to open screen pairing at the table.</p>
+          <p id="joinHint">Ask the GM to open screen pairing at the table.</p>
+          <button id="ask" type="button" hidden>Join this table</button>
           <form autocomplete="off">
             <label for="code">Room code</label>
             <input

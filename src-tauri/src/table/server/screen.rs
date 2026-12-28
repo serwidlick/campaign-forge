@@ -26,6 +26,7 @@ pub(in crate::table) use media::library;
 pub(super) use media::remote_library;
 pub(super) use observer::remote_watch;
 pub(in crate::table) use observer::{Watch, read_asset, watch_screen};
+use pieces::{Route, Update};
 use pointer::Pointer;
 pub(in crate::table) use source_save::{patch_campaign, save_scene_source};
 pub(super) use source_save::{remote_patch, remote_save};
@@ -360,6 +361,8 @@ struct Session {
     deadline: Instant,
     token: Option<String>,
     phrase: Option<String>,
+    /// The device waiting for approval that asked without the room code.
+    asked_by: Option<IpAddr>,
     approved_at: u64,
     last_seen: Instant,
     sent: Option<u64>,
@@ -408,6 +411,7 @@ impl Session {
             deadline: now,
             token: None,
             phrase: None,
+            asked_by: None,
             approved_at: 0,
             last_seen: now,
             sent: None,
@@ -497,6 +501,7 @@ impl Session {
         self.last_paint = None;
         self.phase = Phase::Idle;
         self.phrase = None;
+        self.asked_by = None;
         self.lease = None;
         self.clear();
         if let Some(token) = self.token.take() {
@@ -623,12 +628,16 @@ impl Session {
                 self.expired = false;
                 self.advance();
             }
+            (Phase::Pending, Action::Deny) if self.asked_by.is_some() => {
+                self.retire("The GM turned this screen down. To try again, use the room code.");
+            }
             (Phase::Pairing, Action::Cancel) | (Phase::Pending, Action::Deny | Action::Cancel) => {
                 self.retire("Pairing declined. Ask the GM to try again.");
             }
             (Phase::Pending, Action::Allow) => {
                 self.phase = Phase::Connected;
                 self.phrase = None;
+                self.asked_by = None;
                 self.last_seen = now;
                 self.advance();
                 self.approved_at = self.revision;
@@ -668,6 +677,8 @@ pub(in crate::table) struct ScreenHub {
     // Blank, Disconnect and receiver polls never take this lock.
     source_edits: Mutex<()>,
     displays: Mutex<Displays>,
+    /// Whether the GM is waiting for a screen, for the network announcement.
+    connecting: watch::Sender<bool>,
 }
 
 impl ScreenHub {
@@ -678,7 +689,18 @@ impl ScreenHub {
             campaign: (meta.id, meta.path),
             source_edits: Mutex::new(()),
             displays: Mutex::new(Displays::new(Instant::now())),
+            connecting: watch::channel(false).0,
         })
+    }
+
+    /// Whether the GM is waiting for a screen to connect.
+    pub(in crate::table) fn connecting(&self) -> watch::Receiver<bool> {
+        self.connecting.subscribe()
+    }
+
+    /// Ends what has run out of time, when no screen or GM asks for anything.
+    pub(in crate::table) fn expire(&self) {
+        let _ = self.change(|_, _| Ok(()));
     }
 
     #[cfg(test)]
@@ -699,6 +721,7 @@ impl ScreenHub {
                 s.retire(CLOSED_MESSAGE);
                 s.publish();
             }
+            self.connecting.send_replace(false);
         }
     }
 
@@ -734,6 +757,9 @@ impl ScreenHub {
         for screen in &mut displays.slots {
             screen.publish();
         }
+        let connecting = displays.connecting();
+        self.connecting
+            .send_if_modified(|was| std::mem::replace(was, connecting) != connecting);
         result
     }
 
@@ -887,6 +913,11 @@ impl ScreenHub {
                 slots
                     .iter()
                     .all(|i| displays.slots[*i].checked_picture(version)),
+                slots.iter().all(|i| displays.slots[*i].takes_changes()),
+                slots.iter().any(|i| displays.slots[*i].visual.highlights()),
+                slots
+                    .iter()
+                    .all(|i| displays.slots[*i].output.checked_version == Some(version)),
             )))
         })?;
         let plan = if updating {
@@ -896,8 +927,12 @@ impl ScreenHub {
         };
         let mut picture = None;
         let mut change = None;
+        // The GM goes on at once after these. Anything else, like a hidden
+        // layer, only counts as done when the TV shows it.
+        let mut quick = false;
         let mut public_turn_changed = false;
-        let mut stepped = false;
+        // Drawn from sources that a check has covered already.
+        let mut from_check = false;
         let mut data = None;
         let card_approvals = Arc::new(
             cmd.scene
@@ -908,8 +943,15 @@ impl ScreenHub {
         );
         let (title, text, whole_body, fingerprint) = match (&cmd.id, &cmd.message, &cmd.scene) {
             (None, None, Some(scene)) => {
-                let (frame, whole_body, fingerprint) = if let Some((old, proof, moving, checked)) =
-                    previous
+                let (frame, whole_body, fingerprint) = if let Some((
+                    old,
+                    proof,
+                    moving,
+                    checked,
+                    takes_changes,
+                    lit,
+                    same_version,
+                )) = previous
                 {
                     if cmd.scene_step.is_some() {
                         if &old.scene != scene {
@@ -931,15 +973,35 @@ impl ScreenHub {
                         .as_ref()
                         .and_then(|step| old.stepped(step))
                         .filter(|_| checked || old.valid(state, &proof));
-                    stepped = turn.is_some();
-                    let prepared = match turn {
-                        Some(turn) => Ok((turn, old.whole_body, proof.clone())),
-                        None => Picture::prepare_live(
+                    // A dragged map, a counter or the next day needs no new
+                    // check either. Each TV still makes its own before it gets
+                    // a change, every few seconds. Something new on the screen
+                    // always gets a full render.
+                    let steps = cmd.scene_step.is_some();
+                    let kind = change::classify(&old.scene, scene).filter(|_| !steps);
+                    let camera = kind == Some(change::Change::Camera);
+                    quick = steps || kind.is_some_and(|kind| kind != change::Change::Review);
+                    let follows = takes_changes && !inspecting && !(lit && camera);
+                    let again = (follows
+                        && same_version
+                        && turn.is_none()
+                        && (steps || camera || kind == Some(change::Change::Value)))
+                    .then(|| old.again(state, scene, cmd.scene_step.as_ref()))
+                    .flatten();
+                    from_check = turn.is_some() || again.is_some();
+                    let prepared = match (turn, again) {
+                        (Some(turn), _) => Ok((turn, old.whole_body, proof.clone())),
+                        (None, Some(again)) => {
+                            let fingerprint = again.approved_sources.clone();
+                            Ok((again, old.whole_body, fingerprint))
+                        }
+                        (None, None) => Picture::prepare_live(
                             state,
                             scene,
                             &old,
                             &proof,
-                            moving,
+                            // A TV that changes its own picture needs every pixel.
+                            moving && !follows,
                             cmd.scene_step.as_ref(),
                         ),
                     };
@@ -1196,12 +1258,22 @@ impl ScreenHub {
                         .clone();
                 }
                 let slot = &mut displays.slots[i];
-                let fresh = pieces.get(i).and_then(Option::as_ref);
-                if slot.swap_pieces(&item, fresh, true) {
+                if updating {
+                    let update = Update {
+                        fresh: pieces.get(i).and_then(Option::as_ref),
+                        live: true,
+                        keep_visuals: scoped,
+                        confirm: !quick,
+                    };
                     // The next press can rely on the check made for this one.
-                    slot.output.checked_version = stepped.then_some(version);
+                    let read_at = item.picture.as_ref().map(|p| p.approved.version());
+                    slot.output.checked_version = match slot.update_picture(&item, &update, now) {
+                        Route::Pieces => from_check.then_some(version),
+                        Route::Change => read_at.filter(|at| *at == version),
+                        Route::Whole => None,
+                    };
                 } else {
-                    slot.present_frame(&item, updating, scoped, now);
+                    slot.present_frame(&item, false, scoped, now);
                     slot.fade = fade;
                 }
                 if public_turn_changed {

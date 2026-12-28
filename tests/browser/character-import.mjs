@@ -247,6 +247,7 @@ const modules = {
   `,
   "@/lib/tauri": `
     export const errorMessage=e=>e.message||String(e);
+    export const table={};
     export const secrets={getApiKey:async()=>{window.secretRead=true;return "fixture"}};
     export const storage={
       characterPdfBytes:async()=>{

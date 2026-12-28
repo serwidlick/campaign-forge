@@ -34,7 +34,7 @@ export function JoinTable({
   description: string;
   onJoinScreen: () => void;
 }) {
-  const found = useTableStore((s) => s.found);
+  const found = useTableStore((s) => s.found).filter((t) => !t.screensOnly);
   const joining = useTableStore((s) => s.joining);
   const campaignBusy = useCampaignStore((s) => s.busy);
   const error = useTableStore((s) => s.error);

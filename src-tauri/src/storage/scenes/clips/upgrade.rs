@@ -15,6 +15,18 @@ fn read(path: &Path) -> Result<(yaml::Value, String), String> {
     Ok((yaml::from_str(head).map_err(error)?, body.to_owned()))
 }
 
+/// A file that cannot be a record: one that cannot be read or decoded, or
+/// one named like a sync tool's conflicted copy. One such file must not stop
+/// the campaign opening. Only the offline inspector, which has to account
+/// for every file before it converts any, still refuses it.
+fn stray(path: &Path) -> bool {
+    let named = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(|id| check_id(id).is_ok());
+    !named || read(path).is_err()
+}
+
 fn relative(root: &Path, path: &Path) -> Result<PathBuf, String> {
     path.strip_prefix(root).map(Path::to_owned).map_err(error)
 }
@@ -43,6 +55,14 @@ fn scan(root: &Path, mut changes: Option<&mut Changes>) -> Result<bool, String> 
         ) {
             Ok(true) => return Ok(true),
             Ok(false) => {}
+            // An ordinary open leaves out a file that is no record at all,
+            // as the library does. Its playback copies stay out of reach
+            // with it, so they need no owner here.
+            Err(_) if changes.is_none() && stray(&path) => {
+                if let Some(id) = path.file_stem().and_then(|s| s.to_str()) {
+                    owners.insert(id.to_owned());
+                }
+            }
             Err(e) => blocked.push(format!("{}: {e}", path.display())),
         }
     }
@@ -135,6 +155,8 @@ fn scan_source(
         let (record, header, body) = match result {
             Ok(None) => return Ok(true),
             Ok(Some(data)) => data,
+            // The library already lists such a copy as unreadable.
+            Err(_) if changes.is_none() && stray(&path) => continue,
             Err(e) => {
                 blocked.push(format!("{}: {e}", path.display()));
                 continue;
