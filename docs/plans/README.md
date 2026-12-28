@@ -27,7 +27,7 @@ Three plans keep a table on the local network running when something goes wrong.
 | ------------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
 | [Recover after a host restart](table-recovery.md) | Proposed. A restart sends every player back to the join form. | Add the host's identity, then return paired devices, then add **Resume table**.        |
 | [Keep devices awake](keep-devices-awake.md)       | Proposed. Only TV displays keep their screen on.              | Keep a Windows host awake and add the Android player setting. The two are independent. |
-| [Follow network changes](network-changes.md)      | Proposed. Addresses are read once, when hosting starts.       | Reproduce on two networks, then update the panel, QR code and announcement.            |
+| [Follow network changes](network-changes.md)      | Partly built. The panel, QR code and phone page handle it.    | Try it on two real networks. Finding the table in the app waits for table recovery.    |
 
 ## Combat on players' devices
 

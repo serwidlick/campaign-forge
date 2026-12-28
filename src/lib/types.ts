@@ -1165,6 +1165,12 @@ export interface HostStatus {
   code: string;
   /** `ip:port` pairs players can type if discovery fails. */
   addresses: string[];
+  /** Whether the host has any address on a network right now. Absent, like
+   *  the next one, from hosts that read their addresses only once. */
+  onNetwork?: boolean;
+  /** Set for ten minutes after the address players were told first is gone:
+   *  how many people were connected then, and how many have connected since. */
+  addressChange?: { people: number; connected: number } | null;
   /** mDNS name browsers can open instead of an IP, when announced. */
   hostName: string | null;
   players: TablePlayer[];

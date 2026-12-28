@@ -8,10 +8,13 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 ### Improved
 
+- If the GM's computer changes network while hosting, the Table panel shows the new address and QR code within about ten seconds and says what players need to do.
+- A phone that opened the table at a number address now says when the GM may have changed network, instead of only trying again.
 - The phone app always shows the player view. **Make GM** is no longer offered for someone who only uses the app, and a GM's phone no longer flashes a notice when it joins. To run the table from a second device, use a computer or a browser. Update the host and the phone app together.
 
 ### Fixed
 
+- A table that could not be announced when hosting started is announced once the network allows it.
 - **Make GM** and other changes to the player list no longer fail the first time with “players changed elsewhere” after a player sits down.
 - A phone or app paired at the table shows the right player's name on their character at once, not “another player”.
 
