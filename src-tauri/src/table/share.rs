@@ -138,6 +138,29 @@ pub struct Viewer<'a> {
     pub player_id: Option<&'a str>,
 }
 
+/// The one place a caller is matched against an identity a file names: a
+/// note's `author`, a sheet's `owner`, who took from the stash. Every
+/// "is this theirs" check goes through here, so the rules cannot drift
+/// apart.
+impl Viewer<'_> {
+    /// Whether `stored` names this viewer: their player id once paired, or
+    /// else the table name they sit under.
+    pub(crate) fn is(&self, stored: &str) -> bool {
+        let stored = stored.trim();
+        !stored.is_empty() && (self.player_id == Some(stored) || self.is_named(stored))
+    }
+
+    /// Whether `stored` is this viewer's table name. A guest's name is
+    /// whatever they typed, so anything shaped like an id is never matched
+    /// as one: a paired player's id belongs to their device alone.
+    pub(crate) fn is_named(&self, stored: &str) -> bool {
+        let stored = stored.trim();
+        !stored.is_empty()
+            && !crate::storage::looks_like_uuid(stored)
+            && stored.eq_ignore_ascii_case(self.name.trim())
+    }
+}
+
 /// Shared, and either for everyone or for this viewer's player.
 pub fn visible_to(extra: &Extra, viewer: Option<&Viewer<'_>>) -> bool {
     is_shared(extra) && !scene::protected(extra) && audience_matches(extra, viewer)
@@ -314,12 +337,7 @@ fn is_author(extra: &Extra, viewer: &Viewer<'_>) -> bool {
     extra
         .get("author")
         .and_then(Value::as_str)
-        .map(str::trim)
-        .is_some_and(|author| {
-            !author.is_empty()
-                && (viewer.player_id == Some(author)
-                    || author.eq_ignore_ascii_case(viewer.name.trim()))
-        })
+        .is_some_and(|author| viewer.is(author))
 }
 
 /// A note this viewer wrote: theirs to read, change and delete.
@@ -838,14 +856,7 @@ pub fn can_edit_sheet(e: &Element, viewer: &Viewer<'_>) -> bool {
     if e.meta.kind != "character" || !page_visible_to(&e.meta.kind, &e.meta.extra, Some(viewer)) {
         return false;
     }
-    sheet_owner(&e.meta.extra).is_some_and(|o| {
-        let o = o.trim();
-        // A paired player's stable identifier is never a guest name.
-        !o.is_empty()
-            && (viewer.player_id == Some(o)
-                || (!crate::storage::looks_like_uuid(o)
-                    && o.eq_ignore_ascii_case(viewer.name.trim())))
-    })
+    sheet_owner(&e.meta.extra).is_some_and(|owner| viewer.is(owner))
 }
 
 pub(crate) fn sheet_owner(extra: &Extra) -> Option<&str> {
@@ -2541,6 +2552,63 @@ mod tests {
         assert!(!is_own_note("note", &extra, &other));
         let blank: Extra = serde_json::from_value(json!({ "author": "  " })).unwrap();
         assert!(!is_own_note("note", &blank, &unpaired));
+    }
+
+    /// A guest's name is whatever they typed. Typing a paired player's id
+    /// must not make them that player, for notes, sheets or the stash.
+    #[test]
+    fn a_guest_named_after_a_player_id_owns_nothing_of_that_player() {
+        for name in [A.to_owned(), A.to_uppercase(), format!("  {A} ")] {
+            let guest = Viewer {
+                name: &name,
+                player_id: None,
+            };
+            let note: Extra =
+                serde_json::from_value(json!({ "author": A, "authorName": "Mira" })).unwrap();
+            assert!(!is_own_note("note", &note, &guest), "{name}");
+            assert!(!can_see("note", &note, Some(&guest)), "{name}");
+            assert!(!guest.is(A), "{name}");
+            assert!(!guest.is_named(A), "{name}");
+            // Nor does a paired player become another by being called their id.
+            let tam = Viewer {
+                name: &name,
+                player_id: Some(B),
+            };
+            assert!(!is_own_note("note", &note, &tam), "{name}");
+            assert!(tam.is(B) && !tam.is(A), "{name}");
+        }
+        let mira = Viewer {
+            name: "Someone else",
+            player_id: Some(A),
+        };
+        assert!(mira.is(A) && mira.is(&format!(" {A} ")) && !mira.is_named(A));
+        assert!(!mira.is("") && !mira.is("  "));
+    }
+
+    #[test]
+    fn a_guest_named_after_a_player_id_edits_no_sheet_of_theirs() {
+        let folder = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        let root = folder.path().to_str().unwrap().to_owned();
+        state.create_campaign(root, "Table".into(), None).unwrap();
+        let extra = json!({ "shared": true, "sheet": { "owner": A } });
+        let page = state
+            .create_element(
+                "character",
+                "Ash",
+                Some(serde_json::from_value(extra).unwrap()),
+            )
+            .unwrap();
+        let guest = Viewer {
+            name: A,
+            player_id: None,
+        };
+        let mira = Viewer {
+            name: "Mira",
+            player_id: Some(A),
+        };
+        assert!(!can_edit_sheet(&page, &guest));
+        assert!(can_edit_sheet(&page, &mira));
     }
 
     #[test]

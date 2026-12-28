@@ -22,10 +22,12 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 - The Android player app is now built to work on devices that use 16 KB memory pages.
 - The phone page in a browser shows the turn order of a shared encounter. Without a battle map it showed only the title and any text.
+- A guest can no longer sit down under a player’s ID and read, change or delete that player’s private notes. The table no longer tells a device that has not joined who the players are.
 
 ### For developers
 
 - A picture with a battle map or a turn order is split into a still picture and small sprites. A display that says it can draw them gets a turn or a move as positions in its next poll, under the same picture revision. See [Changing what players see](https://github.com/serwidlick/campaign-forge/blob/development/docs/architecture.md#changing-what-players-see).
+- `GET /api/table` gives the players and the calendar only to a request with a session token, and a guest name shaped like an ID is refused at the join. `Viewer::is` in `table/share.rs` is the one check that a note, a sheet or a stash claim is the caller’s.
 
 ## 0.8.0
 
