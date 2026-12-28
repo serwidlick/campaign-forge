@@ -164,13 +164,13 @@ fn first_frames_and_thumbnails_show_only_visible_video_layers_in_order() {
     assert_eq!(width(&large), width(&small) * 4);
     let live = render(&state, &scene).unwrap();
     assert_colors(&live.thumbnail, 2);
-    let overlay = image::load_from_memory(&live.png).unwrap().to_rgba8();
+    let overlay = image::load_from_memory(&live.png()).unwrap().to_rgba8();
     assert!(overlay.pixels().all(|p| p[3] == 0));
     scene.still = true;
-    assert_colors(&render(&state, &scene).unwrap().png, 2);
+    assert_colors(&render(&state, &scene).unwrap().png(), 2);
     scene.tracks.swap(1, 2);
     let reversed = render(&state, &scene).unwrap();
-    assert_colors(&reversed.png, 0);
+    assert_colors(&reversed.png(), 0);
     let mut framed = json!(scene.tracks[2]);
     framed["video"]["border"] = json!("gold");
     framed["video"]["crop"] = json!({"x": 1., "y": 0., "zoom": 1.5});
@@ -178,7 +178,7 @@ fn first_frames_and_thumbnails_show_only_visible_video_layers_in_order() {
     styled.tracks[2] = serde_json::from_value(framed).unwrap();
     let proof = render(&state, &styled).unwrap();
     assert_ne!(proof.fingerprint, reversed.fingerprint);
-    let pixels = image::load_from_memory(&proof.png).unwrap().to_rgb8();
+    let pixels = image::load_from_memory(&proof.png()).unwrap().to_rgb8();
     assert_eq!(pixels.get_pixel(1, 1).0, [232, 183, 93]);
     assert!(pixels.get_pixel(9, 9)[0] > 240);
     let campaign = state.current_campaign().unwrap().id;
@@ -292,7 +292,7 @@ fn only_removing_or_hiding_the_last_live_layer_replaces_the_picture_with_matte()
         assert!(render(&state, &scene).is_err());
         let frame = render_live(&state, &scene).unwrap();
         assert_eq!(frame.fingerprint, fingerprint(&state, &scene).unwrap());
-        let rgb = scenes::decode(&frame.png).unwrap().into_rgb8();
+        let rgb = scenes::decode(&frame.png()).unwrap().into_rgb8();
         assert!(rgb.pixels().all(|p| p.0 == [16, 18, 24]));
     }
 }
@@ -1290,7 +1290,7 @@ fn host_png_is_opaque_with_no_private_layers_or_original_metadata() {
                 .any(|s| s == secret.as_bytes())
         );
     }
-    let output = scenes::decode(&result.png).unwrap();
+    let output = scenes::decode(&result.png()).unwrap();
     assert!(!output.color().has_alpha());
     assert_eq!((output.width(), output.height()), (240, 1920));
     assert_eq!(output.to_rgb8().get_pixel(40, 960).0, [255, 0, 0]);
@@ -1630,8 +1630,8 @@ fn full_hd_map_and_caption_do_not_include_a_private_marker_or_its_label() {
         "Full HD caption edit with reused map pixels: render {pixels:?}, including recheck {:?}",
         started.elapsed()
     );
-    assert!(rendered.png != update.png);
-    let output = scenes::decode(&rendered.png).unwrap().into_rgb8();
+    assert!(rendered.png() != update.png());
+    let output = scenes::decode(&rendered.png()).unwrap().into_rgb8();
     assert_eq!(output.dimensions(), (1920, 1080));
     for y in 0..200 {
         for x in 0..330 {
@@ -1815,7 +1815,8 @@ fn portrait_focus_stays_in_bounds_after_a_resize_while_maps_pan_freely() {
         let [_, y, _] = tile
             .picture(&frame, &source, Annotations::default())
             .unwrap();
-        let expected = if kind == "map" { 57.6 } else { 0. };
+        // 57.6, on a whole pixel. A TV can then slide the map.
+        let expected = if kind == "map" { 58. } else { 0. };
         assert!((y - expected).abs() < 1e-6);
     }
 }
