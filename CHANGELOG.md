@@ -27,7 +27,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 ### For developers
 
-- A write to a page from outside its editor goes through `writeOutsideEditor` in the campaign store: it saves the editor’s draft, takes its turn in the page’s write queue and refreshes an open copy. `addGmText` in `features/bible/gm-text.ts` places text outside the players’ section.
+- A write to a page from outside its editor goes through `writeOutsideEditor` in the campaign store: it saves the editor’s draft, takes its turn in the page’s write queue and refreshes an open copy. `addGmText` in `features/bible/gm-text.ts` places text outside the players’ section (#198).
 - A picture with a battle map or a turn order is split into a still picture and small sprites. A display that says it can draw them gets a turn or a move as positions in its next poll, under the same picture revision. See [Changing what players see](https://github.com/serwidlick/campaign-forge/blob/development/docs/architecture.md#changing-what-players-see).
 
 ## 0.8.0
