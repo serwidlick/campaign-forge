@@ -21,8 +21,9 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 ### Fixed
 
-- A table that could not be announced when hosting started is announced once the network allows it.
 - Pausing while you write a note at a table no longer adds empty lines to it. In the player app the next words landed on a line of their own. A space you type at the end of the title stays too.
+- A table that could not be announced when hosting started is announced once the network allows it.
+- The GM’s page in a browser no longer opens with an error saying “get campaign is only available in the Campaign Forge app”, and reloading it keeps your place at the table instead of joining again.
 
 ### For developers
 

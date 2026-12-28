@@ -111,6 +111,8 @@ function remember(s: Stored | null): void {
   }
 }
 
+const UNREACHABLE = "could not reach the table (is the GM still hosting?)";
+
 let current: Stored | null = stored();
 let live: ReturnType<typeof tableSocket> | undefined;
 
@@ -139,7 +141,7 @@ async function request(
   try {
     resp = await fetch(path, { ...init, headers });
   } catch {
-    throw "could not reach the table (is the GM still hosting?)";
+    throw UNREACHABLE;
   }
   if (resp.status === 405 && init.method === "PATCH" && path.endsWith("/sheet"))
     throw "This host needs an update for sheet edits. Keep your draft and retry after upgrading.";
@@ -239,10 +241,12 @@ export const web = {
       return null;
     }
     try {
-      await request("/api/elements");
+      // A GM's call, so a seat that lost its GM standing is refused too.
+      await web.gmCall("get_campaign", {});
     } catch (err) {
       if (current !== seat) return null;
-      if (err === CLOSED_ERROR || err === "TABLE_UNAUTHORIZED") {
+      // Refused for any reason: joining afresh gets a new seat, or says why.
+      if (err !== UNREACHABLE) {
         current = null;
         remember(null);
         return null;
