@@ -16,6 +16,12 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 - On a phone, **You’re up** fills the screen when your turn comes. While you are writing it is only a line at the top.
 - The Android app looks for tables on the Wi-Fi as soon as you open it. Tap one to sit down. The first time at a table it asks for the GM’s code, which also shows you the agreed lines and veils. You can skip it.
+- If the GM's computer changes network while hosting, the Table panel shows the new address and QR code within about ten seconds and says what players need to do.
+- A phone that opened the table at a number address now says when the GM may have changed network, instead of only trying again.
+
+### Fixed
+
+- A table that could not be announced when hosting started is announced once the network allows it.
 
 ### For developers
 
