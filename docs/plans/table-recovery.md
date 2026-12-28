@@ -55,7 +55,7 @@ Write `table-session.json` in the app's data directory, not in the campaign fold
 
 It holds no seat tokens, messages, campaign text or safety state. Paired devices are left out because `campaign.json` already lists them.
 
-Replace the file atomically when a guest joins or leaves, somebody is removed or the listing switch changes. Coalesce changes within a second, except a removal, which is written before the command returns. Delete it on **Stop hosting**, on a normal quit and when the GM declines to resume. When the GM declines, or a table for another campaign replaces it, move the removed devices to `table-removed.json` until that campaign is hosted again or 12 hours have passed. Ignore the file after 12 hours, for another campaign, or if it cannot be read. A failure to write it must never stop hosting: show "This table can't be resumed after a crash" in the panel.
+Replace the file atomically when a guest joins or leaves, somebody is removed or the listing switch changes. Coalesce changes within a second, except a removal, which is written before the command returns. Delete it on **Stop hosting**, on a normal quit and when the GM declines to resume. Whenever it goes, move the removed devices to `table-removed.json` until that campaign is hosted again or 12 hours have passed. Ignore the file after 12 hours, for another campaign, or if it cannot be read. A failure to write it must never stop hosting: show "This table can't be resumed after a crash" in the panel.
 
 Update "Something else" in the [troubleshooting guide](../troubleshooting.md#something-else), which lists everything the app writes outside the campaign folder.
 

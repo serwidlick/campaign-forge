@@ -7,9 +7,9 @@
 //! safety state. Paired devices are left out: `campaign.json` lists them.
 //!
 //! Stopping on purpose deletes it, so finding one means the app or the
-//! computer went down while hosting. When it goes for another reason, the
-//! devices the GM had removed move to `table-removed.json` until that
-//! campaign is hosted again.
+//! computer went down while hosting. Whenever it goes, the devices the GM had
+//! removed move to `table-removed.json` until that campaign is hosted again:
+//! a device that slept through its removal asks to return to any later run.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
@@ -25,7 +25,7 @@ use tokio::sync::{Notify, watch};
 use super::server::Players;
 
 pub const FILE_NAME: &str = "table-session.json";
-/// Beside it: devices removed from tables that were not resumed.
+/// Beside it: devices removed from tables that ended.
 const REMOVED_NAME: &str = "table-removed.json";
 const VERSION: u32 = 1;
 /// A table that went down longer ago than this is not offered again.
@@ -103,7 +103,7 @@ pub fn forget(file: &Path) {
     }
 }
 
-/// Devices taken off a table that was not resumed.
+/// Devices taken off a table that ended.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct SentAway {
     at: DateTime<Utc>,
@@ -122,16 +122,32 @@ fn sent_away(file: &Path, now: DateTime<Utc>) -> BTreeMap<String, SentAway> {
 
 /// Keeps who was taken off `gone` when its own file is about to go.
 fn set_aside(file: &Path, gone: SavedTable, now: DateTime<Utc>) -> std::io::Result<()> {
-    if gone.removed.is_empty() {
-        return Ok(());
-    }
-    let mut all = sent_away(file, now);
     let sent = SentAway {
         at: gone.updated_at,
         devices: gone.removed,
     };
-    all.insert(gone.campaign, sent);
-    write(&file.with_file_name(REMOVED_NAME), &all)
+    let sent = (!sent.devices.is_empty()).then_some(sent);
+    replace_sent_away(file, gone.campaign, sent, now)
+}
+
+fn replace_sent_away(
+    file: &Path,
+    campaign: String,
+    sent: Option<SentAway>,
+    now: DateTime<Utc>,
+) -> std::io::Result<()> {
+    let mut all = sent_away(file, now);
+    if let Some(sent) = sent {
+        all.insert(campaign, sent);
+    } else if all.remove(&campaign).is_none() {
+        return Ok(());
+    }
+    let kept = file.with_file_name(REMOVED_NAME);
+    if all.is_empty() {
+        forget(&kept);
+        return Ok(());
+    }
+    write(&kept, &all)
 }
 
 /// The GM would rather not resume `campaign`'s table: it is not offered
@@ -346,23 +362,22 @@ impl Recovery {
         let Some(file) = self.file.as_deref().filter(|_| self.is_kept()) else {
             return;
         };
-        let mut all = sent_away(file, Utc::now());
-        if all.remove(&self.campaign).is_none() {
-            return;
-        }
-        let kept = file.with_file_name(REMOVED_NAME);
-        if all.is_empty() {
-            forget(&kept);
-        } else if let Err(e) = write(&kept, &all) {
-            eprintln!("table: could not write {}: {e}", kept.display());
+        if let Err(e) = replace_sent_away(file, self.campaign.clone(), None, Utc::now()) {
+            eprintln!("table: could not update the removed devices: {e}");
         }
     }
 
-    /// Hosting stopped on purpose: there is nothing to resume.
+    /// Hosting stopped on purpose: there is nothing to resume. Only who was
+    /// taken off the table is kept.
     pub fn end(&self) {
         let mut ended = lock(&self.ended);
-        *ended = true;
+        if std::mem::replace(&mut *ended, true) {
+            return;
+        }
         if let Some(file) = &self.file {
+            if let Err(e) = set_aside(file, self.picture(), Utc::now()) {
+                eprintln!("table: could not keep the removed devices: {e}");
+            }
             forget(file);
         }
     }
@@ -482,7 +497,15 @@ mod tests {
         next.begin();
         assert!(!kept.exists());
         assert_eq!(read(&file, "one", now).unwrap().removed, ["bo"]);
+        // Stopping on purpose keeps them too, until they have joined by hand.
         next.end();
+        assert!(!file.exists());
+        assert_eq!(fresh(Some(&file), "one", true, now).removed, ["bo"]);
+        let last = recovery(&file, fresh(Some(&file), "one", true, now));
+        last.begin();
+        last.seated("bo");
+        last.end();
+        assert!(!kept.exists());
         assert!(fresh(Some(&file), "one", true, now).removed.is_empty());
     }
 

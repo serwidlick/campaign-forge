@@ -47,6 +47,16 @@ impl Line {
     }
 }
 
+/// How the first table went, before the GM hosts again.
+#[derive(Clone, Copy, PartialEq)]
+enum Gone {
+    Crashed,
+    /// Crashed, and then **Don't resume**.
+    Declined,
+    /// **Stop hosting**, or quitting.
+    Stopped,
+}
+
 struct Night {
     table: Table,
     line: Line,
@@ -108,14 +118,13 @@ impl Night {
     /// The host goes down, `meanwhile` happens to the campaign, and the GM
     /// resumes the table or starts a fresh one.
     async fn restart(self, resume: bool, meanwhile: impl FnOnce(&AppState)) -> Self {
-        self.restart_how(resume, false, meanwhile).await
+        self.restart_after(Gone::Crashed, resume, meanwhile).await
     }
 
-    /// As `restart`, or first pressing **Don't resume**.
-    async fn restart_how(
+    async fn restart_after(
         self,
+        gone: Gone,
         resume: bool,
-        declined: bool,
         meanwhile: impl FnOnce(&AppState),
     ) -> Self {
         let Night {
@@ -126,6 +135,7 @@ impl Night {
             _data,
         } = self;
         table.served.recovery.save();
+        let first = table.served.recovery.clone();
         let port = line.cut().await;
         table.task.abort();
         let Table { app, _folder, .. } = table;
@@ -134,10 +144,15 @@ impl Night {
         meanwhile(&app.state::<AppState>());
         let saved = saved(&app, &file).expect("a table to resume");
         let now = chrono::Utc::now();
-        if declined {
-            decline(&file, &saved.campaign, now).unwrap();
-            assert!(read(&file, &saved.campaign, now).is_none());
+        match gone {
+            Gone::Crashed => {}
+            Gone::Declined => decline(&file, &saved.campaign, now).unwrap(),
+            Gone::Stopped => first.end(),
         }
+        assert_eq!(
+            read(&file, &saved.campaign, now).is_some(),
+            gone == Gone::Crashed
+        );
         let start = if resume {
             Start {
                 listed: saved.listed,
@@ -408,7 +423,12 @@ async fn a_removed_device_is_not_let_back_before_or_after_a_restart() {
     // The host has not been restarted, so the app does not even ask.
     assert_eq!(guest.host_info().await.unwrap().run, guest.info.run);
 
-    for (resume, declined) in [(true, false), (false, false), (false, true)] {
+    for (gone, resume) in [
+        (Gone::Crashed, true),
+        (Gone::Crashed, false),
+        (Gone::Declined, false),
+        (Gone::Stopped, false),
+    ] {
         let night = Night::begin().await;
         let session = night.sit(&mira, "Mira").await;
         night.pair(&mira, false);
@@ -419,7 +439,7 @@ async fn a_removed_device_is_not_let_back_before_or_after_a_restart() {
             .state::<TableState>()
             .remove_person(&person)
             .unwrap();
-        let night = night.restart_how(resume, declined, |_| {}).await;
+        let night = night.restart_after(gone, resume, |_| {}).await;
         assert_eq!(refused(come_back(&session, &mira).await), SENT_AWAY);
         // By hand, under the usual rules, a paired device still gets in, and
         // then it counts as back.

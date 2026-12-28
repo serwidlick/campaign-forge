@@ -63,6 +63,6 @@ The app writes nothing outside the campaign folder except its own settings, two 
 - recent campaigns and the assistant's settings
 - in your operating system's credential store, the assistant's API key, the key that identifies this device to a table, and the key that identifies this computer when it hosts one
 - while you host, `table-session.json` in the app's data folder, so the table can be resumed after a crash. It holds the campaign's ID, the join code, port and start time, whether the table is listed, the names and device fingerprints of seated guests, and the fingerprints of devices you removed. It holds no messages or campaign text. Stopping, quitting or choosing **Don't resume** deletes it.
-- after a crash, `table-removed.json` beside it, if you had removed devices and chose **Don't resume** or hosted another campaign. It holds the campaign's ID and those devices' fingerprints, so they are not let back in by themselves. It is deleted when you host that campaign again, and ignored after 12 hours.
+- `table-removed.json` beside it, if you had removed devices from a table that has ended. It holds the campaign's ID and those devices' fingerprints, so they are not let back in by themselves. It is deleted when you host that campaign again, and ignored after 12 hours.
 
 Removing and reinstalling the app never touches a campaign.

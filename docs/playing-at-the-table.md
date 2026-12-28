@@ -80,7 +80,7 @@ Chat, minigames, unsent messages, what you were showing and an active pause do n
 
 Players' devices know the table by a key in your computer's credential store. If Campaign Forge can't use that store, as on a Linux desktop without a keyring, the offer says that players have to join again by hand. The join code stays the same.
 
-A device you took off the table is not let back in by itself, before or after a crash. It can still join by hand under the usual rules. The offer lasts 12 hours, and **Stop hosting** or quitting normally leaves nothing to resume.
+A device you took off the table is not let back in by itself, not even when you host the same campaign again within 12 hours. It can still join by hand under the usual rules. The offer lasts 12 hours, and **Stop hosting** or quitting normally leaves nothing to resume.
 
 ## Controlling TVs and projectors
 
