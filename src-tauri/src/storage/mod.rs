@@ -634,10 +634,15 @@ impl AppState {
         mut inspect: impl FnMut(Element),
     ) -> Result<CampaignMeta, StorageError> {
         let (root, id) = self.live_identity()?;
-        elements::visit(&root, |_, element| {
+        let left = elements::visit_reporting(&root, |_, element| {
             inspect(element);
             Ok(())
         })?;
+        // A skipped file still counts as a second copy of its page, so that
+        // whoever asks refuses the page instead of trusting the other copy.
+        for copy in left.copies {
+            inspect(elements::unreadable_copy(copy));
+        }
         self.read_live_meta(root, &id)
     }
 
@@ -2037,8 +2042,9 @@ mod tests {
         let rest: Vec<_> = names.iter().filter(|n| *n != "page-270").cloned().collect();
         assert_eq!(visit().unwrap(), rest);
         let skipped = elements::visit_reporting(&root.0, |_, _| Ok(())).unwrap();
-        assert_eq!(skipped.len(), 1);
-        assert_eq!(skipped[0].path, "elements/lore/page-270.md");
+        assert_eq!(skipped.files.len(), 1);
+        assert_eq!(skipped.files[0].path, "elements/lore/page-270.md");
+        assert!(skipped.copies.is_empty());
     }
 
     /// Holds a file so that reading it fails, as a sync tool or a virus

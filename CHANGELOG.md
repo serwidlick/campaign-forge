@@ -64,7 +64,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - The Android player app is now built to work on devices that use 16 KB memory pages.
 - A film or soundtrack no longer gets stuck when a TV, or the preview in **Now playing**, joins it at an unlucky moment.
 - The phone page in a browser shows the turn order of a shared encounter. Without a battle map it showed only the title and any text.
-- **One damaged file no longer stops a campaign opening.** A page that is not plain UTF-8 text or cannot be read, or a second copy of a screen media file left by Dropbox, OneDrive or Syncthing, is left out and the rest of the campaign opens. A notice at the top lists the files that were left out and why. They stay on disk untouched and are never sent to players.
+- **One damaged file no longer stops a campaign opening.** A page that is not plain UTF-8 text or cannot be read, or a second copy of a screen media file left by Dropbox, OneDrive or Syncthing, is left out and the rest of the campaign opens. A notice at the top lists the files that were left out and why. They stay on disk untouched and are never sent to players. If a second copy of a damaged page is in the folder, players don’t see that copy either until you repair or remove the damaged file.
 
 ### For developers
 

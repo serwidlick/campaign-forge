@@ -2543,6 +2543,60 @@ mod tests {
         assert!(!is_own_note("note", &blank, &unpaired));
     }
 
+    /// A sync tool can damage a page and leave an older copy beside it, from
+    /// when the page was still shared. Skipping the damaged file must not
+    /// turn that copy into the page players get.
+    #[test]
+    fn a_copy_beside_an_unreadable_page_stays_hidden() {
+        let folder = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        let root = folder.path().to_str().unwrap().to_owned();
+        state.create_campaign(root, "Table".into(), None).unwrap();
+        let shared = |text: &str| text.replacen("---\n", "---\nshared: true\n", 1);
+        let page = state.create_element("npc", "Mayor", None).unwrap();
+        let main = folder.path().join(&page.meta.path);
+        let private = std::fs::read_to_string(&main).unwrap();
+        let copy = main.with_file_name("mayor (conflicted copy).md");
+        std::fs::write(&copy, shared(&private)).unwrap();
+        // Another page whose name merely starts the same way.
+        let other = state.create_element("npc", "Mayoress", None).unwrap();
+        let other_path = folder.path().join(&other.meta.path);
+        let text = std::fs::read_to_string(&other_path).unwrap();
+        std::fs::write(&other_path, shared(&text)).unwrap();
+
+        let seen = || -> Vec<String> {
+            let pages = shared_summaries(&state, None).unwrap();
+            pages.into_iter().map(|page| page.meta.name).collect()
+        };
+        assert_eq!(seen(), ["Mayoress"]);
+
+        let latin = [private.as_bytes(), b"Caf\xe9\n"].concat();
+        let header = private.replacen("---\n", "---\ntags: [unclosed\n", 1);
+        let utf16: Vec<u8> = "\u{feff}"
+            .encode_utf16()
+            .chain(private.encode_utf16())
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        for (what, bytes) in [
+            ("not UTF-8", latin),
+            ("a broken header", header.into_bytes()),
+            ("no ID to be read", utf16),
+        ] {
+            std::fs::write(&main, bytes).unwrap();
+            assert_eq!(seen(), ["Mayoress"], "{what}");
+            assert_eq!(state.skipped_files().unwrap().len(), 1, "{what}");
+            let read = shared_element(&state, &page.meta.id, None).unwrap();
+            assert!(read.is_none(), "{what}");
+            // Nor can it be put on a TV by its ID.
+            assert!(screen_handout(&state, &page.meta.id).is_err(), "{what}");
+            assert!(screen_handout(&state, &other.meta.id).is_ok(), "{what}");
+        }
+
+        // Once the GM has removed the damaged file, the copy is the page.
+        std::fs::remove_file(&main).unwrap();
+        assert_eq!(seen(), ["Mayor", "Mayoress"]);
+    }
+
     #[test]
     fn journal_scope_falls_back_to_campaign() {
         let mut extra: Extra =

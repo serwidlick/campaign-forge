@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use walkdir::WalkDir;
@@ -51,6 +52,72 @@ fn unreadable(error: &std::io::Error) -> String {
     }
 }
 
+/// What a walk had to leave out.
+pub(super) struct Left {
+    pub files: Vec<SkippedFile>,
+    /// Pages that may be a second copy of a skipped one, by lower-case ID.
+    /// A sync tool can leave an old copy beside a file it damaged or holds,
+    /// from when the page was still shared. Nobody can tell which is right,
+    /// so players get neither, as with any two files of one ID.
+    pub copies: HashSet<String>,
+}
+
+/// Stands for a skipped file where copies of a page are counted: its ID, and
+/// nothing anybody may see.
+pub(super) fn unreadable_copy(id: String) -> Element {
+    Element {
+        meta: ElementMeta {
+            id,
+            kind: String::new(),
+            name: String::new(),
+            tags: Vec::new(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            player_updated_at: None,
+            path: String::new(),
+            extra: Extra::new(),
+        },
+        links: Vec::new(),
+        body: String::new(),
+        version: String::new(),
+    }
+}
+
+/// The ID a skipped file names in its header, when that much can be read.
+fn claimed_id(path: &Path) -> Option<String> {
+    let mut head = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(64 * 1024)
+        .read_to_end(&mut head)
+        .ok()?;
+    let head = String::from_utf8_lossy(&head);
+    let mut lines = head.lines();
+    if lines.next()?.trim_end() != "---" {
+        return None;
+    }
+    let id = lines
+        .take_while(|line| line.trim_end() != "---")
+        .find_map(|line| line.strip_prefix("id:"))?
+        .trim()
+        .trim_matches(['"', '\'']);
+    (!id.is_empty()).then(|| id.to_ascii_lowercase())
+}
+
+/// Whether one file name is the other with something added, as in
+/// "mayor (conflicted copy).md" or "mayor.sync-conflict-20261227.md".
+fn named_alike(a: &Path, b: &Path) -> bool {
+    let stem = |path: &Path| Some(path.file_stem()?.to_str()?.to_lowercase());
+    let (Some(a_stem), Some(b_stem)) = (stem(a), stem(b)) else {
+        return false;
+    };
+    let extends = |long: &str, short: &str| {
+        long.strip_prefix(short)
+            .is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
+    };
+    a.parent() == b.parent() && (extends(&a_stem, &b_stem) || extends(&b_stem, &a_stem))
+}
+
 /// Visit the same set of live Markdown files for indexing and duplicate checks.
 pub(super) fn visit(
     root: &Path,
@@ -64,20 +131,28 @@ pub(super) fn visit(
 pub(super) fn visit_reporting(
     root: &Path,
     mut inspect: impl FnMut(&Path, Element) -> Result<(), StorageError>,
-) -> Result<Vec<SkippedFile>, StorageError> {
+) -> Result<Left, StorageError> {
     #[cfg(test)]
     VISITS.set(VISITS.get() + 1);
     let mut skipped = Vec::new();
+    let mut copies = HashSet::new();
     let dir = root.join(ELEMENTS_DIR);
     if !dir.is_dir() {
-        return Ok(skipped);
+        return Ok(Left {
+            files: skipped,
+            copies,
+        });
     }
+    let mut seen = Vec::new();
 
     let mut inspect_all = |paths: &mut Vec<PathBuf>, skipped: &mut Vec<SkippedFile>| {
         let pages = side_by_side(paths, 8, |path| read(root, path));
         for (path, page) in paths.iter().zip(pages) {
             match page {
-                Ok(element) => inspect(path, element)?,
+                Ok(element) => {
+                    seen.push((path.clone(), element.meta.id.to_ascii_lowercase()));
+                    inspect(path, element)?;
+                }
                 // The user may keep a stray Markdown file in the folder. It
                 // was never a page, so it is not worth a notice.
                 Err(StorageError::InvalidFrontmatter { reason, .. })
@@ -127,7 +202,19 @@ pub(super) fn visit_reporting(
         }
     }
     inspect_all(&mut paths, &mut skipped)?;
-    Ok(skipped)
+    for file in &skipped {
+        let path = root.join(&file.path);
+        let claimed = claimed_id(&path);
+        let twins = seen.iter().filter(|(other, id)| match &claimed {
+            Some(claimed) => id == claimed,
+            None => named_alike(&path, other),
+        });
+        copies.extend(twins.map(|(_, id)| id.clone()));
+    }
+    Ok(Left {
+        files: skipped,
+        copies,
+    })
 }
 
 /// The index only shows one path per ID. Before moving a file to or from
@@ -161,7 +248,7 @@ pub fn scan(root: &Path) -> Result<Scan, StorageError> {
     let mut index = HashMap::<String, PathBuf>::new();
     let mut ids = std::collections::HashSet::new();
     let mut duplicates = std::collections::HashSet::new();
-    let skipped = visit_reporting(root, |path, element| {
+    let left = visit_reporting(root, |path, element| {
         let key = element.meta.id.to_ascii_lowercase();
         if !ids.insert(key.clone()) {
             duplicates.insert(key);
@@ -179,7 +266,8 @@ pub fn scan(root: &Path) -> Result<Scan, StorageError> {
     })?;
 
     for entry in &mut summaries {
-        entry.duplicate = duplicates.contains(&entry.summary.meta.id.to_ascii_lowercase());
+        let id = entry.summary.meta.id.to_ascii_lowercase();
+        entry.duplicate = duplicates.contains(&id) || left.copies.contains(&id);
     }
     summaries.sort_by(|a, b| {
         a.summary
@@ -191,7 +279,7 @@ pub fn scan(root: &Path) -> Result<Scan, StorageError> {
     Ok(Scan {
         entries: summaries,
         index,
-        skipped,
+        skipped: left.files,
     })
 }
 
