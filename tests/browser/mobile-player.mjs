@@ -1,0 +1,482 @@
+/* global console, document, getComputedStyle, window */
+// The mobile app on a phone, from finding a table to leaving it: its own
+// screens (src/features/mobile/), what they send, and Android's Back. A tablet
+// keeps the shared player view. Set PHONE_SHOTS to a folder to keep pictures.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { launchBrowser, mount } from "./harness.mjs";
+
+const stylesheet = (name) =>
+  `export default ${JSON.stringify(
+    "data:text/css," +
+      encodeURIComponent(
+        readFileSync(new URL("../../src/lib/" + name, import.meta.url), "utf8"),
+      ),
+  )}`;
+
+// Built once, for a phone and a tablet.
+const scripts = [];
+let serve;
+await mount(
+  {
+    addInitScript: async (script) => void scripts.push(script),
+    route: async (_, handler) => void (serve = handler),
+  },
+  "tests/browser/mobile-player-fixture.jsx",
+  {
+    "@/lib/table-games.css?url": stylesheet("table-games.css"),
+    "@/lib/table-presence.css?url": stylesheet("table-presence.css"),
+    "@/lib/table-safety.css?url": stylesheet("table-safety.css"),
+    "@/lib/platform": `export * from "@/lib/../lib/platform";
+      export const isMobile = true;
+      export const isTv = false;`,
+  },
+);
+
+const browser = await launchBrowser();
+const failures = [];
+
+async function app(size, address, before) {
+  const context = await browser.newContext({
+    viewport: size,
+    screen: size,
+    hasTouch: true,
+    isMobile: true,
+  });
+  for (const script of scripts) await context.addInitScript(script);
+  await context.addInitScript(() => {
+    window.modes = [];
+    window.campaignForgeDisplay = {
+      onmessage: null,
+      postMessage: (mode) => window.modes.push(mode),
+    };
+    // MainActivity.kt: Back is ours between "lobby" and "exit".
+    window.goBack = () => {
+      if (window.modes.at(-1) !== "lobby") return "left the app";
+      window.campaignForgeDisplay.onmessage();
+      return "handled";
+    };
+  });
+  if (before) await context.addInitScript(before);
+  await context.route("**/*", serve);
+  const tab = await context.newPage();
+  tab.setDefaultTimeout(8000);
+  tab.on("pageerror", (error) => failures.push(error.message));
+  tab.on("console", (message) => {
+    if (message.type() === "error") failures.push(message.text());
+  });
+  await tab.goto("http://127.0.0.1/" + address);
+  return tab;
+}
+
+/** The controls on screen that are too small for a finger. */
+const small = (tab) =>
+  tab.evaluate(() =>
+    [...document.querySelectorAll("button, a[href], input, textarea")]
+      .filter(
+        (node) =>
+          node.checkVisibility({ visibilityProperty: true }) &&
+          !node.closest("[inert], .leaflet-container, .phone-prose"),
+      )
+      .map((node) => [node, node.getBoundingClientRect()])
+      .filter(([, box]) => box.width > 0 && (box.height < 44 || box.width < 44))
+      .map(
+        ([node, box]) =>
+          `${node.getAttribute("aria-label") ?? node.textContent} ${Math.round(box.width)}×${Math.round(box.height)}`,
+      ),
+  );
+
+const phone = { width: 390, height: 844 };
+try {
+  const tab = await app(phone, "", () => {
+    window.rooms = [
+      {
+        id: "r1",
+        name: "The Ashen Reach",
+        system: "D&D 5e",
+        addresses: ["192.168.1.20:51234"],
+        endpoints: [],
+      },
+      {
+        id: "tv",
+        name: "Only for screens",
+        system: null,
+        addresses: ["192.168.1.22:51234"],
+        endpoints: [],
+        screensOnly: true,
+      },
+    ];
+    window.needsCode = "417205";
+  });
+  const button = (name, exact = typeof name === "string") =>
+    tab
+      .getByRole(
+        "button",
+        typeof name === "string" ? { name, exact } : { name },
+      )
+      .last();
+  const go = (name) =>
+    tab
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("button", { name: new RegExp("^" + name) })
+      .click();
+  const heading = (name) =>
+    tab.getByRole("heading", { name, exact: true }).last();
+  const back = () => tab.evaluate(() => window.goBack());
+  const sent = (type) =>
+    tab.evaluate((t) => window.sent.filter((c) => c.t === t), type);
+  const eventually = (check, arg) => tab.waitForFunction(check, arg);
+  const shoot = async (name) => {
+    if (!process.env.PHONE_SHOTS) return;
+    await tab.waitForTimeout(500);
+    await tab.screenshot({
+      path: path.join(process.env.PHONE_SHOTS, name + ".png"),
+    });
+  };
+  const fits = async (where) => {
+    assert.deepEqual(await small(tab), [], `too small on ${where}`);
+    const { wide, screen } = await tab.evaluate(() => ({
+      wide: document.documentElement.scrollWidth,
+      screen: window.innerWidth,
+    }));
+    assert.equal(wide, screen, `${where} is wider than the screen`);
+  };
+
+  // ---- Sitting down -------------------------------------------------------
+
+  await tab.getByText("1 game on this Wi-Fi. Still looking.").waitFor();
+  await fits("the join screen");
+  await shoot("join");
+  assert.equal(await back(), "left the app");
+  await button(/The Ashen Reach/).click();
+  await heading("Join The Ashen Reach").waitFor();
+  // Android's Back closes what lies on top, never the app.
+  assert.equal(await back(), "handled");
+  await heading("Join The Ashen Reach").waitFor({ state: "detached" });
+  await button(/The Ashen Reach/).click();
+  await tab.getByLabel("Your name").fill("Priya");
+  // With the keyboard up, the button to press is still there to press.
+  const keyboard = async (up) => {
+    await tab.setViewportSize({ ...phone, height: up ? 500 : phone.height });
+    await tab.waitForTimeout(300);
+  };
+  await keyboard(true);
+  const sit = await button("Sit down").boundingBox();
+  assert.ok(sit.y + sit.height <= 500, "Sit down is behind the keyboard");
+  await keyboard(false);
+  await tab.getByLabel("Code from the GM").fill("41 72x");
+  assert.equal(await tab.getByLabel("Code from the GM").inputValue(), "4172");
+  await button("Sit down").click();
+  await tab.getByText("This table needs the code from the GM.").waitFor();
+  await shoot("join-code");
+  await tab.getByLabel("Code from the GM").fill("417205");
+  await button("Sit down").click();
+
+  // ---- Home ---------------------------------------------------------------
+
+  await heading("The party").waitFor();
+  await heading("New to you").waitFor();
+  assert.equal(await tab.locator("table-presence").count(), 0, "no bubbles");
+  assert.equal(await back(), "left the app");
+  await tab.evaluate(() => window.show("bell"));
+  await tab.getByText("Dara is showing", { exact: true }).waitFor();
+  await fits("Home");
+  await shoot("home");
+  // Seen on Home, so it doesn't follow the player around.
+  await go("Notes");
+  await heading("My notes").waitFor();
+  assert.equal(await tab.getByText("Dara is showing everyone").count(), 0);
+  await fits("Notes");
+  await shoot("notes");
+  // Shown while they are elsewhere, it is offered.
+  await tab.evaluate(() => window.show("bell"));
+  await tab.getByText("Dara is showing everyone").waitFor();
+  await shoot("spotlight");
+  await button("Look").click();
+  await heading("The Drowned Bell").waitFor();
+  await shoot("page");
+  // Once the picture has gone, words don't run under the buttons.
+  const bar = tab.getByRole("button", { name: "Back", exact: true }).last();
+  const behind = () =>
+    bar.evaluate(
+      (node) => getComputedStyle(node.closest("header")).backgroundColor,
+    );
+  const read = tab.locator("main").last();
+  assert.equal(await behind(), "rgba(0, 0, 0, 0)");
+  await read.evaluate((node) => {
+    node.lastElementChild.style.minHeight = "1500px";
+    node.scrollTop = 420;
+  });
+  await tab.waitForTimeout(400);
+  assert.notEqual(await behind(), "rgba(0, 0, 0, 0)");
+  await read.evaluate((node) => (node.scrollTop = 0));
+  await tab.getByRole("button", { name: "Harbourmaster Ivel" }).first().click();
+  await heading("Harbourmaster Ivel").waitFor();
+  await tab.waitForTimeout(350);
+  // Page by page, then the tab, then Home, and only then out of the app.
+  assert.equal(await back(), "handled");
+  await heading("The Drowned Bell").waitFor();
+  await tab.waitForTimeout(350);
+  assert.equal(await back(), "handled");
+  await heading("My notes").waitFor();
+  await tab.waitForTimeout(350);
+  assert.equal(await back(), "handled");
+  await heading("The party").waitFor();
+  await eventually(() => window.modes.at(-1) === "exit");
+
+  // ---- Your character -----------------------------------------------------
+
+  await go("Character");
+  const hp = tab.getByRole("button", { name: /Enter damage or healing/ });
+  await tab.getByRole("button", { name: /^Hit points 31 of 38/ }).waitFor();
+  await fits("Character");
+  await shoot("character");
+  await hp.click();
+  await button("7").click();
+  await tab.getByText("31 now, 24 after damage").waitFor();
+  await fits("the keypad");
+  await shoot("keypad");
+  await button("Damage").click();
+  await eventually(() =>
+    window.saved.some((s) =>
+      s.patch?.changes.some(
+        (c) => c.path.join() === "hp,current" && c.value === 24,
+      ),
+    ),
+  );
+  await tab.getByRole("button", { name: /^Hit points 24 of 38/ }).waitFor();
+  await button("Undo").click();
+  await eventually(() => window.saved.at(-1).patch.changes[0].value === 31);
+  for (const name of ["Checks", "Spells", "Pack", "About"]) {
+    await button(name).click();
+    await fits(name);
+  }
+  // A change the GM didn't get keeps the player here until it is settled.
+  await tab.evaluate(() => (window.failure = "The host did not answer."));
+  await button("Lose 1 hit point").click();
+  await tab.getByText(/^Your last change isn’t saved\. The host/).waitFor();
+  await go("Known");
+  const unsettled = tab.getByText(/^Your last change isn’t saved yet/);
+  await unsettled.waitFor();
+  await hp.waitFor();
+  await fits("a failed save");
+  await tab.evaluate(() => (window.failure = null));
+  await button("Try again").click();
+  await unsettled.waitFor({ state: "detached" });
+  await eventually(() => window.saved.at(-1).patch.changes[0].value === 30);
+  // The whole sheet edits the same page: only one of the two is there.
+  await button(/^Change anything on the sheet/).click();
+  await tab.getByText("The whole sheet").waitFor();
+  assert.equal(await hp.count(), 0);
+  await tab.waitForTimeout(350);
+  await back();
+  await hp.waitFor();
+
+  // ---- The map ------------------------------------------------------------
+
+  await go("Map");
+  await tab.getByText("The Rusty Tankard").click();
+  await heading("The Rusty Tankard").waitFor();
+  await shoot("map");
+  await button("Open").click();
+  await tab.getByText("Nothing written here yet.").waitFor();
+  await tab.waitForTimeout(350);
+  await back();
+  await button(/^Saltmere harbour\. Its places/).click();
+  await button(/^Old crane/).click();
+  await heading("Old crane").waitFor();
+  assert.equal(await button("Open").count(), 0, "it has no page to open");
+
+  // ---- What is known ------------------------------------------------------
+
+  await go("Known");
+  const rows = tab.locator("main li");
+  await fits("Known");
+  await shoot("known");
+  // Two of the three new pages were read on the way; the last comes first.
+  assert.match(await rows.first().innerText(), /New/);
+  await button("New").click();
+  await eventually(() => document.querySelectorAll("main li").length === 1);
+  await button("Everything").click();
+  await tab.getByLabel("Search everything shared").fill("low tide");
+  await rows.getByText("The bell rings at low tide").waitFor();
+  await tab.getByLabel("Search everything shared").fill("bronze");
+  await tab.getByText("In the text").waitFor();
+  await rows.getByText("The Drowned Bell").waitFor();
+  await button("Clear search").click();
+  await button("Mark all as read").click();
+  await button("Mark all as read").waitFor({ state: "detached" });
+
+  // ---- Notes --------------------------------------------------------------
+
+  await go("Notes");
+  await button("New note").click();
+  await tab.getByLabel("What is it about?").fill("The ferry");
+  await button("Start writing").click();
+  const words = tab.getByPlaceholder("Write what you want to remember");
+  await words.fill("It was never on the list.");
+  await eventually(
+    () => window.saved.at(-1).input?.body === "It was never on the list.",
+  );
+  // The host's copy ends in a newline. It must not get between two words.
+  await tab.getByText("Saved", { exact: true }).waitFor();
+  await tab.waitForTimeout(300);
+  assert.equal(await words.inputValue(), "It was never on the list.");
+  // A new line at the end is the player's own, and stays.
+  await words.press("Control+End");
+  await words.press("Enter");
+  await tab.waitForTimeout(1000);
+  assert.equal(await words.inputValue(), "It was never on the list.\n");
+  await words.press("Backspace");
+  await shoot("note");
+  // Whoever is writing keeps the screen: their turn is only a line.
+  await keyboard(true);
+  await words.fill("It was never on the list.\n" + "Not once.\n".repeat(20));
+  await words.press("Control+End");
+  await tab.evaluate(() =>
+    window.edit("fight", { status: "running", turn: 1 }),
+  );
+  const line = tab.locator(".phone-notice").getByText(/^You’re up/);
+  await line.waitFor();
+  await tab.waitForTimeout(300);
+  const under = await words.evaluate(
+    (node) => node.scrollHeight - node.scrollTop - node.clientHeight,
+  );
+  assert.ok(under <= 16, "the line being written went out of sight");
+  await words.fill("It was never on the list.");
+  await keyboard(false);
+  assert.equal(
+    await tab.getByRole("heading", { name: /^You’re up/ }).count(),
+    0,
+  );
+  await button("Look").click();
+  await tab.getByRole("heading", { name: /^You’re up/ }).waitFor();
+  await fits("the turn");
+  await shoot("turn");
+  assert.equal(await back(), "handled");
+  await tab
+    .getByRole("heading", { name: /^You’re up/ })
+    .waitFor({ state: "detached" });
+  // A phone that slept comes back to a new connection, not to a turn that was
+  // already put away.
+  const lost = tab.getByText(/^Lost the GM/);
+  await tab.evaluate(() => window.drop());
+  await lost.waitFor();
+  await tab.evaluate(() => window.back());
+  await lost.waitFor({ state: "detached" });
+  await tab.waitForTimeout(400);
+  assert.equal(
+    await tab.getByRole("heading", { name: /^You’re up/ }).count(),
+    0,
+  );
+  await tab.waitForTimeout(350);
+  await back();
+  await button(/^The ferry/)
+    .getByText("It was never on the list.")
+    .waitFor();
+
+  // ---- The table ----------------------------------------------------------
+
+  await button(/^At the table: 5 people, 1 unread message/).click();
+  await heading("At the table").waitFor();
+  await tab.getByText("Playing Oren. Away for 7 min").waitFor();
+  await fits("the table");
+  await shoot("table");
+  await button(/^Everyone/).click();
+  await heading("Everyone").waitFor();
+  await eventually(() =>
+    window.sent.some((c) => c.t === "seen" && c.seq === 4),
+  );
+  await tab.getByLabel("Message everyone").fill("On my way");
+  await tab.getByLabel("Message everyone").press("Enter");
+  await tab.getByText("Sending…").or(tab.getByText("Sent")).first().waitFor();
+  assert.equal((await sent("send")).at(-1).text, "On my way");
+  await fits("the chat");
+  await shoot("chat");
+  await back();
+  await heading("My notes").waitFor();
+  await tab.waitForTimeout(350);
+  for (const [door, there] of [
+    [/^Party stash/, "Silver bell clapper"],
+    [/^Dice tray/, "Pick a die. Only you see the result."],
+    [/^Games/, "START A GAME"],
+  ]) {
+    await button(/^At the table/).click();
+    await button(door).click();
+    await tab.getByText(there).first().waitFor();
+    await fits(there);
+    // Pause stays within reach on every one of them.
+    assert.ok(await button("Pause").isVisible());
+    await tab.waitForTimeout(350);
+    await back();
+    await heading("My notes").waitFor();
+    await tab.waitForTimeout(350);
+  }
+
+  // ---- Safety and the connection -------------------------------------------
+
+  const safety = (pause) =>
+    tab.evaluate(
+      (p) =>
+        window.frame({
+          safety: {
+            pauseEnabled: true,
+            pause: p,
+            canPause: 5,
+            listed: true,
+            lines: ["Harm to animals"],
+            veils: [],
+          },
+        }),
+      pause,
+    );
+  await button("Pause").click();
+  await tab.getByText("Pause the game for everyone?").waitFor();
+  await shoot("pause");
+  assert.equal((await sent("safetyPause")).length, 0);
+  await button("Pause for everyone").click();
+  await eventually(() => window.sent.some((c) => c.t === "safetyPause"));
+  await safety({ id: "p1" });
+  await button("Keep reading").waitFor();
+  await shoot("paused");
+  assert.equal(await back(), "handled");
+  await button("Keep reading").waitFor({ state: "detached" });
+  await tab
+    .locator(".phone-notice")
+    .getByText("The table is paused.")
+    .waitFor();
+  await safety(null);
+  await tab
+    .locator(".phone-notice")
+    .getByText(/resumed the game/)
+    .waitFor();
+  await tab.evaluate(() => window.drop());
+  await tab
+    .locator(".phone-notice")
+    .getByText(/^Lost the GM/)
+    .waitFor();
+
+  // ---- Leaving ------------------------------------------------------------
+
+  await button(/^At the table/).click();
+  await button("Leave table").click();
+  await heading("Find your table").waitFor();
+  assert.equal(
+    await tab.evaluate(() => getComputedStyle(document.body).overflow),
+    "visible",
+  );
+
+  // ---- Tablets keep the shared player view --------------------------------
+
+  const tablet = await app({ width: 820, height: 1180 }, "?seated");
+  await tablet.getByLabel("Search everything shared").waitFor();
+  assert.equal(await tablet.locator(".phone").count(), 0);
+  await tablet.locator("table-presence").waitFor({ state: "attached" });
+  assert.equal(await tablet.locator(".mobile-safe-area").count(), 1);
+
+  assert.deepEqual(failures, []);
+  console.log("The phone app passed, and a tablet keeps the player view.");
+} finally {
+  await browser.close();
+}
