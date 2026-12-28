@@ -49,7 +49,11 @@ table.rejoin = async () => {
   await window.held;
   const { session } = useTableStore.getState();
   return {
-    session: { ...session, info: { ...session.info, run: "two" } },
+    session: {
+      ...session,
+      gm: window.madeGm ?? session.gm,
+      info: { ...session.info, run: "two" },
+    },
   };
 };
 window.lose = () => waiting.shift().reject("TABLE_UNAUTHORIZED");

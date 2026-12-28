@@ -309,6 +309,43 @@ async function appDraft() {
   await tab.close();
 }
 
+/** The phone app of a player who is also a GM. It only has the player view,
+ *  so the host sends it a player's frames, but a new seat still says GM. The
+ *  same person comes back, with their page and what they typed. */
+async function phoneOfGm() {
+  const tab = await open({ width: 375, height: 740 });
+  await mount(tab, "tests/browser/read-marks-fixture.jsx", {
+    "@/lib/table-games.css?url": 'export default ""',
+    "@/lib/table-safety.css?url": 'export default ""',
+    "@/lib/platform":
+      "export const inTauri = true, isMobile = true, isTv = false;" +
+      "export const openExternal = () => {}, pickFile = async () => null;",
+  });
+  await tab.goto(origin);
+  await tab.waitForFunction(() => window.share);
+  const share = (list) => tab.evaluate((list) => window.share(list), list);
+  await share([NOTE]);
+  await tab.getByRole("button", { name: "My notes" }).click();
+  await tab.getByRole("button", { name: /My own note/ }).click();
+  const note = tab.getByLabel("Note", { exact: true });
+  await note.waitFor();
+  await tab.evaluate(() => {
+    window.away = window.madeGm = true;
+    window.held = new Promise((done) => (window.answer = done));
+    window.lose();
+  });
+  await note.fill("Typed while the host was away");
+  await tab.getByText("Not saved", { exact: true }).waitFor();
+  await tab.evaluate(() => {
+    window.away = false;
+    window.answer();
+  });
+  await share([NOTE]);
+  await tab.waitForTimeout(1000);
+  assert.equal(await note.inputValue(), "Typed while the host was away");
+  await tab.close();
+}
+
 async function resumeCard() {
   const tab = await open({ width: 1280, height: 720 });
   await mount(tab, "tests/browser/table-return-fixture.jsx", {
@@ -340,6 +377,7 @@ try {
   // Bundling the app's screens in this process would starve pages loading.
   await resumeCard();
   await appDraft();
+  await phoneOfGm();
   await appFight();
   assert.deepEqual(failures, []);
   console.log("Table return: all checks passed");

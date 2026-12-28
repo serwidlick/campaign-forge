@@ -419,7 +419,10 @@ export const useTableStore = create<TableState>((set, get) => {
       await detach(back.why);
     }
     if (back.outcome !== "seated") return "retry";
-    const { session } = back;
+    // The phone app only has the player view, and the host sends it a player's
+    // frames even when the player is also a GM. Taken as a change of role,
+    // that would throw away what they had typed.
+    const session = isMobile ? { ...back.session, gm: false } : back.session;
     if (
       before?.playerId === session.playerId &&
       before.playerName === session.playerName &&
