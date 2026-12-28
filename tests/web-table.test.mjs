@@ -44,7 +44,7 @@ globalThis.fetch = async (path, init = {}) => {
     if (host.startsAgain) info.run = "later";
     return Response.json({ token: run, info, name: "Ada", gm: true });
   }
-  return new Response("", { status: token === `Bearer ${run}` ? 200 : 401 });
+  return Response.json(null, { status: token === `Bearer ${run}` ? 200 : 401 });
 };
 
 async function seated(key = generateKeyPairSync("ed25519")) {
@@ -105,4 +105,35 @@ test("a host started yet again during the return is tried again", async () => {
   host.startsAgain = false;
   host.run = "three";
   assert.equal((await web.rejoin()).session.info.run, "three");
+});
+
+test("a reload tells another computer nothing and keeps the seat", async () => {
+  const web = await seated();
+  const { key } = host;
+  // The page opens afresh, with what the browser has stored.
+  const again = async () =>
+    (await loadModule("src/lib/web-table.ts")).web.session();
+  for (const other of [generateKeyPairSync("ed25519"), null]) {
+    host.asked.length = 0;
+    host.key = other;
+    assert.equal(await again(), null);
+    assert.match(await web.hostDoubt(), /same GM's computer/);
+    assert.ok(
+      host.asked.every((a) => a.path === "/api/host-proof" && !a.token),
+    );
+  }
+  host.key = key;
+  assert.equal((await again()).info.run, "one");
+  assert.equal(host.joins.length, 0);
+});
+
+test("the host is still known once the seat is gone", async () => {
+  const web = await seated();
+  web.leave();
+  assert.equal(await web.hostDoubt(), null);
+  host.key = generateKeyPairSync("ed25519");
+  assert.match(await web.hostDoubt(), /same GM's computer/);
+  // Joining it all the same makes it the one this page knows.
+  await web.join("Ada");
+  assert.equal(await web.hostDoubt(), null);
 });

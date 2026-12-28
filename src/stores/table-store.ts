@@ -317,6 +317,15 @@ export const useTableStore = create<TableState>((set, get) => {
             }
             if (generation !== loopGeneration) return;
           }
+          // Seated while the host was out of reach: the campaign could not
+          // load then, and changes to files mean nothing without it.
+          const campaign = useCampaignStore.getState();
+          if (gm && !isMobile && !campaign.campaign) {
+            campaign.clearError();
+            await campaign.restore();
+            await get().refreshHost();
+            if (generation !== loopGeneration) return;
+          }
         }
         if (next.epoch !== undefined) seatEpoch = next.epoch;
         if (next.gm) {

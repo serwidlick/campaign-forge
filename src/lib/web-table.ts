@@ -27,6 +27,9 @@ import type {
 /** Shared with the phone page, so both are the same device to the GM. */
 const SEED_KEY = "cf.deviceSeed";
 const SESSION_KEY = "cf.webSession";
+/** The key of the host this browser last joined at this address. It outlives
+ *  the seat, so a reload still knows the GM's computer from another one. */
+const HOST_KEY = "cf.webHost";
 /** Error text the table store recognises as "the table closed". */
 export const CLOSED_ERROR = "TABLE_CLOSED";
 
@@ -173,7 +176,8 @@ function postJson(body: unknown): RequestInit {
   };
 }
 
-const UNPROVEN = "this browser can't tell whether it is the same GM's computer";
+export const UNPROVEN =
+  "this browser can't tell whether it is the same GM's computer";
 
 /** Asks who answers at this address without saying who is asking: until it
  *  has proved itself, it may not be the host this page came from. */
@@ -212,6 +216,22 @@ async function hostProof(): Promise<HostProof | null> {
       : null;
   } catch {
     return null;
+  }
+}
+
+function knownHost(): string | null {
+  try {
+    return localStorage.getItem(HOST_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function rememberHost(key: string) {
+  try {
+    localStorage.setItem(HOST_KEY, key);
+  } catch {
+    /* no storage: every visit is the first */
   }
 }
 
@@ -287,10 +307,28 @@ export const web = {
     // Without a proof the seat still works, for this run.
     const host = await hostProof().catch(() => null);
     const seat = await sitDown(name, false);
-    if (host && isFrom(seat.session.info, host)) seat.hostKey = host.publicKey;
+    if (host && isFrom(seat.session.info, host)) {
+      seat.hostKey = host.publicKey;
+      rememberHost(host.publicKey);
+    }
     current = seat;
     remember(current);
     return current.session;
+  },
+
+  /**
+   * Why this page should not sign in by itself: another computer than the
+   * one it knows here may be answering, or none is. Null when it may, as on
+   * a first visit.
+   */
+  async hostDoubt(): Promise<string | null> {
+    const known = knownHost();
+    if (!known) return null;
+    try {
+      return (await hostProof())?.publicKey === known ? null : UNPROVEN;
+    } catch {
+      return UNREACHABLE;
+    }
   },
 
   /** What the host says about itself now. */
@@ -349,8 +387,12 @@ export const web = {
       remember(null);
       return null;
     }
+    // The seat stays stored, for when its own host answers here again.
+    if ((await web.hostDoubt()) === UNPROVEN) return null;
+    if (current !== seat) return null;
     try {
-      await request("/api/elements");
+      // A GM's call, so a seat that lost its GM standing is refused too.
+      await web.gmCall("get_campaign", {});
     } catch (err) {
       if (current !== seat) return null;
       if (err === "TABLE_UNAUTHORIZED") {
@@ -365,7 +407,8 @@ export const web = {
         // The sync loop goes on trying.
         if (back.outcome === "retry") return seat.session;
       }
-      if (err === CLOSED_ERROR || err === "TABLE_UNAUTHORIZED") {
+      // Refused for any reason: joining afresh gets a new seat, or says why.
+      if (err !== UNREACHABLE) {
         current = null;
         remember(null);
         return null;

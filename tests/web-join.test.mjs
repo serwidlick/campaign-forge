@@ -10,13 +10,17 @@ import { find, mount } from "./react-probe.mjs";
 globalThis.HTMLElement = class {};
 globalThis.window = Object.assign(globalThis, { devicePixelRatio: 1 });
 globalThis.location = { host: "192.168.1.20" };
-const [{ useTableStore }, { WebJoinScreen }] = await loadModule([
-  "/src/stores/table-store.ts",
-  "/src/features/table/WebJoinScreen.tsx",
-]);
+const [{ useTableStore }, { WebJoinScreen }, { UNPROVEN, web }] =
+  await loadModule([
+    "/src/stores/table-store.ts",
+    "/src/features/table/WebJoinScreen.tsx",
+    "/src/lib/web-table.ts",
+  ]);
 
-/** Opens the screen with `notice` and returns its joins and its button. */
-async function open(t, notice) {
+/** Opens the screen with `notice` and returns its joins and its button.
+ *  `doubt` is why the page should not trust the computer that answers. */
+async function open(t, notice, doubt = null) {
+  web.hostDoubt = async () => doubt;
   const joins = [];
   let view;
   await mount(
@@ -26,6 +30,7 @@ async function open(t, notice) {
       useTableStore.setState({
         notice,
         error: null,
+        restore: async () => {},
         join: async (...args) => joins.push(args) > 0,
       }),
   );
@@ -45,4 +50,19 @@ test("after losing its table the page waits for the GM", async (t) => {
   assert.deepEqual(joins, []);
   await act(async () => button().props.onClick());
   assert.deepEqual(joins, [["192.168.1.20", "GM"]]);
+});
+
+test("the page does not join a computer that may not be the GM's", async (t) => {
+  const { joins, button } = await open(t, null, UNPROVEN);
+  assert.deepEqual(joins, []);
+  assert.equal(useTableStore.getState().error, UNPROVEN);
+  await act(async () => button().props.onClick());
+  assert.equal(joins.length, 1, "told so, the GM may join it");
+});
+
+test("trying again after another loss still checks who answers", async (t) => {
+  const { joins, button } = await open(t, "The GM ended the table.", UNPROVEN);
+  await act(async () => button().props.onClick());
+  assert.deepEqual(joins, []);
+  assert.equal(useTableStore.getState().error, UNPROVEN);
 });
