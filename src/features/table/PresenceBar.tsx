@@ -23,6 +23,7 @@ import {
   type TablePresence,
 } from "@/lib/table-presence.js";
 import { errorMessage, table } from "@/lib/tauri";
+import { usePhone } from "@/lib/use-phone";
 import { useCampaignStore } from "@/stores/campaign-store";
 import {
   useRosterOffset,
@@ -51,6 +52,9 @@ import {
  * For a GM it also puts their tools on each person's card (Show to, Make
  * or Revoke GM, Remove from table: src/lib/gm-card-tools.js) and carries
  * them out when pressed.
+ *
+ * On a phone a player gets no bubbles: they would cover the page. The
+ * table's people and messages have screens there (src/features/mobile/).
  */
 export function PresenceBar({ children }: PropsWithChildren) {
   const roster = useTableRoster();
@@ -66,6 +70,8 @@ export function PresenceBar({ children }: PropsWithChildren) {
     disconnect?: () => void;
   } | null>(null);
   const atTable = roster.length > 0;
+  const gm = useTableStore((s) => s.session?.gm === true);
+  const floating = !usePhone() || gm;
 
   // An active reader can register before the presence element has mounted.
   const bind = useCallback((connect: ConnectPresence) => {
@@ -84,6 +90,7 @@ export function PresenceBar({ children }: PropsWithChildren) {
   }, []);
 
   useEffect(() => {
+    if (!floating) return;
     registerGmCardActions();
     const node = mountTablePresence({ stylesheet: presenceStylesheet });
     bubbles.current = node;
@@ -111,7 +118,7 @@ export function PresenceBar({ children }: PropsWithChildren) {
       node.remove();
       bubbles.current = null;
     };
-  }, []);
+  }, [floating]);
 
   useEffect(() => {
     if (!bubbles.current) return;
@@ -119,11 +126,11 @@ export function PresenceBar({ children }: PropsWithChildren) {
     bubbles.current.you = you;
     bubbles.current.offline = offline;
     bubbles.current.roster = roster;
-  }, [roster, offset, you, offline]);
+  }, [floating, roster, offset, you, offline]);
 
   useEffect(() => {
     bubbles.current?.setSectionState(GM_TOOLS, tools);
-  }, [tools]);
+  }, [floating, tools]);
 
   // Table messages show on the bubbles: their cards, unread counts and
   // typing. The chat itself lives in the store, with the connection.
@@ -132,7 +139,7 @@ export function PresenceBar({ children }: PropsWithChildren) {
     if (!node || !chat) return;
     chat.attach(node);
     return () => chat.detach();
-  }, [chat]);
+  }, [floating, chat]);
 
   // Game invitations go through the cards too: an Invite action on a
   // person, and Join on an invitation they sent.
@@ -141,7 +148,7 @@ export function PresenceBar({ children }: PropsWithChildren) {
     if (!node || !games) return;
     games.bindPresence(node);
     return () => games.unbindPresence();
-  }, [games]);
+  }, [floating, games]);
 
   // While at a table, tell it when this window goes idle and comes back.
   // A failed report is not worth an error: the next change tries again.
