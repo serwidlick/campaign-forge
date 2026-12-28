@@ -1,5 +1,5 @@
 /**
- * Keeps a seated player's screen on, in the Android app. A phone that sleeps
+ * Keeps a seated player's screen on, in the Android app, if they ask for it. A phone that sleeps
  * stops its page, so it could neither buzz for a turn nor show a roll request.
  *
  * `MainActivity.kt` holds the lock while the last message was "on", next to
@@ -17,13 +17,13 @@ export const GIVE_UP_MS = 5 * 60_000;
 
 function load(): boolean {
   try {
-    return localStorage.getItem(KEY) !== "0";
+    return localStorage.getItem(KEY) === "1";
   } catch {
-    return true;
+    return false;
   }
 }
 
-/** This device's own choice, on until the player switches it off. */
+/** This device's own choice, off until the player switches it on. */
 export const useKeepScreenOn = create<{
   on: boolean;
   set: (on: boolean) => void;

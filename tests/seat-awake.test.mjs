@@ -11,6 +11,7 @@ globalThis.localStorage = {
 const { GIVE_UP_MS, keepSeatAwake, table, useKeepScreenOn, useTableStore } =
   await loadModule("/tests/seat-awake-fixture.mjs");
 
+const onAtFirst = useKeepScreenOn.getState().on;
 const seat = (patch) => useTableStore.setState(patch);
 const PLAYER = { gm: false, playerName: "Tam" };
 
@@ -43,6 +44,14 @@ function phone(t) {
     minutes: (n) => t.mock.timers.tick(n * 60_000),
   };
 }
+
+test("a phone sleeps as usual until its player says otherwise", (t) => {
+  const { sent } = phone(t);
+  assert.equal(onAtFirst, false);
+  useKeepScreenOn.getState().set(onAtFirst);
+  seat({ session: PLAYER });
+  assert.deepEqual(sent, ["off"]);
+});
 
 test("starts off, on while seated, off after leaving", (t) => {
   const { sent } = phone(t);

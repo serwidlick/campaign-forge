@@ -23,11 +23,11 @@ The [roadmap](../../ROADMAP.md) lists what version 0.8.0 has and what comes next
 
 Three plans keep a table on the local network running when something goes wrong. Build them in this order. The third needs the first step of the recovery plan, which gives the host an identity that clients can check.
 
-| Plan                                              | Implementation status                                                                              | Next work                                                                       |
-| ------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| [Recover after a host restart](table-recovery.md) | Proposed. A restart sends every player back to the join form.                                      | Add the host's identity, then return paired devices, then add **Resume table**. |
-| [Keep devices awake](keep-devices-awake.md)       | Built and checked on an Android phone. The hosting computer and seated Android players stay awake. | Run the checks by hand: Windows sleep and battery, macOS and Linux.             |
-| [Follow network changes](network-changes.md)      | Proposed. Addresses are read once, when hosting starts.                                            | Reproduce on two networks, then update the panel, QR code and announcement.     |
+| Plan                                              | Implementation status                                                                                                             | Next work                                                                       |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| [Recover after a host restart](table-recovery.md) | Proposed. A restart sends every player back to the join form.                                                                     | Add the host's identity, then return paired devices, then add **Resume table**. |
+| [Keep devices awake](keep-devices-awake.md)       | Built and checked on an Android phone. The hosting computer stays awake, and so does a seated Android player's phone if they ask. | Run the checks by hand: Windows sleep and battery, macOS and Linux.             |
+| [Follow network changes](network-changes.md)      | Proposed. Addresses are read once, when hosting starts.                                                                           | Reproduce on two networks, then update the panel, QR code and announcement.     |
 
 ## Combat on players' devices
 

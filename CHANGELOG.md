@@ -9,7 +9,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 ### New
 
 - The computer that hosts a table no longer goes to sleep by itself while it hosts. On battery many laptops still do, so the **Table** panel reminds you to plug in. Untick **Keep this computer awake while hosting** to go back.
-- The Android app keeps a player's screen on while they sit at a table. This uses more battery. To switch it off, press the gear beside **Leave table**.
+- The Android app can keep a player's screen on while they sit at a table, so they don't miss a turn or a roll request. Press the gear beside **Leave table** and tick **Keep the screen on at the table**. It is off until then, because it uses more battery.
 
 ### For developers
 

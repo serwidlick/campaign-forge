@@ -2,7 +2,7 @@
 
 **Built, checked on an Android phone, not yet on computers · 28 December 2026 · Second of three [local table reliability](README.md#local-table-reliability) plans**
 
-The GM talks through a long negotiation without touching the laptop. It stays awake, so the table does. A player's phone lies face up beside their dice with the character sheet still showing.
+The GM talks through a long negotiation without touching the laptop. It stays awake, so the table does. A player's phone lies face up beside their dice with the character sheet still showing, because they asked it to.
 
 ## Before this plan
 
@@ -17,7 +17,7 @@ The GM talks through a long negotiation without touching the laptop. It stays aw
 | GM's computer, plugged in  | Stays awake while hosting. Its display may still turn off.                                                                                                |
 | GM's laptop on battery     | Stays awake where the system allows. Many Windows laptops stop honouring the request on battery, so the panel says **Plug in to keep the table running**. |
 | Lid closed or Sleep chosen | The computer sleeps. The app does not try to override the user.                                                                                           |
-| Player in the Android app  | Screen stays on while seated and the app is in front. The player can turn this off.                                                                       |
+| Player in the Android app  | If the player asks for it, the screen stays on while they are seated and the app is in front.                                                             |
 | Player in a browser        | Not possible on the usual unencrypted table. The help text suggests a longer screen timeout or the Android app.                                           |
 | TV display                 | Unchanged.                                                                                                                                                |
 
@@ -50,9 +50,9 @@ Add a second message channel, `campaignForgeAwake`, that accepts `on` and `off` 
 
 `MainActivity` keeps both answers and holds the window's `FLAG_KEEP_SCREEN_ON` while either is true. The WebView's own `keepScreenOn` will not do: Chromium uses it for its own screen locks, and clears it when one ends. Leaving a table must not switch off a TV's lock, and leaving display mode must not switch off a player's.
 
-The frontend sends `on` when a player is seated and connected. It sends `off` when they leave, turn the setting off, or have been disconnected for five minutes. That last rule stops a phone burning its battery overnight at a table that is gone. Send `off` on startup too, as [`main.tsx`](../../src/main.tsx) already does for display mode.
+The frontend sends `on` when a player who switched the setting on is seated and connected. It sends `off` when they leave, turn the setting off, or have been disconnected for five minutes. That last rule stops a phone burning its battery overnight at a table that is gone. Send `off` on startup too, as [`main.tsx`](../../src/main.tsx) already does for display mode.
 
-The setting **Keep the screen on at the table** goes in the player's own menu, on by default, saved on the device. Say beside it that it uses more battery. Android clears the flag itself when the app goes to the background.
+The setting **Keep the screen on at the table** goes in the player's own menu, off by default, saved on the device. Say beside it that it uses more battery. Android clears the flag itself when the app goes to the background.
 
 The iOS build is still being set up on another branch. When it lands, use the same `on` and `off` messages there.
 
@@ -85,6 +85,6 @@ The automated tests are in place. On 28 December 2026 a Pixel 8a with a 30-secon
 
 **Still to check by hand:** the Windows sleep and battery runs, a phone with another app in front, and any run on macOS or Linux, where the code has only been compiled.
 
-## Decision for the GM
+## Decided
 
-**Should player screens stay on by default?** Built as yes, because turn alerts and roll requests depend on it. The GM has not confirmed this. The cost is battery on a long evening. The alternative is to ask each player once, on their first join.
+**Player screens do not stay on by default** (28 December 2026). Each player switches it on for their own phone. Until they do, the phone sleeps as usual and shows no turn alert or roll request while it does. The hosting computer's setting is on by default.

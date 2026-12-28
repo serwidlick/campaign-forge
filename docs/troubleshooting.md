@@ -37,7 +37,7 @@ The GM's machine stopped answering without ending the table: it went to sleep, c
 
 If the GM's computer went to sleep, check **Keep this computer awake while hosting** in its Table panel and plug the laptop in: on battery, many go to sleep anyway. Closing the lid always ends in sleep unless the system's own settings say otherwise. See [Keep the computer awake](playing-at-the-table.md#keep-the-computer-awake).
 
-If it is only one phone that keeps dropping out, its screen probably locked. The Android app [keeps the screen on](playing-at-the-table.md#phones-and-tablets) while you are seated. In a browser, set a longer screen timeout on the phone.
+If it is only one phone that keeps dropping out, its screen probably locked. In the Android app, tick [**Keep the screen on at the table**](playing-at-the-table.md#phones-and-tablets). In a browser, set a longer screen timeout on the phone.
 
 ## The update banner never appears
 
