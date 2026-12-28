@@ -340,39 +340,6 @@ fn size(source: &Pixmap) -> [f64; 2] {
     [source.width().into(), source.height().into()]
 }
 
-/// Two neighbouring pixels of a source, and how much of the second to use in
-/// parts of 256.
-struct Sample {
-    at: usize,
-    near: usize,
-    far: usize,
-    part: u32,
-}
-
-fn blend_row(pixels: &mut [u8], columns: &[Sample], [upper, lower]: [&[u8]; 2], down: u32) {
-    let texel = |line: &[u8], at: usize| -> [u8; 4] {
-        let at = at * 4;
-        [line[at], line[at + 1], line[at + 2], line[at + 3]]
-    };
-    for (pixel, column) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(columns) {
-        let across = column.part;
-        let mix = |line| {
-            let (near, far) = (texel(line, column.near), texel(line, column.far));
-            std::array::from_fn::<u32, 4, _>(|n| {
-                u32::from(near[n]) * (256 - across) + u32::from(far[n]) * across
-            })
-        };
-        let (upper, lower) = (mix(upper), mix(lower));
-        let color: [u32; 4] =
-            std::array::from_fn(|n| (upper[n] * (256 - down) + lower[n] * down + 0x8000) >> 16);
-        // Colours are stored with their alpha already in them.
-        let under = 255 - color[3];
-        for (value, color) in pixel.iter_mut().zip(color) {
-            *value = (color + (u32::from(*value) * under + 127) / 255).min(255) as u8;
-        }
-    }
-}
-
 /// Half as large in both directions. Each pixel is the average of four.
 pub(super) fn halved(picture: &Pixmap) -> Option<Pixmap> {
     let (width, height) = (picture.width() as usize, picture.height() as usize);
@@ -381,16 +348,7 @@ pub(super) fn halved(picture: &Pixmap) -> Option<Pixmap> {
     let line = |y: usize| &picture.data()[y * width * 4..(y + 1) * width * 4];
     for (y, pixels) in small.data_mut().chunks_exact_mut(row).enumerate() {
         let (upper, lower) = (line(y * 2), line((y * 2 + 1).min(height - 1)));
-        for (x, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let (a, b) = (x * 8, (x * 2 + 1).min(width - 1) * 4);
-            for (n, value) in pixel.iter_mut().enumerate() {
-                let sum = [upper[a + n], upper[b + n], lower[a + n], lower[b + n]]
-                    .into_iter()
-                    .map(u16::from)
-                    .sum::<u16>();
-                *value = ((sum + 2) / 4) as u8;
-            }
-        }
+        pixels::halve_rows(pixels, [upper, lower], width);
     }
     Some(small)
 }
@@ -450,13 +408,13 @@ impl Viewport {
                 .collect();
         share_out(bands, |band| {
             for (pixels, row) in band {
-                blend_row(pixels, &columns, [line(row.near), line(row.far)], row.part);
+                pixels::blend_row(pixels, &columns, [line(row.near), line(row.far)], row.part);
             }
         });
     }
 
     /// Where each pixel along one side of a tile is in the source.
-    fn samples(&self, start: f64, tile: u32, source: u32) -> Vec<Sample> {
+    fn samples(&self, start: f64, tile: u32, source: u32) -> Vec<pixels::Sample> {
         // Crop before filtering. A bilinear sample along an edge must not
         // pick up colour from a neighbouring, completely cropped-out pixel.
         let first = (-start / self.scale).floor().max(0.);
@@ -469,7 +427,7 @@ impl Viewport {
                     return None;
                 }
                 let near = (middle - 0.5).floor();
-                Some(Sample {
+                Some(pixels::Sample {
                     at: at as usize,
                     near: near.clamp(first, last) as usize,
                     far: (near + 1.).clamp(first, last) as usize,

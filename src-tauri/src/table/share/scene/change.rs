@@ -155,13 +155,7 @@ pub(super) fn encode(part: Pixmap, overlay: bool, detail: Detail) -> Option<Vec<
     if detail == Detail::Exact {
         return raster::encode(part).ok();
     }
-    let rgb: Vec<u8> = part
-        .data()
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .flat_map(|p| [p[0], p[1], p[2]])
-        .collect();
+    let rgb = pixels::rgb(part.data());
     let quality = if detail == Detail::Half {
         HALF_QUALITY
     } else {
@@ -285,19 +279,14 @@ fn take(parts: &mut Vec<Rect>, mut pixels: i64) -> Vec<Rect> {
 /// Where two pictures of the same size differ, in blocks.
 fn differences(a: &Pixmap, b: &Pixmap) -> Vec<Rect> {
     let (width, height) = (a.width() as usize, a.height() as usize);
-    let (stride, step) = (width * 4, BLOCK * 4);
+    let stride = width * 4;
     let lines: Vec<usize> = (0..height.div_ceil(BLOCK)).collect();
     let changed = side_by_side(&lines, 2, |line| {
         let mut changed = vec![false; width.div_ceil(BLOCK)];
         for y in line * BLOCK..((line + 1) * BLOCK).min(height) {
             let row = y * stride..(y + 1) * stride;
-            let (p, q) = (&a.data()[row.clone()], &b.data()[row]);
-            if p == q {
-                continue;
-            }
-            for (block, (p, q)) in p.chunks(step).zip(q.chunks(step)).enumerate() {
-                changed[block] |= p.iter().zip(q).any(|(p, q)| p.abs_diff(*q) > ROUNDING);
-            }
+            let rows = [&a.data()[row.clone()], &b.data()[row]];
+            pixels::mark_changes(&mut changed, rows, BLOCK, ROUNDING);
         }
         changed
     });
