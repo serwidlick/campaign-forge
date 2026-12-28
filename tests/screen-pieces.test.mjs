@@ -38,6 +38,7 @@ class Letters {
   getContext() {
     const saved = [];
     let clip;
+    let mode;
     let path = [];
     const put = (x, y, letter) => {
       if (this.rows[y]?.[x] === undefined) return;
@@ -54,18 +55,29 @@ class Letters {
         for (let column = 0; column < w; column++)
           fn(x + column, y + row, column, row);
     };
+    const empty = () =>
+      each([0, 0, this.rows[0].length, this.rows.length], (x, y) =>
+        put(x, y, "."),
+      );
     return {
-      save: () => saved.push(clip),
-      restore: () => (clip = saved.pop()),
+      set globalCompositeOperation(value) {
+        mode = value;
+      },
+      save: () => saved.push([clip, mode]),
+      restore: () => ([clip, mode] = saved.pop()),
       beginPath: () => (path = []),
       rect: (...rect) => path.push(rect),
       clip: () => (clip = path),
       clearRect: (...rect) => each(rect, (x, y) => put(x, y, ".")),
       drawImage(image, ...at) {
-        const whole = [0, 0, image.rows[0].length, image.rows.length];
-        const [sx, sy, sw, sh, x, y] = at.length === 2 ? [...whole, ...at] : at;
+        // Draw from a copy, because a canvas can be drawn on itself.
+        const rows = image.rows.map((row) => [...row]);
+        const whole = [0, 0, rows[0].length, rows.length];
+        if (at.length === 4) at = at.slice(0, 2);
+        const [sx, sy, sw, sh, x, y] = at.length < 8 ? [...whole, ...at] : at;
+        if (mode === "copy") empty();
         each([x, y, sw, sh], (x, y, column, row) => {
-          const letter = image.rows[sy + row][sx + column];
+          const letter = rows[sy + row][sx + column];
           if (letter !== ".") put(x, y, letter);
         });
       },
@@ -112,19 +124,26 @@ function browser(sheets) {
   };
 }
 
-const sheets = { sheet: ["AABoo"], more: ["CC"] };
+const sheets = { sheet: ["AABoo"], more: ["CC"], strip: ["1", "2"] };
 const sprites = [
   [11, 0, 0, 2, 1],
   [12, 2, 0, 1, 1],
   [13, 3, 0, 2, 1],
 ];
 
-async function stage(items, animated = true) {
+async function stage(items, animated = true, rows = still) {
   const tv = browser(sheets);
-  const layout = await piecesIn(picture({ tag: "one", sprites, items }));
+  const layout = await piecesIn(
+    picture({
+      tag: "one",
+      base: rows === map ? "map" : undefined,
+      sprites,
+      items,
+    }),
+  );
   const pieces = await openPieces(
     tv.window,
-    new Letters(still),
+    new Letters(rows),
     layout,
     () => animated,
   );
@@ -211,6 +230,69 @@ test("only the squares a token crosses are painted while it slides", async () =>
   tv.tick(60);
   // Two places of two squares: cleared, the still picture, and the token.
   assert.ok(pieces.canvas.painted <= 2 * 2 * 3, String(pieces.canvas.painted));
+});
+
+// The frame of the map is all but the last two columns of the first two rows.
+const map = ["abcdef|x", "ghijkl|y", "--------"];
+const drag = {
+  tag: "two",
+  base: "dragged",
+  still: {
+    from: 0,
+    to: 3,
+    shift: [[0, 0, 6, 2, -1, 0]],
+    patches: [[5, 0, 1, 2, btoa("strip")]],
+  },
+};
+
+test("a dragged map slides in its frame, and its tokens stay on it", async () => {
+  const token = [[11, 2, 1, 1]];
+  const { tv, pieces, shown } = await stage(token, true, map);
+  assert.equal(pieces.still, 0);
+  assert.equal(await pieces.receive({ ...drag, items: [[11, 1, 1, 1]] }), true);
+  assert.deepEqual(shown(), ["bcdef1|x", "hAAkl2|y", "--------"]);
+  assert.equal(tv.moving, false);
+  assert.equal(pieces.still, 3);
+
+  // The exact pixels can follow under the same pieces.
+  const exact = { from: 3, to: 4, shift: [], patches: drag.still.patches };
+  exact.patches = [[0, 0, 1, 2, btoa("strip")]];
+  const next = { ...drag, base: "dragged", still: exact };
+  assert.equal(await pieces.receive({ ...next, items: [[11, 1, 1, 1]] }), true);
+  assert.deepEqual(shown(), ["1cdef1|x", "2AAkl2|y", "--------"]);
+  assert.equal(pieces.still, 4);
+});
+
+test("a token that moves on a dragged map slides from where it was on it", async () => {
+  const { tv, pieces, shown } = await stage([[11, 4, 0, 1]], true, map);
+  // Three squares to the left, and one of them is the drag.
+  await pieces.receive({ ...drag, items: [[11, 1, 0, 1]] });
+  assert.equal(shown()[0], "bcdAA1|x");
+  tv.tick(1000);
+  assert.equal(shown()[0], "bAAef1|x");
+  // A map that changed all over takes its tokens along at once.
+  const patches = [[0, 0, 1, 2, btoa("strip")]];
+  const zoom = { from: 3, to: 5, shift: [], patches };
+  await pieces.receive({ tag: "three", still: zoom, items: [[11, 4, 0, 1]] });
+  assert.equal(tv.moving, false);
+  assert.equal(shown()[0], "1cdeAA|x");
+});
+
+test("a change to a still picture that this screen does not have is refused", async () => {
+  const { pieces, shown } = await stage([[11, 2, 1, 1]], true, map);
+  const items = [[11, 1, 1, 1]];
+  const before = shown();
+  const other = { ...drag.still, from: 1 };
+  assert.equal(await pieces.receive({ ...drag, items, still: other }), false);
+  // The pieces of another still picture, without the change that makes it.
+  const { still: _, ...alone } = drag;
+  assert.equal(await pieces.receive({ ...alone, items }), false);
+  const patches = [[5, 0, 1, 2, btoa("broken")]];
+  const broken = { ...drag.still, patches };
+  await assert.rejects(pieces.receive({ ...drag, items, still: broken }));
+  assert.deepEqual(shown(), before);
+  assert.equal(pieces.tag, "one");
+  assert.equal(pieces.still, 0);
 });
 
 test("without animation, and when another picture takes over, tokens jump", async () => {

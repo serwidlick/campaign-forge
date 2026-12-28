@@ -4,6 +4,7 @@ import { flushPlayerEditors } from "@/features/player/player-saves";
 import { leaveSceneEditor } from "@/features/scenes/leave";
 import { stopMediaWorkForExit, mediaBusy } from "@/features/scenes/media-jobs";
 import { plural } from "@/features/capture/capture-model";
+import { confirmAction } from "@/lib/confirm";
 import { flushCampaignSaves, useCampaignStore } from "@/stores/campaign-store";
 import { flushCaptures, unsentCaptures } from "@/stores/capture-store";
 
@@ -49,7 +50,7 @@ export async function readyToClose(): Promise<boolean> {
   return (
     !mediaBusy() &&
     !useCampaignStore.getState().backingUp &&
-    ((edits && !lines) || window.confirm(closeWarning(edits, lines)))
+    ((edits && !lines) || (await confirmAction(closeWarning(edits, lines))))
   );
 }
 

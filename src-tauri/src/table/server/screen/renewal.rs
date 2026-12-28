@@ -173,7 +173,7 @@ impl PendingPaint {
         if !screen.can_redraw()
             || screen.background
             || screen.revision != self.revision
-            || screen.ack == Some(self.revision)
+            || (screen.ack == Some(self.revision) && !screen.awaits_change())
         {
             return None;
         }
@@ -181,7 +181,7 @@ impl PendingPaint {
         // let a slow decoder finish within the receiver's 7s request limit.
         // A late poll or retry must not restart the budget for this save.
         let request = Duration::from_secs(7);
-        let budget = if screen.sent == Some(self.revision) {
+        let budget = if screen.sent == Some(self.revision) && !screen.awaits_change() {
             request
         } else {
             Duration::from_secs(1)
@@ -511,24 +511,27 @@ impl<'a> Renewal<'a> {
                 session.revealing = false;
                 session.changed.send_replace(());
                 Ok(None)
-            } else if session.swap_pieces(&item, fresh.as_ref(), *keep_visuals) {
-                // The TV keeps its picture, so there is no paint to wait for.
-                if *turn_changed {
-                    session.trigger_turn(cue_at);
-                }
-                Ok(None)
             } else {
                 let deadline = session.render_due;
-                session.present_frame(&item, false, *keep_visuals, now);
-                session.source_confirmed = true;
+                let update = Update {
+                    fresh: fresh.as_ref(),
+                    live: false,
+                    keep_visuals: *keep_visuals,
+                    confirm: true,
+                };
+                let route = session.update_picture(&item, &update, now);
+                if route == Route::Whole {
+                    session.source_confirmed = true;
+                    // A burst of edits must never extend the paint deadline.
+                    if deadline.is_some() {
+                        session.render_due = deadline;
+                    }
+                }
                 if *turn_changed {
                     session.trigger_turn(cue_at);
                 }
-                // A burst of edits must never extend the paint deadline.
-                if deadline.is_some() {
-                    session.render_due = deadline;
-                }
-                Ok(Some(PendingPaint {
+                // With new pieces alone there is no paint to wait for.
+                Ok((route != Route::Pieces).then_some(PendingPaint {
                     slot: copy.slot,
                     revision: session.revision,
                 }))

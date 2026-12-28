@@ -42,6 +42,7 @@ export async function checkPieces(browser) {
     });
     const layout = {
       tag: "one",
+      base: "still",
       sprites: [
         [1, 0, 0, 100, 100],
         [2, 100, 0, 100, 120],
@@ -105,21 +106,82 @@ export async function checkPieces(browser) {
           [0, 950, 0, 650, 900],
         ];
         const before = furthest(pixels(stage.canvas), expected(first));
-        await stage.receive({ tag: "two", items });
+        await stage.receive({ tag: "two", base: "still", items });
         // The mark is on its new place while the token still slides there.
+        // Only read one row, or a slow computer sees nothing but the end.
         const places = [];
         const end = expected(items);
-        let after;
         const start = performance.now();
         do {
           await new Promise(requestAnimationFrame);
-          const now = pixels(stage.canvas);
+          const context = stage.canvas.getContext("2d");
+          const row = context.getImageData(0, 250, 1600, 1).data;
           let left = 0;
-          while (left < 1600 && now[(250 * 1600 + left) * 4] < 200) left++;
+          while (left < 1600 && row[left * 4] < 200) left++;
           places.push(left);
-          after = furthest(now, end);
-        } while (after && performance.now() - start < 2000);
-        return { before, after, places, tag: stage.tag };
+        } while (places.at(-1) !== 640 && performance.now() - start < 2000);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        const after = furthest(pixels(stage.canvas), end);
+
+        // Drag the map in the frame 100, 50, 900 x 800 left and down. The
+        // strips that came into view are drawn with a colour of their own.
+        const frame = [100, 50, 900, 800];
+        const strips = [
+          [960, 50, 40, 800, "#aa3377"],
+          [100, 50, 860, 30, "#3377aa"],
+        ];
+        const patches = await Promise.all(
+          strips.map(async ([x, y, w, h, color]) => {
+            const canvas = new OffscreenCanvas(w, h);
+            const context = canvas.getContext("2d");
+            context.fillStyle = color;
+            context.fillRect(0, 0, w, h);
+            const bytes = await (await canvas.convertToBlob()).arrayBuffer();
+            return [
+              x,
+              y,
+              w,
+              h,
+              btoa(String.fromCharCode(...new Uint8Array(bytes))),
+            ];
+          }),
+        );
+        const drag = {
+          tag: "three",
+          base: "moved",
+          still: { from: 0, to: 4, shift: [[...frame, -40, 30]], patches },
+          items: [[1, 600, 230, 1]],
+        };
+        const unknown = [
+          // Another still picture without the change that leads to it, and a
+          // change to one that this screen does not have.
+          await stage.receive({ ...drag, still: undefined }),
+          await stage.receive({ ...drag, still: { ...drag.still, from: 3 } }),
+        ];
+        const kept = furthest(pixels(stage.canvas), end);
+        const taken = await stage.receive(drag);
+        // The token moves with the map at once. Nothing glides after it.
+        const dragged = new OffscreenCanvas(1600, 900);
+        const context = dragged.getContext("2d");
+        context.drawImage(whole, 0, 0);
+        context.drawImage(whole, 140, 50, 860, 770, 100, 80, 860, 770);
+        for (const [x, y, w, h, color] of strips) {
+          context.fillStyle = color;
+          context.fillRect(x, y, w, h);
+        }
+        context.drawImage(sprites, 0, 0, 100, 100, 600, 230, 100, 100);
+        const slid = furthest(pixels(stage.canvas), pixels(dragged));
+        return {
+          before,
+          after,
+          places,
+          unknown,
+          kept,
+          taken,
+          slid,
+          still: stage.still,
+          tag: stage.tag,
+        };
       },
       {
         source,
@@ -131,7 +193,12 @@ export async function checkPieces(browser) {
     );
     assert.equal(result.before, 0);
     assert.equal(result.after, 0, "a slide must end on the exact picture");
-    assert.equal(result.tag, "two");
+    assert.deepEqual(result.unknown, [false, false]);
+    assert.equal(result.kept, 0, "a refused change must leave the picture");
+    assert.equal(result.taken, true);
+    assert.equal(result.slid, 0, "a dragged map must match a whole picture");
+    assert.equal(result.still, 4);
+    assert.equal(result.tag, "three");
     const { places } = result;
     assert.ok(places.every((x, i) => !i || x >= places[i - 1]));
     assert.ok(

@@ -28,9 +28,12 @@ jobs:
             exit 1
           fi
 
+  # Also runs when only a pull request's text is edited. `master` requires this
+  # check, GitHub counts only the newest pull request run, and no push run has
+  # it, so skipping it here would block the release pull request.
   commitlint:
-    name: commitlint${{ github.event.action == 'edited' && !github.event.changes.base && ' (metadata edit)' || '' }}
-    if: github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base)
+    name: commitlint
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

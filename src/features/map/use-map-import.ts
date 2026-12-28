@@ -7,6 +7,7 @@ import {
   useState,
   type RefObject,
 } from "react";
+import { confirmAction } from "@/lib/confirm";
 import { inTauri, pickFile, type PickedFile } from "@/lib/platform";
 import type { Element } from "@/lib/types";
 import { errorMessage, storage } from "@/lib/tauri";
@@ -76,9 +77,9 @@ export function useMapImport(
         if (!picked || !currentVersion()) return;
         if (
           protectedMap &&
-          !window.confirm(
+          !(await confirmAction(
             "Replace and cover all? The new image will start fully covered, even if its size matches. The existing pins and paths will stay in place.",
-          )
+          ))
         )
           return;
         if (protectedMap && !(await flushCampaignSaves()))

@@ -2,6 +2,7 @@ import { useEffectEvent, useLayoutEffect } from "react";
 import { create } from "zustand";
 
 import { formatBytes } from "@/features/documents/document-model";
+import { confirmAction } from "@/lib/confirm";
 import {
   errorMessage,
   importSceneMedia,
@@ -16,7 +17,7 @@ import {
 // Match WARN_BYTES in storage/scenes/clips/youtube.rs.
 const largeMedia = 2 * 1024 ** 3;
 
-export function confirmPreparation(
+export async function confirmPreparation(
   bytes: number,
   durationMs: number,
   video: boolean,
@@ -26,7 +27,7 @@ export function confirmPreparation(
   // bitrates are in kbit/s (encode.rs). Remuxed tracks can differ greatly.
   const estimate = (durationMs * ((video ? 3000 : 0) + (audio ? 160 : 0))) / 8;
   if (bytes < largeMedia && estimate < largeMedia) return true;
-  return window.confirm(
+  return confirmAction(
     "Prepare a playback copy?\n\n" +
       `The campaign drive needs space for a temporary copy of the entire original (${formatBytes(bytes)}) plus the playback copy. ` +
       (estimate >= largeMedia
@@ -37,7 +38,7 @@ export function confirmPreparation(
 }
 
 function confirmDownload(bytes: number) {
-  return window.confirm(
+  return confirmAction(
     (bytes
       ? `Download ${formatBytes(bytes)} from YouTube?`
       : "The YouTube download size is unknown. Continue?") +
@@ -237,9 +238,9 @@ export async function stopMediaWorkForExit() {
   if (!active) return true;
   if (
     !active.controller.signal.aborted &&
-    !window.confirm(
+    !(await confirmAction(
       "Cancel the current media task and close? Files already imported will be kept.",
-    )
+    ))
   )
     return false;
   cancelMediaWork();
@@ -333,10 +334,10 @@ export function importMedia(
       if (signal.aborted) return;
       if (
         bytes >= largeMedia &&
-        !window.confirm(
+        !(await confirmAction(
           `${relinkId ? "Relink" : "Import"} ${files.length === 1 ? "this file" : files.length + " files"} (${formatBytes(bytes)})?\n\n` +
             "Copying these files into the campaign can take a while. Check the free space on the campaign drive. Preparing playback copies later needs additional space.",
-        )
+        ))
       )
         return;
     }
@@ -377,7 +378,12 @@ export function importMedia(
           relinkId,
         );
         if ("confirmDownload" in file) {
-          if (local || signal.aborted || !confirmDownload(file.confirmDownload))
+          if (
+            local ||
+            signal.aborted ||
+            !(await confirmDownload(file.confirmDownload)) ||
+            signal.aborted
+          )
             return;
           file = await importSceneMedia(
             campaignId,
