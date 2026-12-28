@@ -1,0 +1,10 @@
+# Loops over every pixel of a TV picture. They are a crate of their own so
+# that tauri:dev and the tests optimize them. See [profile.dev.package].
+[package]
+name = "campaign-forge-pixels"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "pixels"

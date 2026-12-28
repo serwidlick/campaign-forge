@@ -145,7 +145,8 @@ export function ScenesPanel({
   const [replacement, setReplacement] = useState<SceneItem>();
   // Importing a picture temporarily replaces the picker with the library.
   const [keepFraming, setKeepFraming] = useState(false);
-  const [dragging, setDragging] = useState<[keyof Sources, string]>();
+  const [dragging, setDragging] = useState<keyof Sources>();
+  const workArea = useRef<HTMLDivElement>(null);
   const textInput = useRef<HTMLTextAreaElement>(null);
   const player = useRef<HTMLVideoElement>(null);
   const trackInspector = useRef<HTMLElement>(null);
@@ -323,6 +324,13 @@ export function ScenesPanel({
 
   function choose(kind: Kind, id?: string, text?: string) {
     place(kind, id, replacement, undefined, text);
+  }
+
+  function dropSource(kind: keyof Sources, id: string, x: number, y: number) {
+    const canvas = workArea.current?.querySelector("[data-scene-canvas]");
+    if (!canvas?.contains(document.elementFromPoint(x, y))) return;
+    const { left, top, width, height } = canvas.getBoundingClientRect();
+    place(kind, id, undefined, [(x - left) / width, (y - top) / height]);
   }
 
   function shortcut(event: KeyboardEvent) {
@@ -602,6 +610,7 @@ export function ScenesPanel({
         </div>
       )}
       <div
+        ref={workArea}
         inert={pending || editor.loading}
         aria-busy={pending || editor.loading}
         className="flex min-h-0 min-w-0 flex-1 flex-col aria-busy:opacity-70 @min-[56rem]:flex-row"
@@ -638,6 +647,7 @@ export function ScenesPanel({
               pictures={() => setModal("pictures")}
               insert={(kind, id) => place(kind, id)}
               drag={setDragging}
+              drop={dropSource}
             />
           )}
         </aside>
@@ -817,12 +827,7 @@ export function ScenesPanel({
                         input?.focus();
                       });
                     }}
-                    dragging={dragging?.[0]}
-                    drop={(x, y) => {
-                      if (dragging)
-                        place(dragging[0], dragging[1], undefined, [x, y]);
-                      setDragging(undefined);
-                    }}
+                    dragging={dragging}
                     sources={sources}
                   />
                 </div>

@@ -2,6 +2,8 @@ import { useRef, useState } from "react";
 import { ArrowUp, ArrowDown, GripVertical, Plus, Trash2 } from "lucide-react";
 import { errorMessage } from "@/lib/tauri";
 import { Button } from "@/components/Button";
+import { DragPreview, DropLine } from "@/components/DragPreview";
+import { dropIndex, useListDrag } from "@/components/use-list-drag";
 import { useCampaignStore } from "@/stores/campaign-store";
 import { SceneDialog } from "./SceneDialog";
 import { field, icon, title } from "./scene-style";
@@ -42,7 +44,24 @@ export function PlaylistEditor({
   const [editing, setEditing] = useState(cues[0]?.id);
   const [confirm, setConfirm] = useState(false);
   const [saving, setSaving] = useState(false);
-  const dragged = useRef<string | undefined>(undefined);
+  const rows = useRef<HTMLOListElement>(null);
+  const { drag, preview } = useListDrag(
+    rows,
+    cues,
+    pending || saving || cues.length < 2,
+    (id, target) =>
+      setCues(
+        moveCue(
+          cues,
+          id,
+          dropIndex(
+            cues.map((c) => c.id),
+            id,
+            target,
+          ),
+        ),
+      ),
+  );
   const selected = cues.find((c) => c.id === editing);
   const session = sessions.find((e) => e.id === selected?.sessionId);
   const beats = stableBeats(session);
@@ -89,6 +108,7 @@ export function PlaylistEditor({
       close={exit}
       wide
     >
+      <DragPreview box={preview} inline />
       <p className="text-xs text-ink-300">
         Private play order · Repeat a scene as needed. Each appearance keeps its
         own note and session link.
@@ -142,32 +162,31 @@ export function PlaylistEditor({
                 Add cue
               </Button>
             </div>
-            <ol className="max-h-[40dvh] space-y-1 overflow-y-auto">
+            <ol
+              ref={rows}
+              data-sort-rows
+              className="max-h-[40dvh] space-y-1 overflow-y-auto"
+            >
               {cues.map((c, index) => {
                 const scene = scenes.find((s) => s.id === c.sceneId);
                 return (
                   <li
                     key={c.id}
-                    draggable
-                    onDragStart={(e) => {
-                      dragged.current = c.id;
-                      e.dataTransfer.setData("text/plain", String(index + 1));
-                    }}
-                    onDragEnd={() => {
-                      dragged.current = undefined;
-                    }}
-                    onDragOver={(e) => {
-                      if (dragged.current) e.preventDefault();
-                    }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      if (dragged.current)
-                        setCues(moveCue(cues, dragged.current, index));
-                      dragged.current = undefined;
-                    }}
-                    className="flex items-center gap-1 rounded-md bg-ink-950 p-1 text-xs"
+                    data-sort-row={c.id}
+                    className={
+                      "relative flex items-center gap-1 rounded-md bg-ink-950 p-1 text-xs" +
+                      (drag?.id === c.id ? " opacity-40" : "")
+                    }
                   >
+                    <DropLine
+                      edge={
+                        drag?.id !== c.id && drag?.target?.anchorId === c.id
+                          ? drag.target.edge
+                          : undefined
+                      }
+                    />
                     <button
+                      data-sort-mouse
                       className={
                         icon + " min-w-0 flex-1 justify-start gap-2 text-left"
                       }
@@ -175,7 +194,8 @@ export function PlaylistEditor({
                       onClick={() => setEditing(c.id)}
                     >
                       <GripVertical
-                        className="shrink-0 cursor-grab"
+                        data-sort-handle
+                        className="shrink-0 cursor-grab touch-none"
                         size={14}
                       />
                       {index + 1}

@@ -40,7 +40,12 @@ pub(super) struct Output {
     // Last successful TV validation. Observation can reuse this for
     // metadata while the receiver's own permission check is current.
     pub(super) checked_version: Option<u64>,
+    /// The latest pictures that monitors read, to send only what changed.
+    watched: Vec<Arc<Picture>>,
 }
+
+/// Each keeps its pixels, so this is only enough for a few GM devices.
+const MAX_WATCHED: usize = 3;
 
 impl Default for Output {
     fn default() -> Self {
@@ -54,6 +59,7 @@ impl Default for Output {
             keep_visuals: false,
             camera_only: false,
             checked_version: None,
+            watched: Vec::new(),
         }
     }
 }
@@ -63,13 +69,31 @@ impl Output {
         self.keep_visuals = keep_visuals;
         self.camera_only = false;
         self.advanced_at = playback::clock();
+        self.watched.clear();
         self.source_changed();
     }
 
+    /// The picture with this name, if a monitor read it a moment ago.
+    fn watched(&self, name: &str) -> Option<Arc<Picture>> {
+        let is_it = |picture: &&Arc<Picture>| {
+            let staged = picture.staged();
+            staged.is_some_and(|staged| staged.stage.base_name() == name)
+        };
+        self.watched.iter().rev().find(is_it).cloned()
+    }
+
+    fn watch(&mut self, picture: &Arc<Picture>) {
+        self.watched.retain(|other| !Arc::ptr_eq(other, picture));
+        if self.watched.len() >= MAX_WATCHED {
+            self.watched.remove(0);
+        }
+        self.watched.push(picture.clone());
+    }
+
     // A GM's monitor treats new pieces as any other redraw of this Show.
-    pub(super) fn swap(&mut self, keep_visuals: bool) {
+    pub(super) fn swap(&mut self, keep_visuals: bool, camera_only: bool) {
         self.keep_visuals = keep_visuals;
-        self.camera_only = false;
+        self.camera_only = camera_only;
         self.source_changed();
     }
 
@@ -460,6 +484,8 @@ struct Read {
     revision: u64,
     #[serde(default)]
     pieces: bool,
+    /// The still picture on the monitor, to get only what changed since.
+    from: Option<String>,
     #[serde(flatten)]
     asset: Asset,
 }
@@ -547,14 +573,16 @@ impl ScreenHub {
         req: &Read,
     ) -> Result<Option<Bytes>, String> {
         let version = state.version();
-        let (item, source, image) = self.observe(&req.address, |s| {
+        let from = req.from.as_deref().filter(|_| req.pieces);
+        let (item, source, image, shown) = self.observe(&req.address, |s| {
             let item = req.current(s)?.clone();
+            let shown = from.and_then(|name| s.output.watched(name));
             let image = if let Asset::VisualSeq(seq) = &req.asset {
                 Some((s.visual.check(), s.visual.visual_asset(*seq).ok_or(STALE)?))
             } else {
                 None
             };
-            Ok((item, s.output.source_revision, image))
+            Ok((item, s.output.source_revision, image, shown))
         })?;
         drop(Controller::authorise_presentation(
             state,
@@ -570,7 +598,9 @@ impl ScreenHub {
         }
         let picture = item.picture.as_ref().ok_or(STALE)?;
         let bytes = match &req.asset {
-            Asset::Frame(_) => picture.image_for(req.pieces).0,
+            Asset::Frame(_) => shown
+                .and_then(|shown| picture.change_from(&shown))
+                .unwrap_or_else(|| picture.image_for(req.pieces).0),
             Asset::Poster(_) => picture.poster()?.into(),
             Asset::VisualSeq(seq) => {
                 let (check, bytes) = image.ok_or(STALE)?;
@@ -588,6 +618,9 @@ impl ScreenHub {
             req.current(s)?;
             if state.version() != version || source != s.output.source_revision {
                 return Ok(None);
+            }
+            if req.pieces && matches!(req.asset, Asset::Frame(_)) {
+                s.output.watch(picture);
             }
             Ok(Some(bytes))
         })

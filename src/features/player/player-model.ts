@@ -109,7 +109,9 @@ function headingLabel(tokens: Token[] = []): string {
   ).replace(/[A-Z]/g, (ch) => ch.toLowerCase());
 }
 
-/** Whether a heading's text names the public part. */
+/** Whether a heading's text names the public part. The host decides what
+ *  players get: this mirrors `is_players_heading` and `public_heading` in
+ *  src-tauri/src/table/share/markdown.rs, and must change with them. */
 export function isPlayerHeading(label: string): boolean {
   return /^(?:players know|what (?:the )?players know|player[- ]facing)[:.]*$/.test(
     label.replace(/\p{White_Space}+/gu, " ").trim(),

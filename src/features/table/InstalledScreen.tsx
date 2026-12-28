@@ -79,6 +79,8 @@ function Display({
   const [screen, setScreen] = useState<ScreenView>("join");
   const [awake, setAwake] = useState(false);
   const stop = useRef<() => void>(undefined);
+  // Choosing the table asks the GM once. After that, somebody presses Join.
+  const asked = useRef(false);
   const presenting = screen === "picture" || screen === "display";
 
   // Stay immersive at the code form, but only keep a joining or paired TV awake.
@@ -100,7 +102,9 @@ function Display({
       doc.head.append(style);
       doc.documentElement.toggleAttribute("data-tv", !presenting);
     }
-    const dispose = startScreen(view, screenTransport(host), setScreen);
+    const ask = !asked.current;
+    asked.current = true;
+    const dispose = startScreen(view, screenTransport(host), setScreen, ask);
     let timer: number;
     function wake() {
       setAwake(true);

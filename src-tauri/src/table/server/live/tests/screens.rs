@@ -1,4 +1,5 @@
 use super::*;
+mod joining;
 #[cfg(desktop)]
 mod media_browser;
 mod pictures;
@@ -632,7 +633,7 @@ async fn playback_revision_is_checked_before_pairing_or_controlling_any_screen()
     let preflight = request(&table.http, &table.origin, "preflight", "", json!({})).await;
     assert_eq!(
         read(preflight).await,
-        json!({"playbackRevision":crate::table::PLAYBACK_REVISION})
+        json!({"playbackRevision":crate::table::PLAYBACK_REVISION,"joinable":false})
     );
     command(host, json!({"action":"open"})).await.unwrap();
     let before = command(host, json!({"action":"status"})).await.unwrap();
