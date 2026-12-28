@@ -1128,7 +1128,7 @@ test("a TV that fails to draw pieces goes back to ordinary pictures", async () =
 });
 
 // What the GM's app hands its monitor. Each turn is a new revision there.
-function piecesMonitor({ supported = true, read } = {}) {
+function piecesMonitor({ supported = true, read, localCamera } = {}) {
   const tv = television(
     true,
     false,
@@ -1140,6 +1140,7 @@ function piecesMonitor({ supported = true, read } = {}) {
   let state;
   const monitor = observeDisplay(tv.window, {
     now: () => 5000 + tv.window.performance.now(),
+    localCamera,
     async read(asset, _signal, revision) {
       reads.push({ ...asset, revision });
       const layout = await read(revision, reads.length);
@@ -1288,6 +1289,55 @@ test("a monitor reads a dragged map once it rests, or now and then", async () =>
   assert.equal(view.reads.at(-1).revision, 39);
   assert.ok(view.reads.length <= count + 2);
   assert.equal(view.state(), "ready");
+  view.monitor.dispose();
+});
+
+test("a monitor keeps the GM's own map until it has the picture of a drag", async () => {
+  const camera = {
+    revision: 4,
+    updating: false,
+    moving: true,
+    projected: true,
+  };
+  let arrives;
+  const view = piecesMonitor({
+    localCamera: () => camera,
+    async read(revision, count) {
+      if (count > 1) await new Promise((resolve) => (arrives = resolve));
+      return {
+        ...pieceLayout,
+        tag: "tag-" + revision,
+        base: "map-" + revision,
+      };
+    },
+  });
+  const step = (revision) =>
+    view.turn(revision, "tag-" + revision, pieceLayout.items, revision, {
+      base: "map-" + revision,
+      cameraOnly: true,
+    });
+  await step(4);
+  assert.equal(view.state(), "ready");
+  for (let revision = 5; revision < 9; revision++) {
+    view.tv.advance(40);
+    await step(revision);
+    assert.equal(view.state(), "loading");
+  }
+  assert.equal(view.reads.length, 1);
+  // The GM lets go. The picture of the last step is read without a pause.
+  camera.moving = false;
+  view.tv.advance(200);
+  await view.settled();
+  assert.equal(view.reads.at(-1).revision, 8);
+  assert.equal(view.state(), "loading");
+  assert.equal(view.tv.picture.hidden, false);
+  arrives();
+  await view.settled();
+  assert.equal(view.state(), "ready");
+  // A turn on the same map is drawn at once, so nothing has to wait.
+  await view.turn(9, nextTag, [[7, 90, 10, 1]], 9, { base: "map-8" });
+  assert.equal(view.state(), "ready");
+  assert.equal(view.reads.length, 2);
   view.monitor.dispose();
 });
 
