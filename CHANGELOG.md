@@ -24,6 +24,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 ### Fixed
 
 - A player's open note or character sheet no longer closes, taking unsaved typing with it, when the app loses the GM.
+- Pausing while you write a note at a table no longer adds empty lines to it. In the player app the next words landed on a line of their own. A space you type at the end of the title stays too.
 - A table that could not be announced when hosting started is announced once the network allows it.
 - The GM’s page in a browser no longer opens with an error saying “get campaign is only available in the Campaign Forge app”, and reloading it keeps your place at the table instead of joining again.
 
@@ -33,6 +34,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - While hosting, the app keeps `table-session.json` in its data directory. It is deleted when hosting stops or the app quits. Devices removed from the table then move to `table-removed.json` (#190).
 - `src/features/mobile/` holds the phone's screens. `usePhone()` in `src/lib/use-phone.ts` picks them in `App.tsx`, and nothing else loads them. They share the store, the `PlayerSource` and the drafts (`use-sheet-draft.ts`, `use-note-draft.ts`) with the desktop's player view. `node tests/browser/mobile-player.mjs` walks through them (#221).
 - Editing the title or description of a pull request runs **commitlint** again instead of skipping it. The skip blocked the release pull request until it was closed and reopened (#217).
+- CI now audits JavaScript dependencies too: `pnpm js:audit` fails on a high or critical advisory, and temporary exceptions go in `pnpm-workspace.yaml`. Vite (8.3.7), DOMPurify (3.5.2, including the copies the phone page and website ship), cross-spawn and semver are updated past known advisories. (#199)
 
 ## 0.8.0 - 2026-12-28
 

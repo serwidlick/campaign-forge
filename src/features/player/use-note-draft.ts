@@ -14,27 +14,24 @@ interface NoteDraft {
   shared: boolean;
 }
 
-function draftOf(element: Element, trim: boolean): NoteDraft {
+/** The player's own text, without the line breaks that the note's file has
+ *  around it (`join` in storage/frontmatter.rs). */
+function textOf(body: string): string {
+  return body.replace(/^(?:\r?\n)+/, "").replace(/\n$/, "");
+}
+
+/** The way back. The file takes the last line break for its own, so one that
+ *  the player typed there needs another after it. */
+function bodyOf(text: string): string {
+  return text.endsWith("\n") ? text + "\n" : text;
+}
+
+function draftOf(element: Element): NoteDraft {
   return {
     name: element.name,
-    body: trim ? ownText(element.body) : element.body,
+    body: textOf(element.body),
     shared: element.shared === true,
   };
-}
-
-/** Without the blank line a file starts with and the newline it ends with:
- *  the host adds those (storage/frontmatter.rs), the player didn't. */
-function ownText(body: string): string {
-  return body.replace(/^(\r?\n)+|\r?\n$/g, "");
-}
-
-/** Whether the host's copy says what was typed here. */
-function sameNote(a: NoteDraft, b: NoteDraft): boolean {
-  return (
-    a.name === b.name &&
-    a.shared === b.shared &&
-    ownText(a.body) === ownText(b.body)
-  );
 }
 
 /**
@@ -48,7 +45,6 @@ export function useNoteDraft({
   onDelete,
   onDeleted,
   onNameChange,
-  trim = false,
 }: {
   element: Element;
   onSave: (input: NoteInput) => Promise<Element>;
@@ -57,14 +53,8 @@ export function useNoteDraft({
   onDeleted: () => void;
   /** The title as typed, so the header can follow before the save lands. */
   onNameChange?: (name: string) => void;
-  /**
-   * Leave out the line breaks the host's file adds, and keep the draft when
-   * only they differ. Otherwise the copy that comes back after each save puts
-   * a new line after the words, and the next ones land on it.
-   */
-  trim?: boolean;
 }) {
-  const [draft, setDraft] = useState<NoteDraft>(() => draftOf(element, trim));
+  const [draft, setDraft] = useState<NoteDraft>(() => draftOf(element));
   const [status, setStatus] = useState<NoteStatus>("saved");
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -73,14 +63,17 @@ export function useNoteDraft({
   const version = useRef(element.version);
   useEffect(() => save.register(), [save]);
 
-  // The GM's copy arriving (after our own save, or an edit of theirs) is
-  // adopted only while nothing is typed here, so a draft is never lost.
+  // An edit of the GM's is adopted only while nothing is typed here, so a
+  // draft is never lost. The copy that comes back after our own save has the
+  // version that the save answered with. The host tidies what it stores, so
+  // adopting that copy would move the text and the caret.
   const [seen, setSeen] = useState(element);
+  const [known, setKnown] = useState(element.version);
   if (seen !== element) {
     setSeen(element);
-    if (status === "saved") {
-      const theirs = draftOf(element, trim);
-      if (!trim || !sameNote(theirs, draft)) setDraft(theirs);
+    if (status === "saved" && element.version !== known) {
+      setKnown(element.version);
+      setDraft(draftOf(element));
     }
   }
   useEffect(() => {
@@ -101,11 +94,12 @@ export function useNoteDraft({
     try {
       const saved = await onSave({
         name: d.name,
-        body: d.body,
+        body: bodyOf(d.body),
         shared: d.shared,
         baseVersion: version.current,
       });
       version.current = saved.version;
+      setKnown(saved.version);
       if (!save.queued()) setStatus("saved");
       return true;
     } catch (err) {
@@ -143,7 +137,8 @@ export function useNoteDraft({
   function discard() {
     save.discard();
     version.current = element.version;
-    setDraft(draftOf(element, trim));
+    setKnown(element.version);
+    setDraft(draftOf(element));
     onNameChange?.(element.name);
     setStatus("saved");
     setError(null);
