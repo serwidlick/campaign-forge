@@ -2,7 +2,7 @@
 
 An optional AI helper that lives in a column on the right. It reads your campaign through the same files you edit, answers questions about it, brainstorms, and, if you let it, writes.
 
-It is the only part of the app that talks to a server, and only the Anthropic API with your own key. Nothing is sent anywhere unless you ask it something.
+It talks only to the Anthropic API, with your own key. The assistant sends nothing unless you ask it something. For what else the app uses the network for, see [Network use](https://github.com/serwidlick/campaign-forge/blob/master/README.md#network-use).
 
 ## Setting it up
 
