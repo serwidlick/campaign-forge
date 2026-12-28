@@ -92,6 +92,17 @@ try {
   await tab.getByText("Choose this table in the list").waitFor();
   await tab.getByText("003002").waitFor();
   await shot("gm-open");
+  // The computer changes network with the Table panel closed: the address
+  // the GM picked is replaced by the new one.
+  const address = tab.getByLabel("or enter its address");
+  await tab.getByRole("combobox").selectOption("http://192.168.1.10/");
+  assert.equal(await address.inputValue(), "http://192.168.1.10/screen");
+  await tab.evaluate(() => (window.gm.host.addresses = ["172.20.10.2:80"]));
+  await tab.waitForFunction(() =>
+    [...document.querySelectorAll("input")].some(
+      (input) => input.value === "http://172.20.10.2/screen",
+    ),
+  );
   await gm({ asked: true });
   await tab.getByText("A screen wants to connect.").waitFor();
   await tab.getByText("Amber 0042").waitFor();

@@ -11,9 +11,15 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - **Resume table** brings a table back after the app or the computer crashed, with the same join code. Players who were seated sit back down by themselves, with their page and their unsaved typing. Chat, minigames and an active pause do not come back. If the computer's credential store can't be used, the app says that players have to join again by hand.
 - If you start a new table instead, paired devices still come back to it without anyone pressing Join.
 
+### Improved
+
+- If the GM's computer changes network while hosting, the Table panel shows the new address and QR code within about ten seconds and says what players need to do.
+- A phone that opened the table at a number address now says when the GM may have changed network, instead of only trying again.
+
 ### Fixed
 
 - A player's open note or character sheet no longer closes, taking unsaved typing with it, when the app loses the GM.
+- A table that could not be announced when hosting started is announced once the network allows it.
 
 ### For developers
 

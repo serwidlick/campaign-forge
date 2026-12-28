@@ -532,6 +532,56 @@ async fn stopping_and_quitting_leave_nothing_to_resume() {
 }
 
 #[tokio::test]
+async fn a_resumed_table_follows_the_network_until_it_is_stopped() {
+    use crate::table::discovery::LanAddress;
+    use crate::table::network::{Pace, follow};
+    let mira = DeviceKey::temporary();
+    let night = Night::begin().await;
+    let session = night.sit(&mira, "Mira").await;
+    let night = night.restart(true, |_| {}).await;
+    // Nothing about the old address is kept, so none can be announced.
+    let file = std::fs::read_to_string(&night.file).unwrap();
+    assert!(!file.to_lowercase().contains("address"));
+    let pace = Pace {
+        settled: std::time::Duration::from_millis(5),
+        confirm: std::time::Duration::from_millis(5),
+    };
+    let elsewhere = LanAddress {
+        ip: std::net::Ipv4Addr::new(172, 20, 10, 2),
+        is_virtual: false,
+    };
+    let watcher = tokio::spawn(follow(
+        night.table.app.handle().clone(),
+        night.table.stop.subscribe(),
+        pace,
+        move || Some(vec![elsewhere]),
+    ));
+    let state = night.table.app.state::<TableState>();
+    let moved = async {
+        loop {
+            let status = state.host_status().unwrap().unwrap();
+            if !status.addresses.is_empty() {
+                return status;
+            }
+            tokio::time::sleep(pace.settled).await;
+        }
+    };
+    let limit = std::time::Duration::from_secs(10);
+    let status = tokio::time::timeout(limit, moved).await.unwrap();
+    assert!(status.addresses[0].starts_with("172.20.10.2:"));
+    assert_eq!(status.code, "123456");
+    // The move leaves the seats alone: Mira still comes back.
+    assert!(come_back(&session, &mira).await.is_ok());
+    assert!(status.resumable && night.file.exists());
+
+    *state.host.lock().unwrap() = None;
+    tokio::time::timeout(limit, watcher).await.unwrap().unwrap();
+    assert!(!night.file.exists());
+    drop(state);
+    night.close().await;
+}
+
+#[tokio::test]
 async fn an_impostor_with_the_right_table_id_is_only_asked_for_its_proof() {
     let tam = DeviceKey::temporary();
     let night = Night::begin().await;

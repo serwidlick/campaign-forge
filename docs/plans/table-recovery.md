@@ -80,7 +80,7 @@ On a 401, fetch `/api/table` before giving up.
 
 Do not reuse `attach` or `detach` for this. They clear the page list, chat, theories and the GM screen. Add a `reseat` step that swaps the Rust session underneath and keeps the open page and its drafts. The first frame on every socket is already a full snapshot. If the person or role differs after rejoining, fall back to the full `attach`.
 
-On the phone page, put the same decision in a small module under `src/lib/` that the host serves, so both clients share one tested function. The page is on the host's own address, so it relies on that rather than checking the host key.
+On the phone page, put the same decision in a small module under `src/lib/` that the host serves, so both clients share one tested function. The page checks the host's proof too: after a [network change](network-changes.md), another computer may answer at the address it was opened at.
 
 Where the credential store cannot be used, the host key lasts only for one run and nobody can come back by themselves. The key is not written anywhere less protected. The session file keeps the `table` ID, so the resume card can say when players have to join again by hand, and the panel says so while hosting.
 

@@ -408,7 +408,9 @@ try {
   assert.equal(await left.evaluate(() => window.framesShown.length), kept);
   // The soft parts are exact once the map has rested. Reload to compare.
   await new Promise((resolve) => setTimeout(resolve, 1500));
-  const pixels = () =>
+  // Keep the pixels in the page. Handing millions of them to this script
+  // stops the TV for seconds, and a TV that stops for too long goes blank.
+  const furthestFromLast = () =>
     left.locator("#picture > *").evaluate((shown) => {
       const canvas = document.createElement("canvas");
       canvas.width = shown.naturalWidth;
@@ -416,9 +418,15 @@ try {
       const context = canvas.getContext("2d");
       context.drawImage(shown, 0, 0);
       const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
-      return Array.from(data.filter((_, i) => i % 4 === (i >> 2) % 3));
+      const last = window.lastPixels;
+      window.lastPixels = data;
+      if (last?.length !== data.length) return null;
+      let furthest = 0;
+      for (let i = 0; i < data.length; i++)
+        furthest = Math.max(furthest, Math.abs(data[i] - last[i]));
+      return furthest;
     });
-  const slid = await pixels();
+  await furthestFromLast();
   await left.route(
     "**/api/screen/v3/poll",
     async (route) => {
@@ -428,16 +436,15 @@ try {
     },
     { times: 1 },
   );
-  await left.waitForFunction(
-    () => document.querySelector("#picture > *") !== window.pictureBefore,
+  await left.waitForFunction(() => {
+    const shown = document.querySelector("#picture > *");
+    return shown && shown !== window.pictureBefore;
+  });
+  const furthest = await furthestFromLast();
+  assert.ok(
+    furthest !== null && furthest <= 3,
+    "a slid map is off by " + furthest,
   );
-  const whole = await pixels();
-  assert.equal(slid.length, whole.length);
-  const furthest = slid.reduce(
-    (most, value, i) => Math.max(most, Math.abs(value - whole[i])),
-    0,
-  );
-  assert.ok(furthest <= 3, "a slid map is off by " + furthest);
   await receipt(1, "showing");
 
   // Cut the browser connection after decode and before the host confirms

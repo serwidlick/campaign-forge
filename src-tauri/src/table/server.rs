@@ -205,6 +205,8 @@ pub struct Player {
 pub(super) struct Presence {
     pub sockets: u32,
     pub first_connected: Option<Instant>,
+    /// When its newest socket opened.
+    pub last_opened: Option<Instant>,
     pub last_closed: Option<Instant>,
     /// When the device reported going idle (Unix ms); `None` while in use.
     pub away_since: Option<u64>,
@@ -225,6 +227,11 @@ impl Player {
                 .presence
                 .last_closed
                 .is_some_and(|closed| now.saturating_duration_since(closed) < grace)
+    }
+
+    /// Whether a socket was opened for this seat after `since`.
+    pub(super) fn connected_since(&self, since: Instant) -> bool {
+        self.presence.last_opened.is_some_and(|at| at > since)
     }
 
     fn roster_seat(&self) -> share::RosterSeat {

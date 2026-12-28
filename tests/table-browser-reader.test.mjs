@@ -308,3 +308,52 @@ test("browser character shortcuts recheck current roster, assignment, and visibi
 
   assert.deepEqual(opened, ["scout"]);
 });
+
+test("a page at a number address says after a while that the GM may have moved", () => {
+  const lose = (href) => {
+    const { hostname, port, protocol } = new URL(href);
+    const page = {
+      state: { token: "seat", offline: true },
+      notice: null,
+      timers: [],
+    };
+    page.lost = runInNewContext(
+      `${scriptBetween("var MOVED_AFTER_MS", "async function runTable(")}
+      gmLost("seat");`,
+      {
+        state: page.state,
+        location: { hostname, port, protocol },
+        setNotice: (text) => (page.notice = text),
+        setTimeout: (run, ms) => page.timers.push({ run, ms }),
+      },
+    );
+    return page;
+  };
+  const says = (href) => {
+    const page = lose(href);
+    assert.equal(page.lost.text, "Lost the GM. Trying again…");
+    assert.equal(page.timers[0].ms, 30000);
+    page.timers[0].run();
+    assert.equal(page.notice, page.lost.text);
+    return page.notice;
+  };
+  assert.equal(
+    says("http://192.168.1.20/"),
+    "The GM may have changed network. Scan the new code or open forge.local.",
+  );
+  assert.match(
+    says("http://192.168.1.20:47530/"),
+    /open forge\.local:47530\.$/,
+  );
+  assert.match(says("https://192.168.1.20/"), /Scan the new code\.$/);
+  // A name points to the new address by itself.
+  for (const href of ["http://forge.local/", "https://gm.example/"])
+    assert.equal(lose(href).timers.length, 0);
+  // Back at the table, or away from it, before the time is up.
+  for (const change of [{ offline: false }, { token: null }]) {
+    const page = lose("http://192.168.1.20/");
+    Object.assign(page.state, change);
+    page.timers[0].run();
+    assert.equal(page.notice, null);
+  }
+});

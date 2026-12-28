@@ -4,6 +4,7 @@
 // seats, and the GM's offer to resume. Set RETURN_SHOTS to a folder to keep
 // pictures.
 import assert from "node:assert/strict";
+import { generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { launchBrowser, mount } from "./harness.mjs";
@@ -33,12 +34,28 @@ const NOTE = {
   version: "1",
 };
 
+/** What a host with `key` answers to `/api/host-proof`: see proof.rs. */
+function prove(key, { table, run }, nonce) {
+  const said = `campaign-forge host-proof v1\n${table}\n${run}\n`;
+  const message = Buffer.concat([Buffer.from(said), Buffer.from(nonce, "hex")]);
+  return {
+    ...{ table, run },
+    publicKey: Buffer.from(
+      key.publicKey.export({ format: "jwk" }).x,
+      "base64url",
+    ).toString("base64"),
+    signature: sign(null, message, key.privateKey).toString("base64"),
+  };
+}
+
 /** A phone at the table, and the host it is talking to. */
 async function phone() {
   const host = {
     run: "one",
     table: "salt",
     seat: "first",
+    key: generateKeyPairSync("ed25519"),
+    asked: [],
     joins: [],
     saves: [],
   };
@@ -91,6 +108,15 @@ async function phone() {
     if (pathname === "/table-live.js")
       return js(`export * from "/real-live.js";
         export const tableSocket = () => ({ close() {}, next: window.next });`);
+    host.asked.push(pathname);
+    if (pathname === "/api/host-proof")
+      return route.fulfill({
+        json: prove(
+          host.key,
+          host,
+          new URL(request.url()).searchParams.get("nonce"),
+        ),
+      });
     if (pathname === "/api/table") return route.fulfill({ json: info() });
     if (pathname === "/api/challenge")
       return route.fulfill({ json: { nonce: "n0nce" } });
@@ -124,7 +150,7 @@ async function phone() {
   await tab.evaluate((list) => window.share(list), [NOTE]);
   await tab.locator("#list button", { hasText: "My own note" }).click();
   await tab.getByLabel("Note", { exact: true }).waitFor();
-  host.joins.length = 0;
+  host.joins.length = host.asked.length = 0;
   return { tab, host };
 }
 
@@ -190,6 +216,40 @@ async function notLetBack() {
   assert.equal(await tab.locator("#name").inputValue(), "Tam");
   assert.equal(host.joins.length, 1);
   await shot(tab, "phone-refused");
+  await tab.close();
+}
+
+/** Another computer answers at the address and says it is the same table. It
+ *  gets a request for its proof, and nothing about this browser. */
+async function impostor() {
+  const { tab, host } = await phone();
+  host.key = generateKeyPairSync("ed25519");
+  await restart(tab, host);
+  await tab.getByText(/whether it is the same GM/).waitFor();
+  assert.ok(host.asked.includes("/api/host-proof"));
+  assert.ok(!host.asked.includes("/api/challenge"));
+  assert.equal(host.joins.length, 0);
+  await tab.close();
+}
+
+/** Coming back twice: the second host is known by the same key. */
+async function twice() {
+  const { tab, host } = await phone();
+  for (const [run, seat] of [
+    ["two", "second"],
+    ["three", "third"],
+  ]) {
+    host.run = run;
+    host.seat = seat;
+    await tab.evaluate(() => window.drop());
+    await tab.waitForFunction(
+      (seat) => sessionStorage.getItem("cf.token") === seat,
+      seat,
+    );
+    await tab.evaluate((list) => window.share(list), [NOTE]);
+    await tab.getByText(/Lost the GM/).waitFor({ state: "hidden" });
+  }
+  assert.equal(host.joins.length, 2);
   await tab.close();
 }
 
@@ -382,6 +442,7 @@ async function resumeCard() {
 
 try {
   await Promise.all([sameSeat(), somebodyElse(), notLetBack(), phoneFight()]);
+  await Promise.all([impostor(), twice()]);
   // Bundling the app's screens in this process would starve pages loading.
   await resumeCard();
   await appDraft();
