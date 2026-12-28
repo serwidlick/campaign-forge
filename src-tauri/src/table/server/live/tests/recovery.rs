@@ -4,7 +4,8 @@ use super::*;
 use crate::identity::{DeviceKey, HostKey};
 use crate::table::TableState;
 use crate::table::client::{NoSeat, Session, take_seat};
-use crate::table::recovery::{FILE_NAME, SavedTable, Start, read};
+use crate::table::recognized_as;
+use crate::table::recovery::{FILE_NAME, SavedTable, Start, decline, fresh, read};
 
 /// Stands between the players and the host at one fixed address. Dropping it
 /// cuts every connection without a close frame, as a crash does, and the
@@ -57,14 +58,17 @@ struct Night {
 fn recovery_for(
     app: &tauri::App<tauri::test::MockRuntime>,
     file: &std::path::Path,
+    key: &HostKey,
     code: &str,
     players: &Players,
     start: Start,
 ) -> Arc<Recovery> {
     let campaign = app.state::<AppState>().current_campaign().unwrap().id;
+    let table = HostIdentity::new(key.clone()).table(&campaign);
     Arc::new(Recovery::new(
         Some(file.to_owned()),
         campaign,
+        table,
         code.into(),
         80,
         players.clone(),
@@ -80,7 +84,7 @@ impl Night {
         let file = data.path().join(FILE_NAME);
         let key = HostKey::temporary();
         let players = Players::default();
-        let recovery = recovery_for(&made.app, &file, "123456", &players, Start::default());
+        let recovery = recovery_for(&made.app, &file, &key, "123456", &players, Start::default());
         let table = serve(
             made.app,
             made._folder,
@@ -104,6 +108,16 @@ impl Night {
     /// The host goes down, `meanwhile` happens to the campaign, and the GM
     /// resumes the table or starts a fresh one.
     async fn restart(self, resume: bool, meanwhile: impl FnOnce(&AppState)) -> Self {
+        self.restart_how(resume, false, meanwhile).await
+    }
+
+    /// As `restart`, or first pressing **Don't resume**.
+    async fn restart_how(
+        self,
+        resume: bool,
+        declined: bool,
+        meanwhile: impl FnOnce(&AppState),
+    ) -> Self {
         let Night {
             table,
             line,
@@ -119,16 +133,26 @@ impl Night {
         std::mem::forget(app.state::<TableState>().host.lock().unwrap().take());
         meanwhile(&app.state::<AppState>());
         let saved = saved(&app, &file).expect("a table to resume");
-        let start = Start {
-            listed: saved.listed,
-            guests: if resume { saved.guests } else { Vec::new() },
-            removed: saved.removed,
+        let now = chrono::Utc::now();
+        if declined {
+            decline(&file, &saved.campaign, now).unwrap();
+            assert!(read(&file, &saved.campaign, now).is_none());
+        }
+        let start = if resume {
+            Start {
+                listed: saved.listed,
+                guests: saved.guests,
+                removed: saved.removed,
+            }
+        } else {
+            fresh(Some(&file), &saved.campaign, saved.listed, now)
         };
         let code = if resume { &saved.code } else { "654321" };
         let players = Players::default();
-        let recovery = recovery_for(&app, &file, code, &players, start);
+        let recovery = recovery_for(&app, &file, &key, code, &players, start);
         let table = serve(app, _folder, code, key.clone(), players, recovery).await;
         table.host();
+        table.served.recovery.begin();
         let line = Line::to(&table, port).await;
         Self {
             table,
@@ -320,6 +344,21 @@ async fn everyone_comes_back_as_they_were_after_a_crash() {
 }
 
 #[tokio::test]
+async fn the_gm_is_told_when_a_table_will_not_be_recognized() {
+    let tam = DeviceKey::temporary();
+    let night = Night::begin().await;
+    let session = night.sit(&tam, "Tam").await;
+    night.table.served.recovery.save();
+    let gone = saved(&night.table.app, &night.file).unwrap();
+    // What the resume card says matches what the player's app goes by.
+    assert_eq!(session.info.table.as_ref(), Some(&gone.table));
+    assert!(recognized_as(&gone, Ok(night.key.clone())));
+    assert!(!recognized_as(&gone, Ok(HostKey::temporary())));
+    assert!(!recognized_as(&gone, Err("no key store".into())));
+    night.close().await;
+}
+
+#[tokio::test]
 async fn a_gm_whose_role_was_taken_back_meanwhile_returns_as_a_player() {
     let gm = DeviceKey::temporary();
     let night = Night::begin().await;
@@ -369,7 +408,7 @@ async fn a_removed_device_is_not_let_back_before_or_after_a_restart() {
     // The host has not been restarted, so the app does not even ask.
     assert_eq!(guest.host_info().await.unwrap().run, guest.info.run);
 
-    for resume in [true, false] {
+    for (resume, declined) in [(true, false), (false, false), (false, true)] {
         let night = Night::begin().await;
         let session = night.sit(&mira, "Mira").await;
         night.pair(&mira, false);
@@ -380,7 +419,7 @@ async fn a_removed_device_is_not_let_back_before_or_after_a_restart() {
             .state::<TableState>()
             .remove_person(&person)
             .unwrap();
-        let night = night.restart(resume, |_| {}).await;
+        let night = night.restart_how(resume, declined, |_| {}).await;
         assert_eq!(refused(come_back(&session, &mira).await), SENT_AWAY);
         // By hand, under the usual rules, a paired device still gets in, and
         // then it counts as back.

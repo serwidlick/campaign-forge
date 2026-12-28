@@ -7,7 +7,9 @@
 //! safety state. Paired devices are left out: `campaign.json` lists them.
 //!
 //! Stopping on purpose deletes it, so finding one means the app or the
-//! computer went down while hosting.
+//! computer went down while hosting. When it goes for another reason, the
+//! devices the GM had removed move to `table-removed.json` until that
+//! campaign is hosted again.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
@@ -23,6 +25,8 @@ use tokio::sync::{Notify, watch};
 use super::server::Players;
 
 pub const FILE_NAME: &str = "table-session.json";
+/// Beside it: devices removed from tables that were not resumed.
+const REMOVED_NAME: &str = "table-removed.json";
 const VERSION: u32 = 1;
 /// A table that went down longer ago than this is not offered again.
 const MAX_AGE: chrono::Duration = chrono::Duration::hours(12);
@@ -37,6 +41,8 @@ const REFRESH: Duration = Duration::from_secs(60);
 pub struct SavedTable {
     version: u32,
     pub campaign: String,
+    /// The table ID that players remember it by.
+    pub table: String,
     pub started_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub code: String,
@@ -57,14 +63,20 @@ pub struct SavedGuest {
     pub entered_code: bool,
 }
 
+fn recent(at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+    now.signed_duration_since(at).abs() <= MAX_AGE
+}
+
 /// The table `campaign` was hosting when it went down. `None` when there is
 /// no such file, or it is damaged, too old or about another campaign.
 pub fn read(file: &Path, campaign: &str, now: DateTime<Utc>) -> Option<SavedTable> {
+    read_any(file, now).filter(|saved| saved.campaign == campaign)
+}
+
+fn read_any(file: &Path, now: DateTime<Utc>) -> Option<SavedTable> {
     let saved: SavedTable = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
-    let age = now.signed_duration_since(saved.updated_at);
     let usable = saved.version == VERSION
-        && saved.campaign == campaign
-        && age.abs() <= MAX_AGE
+        && recent(saved.updated_at, now)
         && saved.port != 0
         && saved.code.len() == 6
         && saved.code.bytes().all(|b| b.is_ascii_digit());
@@ -72,11 +84,11 @@ pub fn read(file: &Path, campaign: &str, now: DateTime<Utc>) -> Option<SavedTabl
 }
 
 /// Temp file and rename, so a crash never leaves half a file.
-fn write(file: &Path, saved: &SavedTable) -> std::io::Result<()> {
+fn write(file: &Path, content: &impl Serialize) -> std::io::Result<()> {
     let dir = file.parent().unwrap_or(file);
     std::fs::create_dir_all(dir)?;
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-    temp.write_all(&serde_json::to_vec_pretty(saved)?)?;
+    temp.write_all(&serde_json::to_vec_pretty(content)?)?;
     // It is there for a power cut, so it has to survive one.
     temp.as_file().sync_all()?;
     temp.persist(file).map_err(|e| e.error)?;
@@ -88,6 +100,74 @@ pub fn forget(file: &Path) {
         && e.kind() != std::io::ErrorKind::NotFound
     {
         eprintln!("table: could not delete {}: {e}", file.display());
+    }
+}
+
+/// Devices taken off a table that was not resumed.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct SentAway {
+    at: DateTime<Utc>,
+    devices: Vec<String>,
+}
+
+/// By campaign, without those that are too old to matter.
+fn sent_away(file: &Path, now: DateTime<Utc>) -> BTreeMap<String, SentAway> {
+    let mut all: BTreeMap<String, SentAway> = std::fs::read(file.with_file_name(REMOVED_NAME))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    all.retain(|_, sent| recent(sent.at, now));
+    all
+}
+
+/// Keeps who was taken off `gone` when its own file is about to go.
+fn set_aside(file: &Path, gone: SavedTable, now: DateTime<Utc>) -> std::io::Result<()> {
+    if gone.removed.is_empty() {
+        return Ok(());
+    }
+    let mut all = sent_away(file, now);
+    let sent = SentAway {
+        at: gone.updated_at,
+        devices: gone.removed,
+    };
+    all.insert(gone.campaign, sent);
+    write(&file.with_file_name(REMOVED_NAME), &all)
+}
+
+/// The GM would rather not resume `campaign`'s table: it is not offered
+/// again. Whoever they had taken off it still does not come back unasked.
+pub fn decline(file: &Path, campaign: &str, now: DateTime<Utc>) -> std::io::Result<()> {
+    if let Some(gone) = read(file, campaign, now) {
+        set_aside(file, gone, now)?;
+        forget(file);
+    }
+    Ok(())
+}
+
+/// What a new table for `campaign` starts with: whoever the GM had taken off
+/// the one that went down stays off until they join by hand.
+pub fn fresh(file: Option<&Path>, campaign: &str, listed: bool, now: DateTime<Utc>) -> Start {
+    let removed = file.map_or_else(Vec::new, |file| match read(file, campaign, now) {
+        Some(gone) => gone.removed,
+        None => sent_away(file, now)
+            .remove(campaign)
+            .map(|sent| sent.devices)
+            .unwrap_or_default(),
+    });
+    Start {
+        listed,
+        removed,
+        ..Default::default()
+    }
+}
+
+/// A table for `campaign` is about to take the file over from another
+/// campaign's table that went down.
+pub fn make_room(file: &Path, campaign: &str, now: DateTime<Utc>) {
+    if let Some(other) = read_any(file, now).filter(|saved| saved.campaign != campaign)
+        && let Err(e) = set_aside(file, other, now)
+    {
+        eprintln!("table: could not keep the removed devices: {e}");
     }
 }
 
@@ -104,6 +184,7 @@ struct State {
 pub struct Recovery {
     file: Option<PathBuf>,
     campaign: String,
+    table: String,
     code: String,
     port: u16,
     started_at: DateTime<Utc>,
@@ -129,10 +210,12 @@ pub struct Start {
 }
 
 impl Recovery {
-    /// `file` is `None` where there is nowhere to keep it.
+    /// `file` is `None` where there is nowhere to keep it. `table` is the ID
+    /// that players know this table by.
     pub fn new(
         file: Option<PathBuf>,
         campaign: String,
+        table: String,
         code: String,
         port: u16,
         players: Players,
@@ -142,6 +225,7 @@ impl Recovery {
         Self {
             file,
             campaign,
+            table,
             code,
             port,
             started_at: Utc::now(),
@@ -227,6 +311,7 @@ impl Recovery {
         SavedTable {
             version: VERSION,
             campaign: self.campaign.clone(),
+            table: self.table.clone(),
             started_at: self.started_at,
             updated_at: Utc::now(),
             code: self.code.clone(),
@@ -252,6 +337,25 @@ impl Recovery {
             eprintln!("table: could not write {}: {e}", file.display());
         }
         self.failed.store(result.is_err(), Ordering::Relaxed);
+    }
+
+    /// Writes the file for the first time. From then on it says who was taken
+    /// off this campaign's table, so the list kept meanwhile can go.
+    pub fn begin(&self) {
+        self.save();
+        let Some(file) = self.file.as_deref().filter(|_| self.is_kept()) else {
+            return;
+        };
+        let mut all = sent_away(file, Utc::now());
+        if all.remove(&self.campaign).is_none() {
+            return;
+        }
+        let kept = file.with_file_name(REMOVED_NAME);
+        if all.is_empty() {
+            forget(&kept);
+        } else if let Err(e) = write(&kept, &all) {
+            eprintln!("table: could not write {}: {e}", kept.display());
+        }
     }
 
     /// Hosting stopped on purpose: there is nothing to resume.
@@ -290,9 +394,14 @@ mod tests {
     }
 
     fn recovery(file: &Path, start: Start) -> Recovery {
+        recovery_of("one", file, start)
+    }
+
+    fn recovery_of(campaign: &str, file: &Path, start: Start) -> Recovery {
         Recovery::new(
             Some(file.to_owned()),
-            "one".into(),
+            campaign.into(),
+            "its table".into(),
             "012345".into(),
             80,
             Players::default(),
@@ -345,6 +454,61 @@ mod tests {
             std::fs::write(&file, bad).unwrap();
             assert_eq!(read(&file, "one", now), None);
         }
+    }
+
+    fn without(device: &str) -> Start {
+        Start {
+            removed: vec![device.into()],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_declined_table_is_not_offered_but_keeps_who_was_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(FILE_NAME);
+        let kept = dir.path().join(REMOVED_NAME);
+        let now = Utc::now();
+        recovery(&file, without("bo")).save();
+        // Nothing is held in memory, so this is what a restarted app finds.
+        decline(&file, "one", now).unwrap();
+        assert_eq!(read(&file, "one", now), None);
+        assert_eq!(fresh(Some(&file), "one", true, now).removed, ["bo"]);
+        assert!(fresh(Some(&file), "two", true, now).removed.is_empty());
+        let later = now + MAX_AGE + chrono::Duration::minutes(1);
+        assert!(fresh(Some(&file), "one", true, later).removed.is_empty());
+        // The next table's own file takes over.
+        let next = recovery(&file, fresh(Some(&file), "one", true, now));
+        next.begin();
+        assert!(!kept.exists());
+        assert_eq!(read(&file, "one", now).unwrap().removed, ["bo"]);
+        next.end();
+        assert!(fresh(Some(&file), "one", true, now).removed.is_empty());
+    }
+
+    #[test]
+    fn hosting_another_campaign_keeps_who_was_removed_from_the_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(FILE_NAME);
+        let now = Utc::now();
+        recovery(&file, without("bo")).save();
+        make_room(&file, "two", now);
+        let second = recovery_of("two", &file, fresh(Some(&file), "two", true, now));
+        second.begin();
+        assert!(read(&file, "two", now).unwrap().removed.is_empty());
+        second.end();
+        assert_eq!(fresh(Some(&file), "one", true, now).removed, ["bo"]);
+    }
+
+    #[test]
+    fn a_table_is_still_offered_when_its_removed_devices_cannot_be_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(FILE_NAME);
+        let now = Utc::now();
+        recovery(&file, without("bo")).save();
+        std::fs::create_dir(dir.path().join(REMOVED_NAME)).unwrap();
+        assert!(decline(&file, "one", now).is_err());
+        assert_eq!(read(&file, "one", now).unwrap().removed, ["bo"]);
     }
 
     #[test]

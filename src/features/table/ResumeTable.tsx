@@ -46,10 +46,20 @@ export function ResumeTable({ onResumed }: { onResumed: () => void }) {
           Your table closed unexpectedly at {closedAt(gone.lastSeen)}
         </p>
         <p className="text-xs text-ink-300">
-          Resuming keeps the join code, and seated players come back by
-          themselves. Table chat, minigames, unsent messages, what you were
-          showing and any pause do not come back.
+          {gone.playersReturn === false
+            ? "Resuming keeps the join code."
+            : "Resuming keeps the join code, and seated players come back by themselves."}{" "}
+          Table chat, minigames, unsent messages, what you were showing and any
+          pause do not come back.
         </p>
+        {gone.playersReturn === false && (
+          <p className="text-xs text-ink-200">
+            Players have to join again by hand, because their devices won’t
+            recognise this table: Campaign Forge can’t find the key it had, or
+            can’t use this computer’s credential store. Guests need the join
+            code.
+          </p>
+        )}
         <p className="text-xs text-ink-200">
           If the game was paused, check with the table before going on.
         </p>

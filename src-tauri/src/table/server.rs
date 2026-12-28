@@ -879,6 +879,8 @@ pub struct Running {
     pub safety_rounds: Arc<RoundHub>,
     pub easy: Arc<EasyJoin>,
     pub(super) recovery: Arc<Recovery>,
+    /// Whether devices will know this host again after a restart.
+    pub(super) recognizable: bool,
 }
 
 /// Where a table keeps what it needs to be resumed, and what it starts with.
@@ -953,9 +955,22 @@ pub async fn start(
     for device in &resumable.start.removed {
         easy.turn_away(device);
     }
+    // Without a key store the table still works, but devices cannot recognise
+    // this host after a restart. The key is not kept anywhere less safe: the
+    // GM is told that players will have to join again.
+    let (key, recognizable) = match identity::HostKey::load_or_create() {
+        Ok(key) => (key, true),
+        Err(e) => {
+            eprintln!("table: {e}; players will have to join again after a restart");
+            (identity::HostKey::temporary(), false)
+        }
+    };
+    let host = Arc::new(HostIdentity::new(key));
+    let table_id = host.table(&resumable.campaign);
     let recovery = Arc::new(Recovery::new(
         resumable.file,
         resumable.campaign,
+        table_id,
         code.clone(),
         port,
         players.clone(),
@@ -970,14 +985,8 @@ pub async fn start(
             format!("https://{host}:{port}")
         }
     });
-    // Without a key store the table still works. Devices cannot recognise
-    // this host after a restart, so they go back to their join screen.
-    let key = identity::HostKey::load_or_create().unwrap_or_else(|e| {
-        eprintln!("table: {e}; players will have to join again after a restart");
-        identity::HostKey::temporary()
-    });
     let served = Arc::new(ServerState {
-        host: Arc::new(HostIdentity::new(key)),
+        host,
         recovery: recovery.clone(),
         screen: screen.clone(),
         secure: tls.is_some(),
@@ -1065,6 +1074,7 @@ pub async fn start(
         safety_rounds,
         easy,
         recovery,
+        recognizable,
     })
 }
 

@@ -213,6 +213,14 @@ export function HostPanel({
                   could not save what it needs for that. Hosting still works.
                 </p>
               )}
+              {hosting.resumable !== false &&
+                hosting.playersReturn === false && (
+                  <p className="mt-3 text-xs text-amber-300/90">
+                    After a crash, everyone would have to join again by hand:
+                    Campaign Forge can’t use this computer’s credential store,
+                    so players’ devices would not recognise the table.
+                  </p>
+                )}
               <BroadcastToggle />
             </section>
 

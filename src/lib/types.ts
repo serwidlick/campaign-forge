@@ -1189,6 +1189,9 @@ export interface HostStatus {
   /** Whether the table could be resumed after a crash. Absent from hosts
    *  older than resuming. */
   resumable?: boolean;
+  /** False when players would have to join again by hand after that, because
+   *  this computer has nowhere safe to keep the key they know it by. */
+  playersReturn?: boolean;
   /** Resumed on another port than before, so browsers need the new address. */
   portChanged?: boolean;
 }
@@ -1198,6 +1201,8 @@ export interface GoneTable {
   startedAt: string;
   /** When it was last known to be running. */
   lastSeen: string;
+  /** False when players' devices will not recognise it once resumed. */
+  playersReturn?: boolean;
 }
 
 export interface FoundTable {

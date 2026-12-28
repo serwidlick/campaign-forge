@@ -39,6 +39,7 @@ The GM's machine stopped answering without ending the table: it went to sleep, c
 
 Open the same campaign again within 12 hours and press **Resume table**. See [After a crash](playing-at-the-table.md#after-a-crash) for what comes back.
 
+- **It says that players have to join again by hand.** Campaign Forge can't find the key that players' devices know this table by, or can't use the computer's credential store. **Resume table** still keeps the join code. Players join again from their join form. To have them come back by themselves after the next crash, set up a keyring or credential store, then host again.
 - **It is not offered.** The table was stopped or the app was quit normally, more than 12 hours have passed, another campaign is open, or the panel had said "This table can't be resumed after a crash". Press **Start hosting** instead. Paired devices still come back by themselves; guests join again as usual.
 - **Phones on a browser do not come back.** If the panel says the table is on another port, the old address no longer works. They scan the new QR code, and may count as a new device.
 - **A device says it couldn't be seated again.** The reason is on its join form, with the name filled in. A device you took off the table has to join by hand. So does one that cannot confirm it reached the same GM's computer.
@@ -62,5 +63,6 @@ The app writes nothing outside the campaign folder except its own settings, two 
 - recent campaigns and the assistant's settings
 - in your operating system's credential store, the assistant's API key, the key that identifies this device to a table, and the key that identifies this computer when it hosts one
 - while you host, `table-session.json` in the app's data folder, so the table can be resumed after a crash. It holds the campaign's ID, the join code, port and start time, whether the table is listed, the names and device fingerprints of seated guests, and the fingerprints of devices you removed. It holds no messages or campaign text. Stopping, quitting or choosing **Don't resume** deletes it.
+- after a crash, `table-removed.json` beside it, if you had removed devices and chose **Don't resume** or hosted another campaign. It holds the campaign's ID and those devices' fingerprints, so they are not let back in by themselves. It is deleted when you host that campaign again, and ignored after 12 hours.
 
 Removing and reinstalling the app never touches a campaign.

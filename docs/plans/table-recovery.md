@@ -55,7 +55,7 @@ Write `table-session.json` in the app's data directory, not in the campaign fold
 
 It holds no seat tokens, messages, campaign text or safety state. Paired devices are left out because `campaign.json` already lists them.
 
-Replace the file atomically when a guest joins or leaves, somebody is removed or the listing switch changes. Coalesce changes within a second, except a removal, which is written before the command returns. Delete it on **Stop hosting**, on a normal quit and when the GM declines to resume. Ignore it after 12 hours, for another campaign, or if it cannot be read. A failure to write it must never stop hosting: show "This table can't be resumed after a crash" in the panel.
+Replace the file atomically when a guest joins or leaves, somebody is removed or the listing switch changes. Coalesce changes within a second, except a removal, which is written before the command returns. Delete it on **Stop hosting**, on a normal quit and when the GM declines to resume. When the GM declines, or a table for another campaign replaces it, move the removed devices to `table-removed.json` until that campaign is hosted again or 12 hours have passed. Ignore the file after 12 hours, for another campaign, or if it cannot be read. A failure to write it must never stop hosting: show "This table can't be resumed after a crash" in the panel.
 
 Update "Something else" in the [troubleshooting guide](../troubleshooting.md#something-else), which lists everything the app writes outside the campaign folder.
 
@@ -81,6 +81,8 @@ On a 401, fetch `/api/table` before giving up.
 Do not reuse `attach` or `detach` for this. They clear the page list, chat, theories and the GM screen. Add a `reseat` step that swaps the Rust session underneath and keeps the open page and its drafts. The first frame on every socket is already a full snapshot. If the person or role differs after rejoining, fall back to the full `attach`.
 
 On the phone page, put the same decision in a small module under `src/lib/` that the host serves, so both clients share one tested function. The page is on the host's own address, so it relies on that rather than checking the host key.
+
+Where the credential store cannot be used, the host key lasts only for one run and nobody can come back by themselves. The key is not written anywhere less protected. The session file keeps the `table` ID, so the resume card can say when players have to join again by hand, and the panel says so while hosting.
 
 An older host sends no `run`. Clients then behave as they do now. An older client ignores the new fields and shows its join form.
 

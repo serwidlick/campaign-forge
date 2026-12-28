@@ -462,6 +462,7 @@ fn no_recovery() -> Arc<Recovery> {
         None,
         String::new(),
         String::new(),
+        String::new(),
         0,
         Arc::default(),
         crate::table::recovery::Start::default(),
@@ -658,6 +659,7 @@ impl Table {
             broadcast: false,
             easy: self.served.easy.clone(),
             recovery: self.served.recovery.clone(),
+            recognizable: true,
             port_changed: false,
         };
         *self

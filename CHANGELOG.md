@@ -8,7 +8,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 ### New
 
-- **Resume table** brings a table back after the app or the computer crashed, with the same join code. Players who were seated sit back down by themselves, with their page and their unsaved typing. Chat, minigames and an active pause do not come back.
+- **Resume table** brings a table back after the app or the computer crashed, with the same join code. Players who were seated sit back down by themselves, with their page and their unsaved typing. Chat, minigames and an active pause do not come back. If the computer's credential store can't be used, the app says that players have to join again by hand.
 - If you start a new table instead, paired devices still come back to it without anyone pressing Join.
 
 ### Fixed
@@ -18,7 +18,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 ### For developers
 
 - `GET /api/table` has two new optional fields, `run` and `table`. `GET /api/host-proof` returns them signed by a new host key, kept beside the device key. `JoinRequest` takes `rejoin` (#190).
-- While hosting, the app keeps `table-session.json` in its data directory. It is deleted when hosting stops or the app quits (#190).
+- While hosting, the app keeps `table-session.json` in its data directory. It is deleted when hosting stops or the app quits. Devices removed from a table that is not resumed move to `table-removed.json` (#190).
 - Editing the title or description of a pull request runs **commitlint** again instead of skipping it. The skip blocked the release pull request until it was closed and reopened (#217).
 
 ## 0.8.0 - 2026-12-28

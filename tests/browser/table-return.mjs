@@ -364,9 +364,17 @@ async function resumeCard() {
   await tab.getByRole("button", { name: "Resume table" }).click();
   await tab.waitForFunction(() => window.resumed);
   assert.equal(await tab.getByText(/closed unexpectedly/).count(), 0);
+  assert.equal(await tab.getByText(/join again by hand/).count(), 0);
+  // The host lost the key that players know it by, so nobody is promised back.
   await tab.evaluate(() =>
-    window.offerAgain({ lastSeen: new Date().toISOString() }),
+    window.offerAgain({
+      lastSeen: new Date().toISOString(),
+      playersReturn: false,
+    }),
   );
+  await tab.getByText(/Players have to join again by hand/).waitFor();
+  assert.equal(await tab.getByText(/come back by themselves/).count(), 0);
+  await shot(tab, "resume-by-hand");
   await tab.getByRole("button", { name: "Don’t resume" }).click();
   await tab.getByText(/closed unexpectedly/).waitFor({ state: "hidden" });
   await tab.close();

@@ -60,6 +60,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
 use tokio::sync::watch;
 
+use crate::identity::HostKey;
 use crate::storage::{AppState, Element, SaveElementInput};
 
 pub use client::SessionInfo;
@@ -74,10 +75,6 @@ pub struct TableState {
     client: Mutex<Option<client::Session>>,
     receiver: receiver::Receiver,
     browser: Mutex<Option<discovery::Browser>>,
-    /// The campaign whose table went down and that the GM chose not to
-    /// resume, and the devices they had taken off it: a new table does not
-    /// let those back by themselves either.
-    sent_away: Mutex<Option<(String, Vec<String>)>>,
 }
 
 struct Host {
@@ -107,6 +104,8 @@ struct Host {
     /// One-tap joins, on while the table is broadcast.
     easy: std::sync::Arc<server::EasyJoin>,
     recovery: std::sync::Arc<recovery::Recovery>,
+    /// Whether devices will know this host again after a restart.
+    recognizable: bool,
     /// Resumed, but on another port than before.
     port_changed: bool,
 }
@@ -143,6 +142,9 @@ pub struct HostStatus {
     pub safety: server::safety::HostSafety,
     /// Whether the table could be resumed after a crash.
     pub resumable: bool,
+    /// Whether players would then come back by themselves. Not when this
+    /// computer has nowhere safe to keep its host key.
+    pub players_return: bool,
     /// Resumed on another port: browsers have to open the new address.
     pub port_changed: bool,
 }
@@ -154,6 +156,8 @@ pub struct GoneTable {
     pub started_at: chrono::DateTime<chrono::Utc>,
     /// When it was last known to be running.
     pub last_seen: chrono::DateTime<chrono::Utc>,
+    /// Whether devices will recognise it and sit back down by themselves.
+    pub players_return: bool,
 }
 
 impl Host {
@@ -182,6 +186,7 @@ impl Host {
             game_rooms: games.rooms,
             safety: server::safety::host_view(&self.safety, &self.safety_rounds),
             resumable: self.recovery.is_kept(),
+            players_return: self.recognizable,
             port_changed: self.port_changed,
         }
     }
@@ -270,7 +275,8 @@ pub async fn table_resume_hosting(
 }
 
 /// The open campaign's table that went down while hosting, if there is one.
-#[tauri::command]
+/// Off the main thread: a key store may take its time.
+#[tauri::command(async)]
 pub fn table_gone(
     app: AppHandle,
     table: State<'_, TableState>,
@@ -284,7 +290,14 @@ pub fn table_gone(
         .map(|saved| GoneTable {
             started_at: saved.started_at,
             last_seen: saved.updated_at,
+            players_return: recognized_as(&saved, HostKey::load_or_create()),
         }))
+}
+
+/// Whether players would take a host with `key` for the one that went down.
+/// They would not when either run had to use a temporary key.
+fn recognized_as(saved: &recovery::SavedTable, key: Result<HostKey, String>) -> bool {
+    key.is_ok_and(|key| proof::HostIdentity::new(key).table(&saved.campaign) == saved.table)
 }
 
 /// The GM would rather not resume it: it is not offered again.
@@ -294,11 +307,11 @@ pub fn table_forget_gone(app: AppHandle, table: State<'_, TableState>) -> Comman
     let host = lock(&table.host)?;
     let campaign = app.state::<AppState>().current_campaign();
     if host.is_none()
-        && let Some(saved) = campaign.and_then(|meta| gone_table(&app, &meta.id))
+        && let Some(campaign) = campaign
         && let Some(file) = session_file(&app)
     {
-        *lock(&table.sent_away)? = Some((saved.campaign, saved.removed));
-        recovery::forget(&file);
+        recovery::decline(&file, &campaign.id, chrono::Utc::now())
+            .map_err(|e| format!("could not keep the list of devices you removed: {e}"))?;
     }
     Ok(())
 }
@@ -330,28 +343,16 @@ async fn host_table(
     if let Some(existing) = lock(&table.host)?.as_ref() {
         return Ok(existing.status());
     }
-    let gone = gone_table(&app, &meta.id);
+    let file = session_file(&app);
+    let now = chrono::Utc::now();
     let (code, port, start) = match how {
         Hosting::Fresh(listed) => {
-            // Whoever the GM had taken off the table that went down stays
-            // off until they join by hand.
-            let removed = match gone {
-                Some(gone) => gone.removed,
-                None => lock(&table.sent_away)?
-                    .as_ref()
-                    .filter(|(campaign, _)| *campaign == meta.id)
-                    .map(|(_, removed)| removed.clone())
-                    .unwrap_or_default(),
-            };
-            let start = recovery::Start {
-                listed,
-                removed,
-                ..Default::default()
-            };
+            let start = recovery::fresh(file.as_deref(), &meta.id, listed, now);
             (join_code(), None, start)
         }
         Hosting::Resumed => {
-            let gone = gone.ok_or("There is no table to resume. Start hosting instead.")?;
+            let gone = gone_table(&app, &meta.id)
+                .ok_or("There is no table to resume. Start hosting instead.")?;
             let start = recovery::Start {
                 listed: gone.listed,
                 guests: gone.guests,
@@ -360,6 +361,9 @@ async fn host_table(
             (gone.code, Some(gone.port), start)
         }
     };
+    if let Some(file) = &file {
+        recovery::make_room(file, &meta.id, now);
+    }
     let broadcast = start.listed;
     let ips = discovery::lan_ipv4_addresses();
     let game_rules = server::games::GameRules::from_meta(&meta.extra);
@@ -368,7 +372,7 @@ async fn host_table(
         code.clone(),
         game_rules,
         server::Resumable {
-            file: session_file(&app),
+            file,
             campaign: meta.id.clone(),
             port,
             start,
@@ -418,12 +422,11 @@ async fn host_table(
         broadcast,
         easy: running.easy,
         recovery: running.recovery,
+        recognizable: running.recognizable,
         port_changed: port.is_some_and(|port| port != running.port),
     };
     // From the start, so a table with only paired devices can be resumed.
-    host.recovery.save();
-    // The new table has it now. Before this, starting could still fail.
-    lock(&table.sent_away)?.take_if(|(campaign, _)| *campaign == meta.id);
+    host.recovery.begin();
     let status = host.status();
     let announcing = announce_to_screens(app.clone(), host.screen.clone(), host.stop.subscribe());
     *lock(&table.host)? = Some(host);

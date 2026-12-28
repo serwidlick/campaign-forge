@@ -78,6 +78,8 @@ If the app or the computer goes down while you host, open the campaign again. It
 
 Chat, minigames, unsent messages, what you were showing and an active pause do not come back. **If the game was paused, check with the table before going on.** TVs and projectors need pairing again.
 
+Players' devices know the table by a key in your computer's credential store. If Campaign Forge can't use that store, as on a Linux desktop without a keyring, the offer says that players have to join again by hand. The join code stays the same.
+
 A device you took off the table is not let back in by itself, before or after a crash. It can still join by hand under the usual rules. The offer lasts 12 hours, and **Stop hosting** or quitting normally leaves nothing to resume.
 
 ## Controlling TVs and projectors
