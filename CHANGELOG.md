@@ -6,14 +6,8 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 ## Unreleased
 
-### Improved
-
-- If the GM's computer changes network while hosting, the Table panel shows the new address and QR code within about ten seconds and says what players need to do.
-- A phone that opened the table at a number address now says when the GM may have changed network, instead of only trying again.
-
 ### Fixed
 
-- A table that could not be announced when hosting started is announced once the network allows it.
 - In the Windows app, characters can be dragged onto a battle map. You can also drag combatants and the scenes of a playlist into order, and drag campaign sources onto a scene. Before, none of these did anything there.
 
 ### For developers
@@ -58,6 +52,8 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - **A TV follows a running scene almost at once.** That goes for turns, token moves, counters, dice, dates, text, what you show or hide, and dragging or zooming a map. Tokens slide to their new square. A part of a map that comes into view can look soft for a moment and turns sharp when you stop. Update the installed TV apps, and reload a TV that uses the browser page. Older ones still work, at the old speed.
 - Battle maps on a TV show the portrait and name of each combatant you tick **Show on screen** in the encounter. **Show all on screen** ticks everyone at once.
 - **Scenes** says how many tokens on a battle map are blank, and why.
+- If the GM's computer changes network while hosting, the Table panel shows the new address and QR code within about ten seconds and says what players need to do.
+- A phone that opened the table at a number address now says when the GM may have changed network, instead of only trying again.
 - Campaigns with many pages open faster.
 - Lists with many portraits load faster.
 - The graph can be used with a keyboard.
@@ -67,6 +63,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - Players' devices receive only the page details meant for them. Before, they also got any the host did not know to be private, such as those added by other programs.
 - Page links open in the player reader and the assistant.
 - The table no longer offers the address of a network adapter that is down.
+- A table that could not be announced when hosting started is announced once the network allows it.
 - The Android player app is now built to work on devices that use 16 KB memory pages.
 - A film or soundtrack no longer gets stuck when a TV, or the preview in **Now playing**, joins it at an unlucky moment.
 - The phone page in a browser shows the turn order of a shared encounter. Without a battle map it showed only the title and any text.
