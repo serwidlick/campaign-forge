@@ -621,10 +621,9 @@ try {
     await rollCard.evaluate((n) => getComputedStyle(n).pointerEvents),
     "none",
   );
-  await tab.waitForTimeout(600);
-  assert.equal(
-    await rollCard.evaluate((n) => getComputedStyle(n).pointerEvents),
-    "auto",
+  await eventually(
+    (n) => getComputedStyle(n).pointerEvents === "auto",
+    await rollCard.elementHandle(),
   );
   await fits("a roll request");
   await shoot("roll");
