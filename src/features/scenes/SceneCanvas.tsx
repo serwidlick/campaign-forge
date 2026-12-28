@@ -28,7 +28,6 @@ import {
   isWidget,
   layout,
   placeholderAction,
-  sourceType,
   videoTracks,
   type Library,
   type Sources,
@@ -43,7 +42,6 @@ interface EditorProps extends CanvasProps, EditorActions {
   compact: boolean;
   add: () => void;
   dragging?: keyof Sources;
-  drop: (x: number, y: number) => void;
   /** The GM notes toggle, first in the row under the canvas. */
   notes?: ReactNode;
 }
@@ -149,21 +147,6 @@ export function SceneCanvas(editor: EditorProps) {
           }}
           onPointerDown={(event) => {
             if (event.target === event.currentTarget) select();
-          }}
-          onDragOver={(event) => {
-            if (event.dataTransfer.types.includes(sourceType)) {
-              event.preventDefault();
-              event.dataTransfer.dropEffect = "copy";
-            }
-          }}
-          onDrop={(event) => {
-            event.preventDefault();
-            if (!event.dataTransfer.types.includes(sourceType)) return;
-            const bounds = event.currentTarget.getBoundingClientRect();
-            editor.drop(
-              (event.clientX - bounds.left) / bounds.width,
-              (event.clientY - bounds.top) / bounds.height,
-            );
           }}
         >
           {!visible.length && (
