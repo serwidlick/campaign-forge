@@ -6,7 +6,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 ## Unreleased
 
-## 0.8.0
+## 0.8.0 - 2026-12-28
 
 ### Before you update
 
