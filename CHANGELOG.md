@@ -6,8 +6,14 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 ## Unreleased
 
+### Improved
+
+- If the GM's computer changes network while hosting, the Table panel shows the new address and QR code within about ten seconds and says what players need to do.
+- A phone that opened the table at a number address now says when the GM may have changed network, instead of only trying again.
+
 ### Fixed
 
+- A table that could not be announced when hosting started is announced once the network allows it.
 - The GM’s page in a browser no longer opens with an error saying “get campaign is only available in the Campaign Forge app”, and reloading it keeps your place at the table instead of joining again.
 
 ### For developers
