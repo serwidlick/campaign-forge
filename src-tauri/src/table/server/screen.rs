@@ -361,6 +361,8 @@ struct Session {
     deadline: Instant,
     token: Option<String>,
     phrase: Option<String>,
+    /// The device waiting for approval that asked without the room code.
+    asked_by: Option<IpAddr>,
     approved_at: u64,
     last_seen: Instant,
     sent: Option<u64>,
@@ -409,6 +411,7 @@ impl Session {
             deadline: now,
             token: None,
             phrase: None,
+            asked_by: None,
             approved_at: 0,
             last_seen: now,
             sent: None,
@@ -498,6 +501,7 @@ impl Session {
         self.last_paint = None;
         self.phase = Phase::Idle;
         self.phrase = None;
+        self.asked_by = None;
         self.lease = None;
         self.clear();
         if let Some(token) = self.token.take() {
@@ -624,12 +628,16 @@ impl Session {
                 self.expired = false;
                 self.advance();
             }
+            (Phase::Pending, Action::Deny) if self.asked_by.is_some() => {
+                self.retire("The GM turned this screen down. To try again, use the room code.");
+            }
             (Phase::Pairing, Action::Cancel) | (Phase::Pending, Action::Deny | Action::Cancel) => {
                 self.retire("Pairing declined. Ask the GM to try again.");
             }
             (Phase::Pending, Action::Allow) => {
                 self.phase = Phase::Connected;
                 self.phrase = None;
+                self.asked_by = None;
                 self.last_seen = now;
                 self.advance();
                 self.approved_at = self.revision;
@@ -669,6 +677,8 @@ pub(in crate::table) struct ScreenHub {
     // Blank, Disconnect and receiver polls never take this lock.
     source_edits: Mutex<()>,
     displays: Mutex<Displays>,
+    /// Whether the GM is waiting for a screen, for the network announcement.
+    connecting: watch::Sender<bool>,
 }
 
 impl ScreenHub {
@@ -679,7 +689,18 @@ impl ScreenHub {
             campaign: (meta.id, meta.path),
             source_edits: Mutex::new(()),
             displays: Mutex::new(Displays::new(Instant::now())),
+            connecting: watch::channel(false).0,
         })
+    }
+
+    /// Whether the GM is waiting for a screen to connect.
+    pub(in crate::table) fn connecting(&self) -> watch::Receiver<bool> {
+        self.connecting.subscribe()
+    }
+
+    /// Ends what has run out of time, when no screen or GM asks for anything.
+    pub(in crate::table) fn expire(&self) {
+        let _ = self.change(|_, _| Ok(()));
     }
 
     #[cfg(test)]
@@ -700,6 +721,7 @@ impl ScreenHub {
                 s.retire(CLOSED_MESSAGE);
                 s.publish();
             }
+            self.connecting.send_replace(false);
         }
     }
 
@@ -735,6 +757,9 @@ impl ScreenHub {
         for screen in &mut displays.slots {
             screen.publish();
         }
+        let connecting = displays.connecting();
+        self.connecting
+            .send_if_modified(|was| std::mem::replace(was, connecting) != connecting);
         result
     }
 
