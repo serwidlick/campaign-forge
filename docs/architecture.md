@@ -61,13 +61,32 @@ For new data, start with the [host output](../src-tauri/src/table/server/screen/
 
 Keep the last approved picture visible while decoding a redraw of the same Show on the same paired TV. Swap it in one paint. A burst of changes shares one 1.5-second deadline. Blank, a different Show or loss of the watch clears the old picture immediately. Keep timers on their original clocks and suspend new gestures until the picture and tool permissions are current. For a new live control, extend the [Now playing browser test](../tests/browser/monitor-continuity.mjs) to check every animation frame while the watch or image is delayed. Checking only the final picture can miss a flash.
 
-Turns and token moves don't replace the picture. [stage.rs](../src-tauri/src/table/share/scene/stage.rs) splits a scene with a battle map or a turn order into a still picture and sprites, and flattens the same pieces for a display that cannot draw them, so both show the same thing. A display that sends `pieces` in its poll downloads the sprites inside the PNG, in a private `cfPc` chunk that other readers skip. [screen-pieces.js](../src-tauri/web/screen-pieces.js) draws them. After that, [the host](../src-tauri/src/table/server/screen/pieces.rs) sends only positions, and any sprite the display lacks. The picture revision, its paint receipt and its lease stay as they are for the TV, so a turn never waits for one and cannot keep a withdrawn picture alive. A GM's app still sees a new revision for every turn, so a tool, an approval or a second press made for the turn before is refused as it always was. Pieces are named by their content: a lost or skipped reply corrects itself on the next poll. Anything that changes the still picture is a new picture, checked and confirmed as before.
-
-A display must never hold what the flattened picture hides. Pixels under a solid layer are cut out of the sprites, a compact turn order sends only the names it shows, and hidden combatants have no sprite or position. Tokens are numbered at random, so a missing number says nothing either. Keep that true for a new kind of layer and extend the [stage tests](../src-tauri/src/table/share/scene/tests/stage.rs).
-
 The [shared tool controller](../src/features/table/screen-tools.ts) owns permission, colour, deadlines and cancellation in Now playing. Map gestures and scene controls share a separate picture proof. A GM can watch one TV, move a shared map on both TVs and send a ping only to the watched TV.
 
 Extend the [display fixture](../tests/fixtures/display-output.json) and [browser checks](../tests/browser/display-parity.mjs) with an expected visible result. Rust checks the fixture against the host output. The browser checks the receiver, both sizes of Now playing and the private player preview. The opt-in Rust test `browser_media_walkthrough` runs two receivers and a joined browser GM against a temporary table.
+
+### Changing a picture that a TV shows
+
+A change to a running Show does not send the picture again. Everything that makes one, a live edit, a turn, a drag, the next day or a saved page, ends in `Session::update_picture` in [pieces.rs](../src-tauri/src/table/server/screen/pieces.rs). It picks the quickest route that is right for each display:
+
+1. **Pieces.** A new turn or a token's move is a few positions, and any sprite the display lacks.
+2. **A change to the still picture.** Anything else in the picture: a counter, dice, a date, text, a layer that is shown, hidden or resized, a dragged map.
+3. **The whole picture**, for a display that can do neither. That is an older app, another film, or a clock that runs over the picture and has to change with it. Lit places on a map also need it when they move.
+
+A new kind of layer gets the second route without any code of its own:
+
+1. Draw it in [scene.rs](../src-tauri/src/table/share/scene.rs) from its scene item and its approved sources, and nothing else. The same input has to give the same pixels, because the host finds a change by comparing two pictures.
+2. Add it to `LAYER_KINDS` in [scenes.rs](../src-tauri/src/storage/scenes.rs). The test [kinds.rs](../src-tauri/src/table/server/live/tests/screens/pictures/pieces/kinds.rs) then fails until you add an example of it. It moves, hides and shows every kind on a TV and in a GM's preview, and fails if one needs a whole picture. Only add to its list of exceptions with a reason.
+3. If the GM can change its value from **Now playing**, add that to `classify` in [change.rs](../src-tauri/src/table/server/screen/change.rs). `Change::Value` draws the picture again from memory and lets the GM press on. `Change::Review` waits until the TV shows it.
+4. Do not send bytes to a display, or replace its picture, in any other way. For something that moves by itself, like a pointer, an effect or a clock, use an overlay with its own small numbers in the poll.
+
+[stage.rs](../src-tauri/src/table/share/scene/stage.rs) splits every scene into a still picture and sprites, and flattens the same pieces for a display that cannot draw them, so both show the same thing. A display that sends `pieces` in its poll downloads the sprites inside the PNG, in a private `cfPc` chunk that other readers skip. [screen-pieces.js](../src-tauri/web/screen-pieces.js) draws them. The picture revision, its paint receipt and its lease stay as they are for the TV, so a change never waits for one and cannot keep a withdrawn picture alive. A GM's app still sees a new revision for every change, so a tool, an approval or a second press made for the one before is refused as it always was. Pieces are named by their content: a lost or skipped reply corrects itself on the next poll.
+
+When the display polls, [change.rs](../src-tauri/src/table/share/scene/change.rs) works out the change from the picture that display confirmed: which map to slide, how far, and the parts that are new. A slow display therefore skips steps instead of falling behind. Maps lie on whole pixels, so a pan moves their pixels by whole numbers. Large parts come at lower quality first, and exact once the picture has rested for a moment. The display never holds a part of the map outside its frame, and gets no change once its own source check is due until that check has passed. One that keeps asking without applying a change gets the whole picture.
+
+A GM's preview asks for the same change with `from`, the name of the picture it shows. The host keeps the last few pictures that previews read, and sends the whole one when it no longer has that name or the change is as large. A preview keeps the GM's own copy of a map on top until it has the picture of where the drag ended.
+
+A display must never hold what the flattened picture hides. Pixels under a solid layer are cut out of the sprites, a compact turn order sends only the names it shows, and hidden combatants have no sprite or position. Tokens are numbered at random, so a missing number says nothing either. Keep that true for a new kind of layer and extend the [stage tests](../src-tauri/src/table/share/scene/tests/stage.rs).
 
 ### Keeping new private data private
 

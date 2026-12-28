@@ -67,7 +67,9 @@ async fn watch_screen_does_not_confirm_paint_and_rejects_stale_assets() {
     let mut after = address.clone();
     after["version"] = first["version"].clone();
     let (shown, confirmed) = tokio::join!(paint(&table, 1, &tv), watch(after));
-    assert_eq!(shown["frame"], first["output"]["frame"]);
+    // A monitor that cannot draw pieces sees each of them as a new picture.
+    let frame = first["output"]["frame"].as_str().unwrap();
+    assert!(frame.starts_with(shown["frame"].as_str().unwrap()));
     assert_eq!(confirmed["confirmed"], true);
     assert_eq!(confirmed["lastPaint"]["revision"], shown["revision"]);
     assert!(confirmed["version"].as_u64() > first["version"].as_u64());
@@ -83,7 +85,7 @@ async fn watch_screen_does_not_confirm_paint_and_rejects_stale_assets() {
     .unwrap();
     let mark = watch(address.clone()).await;
     assert_eq!(mark["output"]["pointer"]["point"], json!([0.27, 0.81]));
-    assert_eq!(mark["output"]["frame"], shown["frame"]);
+    assert_eq!(mark["output"]["frame"], first["output"]["frame"]);
     assert!(mark["version"].as_u64() > confirmed["version"].as_u64());
     assert!(!mark.to_string().contains(png.as_str()));
 
@@ -124,6 +126,7 @@ async fn watch_screen_does_not_confirm_paint_and_rejects_stale_assets() {
 
 #[tokio::test]
 async fn watch_screen_rechecks_gm_authority_and_pairing_after_waiting() {
+    use futures_util::FutureExt;
     let table = plain_table().await;
     let host = &table.served;
     let _tv = pair_display(host, &table.http, &table.origin).await;
@@ -133,14 +136,18 @@ async fn watch_screen_rechecks_gm_authority_and_pairing_after_waiting() {
     let mut input = json!({"playbackRevision":crate::table::PLAYBACK_REVISION, "epoch":status["epoch"], "target":1, "pairingRevision":status["pairingRevision"]});
     let first = performance::gm(&table, &seat.token, "table_watch_screen", input.clone()).await;
     input["version"] = first["version"].clone();
-    let watching = table
-        .http
-        .post(format!("{}/api/gm/call", table.origin))
-        .bearer_auth(&seat.token)
-        .json(&json!({"command":"table_watch_screen","args":{"input":input}}))
-        .send();
-    let revoke = async {
-        tokio::time::sleep(Duration::from_millis(30)).await;
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::AUTHORIZATION,
+        format!("Bearer {}", seat.token).parse().unwrap(),
+    );
+    let who = authed(host, &headers).ok().unwrap();
+    {
+        let args = json!({"input":input.clone()});
+        let mut watching = std::pin::pin!(screen::remote_watch(host.clone(), &headers, who, args));
+        // Every new request reads the role from the registry again, so take
+        // it from the seat only once this one has passed that and waits.
+        assert!(watching.as_mut().now_or_never().is_none());
         host.players
             .lock()
             .unwrap()
@@ -148,9 +155,12 @@ async fn watch_screen_rechecks_gm_authority_and_pairing_after_waiting() {
             .unwrap()
             .gm = false;
         command(host, json!({"action":"blank"})).await.unwrap();
-    };
-    let (answer, _) = tokio::join!(watching, revoke);
-    assert!(!answer.unwrap().status().is_success());
+        let error = watching
+            .await
+            .expect_err("a revoked GM received private status");
+        assert_eq!(error.0, StatusCode::CONFLICT);
+        assert_eq!(error.1, "GM access has been revoked.");
+    }
     command(host, json!({"action":"disconnect"})).await.unwrap();
     let stale = screen::watch_screen(
         host.app.clone(),

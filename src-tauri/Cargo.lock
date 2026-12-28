@@ -628,6 +628,7 @@ dependencies = [
  "axum",
  "axum-server",
  "base64 0.23.1",
+ "campaign-forge-pixels",
  "chrono",
  "core-foundation 0.10.1",
  "ed25519-dalek",
@@ -671,6 +672,10 @@ dependencies = [
  "zbus",
  "zip",
 ]
+
+[[package]]
+name = "campaign-forge-pixels"
+version = "0.1.0"
 
 [[package]]
 name = "cargo-platform"

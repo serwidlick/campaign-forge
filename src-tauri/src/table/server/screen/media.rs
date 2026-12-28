@@ -22,6 +22,8 @@ pub(super) struct Picture {
     pub saved: AtomicBool,
     pub digest: String,
     pub approved_sources: String,
+    /// What it was drawn from, to draw it again while the GM drags a map.
+    pub approved: Arc<share::scene::Approved>,
 }
 
 /// The pixels of a picture.
@@ -62,7 +64,10 @@ impl Staged {
     }
 
     pub(super) fn json(&self) -> Value {
-        json!({"tag":self.tag,"items":share::scene::pieces_json(&self.pieces)})
+        json!({
+            "tag":self.tag,"base":self.stage.base_name(),
+            "items":share::scene::pieces_json(&self.pieces)
+        })
     }
 }
 
@@ -210,6 +215,21 @@ impl Picture {
         (self.png().clone(), false)
     }
 
+    /// What turns a picture that a GM's monitor shows into this one. It is
+    /// the same JSON as a TV gets, except for the numbers.
+    pub(super) fn change_from(&self, shown: &Self) -> Option<Bytes> {
+        let (old, next) = (shown.staged()?, self.staged()?);
+        let mut pieces = next.json();
+        pieces["still"] = share::scene::exact_change(&old.stage, &next.stage)?;
+        let held = old.stage.held(&old.pieces);
+        let fresh = next.stage.pack(next.stage.needs(&next.pieces, &held))?;
+        if let Some(sheet) = fresh.sheet {
+            pieces["fresh"] = sheet;
+        }
+        let change = serde_json::to_vec(&pieces).ok()?;
+        (change.len() <= MAX_IMAGE).then(|| change.into())
+    }
+
     pub(super) fn thumbnail(&self) -> &str {
         match &self.image {
             Image::Flat { thumbnail, .. } => thumbnail,
@@ -271,9 +291,85 @@ impl Picture {
             saved: AtomicBool::new(self.saved.load(Ordering::Relaxed)),
             digest: image.digest(&self.scene, &show).ok()?,
             approved_sources: self.approved_sources.clone(),
+            approved: self.approved.clone(),
             show,
             image,
         })
+    }
+
+    /// The next picture of this Show, drawn from the sources of this one
+    /// without reading them again. The caller has to know that their last
+    /// check still holds. None when this needs a full render.
+    pub(super) fn again(
+        &self,
+        state: &AppState,
+        scene: &Scene,
+        step: Option<&share::scene::Step>,
+    ) -> Option<Self> {
+        if !self.approved.is_current(state) {
+            return None;
+        }
+        let stage = &self.staged()?.stage;
+        let (output, saved) = std::thread::scope(|scope| {
+            let saved = scope.spawn(|| {
+                let saved = scenes::read_scene(state, &scene.id);
+                Some(same_layout(&mut saved.ok()?, scene))
+            });
+            let output = share::scene::render_again(
+                state,
+                [&self.scene, scene],
+                self.show.clone(),
+                step,
+                &self.approved,
+                stage,
+            );
+            Some((output.ok()??, scene.id.is_empty() || saved.join().ok()??))
+        })?;
+        let saved = saved && !scene.id.is_empty();
+        let image = Image::Staged(Staged::new(Arc::new(output.stage?), &output.show));
+        Some(Self {
+            scene: scene.clone(),
+            active_turn: output.active_turn,
+            can_advance_day: output.can_advance_day,
+            date_labels: output.date_labels,
+            turn_rosters: output.turn_rosters,
+            review_required: output.review_required,
+            motion_frame: false,
+            geometry: output.geometry,
+            whole_body: output.whole_body,
+            saved: AtomicBool::new(saved),
+            digest: image.digest(scene, &output.show).ok()?,
+            approved_sources: output.fingerprint,
+            approved: output.approved,
+            show: output.show,
+            image,
+        })
+    }
+
+    /// Whether a TV can turn this picture into the next one by itself. A film
+    /// and a running clock lie on or under the still picture and have to
+    /// change in the same paint.
+    pub(super) fn can_become(&self, next: &Self) -> bool {
+        let clocks = |scene: &Scene| {
+            let shown = |item: &&scenes::SceneItem| !item.hidden && item.kind == "countdown";
+            scene
+                .items
+                .iter()
+                .filter(shown)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        self.scene.id == next.scene.id
+            && self.scene.tracks == next.scene.tracks
+            && clocks(&self.scene) == clocks(&next.scene)
+            && self
+                .staged()
+                .zip(next.staged())
+                .is_some_and(|(old, next)| next.stage.same_kind(&old.stage))
+    }
+
+    pub(super) fn same_sources(&self, other: &Self) -> bool {
+        self.show == other.show && Arc::ptr_eq(&self.approved, &other.approved)
     }
 
     pub(super) fn prepare(state: &AppState, scene: &Scene) -> Result<(Self, bool, String), String> {
@@ -384,6 +480,7 @@ impl Picture {
                 digest,
                 image,
                 approved_sources: output.fingerprint.clone(),
+                approved: output.approved,
             },
             output.whole_body,
             output.fingerprint,

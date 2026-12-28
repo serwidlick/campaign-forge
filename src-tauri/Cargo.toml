@@ -20,6 +20,7 @@ rcgen = "0.14"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+campaign-forge-pixels = { path = "pixels" }
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 tauri-plugin-store = "2"
@@ -93,6 +94,7 @@ zbus = "5"
 # Live editing draws and encodes full HD frames on the host. Keep the
 # renderer and PNG checksums fast in tauri:dev without optimizing the app.
 [profile.dev.package]
+campaign-forge-pixels = { opt-level = 2 }
 tiny-skia = { opt-level = 2 }
 tiny-skia-path = { opt-level = 2 }
 image = { opt-level = 2 }
