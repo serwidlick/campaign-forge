@@ -30,7 +30,7 @@ The **Pause** button is on in every campaign, older ones included. Read [what it
 
 Installers are built on GitHub Actions for Windows, macOS (Apple Silicon) and Linux, plus the Android APK, by the Release workflow. To ship a version:
 
-1. Bump the version in `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock` to the same number, in a pull request to `development`. In `CHANGELOG.md`, rename **Unreleased** to the version and date, such as `## 0.9.0 - 2027-01-31`, and add an empty **Unreleased** above it. The release page and **What’s new** in the app show that section, and CI fails without it.
+1. Bump the version in `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock` to the same number, in a pull request to `development`. Then run `pnpm changelog:release`. It moves the entries in `changelog/` into `CHANGELOG.md` under the version and today's date, such as `## 0.9.0 - 2027-01-31`, and deletes them. Read the new section through and tidy it. The release page and **What’s new** in the app show it, and CI fails without it. A change merged after this step is listed under the next version, so do it last.
 2. Open a pull request from `development` to `master` and merge it with **Squash and merge**.
 3. Tag the promoted commit on `master` and push the tag:
 
