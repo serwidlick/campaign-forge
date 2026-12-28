@@ -15,6 +15,10 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 - A table that could not be announced when hosting started is announced once the network allows it.
 
+### For developers
+
+- Editing the title or description of a pull request runs **commitlint** again instead of skipping it. The skip blocked the release pull request until it was closed and reopened (#217).
+
 ## 0.8.0 - 2026-12-28
 
 ### Before you update
