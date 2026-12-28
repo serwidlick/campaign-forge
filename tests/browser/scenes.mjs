@@ -26,6 +26,7 @@ import { checkSceneVisuals } from "./scene-visuals.mjs";
 import { checkEffectLibrary } from "./effect-library.mjs";
 import { checkCueGroups } from "./cue-groups.mjs";
 import { checkEncounter } from "./encounter.mjs";
+import { checkGmPage } from "./gm-page.mjs";
 
 const { browser, page, button, canvas, open, box, modules, errors } =
   await launchScenes();
@@ -872,6 +873,7 @@ try {
   assert.deepEqual(errors, []);
   await checkMaps(browser);
   await checkMapDrawing(browser);
+  await checkGmPage(browser);
 } catch (e) {
   // Preserve the failing assertion even if the page is mid-navigation.
   try {
