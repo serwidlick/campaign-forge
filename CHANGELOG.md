@@ -22,6 +22,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 - The Android player app is now built to work on devices that use 16 KB memory pages.
 - The phone page in a browser shows the turn order of a shared encounter. Without a battle map it showed only the title and any text.
+- On the desktop app, saying no now stops the action when you are asked about removing every drawing from a map, replacing the image of a map with fog, importing or preparing very large media, downloading from YouTube, or cancelling a media task before you close. Before, the action went ahead without waiting for your answer.
 
 ### For developers
 
