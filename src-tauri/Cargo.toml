@@ -80,7 +80,7 @@ libc = "0.2"
 # Windows: GetDriveTypeW, to tell whether the campaign folder is on a network
 # or removable drive (see watcher.rs). Power requests: see awake.rs.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Power", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Power", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 # macOS: strings for the IOKit power calls (see awake.rs). Tauri has it already.
 [target.'cfg(target_os = "macos")'.dependencies]

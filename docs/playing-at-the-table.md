@@ -76,7 +76,7 @@ The table is announced on the local network with mDNS, the same mechanism printe
 If the hosting computer goes to sleep, every player loses the table until it wakes. **Keep this computer awake while hosting**, in the Table panel, stops it from sleeping by itself for as long as the table runs. It is on by default, and each computer remembers its own choice. The display may still turn off.
 
 - **On a laptop, plug in.** Many Windows laptops ignore the request on battery and sleep a few minutes after their usual time. The panel says **Plug in to keep the table running** while you are on battery.
-- **Closing the lid or choosing Sleep** still puts the computer to sleep.
+- **Closing the lid or choosing Sleep** still puts the computer to sleep. Once you wake it, it stays awake again for as long as you host.
 - If the panel says the computer did not accept the request, turn off automatic sleep in the system's power settings before you play.
 
 ## Controlling TVs and projectors
