@@ -8,7 +8,8 @@ interface Known {
 }
 
 /** How to know a table again on another evening: the campaign's name and
- *  system. Its id on the network and its code are new whenever the GM hosts. */
+ *  system. Its id on the network is new whenever the GM starts the app, and
+ *  its code whenever they host. */
 const mark = ({ name, system }: Known) =>
   JSON.stringify([name, system || null]);
 
