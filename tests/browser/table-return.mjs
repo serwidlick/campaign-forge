@@ -224,6 +224,8 @@ async function midFight(tab, lose) {
   await banner.getByText("You’re up, Ash").waitFor();
   const answer = await lose();
   await banner.waitFor({ state: "hidden" });
+  // On a slow run the first buzz was due before the host was lost.
+  await tab.evaluate(() => (window.buzzes = []));
   await answer();
   await share([NOTE, HERO, fight(2)], true);
   await banner.getByText("You’re up, Ash").waitFor();
