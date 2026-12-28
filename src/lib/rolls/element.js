@@ -2,7 +2,8 @@
  * <table-rolls>: the card for roll requests, which a page keeps along its
  * bottom edge, clear of the bubbles. It takes room of its own instead of
  * covering the page, and never the keyboard: only a press inside it moves
- * the focus.
+ * the focus. While one of its own fields has the focus it sits on top of a
+ * phone's keyboard, which would otherwise cover it.
  *
  * Ordinary light DOM like <table-safety>, so a TV's remote reaches it.
  * Labels and names only ever go in as text.
@@ -66,13 +67,43 @@ export class TableRollsElement extends Base {
     if (!this.#card.isConnected) this.append(this.#news, this.#tab, this.#card);
     this.#resized ??= new ResizeObserver(() => this.#measure());
     this.#resized.observe(this);
+    this.addEventListener("focusin", this.#lift);
+    this.addEventListener("focusout", this.#lift);
+    globalThis.visualViewport?.addEventListener("resize", this.#lift);
+    globalThis.visualViewport?.addEventListener("scroll", this.#lift);
     this.paint();
   }
 
   disconnectedCallback() {
     this.#resized?.disconnect();
+    this.removeEventListener("focusin", this.#lift);
+    this.removeEventListener("focusout", this.#lift);
+    globalThis.visualViewport?.removeEventListener("resize", this.#lift);
+    globalThis.visualViewport?.removeEventListener("scroll", this.#lift);
     document.documentElement.style.removeProperty(INSET);
   }
+
+  /** Android lays its keyboard over the page without making the page any
+   *  shorter, so the card moves up by what is covered. A page zoomed in with
+   *  two fingers is left alone, and so is a field outside the card. */
+  #lift = () => {
+    const view = globalThis.visualViewport;
+    if (!view) return;
+    const field = document.activeElement;
+    const covered =
+      field?.matches("input") && this.contains(field) && view.scale < 1.05
+        ? document.documentElement.clientHeight - view.offsetTop - view.height
+        : 0;
+    const up = Math.max(0, Math.round(covered));
+    this.style.transform = up ? `translateY(${-up}px)` : "";
+    this.#card.style.maxHeight = up ? `min(50dvh, ${view.height}px)` : "";
+    this.#measure();
+    if (!up) return;
+    const { top, bottom } = field.getBoundingClientRect();
+    const card = this.#card.getBoundingClientRect();
+    if (bottom > card.bottom) this.#card.scrollTop += bottom - card.bottom + 10;
+    else if (top < card.top) this.#card.scrollTop -= card.top - top + 10;
+  };
 
   #measure() {
     const root = document.documentElement;

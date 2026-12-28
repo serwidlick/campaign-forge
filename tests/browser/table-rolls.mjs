@@ -199,6 +199,38 @@ async function walk(tab, name, openNote) {
   assert.equal(await total.inputValue(), "71");
   await fits(tab);
   await shot(tab, name + "-typing");
+  // A phone's keyboard lies over the page: the field stays above it, and the
+  // card goes back down with the keyboard.
+  const keyboard = (tall) =>
+    tab.evaluate((tall) => {
+      const view = window.visualViewport;
+      if (tall)
+        Object.defineProperty(view, "height", {
+          configurable: true,
+          value: window.innerHeight - tall,
+        });
+      else delete view.height;
+      view.dispatchEvent(new window.Event("resize"));
+      return window.innerHeight - tall;
+    }, tall);
+  const low = async () => {
+    const { y, height } = await card(tab).boundingBox();
+    return Math.round(y + height);
+  };
+  const rest = await low();
+  const edge = await keyboard(300);
+  const typed = await total.boundingBox();
+  assert.ok(typed.y + typed.height <= edge, "the keyboard covers the field");
+  assert.ok((await low()) <= edge + 1, "the keyboard covers the card");
+  assert.ok(await total.evaluate((n) => n === document.activeElement));
+  await shot(tab, name + "-keyboard");
+  // Typing elsewhere, the card does not come up over that field.
+  await total.evaluate((n) => n.blur());
+  assert.equal(await low(), rest);
+  await total.focus();
+  assert.ok((await low()) <= edge + 1);
+  await keyboard(0);
+  assert.equal(await low(), rest);
   await total.press("Enter");
   let last = (await answers(tab)).at(-1);
   assert.deepEqual(last.reply, { how: "typed", total: 71 });
