@@ -18,18 +18,21 @@ export function PlayerTheories({
   source,
   onOpen,
   onBack,
+  active = true,
 }: {
   source: PlayerSource;
   onOpen: (pageId: string) => void;
   /** Back, when nothing on the board is left to close. */
   onBack: () => void;
+  /** False while a page lies over the board: Back is that page's then. */
+  active?: boolean;
 }) {
   const { theories, elements } = source;
   const now = useTheories(theories);
   const canvas = useRef<CanvasHandle>(null);
   useRemoteBack(() => {
     if (!canvas.current?.back()) onBack();
-  });
+  }, active);
   const rows = now?.board ?? null;
   const board = useMemo(
     () => showBoard(rows ?? NO_CARDS, elements),

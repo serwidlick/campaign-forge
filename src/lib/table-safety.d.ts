@@ -8,6 +8,8 @@ export type SafetyPanel =
   "confirm" | "offline" | "unsure" | "off" | "paused" | "list";
 
 export interface PauseControl {
+  /** The host's latest word; null while it has sent none. */
+  readonly frame: TableChange["safety"] | null;
   panel: SafetyPanel | null;
   online: boolean;
   resumed: boolean;
@@ -58,4 +60,5 @@ export class TableSafety {
 export const safetyWords: {
   PAUSED_TITLE: string;
   PAUSED_GM: string;
+  RESUMED: string;
 };
