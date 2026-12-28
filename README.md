@@ -106,7 +106,7 @@ To report a security problem, see the [security policy](SECURITY.md).
 
 ### Making a release
 
-Installers are built by the [Release workflow](.github/workflows/release.yml) on GitHub Actions for Windows, macOS (Apple Silicon) and Linux, plus the Android APK for players and displays. Include the version bump in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` in a PR to `development`, and give the version its section in `CHANGELOG.md` (see [Changelog entries](#changelog-entries)). Once the release is ready, open a PR from `development` to `master` and merge it with **Squash and merge**: the `master` ruleset allows no other method, and it also requires the branch to be up to date with `master` and every CI job to pass. After it merges, tag the promoted commit on `master`, then merge `origin/master` back into `development` so the next release PR shows only new work. For example, for version `0.5.0`:
+Installers are built by the [Release workflow](.github/workflows/release.yml) on GitHub Actions for Windows, macOS (Apple Silicon) and Linux, plus the Android APK for players and displays. Include the version bump in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` in a PR to `development`, then run `pnpm changelog:release` in the same PR to give the version its section in `CHANGELOG.md` (see [Changelog entries](#changelog-entries)). Once the release is ready, open a PR from `development` to `master` and merge it with **Squash and merge**: the `master` ruleset allows no other method, and it also requires the branch to be up to date with `master` and every CI job to pass. After it merges, tag the promoted commit on `master`, then merge `origin/master` back into `development` so the next release PR shows only new work. For example, for version `0.5.0`:
 
 ```bash
 git fetch origin
@@ -191,12 +191,12 @@ This repo uses [Conventional Commits](https://www.conventionalcommits.org/): `ty
 
 ### Changelog entries
 
-[CHANGELOG.md](CHANGELOG.md) is written for two readers. When either would notice a change, add a line under **Unreleased** in the same pull request:
+The changelog is written for two readers. When either would notice a change, add a file to [changelog/](changelog/README.md) in the same pull request, named after the branch, such as `changelog/fix-table-reconnect.md`. Each pull request has its own file so that they never conflict; do not edit [CHANGELOG.md](CHANGELOG.md) for a change. List the changes under these headings, leaving out the ones you do not need:
 
 - **Before you update**, **New**, **Improved** and **Fixed** are for GMs and players. Say what they can do now or what stopped going wrong, in the words the app uses. Leave out file names, libraries and pull request numbers.
 - **For developers** covers changes to the code, build, file formats or table API that someone working on the app should know, with the pull request number.
 
-Skip changes nobody would notice, such as tests and small refactors, and fixes to something that has not been released yet. At release, **Unreleased** becomes that version, and the Release workflow puts the section on the release page above the install steps and in the update manifest. The app shows the file under **What’s new**, with **For developers** folded.
+Skip changes nobody would notice, such as tests and small refactors, and fixes to something that has not been released yet. `pnpm changelog` prints what the next version will say so far. At release, `pnpm changelog:release` moves the files into `CHANGELOG.md` as that version and deletes them. The Release workflow puts the section on the release page above the install steps and in the update manifest. The app shows `CHANGELOG.md` under **What’s new**, with **For developers** folded.
 
 ## Project layout
 
