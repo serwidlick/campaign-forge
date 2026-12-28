@@ -39,9 +39,18 @@ function seaOf(state, index) {
 }
 
 /** One sea with its title and the tally of its fleet. `fire` makes the
- *  squares not yet fired at into targets. */
-function drawSea(state, index, title, { fire = null, small = false } = {}) {
+ *  squares not yet fired at into targets; `own` says it is the sea of
+ *  whoever is looking. */
+function drawSea(
+  state,
+  index,
+  title,
+  { fire = null, small = false, own = false } = {},
+) {
   const sea = seaOf(state, index);
+  // Without the ships (someone else's sea, mid-game) a square not fired
+  // at may hold one: it is not known to be open water.
+  const known = Array.isArray(state.seas?.[index]?.ships);
   const last = state.last?.seat === index ? state.last.cell : null;
   const grid = el("div", {
     class: "grid sea-grid",
@@ -52,7 +61,13 @@ function drawSea(state, index, title, { fire = null, small = false } = {}) {
   sea.cells.forEach((value, cell) => {
     const ship = sea.ships.has(cell);
     const playable = fire !== null && value === 0;
-    let label = ship ? "your ship" : "open water";
+    let label = !known
+      ? "not fired at"
+      : ship
+        ? own
+          ? "your ship"
+          : "ship"
+        : "open water";
     let text = "";
     if (value === MISS) {
       label = "miss";
@@ -148,7 +163,11 @@ export function render(root, room, ctx) {
     }
     const mine = ready[ctx.seat];
     root.appendChild(
-      el("div", { class: "seas" }, drawSea(state, ctx.seat, "Your fleet")),
+      el(
+        "div",
+        { class: "seas" },
+        drawSea(state, ctx.seat, "Your fleet", { own: true }),
+      ),
     );
     if (mine) {
       root.appendChild(line(`Waiting for ${names[1 - ctx.seat]} to be ready…`));
@@ -195,7 +214,7 @@ export function render(root, room, ctx) {
       drawSea(state, them, owner(names[them]), {
         fire: ctx.canPlay ? (cell) => ctx.move({ cell }) : null,
       }),
-      drawSea(state, ctx.seat, "Your sea", { small: true }),
+      drawSea(state, ctx.seat, "Your sea", { small: true, own: true }),
     );
   } else {
     seas.append(

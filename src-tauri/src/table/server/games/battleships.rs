@@ -199,6 +199,13 @@ impl Game for Battleships {
         self.view_for(None)
     }
 
+    fn awaits(&self) -> Vec<usize> {
+        if self.battle() || self.outcome.is_some() {
+            return Vec::new();
+        }
+        (0..2).filter(|&seat| !self.ready[seat]).collect()
+    }
+
     fn view_for(&self, viewer: Option<usize>) -> Value {
         json!({
             "size": SIZE,

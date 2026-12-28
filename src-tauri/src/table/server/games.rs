@@ -304,6 +304,11 @@ pub trait Game: Send {
     fn view_for(&self, _seat: Option<usize>) -> Value {
         self.view()
     }
+    /// The seats the game waits for while nobody has the turn (those not
+    /// yet ready in Battleships), so they can be called back to it.
+    fn awaits(&self) -> Vec<usize> {
+        Vec::new()
+    }
     /// Whether `seat` is out of a game that goes on without it (no dice
     /// left in Liar's Dice). Such a seat is free to leave and to play
     /// something else; the game is not abandoned when it goes.
@@ -418,6 +423,10 @@ impl Room {
             phase: self.phase,
             turn: self.board.as_ref().and_then(|b| b.turn()),
             outcome: self.outcome.clone(),
+            awaits: match (&self.board, self.phase) {
+                (Some(board), Phase::Playing) if board.turn().is_none() => board.awaits(),
+                _ => Vec::new(),
+            },
             out: self.out(),
             state: self.board.as_ref().map(|b| b.view_for(seat)),
             watching,
@@ -440,6 +449,9 @@ pub struct RoomView {
     pub turn: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<Outcome>,
+    /// Seats a game under way waits for while nobody has the turn.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub awaits: Vec<usize>,
     /// Seats out of a game still under way: free to go and play elsewhere.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub out: Vec<usize>,
@@ -1504,15 +1516,19 @@ pub(crate) mod tests {
             assert!(!ships(Some("guest:c"), seat));
             assert!(!ships(None, seat));
         }
-        // Both set up at once: nobody has the turn until both are ready.
+        // Both set up at once: nobody has the turn until both are ready,
+        // and the room says whom it waits for meanwhile.
         assert_eq!(hub.frame().rooms[0].turn, None);
+        assert_eq!(hub.frame().rooms[0].awaits, vec![0, 1]);
         hub.play("player:b", &room, &json!({"act": "shuffle"}), now(), 3)
             .unwrap();
         hub.play("player:b", &room, &json!({"act": "ready"}), now(), 4)
             .unwrap();
+        assert_eq!(hub.frame().rooms[0].awaits, vec![0]);
         hub.play("player:a", &room, &json!({"act": "ready"}), now(), 5)
             .unwrap();
         assert_eq!(hub.frame().rooms[0].turn, Some(0));
+        assert!(hub.frame().rooms[0].awaits.is_empty());
         assert_eq!(
             hub.play("player:b", &room, &json!({"cell": 0}), now(), 6),
             Err(Refusal::NotYourTurn)

@@ -7,7 +7,8 @@
  * (src-tauri/src/table/server/games.rs). A room is
  * `{ id, game, creator, seats, phase, turn?, outcome?, state?, watching,
  *    seq, updatedAt, out? }`; `seats` are person keys in seat order and
- * `out` the seats a game under way goes on without.
+ * `out` the seats a game under way goes on without; `awaits` are the
+ * seats it waits for while nobody has the turn.
  */
 
 import { mayMessage } from "../presence/messages.js";
@@ -49,10 +50,13 @@ export function holdsSeat(room, you) {
 
 /** Whether `room` waits for `you` to move. */
 export function yourTurn(room, you) {
-  if (!room || room.phase !== "playing" || typeof room.turn !== "number") {
-    return false;
-  }
-  return seatIndex(room, you) === room.turn;
+  if (!room || room.phase !== "playing") return false;
+  const seat = seatIndex(room, you);
+  if (seat < 0) return false;
+  if (typeof room.turn === "number") return seat === room.turn;
+  // Nobody has the turn: the host says whom the game waits for (both
+  // sides setting up in Battleships).
+  return Array.isArray(room.awaits) && room.awaits.includes(seat);
 }
 
 /** How many players a game takes, in words: "2 players", "2–4 players",
@@ -99,7 +103,17 @@ export function roomStatus(room, game, roster, you) {
       return "Ready to start";
     }
     case "playing": {
-      if (typeof room.turn !== "number") return "Playing";
+      if (typeof room.turn !== "number") {
+        const awaited = Array.isArray(room.awaits) ? room.awaits : [];
+        if (awaited.length === 0) return "Playing";
+        if (awaited.some((seat) => room.seats[seat] === you)) {
+          return "Waiting for you";
+        }
+        const names = awaited.map((seat) =>
+          nameOf(roster, room.seats[seat], you),
+        );
+        return `Waiting for ${names.join(" and ")}`;
+      }
       const key = room.seats[room.turn];
       if (key === you) return "Your move";
       return `${nameOf(roster, key, you)} to move`;
