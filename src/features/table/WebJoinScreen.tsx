@@ -11,8 +11,8 @@ import { useTableStore } from "@/stores/table-store";
  * The gate of the `/gm` page a hosting machine serves. There is nothing to
  * type: the browser's own key is the proof, and the table seats this page
  * only when the GM has paired the browser and made that player a GM. It
- * connects on its own; turned away, it says what the GM has to do and
- * offers to try again.
+ * connects on its own as the page opens. Turned away, or back here because
+ * the table was lost, it says why and leaves trying again to the GM.
  */
 export function WebJoinScreen() {
   const joining = useTableStore((s) => s.joining);
@@ -20,11 +20,14 @@ export function WebJoinScreen() {
   const notice = useTableStore((s) => s.notice);
   const join = useTableStore((s) => s.join);
 
-  // One attempt as the page opens; after that the button asks again.
+  // One attempt as the page opens; after that the button asks again. Not
+  // after losing the table: whoever answers here now may not be the GM's
+  // computer, and joining would sign in to it.
   const tried = useRef(false);
   useEffect(() => {
     if (tried.current) return;
     tried.current = true;
+    if (useTableStore.getState().notice !== null) return;
     void join(location.host, "GM");
   }, [join]);
 
