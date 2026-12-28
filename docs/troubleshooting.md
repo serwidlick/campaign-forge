@@ -27,6 +27,8 @@ Notarised builds, when the Apple signing secrets are set up, do not need this.
 
 The machine has more than one network address, and the one in the code is not the Wi-Fi. A VPN such as ProtonVPN, a virtual machine switch or WSL each add an adapter. The hosting panel lists every address and, when there are several, lets you choose which one the code uses; pick the one that looks like your home network, usually 192.168.x.x. Switching the VPN off while hosting also works.
 
+If the computer has moved to another network, a code scanned or photographed earlier holds the old address. The hosting panel follows the change within about ten seconds and says **Your address changed**. Scan the code it shows now. If it says **This computer isn't on a network**, connect to Wi-Fi or a cable first. The table stays open meanwhile.
+
 ## A paired device is asked for the code again
 
 The GM removed the device or the player, the player reinstalled the app or cleared the credential store (which makes a new key), or the campaign folder was restored from a backup made before the pairing. Join with the code once and the GM pairs the device again.
@@ -36,6 +38,12 @@ The GM removed the device or the player, the player reinstalled the app or clear
 The GM's machine stopped answering without ending the table: it went to sleep, changed network, or the app crashed. The player's app keeps trying. Either wait for the GM, or press **Leave table** and join again once the GM is back.
 
 If the GM's computer went to sleep, check **Keep this computer awake while hosting** in its Table panel and plug the laptop in: on battery, many go to sleep anyway. Closing the lid always ends in sleep unless the system's own settings say otherwise. See [Keep the computer awake](playing-at-the-table.md#keep-the-computer-awake).
+
+If the GM moved to another network, such as a phone hotspot, the player's device has to join that network too. Then:
+
+- **In the app**, press **Leave table** and join again. The app keeps trying the address it joined with and does not look for the new one yet.
+- **In a browser at `forge.local`**, wait. The page reconnects when the name points to the new address.
+- **In a browser at a number address**, such as `192.168.1.20`, scan the new code or open `forge.local`. The page says so after 30 seconds. The browser counts as a new device there, so the GM may have to pair it again.
 
 If it is only one phone that keeps dropping out, its screen probably locked. In the Android app, tick [**Keep the screen on at the table**](playing-at-the-table.md#phones-and-tablets). In a browser, set a longer screen timeout on the phone.
 

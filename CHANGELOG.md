@@ -11,6 +11,15 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - The computer that hosts a table no longer goes to sleep by itself while it hosts. On battery many laptops still do, so the **Table** panel reminds you to plug in. Untick **Keep this computer awake while hosting** to go back.
 - The Android app can keep a player's screen on while they sit at a table, so they don't miss a turn or a roll request. Press the gear beside **Leave table** and tick **Keep the screen on at the table**. It is off until then, because it uses more battery.
 
+### Improved
+
+- If the GM's computer changes network while hosting, the Table panel shows the new address and QR code within about ten seconds and says what players need to do.
+- A phone that opened the table at a number address now says when the GM may have changed network, instead of only trying again.
+
+### Fixed
+
+- A table that could not be announced when hosting started is announced once the network allows it.
+
 ### For developers
 
 - `src-tauri/src/awake.rs` holds the request to stay awake for as long as the `Host` lives, and `HostStatus` reports it as `awake`. Linux builds now depend on `zbus` directly, and macOS builds on `core-foundation`; both were already in the tree (#192).
