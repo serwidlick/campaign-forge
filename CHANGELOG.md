@@ -15,17 +15,20 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - Battle maps on a TV show each combatant’s portrait and name instead of one letter, once you tick **Show on screen** in the encounter. **Show all on screen** ticks everyone at once. Combatants you ticked before get theirs as soon as you update, so check older encounters first. An alias such as “Hooded figure” keeps the portrait hidden.
 - **Scenes** says how many tokens on a battle map are blank, and why.
 - **Turns and token moves appear on a TV almost at once**, and tokens slide to their new square. Pressing **Next turn** several times no longer leaves the TV catching up. Update the installed TV apps, and reload a TV that uses the browser page. Older ones still work, at the old speed.
+- **Dragging or zooming a map from Now playing moves it on the TV as you go**, instead of a few times a second. The part that comes into view can look soft for a moment and turns sharp when you stop. This needs the same TV update.
 - Battle maps with portraits update faster on a TV when the campaign has many imported pictures, films or sounds.
 - Campaigns with many pages open faster.
 
 ### Fixed
 
 - The Android player app is now built to work on devices that use 16 KB memory pages.
+- A film or soundtrack no longer gets stuck when a TV, or the preview in **Now playing**, joins it at an unlucky moment.
 - The phone page in a browser shows the turn order of a shared encounter. Without a battle map it showed only the title and any text.
 
 ### For developers
 
-- A picture with a battle map or a turn order is split into a still picture and small sprites. A display that says it can draw them gets a turn or a move as positions in its next poll, under the same picture revision. See [Changing what players see](https://github.com/serwidlick/campaign-forge/blob/development/docs/architecture.md#changing-what-players-see).
+- A map that is dragged or zoomed live is sent to a display as a shift and the parts that are new, worked out against the picture that display confirmed. Maps are drawn on whole pixels, with a dedicated scaling routine on several threads.
+- A picture with a map or a turn order is split into a still picture and small sprites. A display that says it can draw them gets a turn or a move as positions in its next poll, under the same picture revision. See [Changing what players see](https://github.com/serwidlick/campaign-forge/blob/development/docs/architecture.md#changing-what-players-see).
 
 ## 0.8.0
 

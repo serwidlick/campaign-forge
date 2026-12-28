@@ -41,8 +41,8 @@ async function pair(target, viewport, reduce) {
     const picture = document.querySelector("#picture");
     window.framesShown = [];
     new MutationObserver(() => {
-      const img = picture.querySelector("img");
-      if (img) window.framesShown.push(img.getAnimations().length);
+      const shown = picture.querySelector("img, canvas");
+      if (shown) window.framesShown.push(shown.getAnimations().length);
     }).observe(picture, { childList: true });
     // A successful final receipt alone would miss a flash of the idle view
     // or a removed picture during a retry. Observe swaps between paints too.
@@ -95,6 +95,16 @@ async function centre(page) {
     return Array.from(ctx.getImageData(0, 0, 1, 1).data).slice(0, 3);
   });
 }
+// A TV that slides its own map follows a moment after the GM's reply.
+async function reaches(page, colour) {
+  const until = performance.now() + 5000;
+  let now;
+  do {
+    now = await centre(page);
+    if (String(now) === String(colour)) return;
+  } while (performance.now() < until);
+  assert.deepEqual(now, colour);
+}
 
 try {
   const left = await pair(1, { width: 1280, height: 720 }, false);
@@ -135,11 +145,10 @@ try {
   await saveMarks();
   const hidden = await receipt(1, "showing");
   assert.deepEqual(await centre(left), [255, 0, 0]);
-  const before = await left.evaluate(() => ({
-    count: window.framesShown.length,
-    gaps: window.pictureGaps,
-    image: document.querySelector("#picture img").currentSrc,
-  }));
+  const before = await left.evaluate(() => {
+    window.pictureBefore = document.querySelector("#picture > *");
+    return { count: window.framesShown.length, gaps: window.pictureGaps };
+  });
   const held = [];
   const frameUrl = origin + "/api/screen/v3/frame";
   let firstSave;
@@ -155,8 +164,8 @@ try {
       // synchronously so Playwright cannot wait for a missing image to return.
       held.push(
         await left.evaluate(() => {
-          const img = document.querySelector("#picture img");
-          return img?.checkVisibility() ? img.currentSrc : null;
+          const shown = document.querySelector("#picture > *");
+          return shown === window.pictureBefore && shown.checkVisibility();
         }),
       );
       await route.continue();
@@ -177,7 +186,7 @@ try {
   await Promise.all([painted, firstSave]);
   assert.deepEqual(confirmations, [409, 409, 200]);
   const shared = await receipt(1, "showing");
-  assert.deepEqual(held, [before.image, before.image]);
+  assert.deepEqual(held, [true, true]);
   assert.equal(await left.evaluate(() => window.pictureGaps), before.gaps);
   assert.equal(shared.pairingRevision, hidden.pairingRevision);
   assert.equal(shared.sceneId, hidden.sceneId);
@@ -352,11 +361,71 @@ try {
   );
   assert.equal(moved.motionFrame, false);
   assert.equal(moved.display, "showing");
-  for (const page of [left, right])
-    assert.deepEqual(await centre(page), [0, 0, 255]);
+  for (const page of [left, right]) await reaches(page, [0, 0, 255]);
 
-  // Cut the browser connection mid-pan after decode and before the host
-  // confirms the next frame. Blank must win over that in-flight revision.
+  // Drag back and forth as the app does, without waiting for a TV. Both keep
+  // the picture they confirmed, and end on what a new one would show.
+  const kept = await left.evaluate(() => {
+    window.pictureBefore = document.querySelector("#picture > *");
+    return window.framesShown.length;
+  });
+  const dragScene = both.live;
+  let drag = moved;
+  for (let step = 1; step <= 30; step++) {
+    const x = 0.55 + 0.2 * Math.cos(step / 5);
+    dragScene.items[0].view.center = [step === 30 ? 0.35 : x, 0.5];
+    drag = await send(
+      "updateLive",
+      0,
+      { proof: drag.liveProof, scene: dragScene, moving: step < 30 },
+      drag,
+    );
+    assert.equal(drag.display, "showing");
+  }
+  for (const page of [left, right]) await reaches(page, [255, 0, 0]);
+  assert.ok(
+    await left.evaluate(
+      () => document.querySelector("#picture > *") === window.pictureBefore,
+    ),
+    "a drag must not replace the picture",
+  );
+  assert.equal(await left.evaluate(() => window.framesShown.length), kept);
+  // The soft parts are exact once the map has rested. Reload to compare.
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  const pixels = () =>
+    left.locator("#picture > *").evaluate((shown) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = shown.naturalWidth;
+      canvas.height = shown.naturalHeight;
+      const context = canvas.getContext("2d");
+      context.drawImage(shown, 0, 0);
+      const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+      return Array.from(data.filter((_, i) => i % 4 === (i >> 2) % 3));
+    });
+  const slid = await pixels();
+  await left.route(
+    "**/api/screen/v3/poll",
+    async (route) => {
+      // Lose the receipt once, as a TV does that cannot follow a change.
+      const body = { ...route.request().postDataJSON(), ack: null };
+      await route.continue({ postData: JSON.stringify(body) });
+    },
+    { times: 1 },
+  );
+  await left.waitForFunction(
+    () => document.querySelector("#picture > *") !== window.pictureBefore,
+  );
+  const whole = await pixels();
+  assert.equal(slid.length, whole.length);
+  const furthest = slid.reduce(
+    (most, value, i) => Math.max(most, Math.abs(value - whole[i])),
+    0,
+  );
+  assert.ok(furthest <= 3, "a slid map is off by " + furthest);
+  await receipt(1, "showing");
+
+  // Cut the browser connection after decode and before the host confirms
+  // the next frame, which a map of another size needs. Blank must win over that in-flight revision.
   const next = await send("editLive", 1);
   const pictures = await left.evaluate(() => window.framesShown.length);
   await left.route(
@@ -368,7 +437,7 @@ try {
     },
     { times: 1 },
   );
-  next.live.items[0].view.center = [0.35, 0.5];
+  next.live.items[0].rect = [0, 0, 0.9, 1];
   const cancelled = send(
     "updateLive",
     1,
@@ -381,7 +450,7 @@ try {
   await left.locator("#picture").waitFor({ state: "hidden" });
   await send("blank", 1);
   assert.equal(await cancelled, true);
-  assert.deepEqual(await centre(right), [0, 0, 255]);
+  assert.deepEqual(await centre(right), [255, 0, 0]);
   await left.context().setOffline(false);
   await receipt(1, "blank");
   await left.locator("#idle").waitFor();

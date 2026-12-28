@@ -1047,6 +1047,7 @@ test("turns and moves keep the confirmed picture, its receipt and its lease", as
   const body = tv.calls.at(-1).body;
   assert.equal(body.ack, picture.revision);
   assert.equal(body.pieces, pieceLayout.tag);
+  assert.equal(body.still, 0);
 
   for (const [turn, tag] of [
     "fedcba9876543210",
@@ -1067,7 +1068,21 @@ test("turns and moves keep the confirmed picture, its receipt and its lease", as
     assert.equal(tv.picture.children[0], image);
     assert.equal(tv.picture.hidden, false);
   }
-  // Turns alone cannot keep a picture on the TV.
+  // A dragged map changes the picture under them in the same way.
+  await tv.calls.at(-1).respond({
+    state: "pieces",
+    revision: picture.revision,
+    pieces: {
+      tag: "2222222222222222",
+      items: [[7, 80, 10, 1]],
+      still: { from: 0, to: 9, shift: [[0, 0, 800, 900, -10, 0]], patches: [] },
+    },
+  });
+  await settled();
+  assert.equal(tv.calls.at(-1).body.still, 9);
+  assert.equal(tv.calls.at(-1).body.ack, picture.revision);
+  assert.equal(tv.picture.children[0], image);
+  // Turns and drags alone cannot keep a picture on the TV.
   tv.advance(3001);
   assert.equal(tv.picture.hidden, true);
 });
@@ -1145,8 +1160,10 @@ function piecesMonitor({ supported = true, read } = {}) {
     settled,
     state: () => state,
     // The status can name a new turn before the watch delivers it.
-    async turn(revision, tag, items, known = revision) {
-      const data = { ...picture, revision, pieces: { tag, items } };
+    async turn(revision, tag, items, known = revision, drag = {}) {
+      const { base, ...rest } = drag;
+      const pieces = { tag, items, base };
+      const data = { ...picture, revision, pieces, ...rest };
       monitor.update(data, undefined, {
         presentation: "show",
         revision: known,
@@ -1227,6 +1244,50 @@ test("a monitor waits for a save before reading a piece it does not have", async
   await view.settled();
   assert.equal(view.reads.length, count);
   assert.equal(view.tv.picture.hidden, false);
+  view.monitor.dispose();
+});
+
+test("a monitor reads a dragged map once it rests, or now and then", async () => {
+  let count = 0;
+  const view = piecesMonitor({
+    read: async (revision) => ({
+      ...pieceLayout,
+      tag: "tag-" + revision,
+      base: "map-" + revision,
+    }),
+  });
+  const step = async (revision) => {
+    const drag = { base: "map-" + revision, cameraOnly: true };
+    await view.turn(
+      revision,
+      "tag-" + revision,
+      pieceLayout.items,
+      revision,
+      drag,
+    );
+  };
+  await step(4);
+  view.tv.advance(1000);
+  // One move of the map is read at once.
+  await step(5);
+  assert.equal(view.reads.length, 2);
+  view.tv.advance(1000);
+  for (let revision = 6; revision < 40; revision++) {
+    await step(revision);
+    view.tv.advance(50);
+    await view.settled();
+    assert.equal(view.tv.picture.hidden, false);
+  }
+  // Far fewer than one for each step, but the picture never gets old.
+  count = view.reads.length;
+  assert.ok(count > 3 && count < 10, String(count));
+  for (let i = 0; i < 4; i++) {
+    view.tv.advance(200);
+    await view.settled();
+  }
+  assert.equal(view.reads.at(-1).revision, 39);
+  assert.ok(view.reads.length <= count + 2);
+  assert.equal(view.state(), "ready");
   view.monitor.dispose();
 });
 

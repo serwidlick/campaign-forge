@@ -2,6 +2,8 @@
 //! keeps the picture it confirmed. Every other screen gets new pictures.
 use super::*;
 
+mod drags;
+
 const CHUNK: &[u8] = b"cfPc";
 
 fn has_pieces(png: &[u8]) -> bool {
@@ -16,8 +18,12 @@ fn layout(png: &[u8]) -> Value {
 
 /// `shown` names the pieces on the TV, as a page that can draw them reports.
 async fn poll(table: &Table, tv: &str, ack: &Value, shown: &str) -> Value {
+    poll_still(table, tv, ack, shown, 0).await
+}
+
+async fn poll_still(table: &Table, tv: &str, ack: &Value, shown: &str, still: u64) -> Value {
     let body = json!({
-        "pages":1,"dimensions":[1280,720],"ack":ack,"pieces":shown,"pointerSeq":0,
+        "pages":1,"dimensions":[1280,720],"ack":ack,"pieces":shown,"still":still,"pointerSeq":0,
         "visualSeq":0,"visualLayers":[]
     });
     read(request(&table.http, &table.origin, "poll", tv, body).await).await
@@ -257,7 +263,7 @@ async fn a_turn_keeps_the_timer_and_ends_every_other_grant() {
     table.pair(&gm.token, "Author", true);
     let marks = async |ack: &Value, shown: &str, seq: u64| {
         let body = json!({
-            "pages":1,"dimensions":[1280,720],"ack":ack,"pieces":shown,"pointerSeq":seq,
+            "pages":1,"dimensions":[1280,720],"ack":ack,"pieces":shown,"still":0,"pointerSeq":seq,
             "visualSeq":0,"visualLayers":[],"tableMarks":true
         });
         read(request(&table.http, &table.origin, "poll", &tv, body).await).await
@@ -445,5 +451,19 @@ async fn a_monitor_follows_the_pieces_and_an_older_app_reads_new_pictures() {
         assert!(now["revision"].as_u64() > before["revision"].as_u64());
         assert_eq!(now["keepVisuals"], true);
     }
+    // A drag tells a monitor that the map under its pieces is another one.
+    assert_eq!(next["pieces"]["base"], layout(&bundle)["base"]);
+    let live = edit(&table).await;
+    let mut scene = live["live"].clone();
+    scene["items"][0]["view"] = json!({"center":[0.4,0.5],"zoom":2.0});
+    let mut input = turn(&live, &scene, "next");
+    input.as_object_mut().unwrap().remove("sceneStep");
+    command(host, input).await.unwrap();
+    let dragged = watch(true).await;
+    assert_eq!(dragged["frame"], new["frame"]);
+    assert_eq!(dragged["cameraOnly"], true);
+    assert_ne!(dragged["pieces"]["base"], next["pieces"]["base"]);
+    let bundle = read(&dragged, true).await;
+    assert_eq!(layout(&bundle)["base"], dragged["pieces"]["base"]);
     table.close().await;
 }

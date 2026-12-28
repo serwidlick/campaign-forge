@@ -67,9 +67,9 @@ impl Output {
     }
 
     // A GM's monitor treats new pieces as any other redraw of this Show.
-    pub(super) fn swap(&mut self, keep_visuals: bool) {
+    pub(super) fn swap(&mut self, keep_visuals: bool, camera_only: bool) {
         self.keep_visuals = keep_visuals;
-        self.camera_only = false;
+        self.camera_only = camera_only;
         self.source_changed();
     }
 

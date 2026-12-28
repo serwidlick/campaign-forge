@@ -578,6 +578,7 @@ pub(super) fn picture_fixture() -> Presentation {
             saved: true.into(),
             digest: String::new(),
             approved_sources: String::new(),
+            approved: Default::default(),
         })),
         source: None,
         fingerprint: String::new(),

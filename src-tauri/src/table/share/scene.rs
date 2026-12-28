@@ -7,7 +7,7 @@ use base64::prelude::*;
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tiny_skia::Transform;
+use tiny_skia::{Pixmap, PixmapPaint, Transform};
 
 use crate::storage::{
     AppState, Element, ElementMeta, Extra,
@@ -45,6 +45,8 @@ mod initiative;
 pub(crate) use initiative::TurnOrder;
 mod show;
 pub(crate) use show::{ShowState, Step};
+mod change;
+pub(crate) use change::Shown;
 mod stage;
 pub(crate) use stage::{Fresh, Op, Stage, json as pieces_json};
 mod tokens;
@@ -101,6 +103,7 @@ pub(crate) struct Rendered {
     pub png: Vec<u8>,
     pub fingerprint: String,
     pub whole_body: bool,
+    pub approved: Arc<Approved>,
 }
 
 /// The picture on the screen now. Its tokens keep their numbers, and with
@@ -109,6 +112,27 @@ pub(crate) struct Rendered {
 pub(crate) struct Previous<'a> {
     pub stage: &'a Stage,
     pub geometry: Option<&'a Geometry>,
+}
+
+/// Every page and picture that one checked render was made from. The same
+/// layers can be drawn again from it without reading a file, for as long as
+/// the caller knows that check still holds.
+#[cfg_attr(test, derive(Default))]
+pub(crate) struct Approved {
+    sources: Sources,
+    reads: FrameReads,
+}
+
+impl Approved {
+    /// The version of the campaign that these were read from.
+    pub(crate) fn version(&self) -> u64 {
+        self.sources.epoch
+    }
+
+    /// The campaign has not changed since these were read.
+    pub(crate) fn is_current(&self, state: &AppState) -> bool {
+        self.sources.epoch == state.version()
+    }
 }
 
 const DUPLICATE: &str = "Reconcile duplicate copies of this page or its references first.";
@@ -163,6 +187,7 @@ struct AssetReference {
 
 /// None denotes a duplicate ID. Keep only the metadata needed for permission
 /// checks and the selected sources. Never index a conflict by picking a winner.
+#[cfg_attr(test, derive(Default))]
 struct Sources {
     epoch: u64,
     pages: HashMap<String, Option<(String, bool)>>,
@@ -667,28 +692,16 @@ pub(crate) fn render_show(
     let begin = std::time::Instant::now();
     let overlay = !scene.still && scene.visible_videos().next().is_some();
     let sources = scene_sources(state, scene, None)?;
+    let mut reads = FrameReads::default();
     show.prepare(&sources, scene, step)?;
     let can_advance_day = scene
         .items
         .iter()
         .any(|item| !item.hidden && !item.locked && item.kind == "date")
         && sources.next_day(show.day()).is_some();
-    let finish = |show, resolved: Resolved| {
-        Ok::<_, RenderError>(Rendered {
-            show,
-            can_advance_day,
-            date_labels: resolved.date_labels,
-            turn_rosters: resolved.turn_rosters,
-            review_required: resolved.review_required,
-            active_turn: resolved.active_turn,
-            geometry: resolved.geometry,
-            fingerprint: scene_proof(resolved.hash, scene)?,
-            whole_body: resolved.whole_body,
-            stage: None,
-            thumbnail: Vec::new(),
-            video_poster: None,
-            png: Vec::new(),
-        })
+    let finish = |show, resolved, sources, reads| {
+        let approved = Arc::new(Approved { sources, reads });
+        rendered(scene, show, can_advance_day, resolved, approved)
     };
     // A turn or a move leaves the map and the other layers as they were.
     // Check every one of them again, but draw only the pieces.
@@ -704,9 +717,9 @@ pub(crate) fn render_show(
             size: raster::canvas_size(scene.canvas, 1.),
             previous: geometry,
         };
-        let resolved = resolve_with(state, scene, paint, &sources, order, &show)?;
+        let resolved = resolve_with(state, scene, paint, &sources, order, &show, &mut reads)?;
         if old.matches(stage.finished_key()) {
-            let mut output = finish(show, resolved)?;
+            let mut output = finish(show, resolved, sources, reads)?;
             output.stage = Some(stage.on(old.base.clone()));
             return Ok(output);
         }
@@ -720,8 +733,8 @@ pub(crate) fn render_show(
         stage: &mut stage,
         canvas: &mut canvas,
     };
-    let resolved = resolve_with(state, scene, paint, &sources, order, &show)?;
-    let mut output = finish(show, resolved)?;
+    let resolved = resolve_with(state, scene, paint, &sources, order, &show, &mut reads)?;
+    let mut output = finish(show, resolved, sources, reads)?;
     #[cfg(test)]
     let encoding = {
         timings::RENDER.store(
@@ -761,6 +774,79 @@ pub(crate) fn render_show(
         std::sync::atomic::Ordering::Relaxed,
     );
     Ok(output)
+}
+
+fn rendered(
+    scene: &Scene,
+    show: ShowState,
+    can_advance_day: bool,
+    resolved: Resolved,
+    approved: Arc<Approved>,
+) -> Result<Rendered, RenderError> {
+    Ok(Rendered {
+        show,
+        can_advance_day,
+        date_labels: resolved.date_labels,
+        turn_rosters: resolved.turn_rosters,
+        review_required: resolved.review_required,
+        active_turn: resolved.active_turn,
+        geometry: resolved.geometry,
+        fingerprint: scene_proof(resolved.hash, scene)?,
+        whole_body: resolved.whole_body,
+        approved,
+        stage: None,
+        thumbnail: Vec::new(),
+        video_poster: None,
+        png: Vec::new(),
+    })
+}
+
+/// Draw a picture again after only its maps moved, from what the last render
+/// had checked. It reads no file, so the caller has to know that nothing has
+/// changed since. None for a picture that is not kept in pieces.
+pub(crate) fn render_moved(
+    state: &AppState,
+    scene: &Scene,
+    show: &ShowState,
+    can_advance_day: bool,
+    approved: &Arc<Approved>,
+    previous: &Stage,
+) -> Result<Option<Rendered>, RenderError> {
+    scenes::validate(scene)?;
+    if scene.still {
+        return Ok(None);
+    }
+    let mut canvas = raster::canvas(scene.canvas)?;
+    if previous.is_overlay() {
+        canvas.data_mut().fill(0);
+    }
+    let mut stage = stage::Builder::new(Some(previous), show);
+    let paint = Paint::Full {
+        stage: &mut stage,
+        canvas: &mut canvas,
+    };
+    let resolved = resolve_with(
+        state,
+        scene,
+        paint,
+        &approved.sources,
+        TurnOrder::OnScreen,
+        show,
+        &mut approved.reads.again(),
+    )?;
+    if stage.is_empty() {
+        return Ok(None);
+    }
+    let mut output = rendered(
+        scene,
+        show.clone(),
+        can_advance_day,
+        resolved,
+        approved.clone(),
+    )?;
+    let base = previous.base.moved(stage.finished_key(), canvas);
+    output.stage = Some(stage.on(base));
+    Ok(Some(output))
 }
 
 impl Rendered {
@@ -809,6 +895,7 @@ fn resolve(
         &sources,
         TurnOrder::RequireNames,
         &show,
+        &mut FrameReads::default(),
     )?;
     if !stage.is_empty() {
         let base = stage::Base::new(None, canvas.clone(), false, None, None);
@@ -967,6 +1054,7 @@ fn resolve_sources(
         &scene_sources(state, scene, previous)?,
         TurnOrder::OnScreen,
         &ShowState::default(),
+        &mut FrameReads::default(),
     )
 }
 
@@ -993,6 +1081,7 @@ pub(crate) fn prior_to_calendar_edit(
         &sources,
         TurnOrder::OnScreen,
         &ShowState::default(),
+        &mut FrameReads::default(),
     )
     .is_ok_and(|resolved| scene_proof(resolved.hash, scene).is_ok_and(|current| current == proof))
 }
@@ -1004,6 +1093,7 @@ fn resolve_with(
     sources: &Sources,
     order: TurnOrder,
     show: &ShowState,
+    reads: &mut FrameReads,
 ) -> Result<Resolved, RenderError> {
     let mut hash = Sha256::new();
     let mut reviewed = Sha256::new();
@@ -1040,7 +1130,6 @@ fn resolve_with(
     if scene.still {
         posters(state, scene, canvas.as_deref_mut(), Some(&mut hash))?;
     }
-    let mut reads = FrameReads::default();
     let mut inputs = HashMap::new();
     let mut whole_body = false;
     // Countdown digits are a live overlay. Flatten their mattes above the
@@ -1170,7 +1259,7 @@ fn resolve_with(
             }
             "battle" => {
                 let (map, board) = sources
-                    .battle(state, item, &mut hash, stage.is_some())
+                    .battle(state, item, &mut hash, stage.is_some(), reads)
                     .map_err(String::from)?;
                 geometry.token_pages.extend(board.pages());
                 if let Some(stage) = stage.as_deref_mut() {
@@ -1189,7 +1278,7 @@ fn resolve_with(
                         map,
                         MapAnnotations::default(),
                         &mut own,
-                        &mut reads,
+                        reads,
                     )
                     .and_then(|picture| {
                         bind_layer(own, &mut hash, stage.as_deref_mut());
@@ -1206,6 +1295,9 @@ fn resolve_with(
                             }
                             raster::placement(size, item, board.natural_size())
                         };
+                        if let Some(stage) = stage.as_deref_mut() {
+                            stage.camera(&item.id, frame[1], transform);
+                        }
                         moving = Some(Moving::Tokens(board, transform));
                         Ok(())
                     })
@@ -1243,7 +1335,7 @@ fn resolve_with(
                 }
                 let mut own = Sha256::new();
                 sources
-                    .picture(state, item, &mut own, &mut reads)
+                    .picture(state, item, &mut own, reads)
                     .and_then(|picture| {
                         bind_layer(own, &mut hash, stage.as_deref_mut());
                         if let Some(t) = tile.as_mut() {
@@ -1259,6 +1351,11 @@ fn resolve_with(
                                 && annotations.is_empty();
                             let transform = t.picture(item, &source, annotations)?;
                             projection = plain_map.then_some(transform);
+                            if item.kind == "map"
+                                && let Some(stage) = stage.as_deref_mut()
+                            {
+                                stage.camera(&item.id, frame[1], transform);
+                            }
                         } else {
                             picture.check_or_collect(sources, state, &mut inputs)?;
                             picture.annotations?;
@@ -1446,13 +1543,25 @@ struct CheckedImage {
 /// Each owner has a single source and import policy in this resolution.
 /// Layer-specific permissions, annotations and framing remain independent.
 /// A delivery, renewal or post-render check always starts with a new set.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct FrameReads {
     bytes: usize,
     images: HashMap<[u8; 32], CheckedImage>,
+    /// Portraits on tokens that passed the same checks, by their path.
+    faces: HashMap<String, tokens::Face>,
+    /// These are from an approved render. Do not compare them again with
+    /// the protected files of the campaign.
+    approved: bool,
 }
 
 impl FrameReads {
+    fn again(&self) -> Self {
+        Self {
+            approved: true,
+            ..self.clone()
+        }
+    }
+
     fn read(
         &mut self,
         state: &AppState,
@@ -1488,6 +1597,7 @@ struct Picture<'a> {
     bytes: Arc<Vec<u8>>,
     digest: [u8; 32],
     annotations: Result<Annotations<'a>, String>,
+    approved: bool,
     /// What the GM drew on a map, as part of its picture. A battle layer has
     /// none here: its board draws them over the grid.
     drawings: Vec<drawing::Shape>,
@@ -1515,9 +1625,11 @@ impl Picture<'_> {
         sources: &Sources,
         state: &AppState,
     ) -> Result<std::sync::Arc<tiny_skia::Pixmap>, String> {
-        sources.check_aliases(state, &[self.bytes.len()], self.selected, |digest| {
-            digest == self.digest
-        })?;
+        if !self.approved {
+            sources.check_aliases(state, &[self.bytes.len()], self.selected, |digest| {
+                digest == self.digest
+            })?;
+        }
         if let Some((_, mask, size)) = &self.mask {
             let mut proof = Sha256::new();
             bind(&mut proof, &(mask, size, &self.drawings))?;
@@ -1629,6 +1741,7 @@ impl Sources {
                 bytes,
                 digest,
                 annotations,
+                approved: reads.approved,
                 drawings: Vec::new(),
             })
         };
@@ -1678,14 +1791,16 @@ pub(crate) fn inspect_layer(
     let sources = Sources::read(state, None, &selected)?;
     let output = match item.kind.as_str() {
         "battle" => {
-            let (map, board) = sources.battle(state, item, &mut Sha256::new(), !check_only)?;
+            let mut reads = FrameReads::default();
+            let (map, board) =
+                sources.battle(state, item, &mut Sha256::new(), !check_only, &mut reads)?;
             let picture = sources.artwork(
                 state,
                 "map",
                 map,
                 MapAnnotations::default(),
                 &mut Sha256::new(),
-                &mut FrameReads::default(),
+                &mut reads,
             )?;
             let source = picture.decode(&sources, state)?;
             board.check_image(&source)?;

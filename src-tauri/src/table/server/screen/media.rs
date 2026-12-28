@@ -22,6 +22,8 @@ pub(super) struct Picture {
     pub saved: AtomicBool,
     pub digest: String,
     pub approved_sources: String,
+    /// What it was drawn from, to draw it again while the GM drags a map.
+    pub approved: Arc<share::scene::Approved>,
 }
 
 /// The pixels of a picture.
@@ -62,7 +64,10 @@ impl Staged {
     }
 
     pub(super) fn json(&self) -> Value {
-        json!({"tag":self.tag,"items":share::scene::pieces_json(&self.pieces)})
+        json!({
+            "tag":self.tag,"base":self.stage.base_name(),
+            "items":share::scene::pieces_json(&self.pieces)
+        })
     }
 }
 
@@ -271,9 +276,58 @@ impl Picture {
             saved: AtomicBool::new(self.saved.load(Ordering::Relaxed)),
             digest: image.digest(&self.scene, &show).ok()?,
             approved_sources: self.approved_sources.clone(),
+            approved: self.approved.clone(),
             show,
             image,
         })
+    }
+
+    /// The same Show with its maps somewhere else, drawn from the sources of
+    /// this picture without reading them again. The caller has to know that
+    /// their last check still holds. None when this needs a full render.
+    pub(super) fn moved(&self, state: &AppState, scene: &Scene) -> Option<Self> {
+        if !self.approved.is_current(state) {
+            return None;
+        }
+        let stage = &self.staged()?.stage;
+        let (output, saved) = std::thread::scope(|scope| {
+            let saved = scope.spawn(|| {
+                let saved = scenes::read_scene(state, &scene.id);
+                Some(same_layout(&mut saved.ok()?, scene))
+            });
+            let output = share::scene::render_moved(
+                state,
+                scene,
+                &self.show,
+                self.can_advance_day,
+                &self.approved,
+                stage,
+            );
+            Some((output.ok()??, scene.id.is_empty() || saved.join().ok()??))
+        })?;
+        let saved = saved && !scene.id.is_empty();
+        let image = Image::Staged(Staged::new(Arc::new(output.stage?), &output.show));
+        Some(Self {
+            scene: scene.clone(),
+            active_turn: output.active_turn,
+            can_advance_day: output.can_advance_day,
+            date_labels: output.date_labels,
+            turn_rosters: output.turn_rosters,
+            review_required: output.review_required,
+            motion_frame: false,
+            geometry: output.geometry,
+            whole_body: output.whole_body,
+            saved: AtomicBool::new(saved),
+            digest: image.digest(scene, &output.show).ok()?,
+            approved_sources: output.fingerprint,
+            approved: output.approved,
+            show: output.show,
+            image,
+        })
+    }
+
+    pub(super) fn same_sources(&self, other: &Self) -> bool {
+        self.show == other.show && Arc::ptr_eq(&self.approved, &other.approved)
     }
 
     pub(super) fn prepare(state: &AppState, scene: &Scene) -> Result<(Self, bool, String), String> {
@@ -384,6 +438,7 @@ impl Picture {
                 digest,
                 image,
                 approved_sources: output.fingerprint.clone(),
+                approved: output.approved,
             },
             output.whole_body,
             output.fingerprint,

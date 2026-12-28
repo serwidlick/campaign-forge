@@ -17,6 +17,8 @@ use super::{
     pins, text,
 };
 
+use crate::storage::side_by_side::share_out;
+
 const INVALID_SIZE: &str = "Enlarge the frame before presenting it.";
 
 pub(in crate::table::share) fn premultiply(source: DynamicImage) -> Result<Pixmap, String> {
@@ -319,7 +321,7 @@ impl Tile {
             size(source),
             [self.image.width(), self.image.height()],
         );
-        frame.paint(&mut self.image, source)?;
+        frame.paint(&mut self.image, source);
         frame.annotate(&mut self.image, annotations);
         Ok([frame.x, frame.y, frame.scale])
     }
@@ -338,10 +340,69 @@ fn size(source: &Pixmap) -> [f64; 2] {
     [source.width().into(), source.height().into()]
 }
 
+/// Two neighbouring pixels of a source, and how much of the second to use in
+/// parts of 256.
+struct Sample {
+    at: usize,
+    near: usize,
+    far: usize,
+    part: u32,
+}
+
+fn blend_row(pixels: &mut [u8], columns: &[Sample], [upper, lower]: [&[u8]; 2], down: u32) {
+    let texel = |line: &[u8], at: usize| -> [u8; 4] {
+        let at = at * 4;
+        [line[at], line[at + 1], line[at + 2], line[at + 3]]
+    };
+    for (pixel, column) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(columns) {
+        let across = column.part;
+        let mix = |line| {
+            let (near, far) = (texel(line, column.near), texel(line, column.far));
+            std::array::from_fn::<u32, 4, _>(|n| {
+                u32::from(near[n]) * (256 - across) + u32::from(far[n]) * across
+            })
+        };
+        let (upper, lower) = (mix(upper), mix(lower));
+        let color: [u32; 4] =
+            std::array::from_fn(|n| (upper[n] * (256 - down) + lower[n] * down + 0x8000) >> 16);
+        // Colours are stored with their alpha already in them.
+        let under = 255 - color[3];
+        for (value, color) in pixel.iter_mut().zip(color) {
+            *value = (color + (u32::from(*value) * under + 127) / 255).min(255) as u8;
+        }
+    }
+}
+
+/// Half as large in both directions. Each pixel is the average of four.
+pub(super) fn halved(picture: &Pixmap) -> Option<Pixmap> {
+    let (width, height) = (picture.width() as usize, picture.height() as usize);
+    let mut small = Pixmap::new(picture.width().div_ceil(2), picture.height().div_ceil(2))?;
+    let row = small.width() as usize * 4;
+    let line = |y: usize| &picture.data()[y * width * 4..(y + 1) * width * 4];
+    for (y, pixels) in small.data_mut().chunks_exact_mut(row).enumerate() {
+        let (upper, lower) = (line(y * 2), line((y * 2 + 1).min(height - 1)));
+        for (x, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let (a, b) = (x * 8, (x * 2 + 1).min(width - 1) * 4);
+            for (n, value) in pixel.iter_mut().enumerate() {
+                let sum = [upper[a + n], upper[b + n], lower[a + n], lower[b + n]]
+                    .into_iter()
+                    .map(u16::from)
+                    .sum::<u16>();
+                *value = ((sum + 2) / 4) as u8;
+            }
+        }
+    }
+    Some(small)
+}
+
 impl Viewport {
     fn new(item: &SceneItem, [width, height]: [f64; 2], [w, h]: [u32; 2]) -> Self {
         let scale = fit_scale(item, [width, height], [w, h]);
         let (w, h) = (w as f64, h as f64);
+        // A map that moves by whole pixels looks the same wherever it is, so
+        // a TV can slide it instead of getting every pixel of it again.
+        let map = matches!(item.kind.as_str(), "map" | "battle");
+        let place = |at: f64| if map { at.round() } else { at };
         let [cx, cy] = item.view.as_ref().map_or([0.5, 0.5], |v| v.center);
         // Match the scene editor when a crop is resized or the canvas
         // rotates. Maps intentionally allow free panning past their edges.
@@ -354,52 +415,68 @@ impl Viewport {
             }
         };
         Self {
-            x: w * 0.5 - width * focus(cx, w / (width * scale)) * scale,
-            y: h * 0.5 - height * focus(cy, h / (height * scale)) * scale,
+            x: place(w * 0.5 - width * focus(cx, w / (width * scale)) * scale),
+            y: place(h * 0.5 - height * focus(cy, h / (height * scale)) * scale),
             width,
             height,
             scale,
         }
     }
 
-    fn paint(&self, tile: &mut Pixmap, source: &Pixmap) -> Result<(), String> {
+    /// Draw the source over a tile. It is only ever moved and scaled, so this
+    /// is several times faster than a general transform, and several threads
+    /// each draw some of the rows.
+    fn paint(&self, tile: &mut Pixmap, source: &Pixmap) {
+        let columns = self.samples(self.x, tile.width(), source.width());
+        let rows = self.samples(self.y, tile.height(), source.height());
+        let (Some(first), Some(top)) = (columns.first(), rows.first()) else {
+            return;
+        };
+        let (left, stride) = (first.at * 4, tile.width() as usize * 4);
+        let lines: Vec<_> = tile
+            .data_mut()
+            .chunks_exact_mut(stride)
+            .skip(top.at)
+            .zip(&rows)
+            .map(|(line, row)| (&mut line[left..left + columns.len() * 4], row))
+            .collect();
+        let wide = source.width() as usize * 4;
+        let line = |row: usize| &source.data()[row * wide..(row + 1) * wide];
+        let mut lines = lines.into_iter();
+        let count = lines.len().div_ceil(16).max(32);
+        let bands: Vec<Vec<_>> =
+            std::iter::from_fn(|| Some(lines.by_ref().take(count).collect::<Vec<_>>()))
+                .take_while(|band| !band.is_empty())
+                .collect();
+        share_out(bands, |band| {
+            for (pixels, row) in band {
+                blend_row(pixels, &columns, [line(row.near), line(row.far)], row.part);
+            }
+        });
+    }
+
+    /// Where each pixel along one side of a tile is in the source.
+    fn samples(&self, start: f64, tile: u32, source: u32) -> Vec<Sample> {
         // Crop before filtering. A bilinear sample along an edge must not
         // pick up colour from a neighbouring, completely cropped-out pixel.
-        let left = (-self.x / self.scale).floor().max(0.0) as u32;
-        let top = (-self.y / self.scale).floor().max(0.0) as u32;
-        let right = ((tile.width() as f64 - self.x) / self.scale)
-            .ceil()
-            .min(self.width) as u32;
-        let bottom = ((tile.height() as f64 - self.y) / self.scale)
-            .ceil()
-            .min(self.height) as u32;
-        let (width, height) = (right - left, bottom - top);
-        let crop;
-        let frame = if width == source.width() {
-            // A vertical crop is already a contiguous range of rows.
-            let stride = source.width() as usize * 4;
-            let rows = &source.data()[top as usize * stride..bottom as usize * stride];
-            tiny_skia::PixmapRef::from_bytes(rows, width, height).ok_or(INVALID_SIZE)?
-        } else {
-            let rect =
-                IntRect::from_xywh(left as i32, top as i32, width, height).ok_or(INVALID_SIZE)?;
-            crop = source.clone_rect(rect).ok_or(INVALID_SIZE)?;
-            crop.as_ref()
-        };
-        let paint = PixmapPaint {
-            quality: FilterQuality::Bilinear,
-            ..Default::default()
-        };
-        let transform = Transform::from_row(
-            self.scale as f32,
-            0.0,
-            0.0,
-            self.scale as f32,
-            (self.x + left as f64 * self.scale) as f32,
-            (self.y + top as f64 * self.scale) as f32,
-        );
-        tile.draw_pixmap(0, 0, frame, &paint, transform, None);
-        Ok(())
+        let first = (-start / self.scale).floor().max(0.);
+        let last = ((f64::from(tile) - start) / self.scale).ceil();
+        let last = last.min(source.into()) - 1.;
+        (0..tile)
+            .filter_map(|at| {
+                let middle = (f64::from(at) + 0.5 - start) / self.scale;
+                if middle < first || middle >= last + 1. {
+                    return None;
+                }
+                let near = (middle - 0.5).floor();
+                Some(Sample {
+                    at: at as usize,
+                    near: near.clamp(first, last) as usize,
+                    far: (near + 1.).clamp(first, last) as usize,
+                    part: ((middle - 0.5 - near) * 256.).round() as u32,
+                })
+            })
+            .collect()
     }
 
     fn project(&self, [x, y]: Point) -> (f32, f32) {
