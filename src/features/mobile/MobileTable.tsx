@@ -49,6 +49,7 @@ import { ICON_BUTTON } from "./styles";
 import { AlertsSheet, TableSheet } from "./TableSheet";
 import { ThemeSheet } from "./ThemeSheet";
 import { usePhoneLook } from "./use-phone-look";
+import { useCodeCheck } from "./use-code-check";
 import { usePhoneSafety } from "./use-phone-safety";
 import { YourTurn } from "./YourTurn";
 
@@ -330,6 +331,7 @@ export function MobileTable() {
   }, [games, port]);
   const safetyHost = useRef<HTMLDivElement>(null);
   const safety = usePhoneSafety(safetyTools, safetyHost);
+  const code = useCodeCheck(info, safety?.listed);
 
   // ---- Whose turn it is --------------------------------------------------
 
@@ -427,6 +429,11 @@ export function MobileTable() {
             lines={[
               connection === "reconnecting" && {
                 text: "Lost the GM. Trying to reconnect…",
+              },
+              code.wrong && {
+                text: "The table didn’t take that code, so its lines and veils are hidden.",
+                action: { label: "Join again", run: phone.leaveTable },
+                dismiss: code.dismiss,
               },
               !!safety?.notice && {
                 text: safety.notice,

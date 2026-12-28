@@ -618,7 +618,18 @@ try {
     const [table] = window.rooms;
     window.rooms = [
       { ...table, id: "r2" },
-      { ...table, id: "r3", name: "Salt and Silver" },
+      {
+        ...table,
+        id: "r3",
+        name: "Salt and Silver",
+        addresses: ["192.168.1.23:51234"],
+      },
+      {
+        ...table,
+        id: "r4",
+        name: "The Glass Road",
+        addresses: ["192.168.1.24:51234"],
+      },
     ];
   });
   await button(/Salt and Silver/).waitFor();
@@ -643,6 +654,42 @@ try {
   await button(/Salt and Silver/).click();
   await heading("The party").waitFor();
   assert.equal(await tab.getByLabel("Code from the GM").count(), 0);
+  const refused = tab.getByText(/^The table didn’t take that code/);
+  assert.equal(await refused.count(), 0, "nobody gave a code");
+  await leaveTable();
+  // A table that lets anyone in seats them with a wrong code too. They hear
+  // of it, and the phone asks again.
+  await tab.evaluate(() => {
+    window.rightCode = "417205";
+  });
+  await button(/The Glass Road/).click();
+  await tab.getByLabel("Code from the GM").fill("417250");
+  await button("Sit down").click();
+  await refused.waitFor();
+  await fits("the table after a wrong code");
+  await shoot("wrong-code");
+  await button("Join again").click();
+  await heading("Find your table").waitFor();
+  await button(/The Glass Road/).click();
+  await opensOn("Code from the GM");
+  await tab.getByLabel("Code from the GM").fill("417250");
+  await button("Sit down").click();
+  await refused.waitFor();
+  // Put away, it is still a table to ask for the code of.
+  await button("Hide this alert").click();
+  await refused.waitFor({ state: "detached" });
+  await leaveTable();
+  await button(/The Glass Road/).click();
+  await tab.getByLabel("Code from the GM").fill("417205");
+  await button("Sit down").click();
+  await heading("The party").waitFor();
+  assert.equal(await refused.count(), 0, "that was the right code");
+  await leaveTable();
+  // Without the code this time, and without a word about it.
+  await button(/The Glass Road/).click();
+  await heading("The party").waitFor();
+  assert.equal((await lastAsked()).code, undefined);
+  assert.equal(await refused.count(), 0, "a tap gives no code");
   await leaveTable();
 
   // ---- Tablets keep the shared player view --------------------------------

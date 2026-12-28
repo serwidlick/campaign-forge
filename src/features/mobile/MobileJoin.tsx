@@ -17,9 +17,11 @@ import type { DeviceIdentity, FoundTable } from "@/lib/types";
 import { useTableStore } from "@/stores/table-store";
 
 import { codeAsked, rememberCodeAsked } from "./code-asked";
-import { firstField, Sheet } from "./Sheet";
+import { firstField } from "./first-field";
+import { Sheet } from "./Sheet";
 import { FIELD, ICON_BUTTON, PRIMARY, QUIET } from "./styles";
 import { ThemeSheet } from "./ThemeSheet";
+import { codeGiven } from "./use-code-check";
 import { usePhoneLook } from "./use-phone-look";
 
 /** Nothing found after this long: say what could be wrong. */
@@ -69,6 +71,7 @@ export function MobileJoin({ onJoinScreen }: { onJoinScreen: () => void }) {
     const address = room.addresses[0];
     if (!name || !address || !codeAsked(room)) return ask(room);
     setTrying(room.id);
+    codeGiven(false);
     // Not seated: the sheet says why, and asks for the code.
     if (!(await join(address, name, undefined, room.endpoints))) setForm(room);
     setTrying(null);
@@ -252,6 +255,7 @@ function JoinSheet({
     } catch {
       /* no storage; fine */
     }
+    codeGiven(withCode !== undefined);
     if (!(await join(target, name.trim(), withCode, room?.endpoints))) return;
     const table = room ?? useTableStore.getState().session?.info;
     if (table) rememberCodeAsked(table);

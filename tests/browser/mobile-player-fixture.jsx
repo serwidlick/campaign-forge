@@ -54,8 +54,12 @@ table.join = async (address, name, code) => {
   window.asked.push({ address, name, code });
   if (window.needsCode && code !== window.needsCode)
     throw Error("This table needs the code from the GM.");
+  // A table that lets anyone in keeps its list from a wrong code.
+  window.listed = !window.rightCode || code === window.rightCode;
   setTimeout(() => window.seat(), 0);
-  return session(name);
+  const room = window.rooms?.find((r) => r.addresses.includes(address));
+  const seat = session(name);
+  return { ...seat, info: { ...info, name: room?.name ?? info.name } };
 };
 table.leave = async () => {
   // The connection is gone, and with it whoever listened to it.
@@ -346,9 +350,9 @@ const hello = (list) =>
       pauseEnabled: true,
       pause: null,
       canPause: 5,
-      listed: true,
-      lines: ["Harm to animals"],
-      veils: ["Torture"],
+      listed: window.listed !== false,
+      lines: window.listed !== false ? ["Harm to animals"] : [],
+      veils: window.listed !== false ? ["Torture"] : [],
     },
     games: {
       rules: { enabled: true, games: [] },

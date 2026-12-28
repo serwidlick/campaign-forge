@@ -807,7 +807,7 @@ The same works from a phone or tablet joined through the web page, with no app i
 
 The Android app can join as a [display](#controlling-tvs-and-projectors) or as a player. Opening a campaign folder, hosting and running the assistant require a computer.
 
-On a phone the app looks for tables on your Wi-Fi as soon as it opens. The first time at a table, tap it, give your name and the code, and press **Sit down**. **Skip** sits you down without the code. After that a tap is enough. The code changes each time the GM starts hosting, and only paired players and those who typed it see the agreed [lines and veils](#safety), so ask the GM to pair your phone. The app knows a table again by the campaign’s name and system. If your table isn’t listed, use **Type the GM’s address**. **Use this device as a screen** makes the phone a display.
+On a phone the app looks for tables on your Wi-Fi as soon as it opens. The first time at a table, tap it, give your name and the code, and press **Sit down**. **Skip** sits you down without the code. If the code was wrong, the app says so and asks again when you next join. After that a tap is enough. The code changes each time the GM starts hosting, and only paired players and those who typed it see the agreed [lines and veils](#safety), so ask the GM to pair your phone. The app knows a table again by the campaign’s name and system. If your table isn’t listed, use **Type the GM’s address**. **Use this device as a screen** makes the phone a display.
 
 At the table, five tabs run along the bottom:
 

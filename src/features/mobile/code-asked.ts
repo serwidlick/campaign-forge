@@ -28,13 +28,22 @@ export function codeAsked(table: Known): boolean {
   return marks().includes(mark(table));
 }
 
-/** Once somebody sat down there, with the code or without. */
-export function rememberCodeAsked(table: Known) {
-  const now = mark(table);
-  const others = marks().filter((m) => m !== now);
+function keep(kept: string[]) {
   try {
-    localStorage.setItem(KEY, JSON.stringify([now, ...others].slice(0, MOST)));
+    localStorage.setItem(KEY, JSON.stringify(kept.slice(0, MOST)));
   } catch {
     /* no storage: it asks again */
   }
+}
+
+/** Once somebody sat down there, with the code or without. */
+export function rememberCodeAsked(table: Known) {
+  const now = mark(table);
+  keep([now, ...marks().filter((m) => m !== now)]);
+}
+
+/** After a wrong code, so that the phone asks again. */
+export function forgetCodeAsked(table: Known) {
+  const now = mark(table);
+  keep(marks().filter((m) => m !== now));
 }

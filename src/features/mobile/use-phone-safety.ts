@@ -17,6 +17,8 @@ export interface PhoneSafety {
   notice: string | null;
   /** The GM asked the table something this person has not answered. */
   asked: boolean;
+  /** The host gives this device the agreed list. */
+  listed: boolean;
   press: () => void;
   showList: () => void;
   answer: () => void;
@@ -42,6 +44,7 @@ function look(safety: TableSafety): PhoneSafety | null {
           ? round.error
           : null,
     asked: round.id !== null && round.phase !== "sent",
+    listed: pause.frame.listed,
     press: () => pause.press(),
     showList: () => pause.showList(),
     answer: () => round.show(true),
@@ -54,6 +57,7 @@ function same(a: PhoneSafety | null, b: PhoneSafety | null) {
     a?.paused === b?.paused &&
     a?.notice === b?.notice &&
     a?.asked === b?.asked &&
+    a?.listed === b?.listed &&
     !a === !b
   );
 }

@@ -15,15 +15,6 @@ import { ICON_BUTTON } from "./styles";
 const DROP = 90;
 
 /**
- * The `ref` of the field a sheet opens on. React's `autoFocus` comes too
- * early, while the dialog is still closed, and leaves no attribute for the
- * browser to go by: it would focus the first button.
- */
-export function firstField(field: HTMLElement | null) {
-  field?.setAttribute("autofocus", "");
-}
-
-/**
  * A panel that comes up from the bottom, over whatever is open. Closed by its
  * button, a tap above it, a drag on its top, Back or Escape; `onClose`
  * comes once it has gone. `children` gets the same way out, for an action

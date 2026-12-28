@@ -7,8 +7,9 @@ import { snippet } from "@/features/player/player-views";
 import { errorMessage } from "@/lib/tauri";
 import type { ElementSummary } from "@/lib/types";
 
+import { firstField } from "./first-field";
 import { usePhoneApp } from "./phone";
-import { firstField, Sheet } from "./Sheet";
+import { Sheet } from "./Sheet";
 import { FIELD, PRIMARY, SECTION } from "./styles";
 import { TabHeader } from "./ui";
 
