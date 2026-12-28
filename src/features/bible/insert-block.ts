@@ -153,11 +153,13 @@ function spaced(text: string, offset: number, block: string, below: number) {
   return { start: offset + before.length, typed: before + block + after };
 }
 
-/** Where a private block goes in Markdown source and what to type there. */
+/** Where a private block goes in Markdown source and what to type there.
+ *  `room` leaves the writer a paragraph of their own below it. */
 export function placeInSource(
   text: string,
   caret: number | null,
   block: string,
+  room = true,
 ): { offset: number; typed: string; caret: number } | Refusal {
   const status = playerSectionStatus(text);
   if (status === "check") return "unclear";
@@ -179,12 +181,9 @@ export function placeInSource(
     if (start < offset && offset <= end) offset = start;
   }
   // Room for a paragraph of its own below, where the writer goes on.
-  const { start, typed } = spaced(
-    text,
-    offset,
-    block,
-    text.slice(offset).trim() ? 4 : 2,
-  );
+  const more = text.slice(offset).trim() !== "";
+  const below = room ? (more ? 4 : 2) : more ? 2 : 1;
+  const { start, typed } = spaced(text, offset, block, below);
   const next = text.slice(0, offset) + typed + text.slice(offset);
   if (!keepsPrivate(text, next) || !leavesRest(text, offset, typed, block))
     return "failed";

@@ -60,6 +60,8 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 - Players' devices receive only the page details meant for them. Before, they also got any the host did not know to be private, such as those added by other programs.
 - Page links open in the player reader and the assistant.
+- A note the assistant adds to a page, and a section a book import adds to one, no longer land under **Players know**, where players at the table could read them at once. They go above that heading. The assistant leaves a shared page without a **Players know** section alone and says why, a book import stops before writing anything, and its review marks every match that is **shared with players**.
+- Text you had just typed on an open page is no longer replaced when the assistant or a book import changes that page. Your text is saved first, and the page then shows both.
 - The table no longer offers the address of a network adapter that is down.
 - The Android player app is now built to work on devices that use 16 KB memory pages.
 - A film or soundtrack no longer gets stuck when a TV, or the preview in **Now playing**, joins it at an unlucky moment.
@@ -73,6 +75,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - Players receive only the frontmatter keys listed for each kind of page. A test fails when a new field has no decision about who sees it (#170).
 - The host checks the seat before it reads a request body, and limits what a device can send (#168).
 - Plugins are registered in Rust, and each campaign's choices are saved in `campaign.json` (#132, #134).
+- A write to a page from outside its editor goes through `writeOutsideEditor` in the campaign store: it saves the editor’s draft, takes its turn in the page’s write queue and refreshes an open copy. `addGmText` in `features/bible/gm-text.ts` places text outside the players’ section (#198).
 - One list decides which files an import may write (#172), and one helper retries settings that another GM changed first (#171).
 - The website is written in `site-src/` and built into `site/` with `pnpm site:build` (#130).
 - The macOS check in CI runs on Intel runners (#145).
