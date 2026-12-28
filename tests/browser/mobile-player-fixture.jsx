@@ -57,7 +57,11 @@ table.join = async (address, name, code) => {
   setTimeout(() => window.seat(), 0);
   return session(name);
 };
-table.leave = async () => {};
+table.leave = async () => {
+  // The connection is gone, and with it whoever listened to it.
+  for (const listener of waiting.splice(0)) listener.reject(Error("left"));
+  queue.length = 0;
+};
 table.reportPresence = async () => {};
 table.liveSend = async (command) => {
   window.sent.push(command);

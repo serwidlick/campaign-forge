@@ -15,7 +15,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 ### Improved
 
 - On a phone, **You’re up** fills the screen when your turn comes. While you are writing it is only a line at the top.
-- The Android app looks for tables on the Wi-Fi as soon as you open it. Tap one to sit down.
+- The Android app looks for tables on the Wi-Fi as soon as you open it. Tap one to sit down. The first time at a table it asks for the GM’s code, which also shows you the agreed lines and veils. You can skip it.
 
 ### For developers
 

@@ -16,18 +16,21 @@ import { deviceIdentity } from "@/lib/tauri";
 import type { DeviceIdentity, FoundTable } from "@/lib/types";
 import { useTableStore } from "@/stores/table-store";
 
+import { codeAsked, rememberCodeAsked } from "./code-asked";
 import { Sheet } from "./Sheet";
-import { FIELD, ICON_BUTTON, PRIMARY } from "./styles";
+import { FIELD, ICON_BUTTON, PRIMARY, QUIET } from "./styles";
 import { ThemeSheet } from "./ThemeSheet";
 import { usePhoneLook } from "./use-phone-look";
 
 /** Nothing found after this long: say what could be wrong. */
 const PATIENCE_MS = 8000;
+const CODE_LENGTH = 6;
 
 /**
- * The way in, on a phone: the tables on this Wi-Fi, found without asking. A
- * tap sits down under the name this phone last used; where the table wants
- * more, a sheet asks for it.
+ * The way in, on a phone: the tables on this Wi-Fi, found without asking. The
+ * first time at a table a sheet asks for the GM's code, which also decides who
+ * sees the agreed lines and veils. After that a tap sits down under the name
+ * this phone last used.
  */
 export function MobileJoin({ onJoinScreen }: { onJoinScreen: () => void }) {
   usePhoneLook();
@@ -64,7 +67,7 @@ export function MobileJoin({ onJoinScreen }: { onJoinScreen: () => void }) {
   async function sitDown(room: FoundTable) {
     const name = rememberedName().trim();
     const address = room.addresses[0];
-    if (!name || !address) return ask(room);
+    if (!name || !address || !codeAsked(room)) return ask(room);
     setTrying(room.id);
     // Not seated: the sheet says why, and asks for the code.
     if (!(await join(address, name, undefined, room.endpoints))) setForm(room);
@@ -234,17 +237,27 @@ function JoinSheet({
       .catch(() => setDevice(null));
   }, []);
   const target = room ? (room.addresses[0] ?? "") : address.trim();
-  const ready = target !== "" && name.trim() !== "";
+  const named = target !== "" && name.trim() !== "";
+  // Part of a code is a wrong one, and a table that lets anyone in would say
+  // nothing of it. Of a table in the list, going without has its own button.
+  const ready =
+    named && (code.length === CODE_LENGTH || (!room && code === ""));
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (!ready || joining) return;
+  async function sitDown(withCode: string | undefined) {
+    if (!named || joining) return;
     try {
       localStorage.setItem(NAME_KEY, name.trim());
     } catch {
       /* no storage; fine */
     }
-    await join(target, name.trim(), code || undefined, room?.endpoints);
+    if (!(await join(target, name.trim(), withCode, room?.endpoints))) return;
+    const table = room ?? useTableStore.getState().session?.info;
+    if (table) rememberCodeAsked(table);
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (ready) void sitDown(code || undefined);
   }
 
   const label = "block pt-4 text-[15px] text-ink-200 first:pt-1";
@@ -254,7 +267,7 @@ function JoinSheet({
       onClose={onClose}
     >
       {() => (
-        <form onSubmit={(event) => void submit(event)}>
+        <form onSubmit={submit}>
           {!room && (
             <label className={label}>
               The GM’s address
@@ -288,7 +301,9 @@ function JoinSheet({
               autoFocus={room !== null && name !== ""}
               value={code}
               onChange={(event) =>
-                setCode(event.target.value.replace(/\D/g, "").slice(0, 6))
+                setCode(
+                  event.target.value.replace(/\D/g, "").slice(0, CODE_LENGTH),
+                )
               }
               inputMode="numeric"
               autoComplete="off"
@@ -305,7 +320,8 @@ function JoinSheet({
             </p>
           )}
           <p className="mt-3 mb-5 text-sm leading-normal text-ink-300">
-            You only need the code until the GM pairs this phone with you.
+            With the code you also see the lines and veils this table agreed on.
+            Once the GM pairs this phone with you, you don’t need it.
             {device?.fingerprint && (
               <>
                 {" "}
@@ -314,11 +330,22 @@ function JoinSheet({
               </>
             )}
           </p>
-          <div className="phone-submit">
+          <div className="phone-submit flex gap-2">
+            {room && (
+              <button
+                type="button"
+                aria-label="Skip the code and sit down"
+                disabled={!named || joining}
+                onClick={() => void sitDown(undefined)}
+                className={`${QUIET} min-h-[60px] rounded-[30px]`}
+              >
+                Skip
+              </button>
+            )}
             <button
               type="submit"
               disabled={!ready || joining}
-              className={`${PRIMARY} min-h-[60px] w-full rounded-[30px] text-[17px]`}
+              className={`${PRIMARY} min-h-[60px] flex-1 rounded-[30px] text-[17px]`}
             >
               {joining ? "Sitting down…" : "Sit down"}
             </button>

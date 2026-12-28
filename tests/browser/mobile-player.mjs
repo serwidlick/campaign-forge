@@ -171,9 +171,12 @@ try {
   await keyboard(false);
   await tab.getByLabel("Code from the GM").fill("41 72x");
   assert.equal(await tab.getByLabel("Code from the GM").inputValue(), "4172");
-  await button("Sit down").click();
-  await tab.getByText("This table needs the code from the GM.").waitFor();
+  // Part of a code would seat them without the lines and veils, unsaid.
+  assert.ok(await button("Sit down").isDisabled());
+  await fits("the join sheet");
   await shoot("join-code");
+  await button("Skip the code and sit down").click();
+  await tab.getByText("This table needs the code from the GM.").waitFor();
   await tab.getByLabel("Code from the GM").fill("417205");
   await button("Sit down").click();
 
@@ -576,6 +579,8 @@ try {
     .locator(".phone-notice")
     .getByText(/resumed the game/)
     .waitFor();
+  // The fight is over, or its turn would greet whoever sits down again.
+  await tab.evaluate(() => window.edit("fight", { status: "done" }));
   await tab.evaluate(() => window.drop());
   await tab
     .locator(".phone-notice")
@@ -591,6 +596,42 @@ try {
     await tab.evaluate(() => getComputedStyle(document.body).overflow),
     "visible",
   );
+
+  // ---- Coming back --------------------------------------------------------
+
+  // Another evening: the GM's table has a new id. It was asked for its code
+  // before, so a tap is enough. A campaign this phone hasn't sat at asks.
+  const lastAsked = () => tab.evaluate(() => window.asked.at(-1));
+  await tab.evaluate(() => {
+    window.needsCode = null;
+    const [table] = window.rooms;
+    window.rooms = [
+      { ...table, id: "r2" },
+      { ...table, id: "r3", name: "Salt and Silver" },
+    ];
+  });
+  await button(/Salt and Silver/).waitFor();
+  await button(/The Ashen Reach/).click();
+  await heading("The party").waitFor();
+  assert.equal((await lastAsked()).code, undefined);
+  const leaveTable = async () => {
+    await button(/^At the table/).click();
+    await button("Leave table").click();
+    await heading("Find your table").waitFor();
+  };
+  await leaveTable();
+  await button(/Salt and Silver/).click();
+  await heading("Join Salt and Silver").waitFor();
+  assert.equal(await tab.getByLabel("Your name").inputValue(), "Priya");
+  await button("Skip the code and sit down").click();
+  await heading("The party").waitFor();
+  assert.equal((await lastAsked()).code, undefined);
+  await leaveTable();
+  // Skipped counts as asked.
+  await button(/Salt and Silver/).click();
+  await heading("The party").waitFor();
+  assert.equal(await tab.getByLabel("Code from the GM").count(), 0);
+  await leaveTable();
 
   // ---- Tablets keep the shared player view --------------------------------
 
