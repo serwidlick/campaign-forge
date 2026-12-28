@@ -22,10 +22,14 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 - The Android player app is now built to work on devices that use 16 KB memory pages.
 - The phone page in a browser shows the turn order of a shared encounter. Without a battle map it showed only the title and any text.
+- A paragraph that starts with **Mr.**, **Dr.**, **St.**, **No.**, **Ms.** or another short word and a full stop is no longer saved as `1.`. Check pages you edited before this update for paragraphs that now start with `1.`.
+- Clicking into a page that ends in a list, heading, quote or code block no longer saves it again. To write below one of these, press **Enter** at its end, twice in a list or quote, or the down arrow in a code block.
+- `&`, `<` and `>` in a page stay as you typed them instead of being saved as `&amp;`, `&lt;` and `&gt;`. Ones saved that way before are put right the next time you edit the page.
 
 ### For developers
 
 - A picture with a battle map or a turn order is split into a still picture and small sprites. A display that says it can draw them gets a turn or a move as positions in its next poll, under the same picture revision. See [Changing what players see](https://github.com/serwidlick/campaign-forge/blob/development/docs/architecture.md#changing-what-players-see).
+- The rich editor's Markdown setup lives in `src/features/bible/editor-extensions.ts`, and `tests/markdown.test.mjs` runs against it. It reads ordered lists with marked alone, has no trailing node, and writes `&`, `<` and `>` as entities only where they would be read as an entity, a tag or a quote marker.
 
 ## 0.8.0
 
