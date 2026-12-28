@@ -1,10 +1,15 @@
-//! Turns, moves and drags on a picture that a TV already shows.
+//! The next picture of a Show, for a TV that already shows one.
 //!
-//! A TV that draws tokens itself keeps the map and every token, so a new turn
-//! only has to say where they go. When the GM drags the map, it also gets the
-//! change to the still picture under them. That is worked out when the TV
-//! asks, from what it has to where the map is by then, so a slow TV skips
-//! steps and never falls behind.
+//! `Session::update_picture` is the only way to give it one, whatever changed
+//! and whoever changed it. It picks the quickest route that is right:
+//!
+//! 1. Pieces. A TV that draws tokens itself keeps the map and every token, so
+//!    a new turn only has to say where they go.
+//! 2. A change to the still picture under them, found by comparing the two
+//!    pictures. A new kind of layer gets this without any code here. It is
+//!    worked out when the TV asks, from what it has to what is on by then, so
+//!    a slow TV skips steps and never falls behind.
+//! 3. A whole new picture, for a TV that cannot do either.
 //!
 //! The frame key, the paint receipt and the lease all stay those of the
 //! picture the TV confirmed. A pointer works the same way. Anything this
@@ -15,17 +20,41 @@ use std::collections::BTreeSet;
 
 /// More than this is slower than a new picture.
 const MAX_SHEET: usize = 1024 * 1024;
-/// A drag has stopped when the map rests for this long. Only then is it
+/// A drag has stopped when the picture rests for this long. Only then is it
 /// worth keeping a TV busy with the exact pixels.
 const REST: Duration = Duration::from_millis(120);
+/// A TV applies a change before it asks for the next one. One that keeps
+/// asking without it gets the whole picture, and its deadline with it.
+const MAX_UNANSWERED: u8 = 3;
 
 #[derive(Default)]
 pub(super) struct Pieces {
     supported: bool,
     held: Option<Held>,
-    moved_at: Option<Instant>,
+    changed_at: Option<Instant>,
+    /// The GM waits until this TV shows the last change.
+    awaited: bool,
     /// The last number given to a changed still picture. Never used twice.
     number: u64,
+}
+
+/// How a TV gets the next picture of its Show.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Route {
+    Pieces,
+    Change,
+    Whole,
+}
+
+/// What the caller knows about the next picture.
+pub(super) struct Update<'a> {
+    /// The sprites this TV lacks, packed before taking the lock.
+    pub fresh: Option<&'a Fresh>,
+    /// A live edit goes on from the picture that the TV confirmed.
+    pub live: bool,
+    pub keep_visuals: bool,
+    /// Something was revealed, covered or saved, so its receipt matters.
+    pub confirm: bool,
 }
 
 /// The sprites and the still picture one TV has for the picture it shows.
@@ -38,6 +67,8 @@ struct Held {
     still: Still,
     /// The last change sent, until the TV says that it shows it.
     sent: Option<(Still, BTreeSet<u64>)>,
+    /// Changes sent since it last said so.
+    unanswered: u8,
 }
 
 /// The still picture on a TV, and the number the TV knows it by. It is 0
@@ -119,6 +150,7 @@ impl Session {
                 shown: Shown::exactly(&staged.stage),
             },
             sent: None,
+            unanswered: 0,
         });
     }
 
@@ -143,6 +175,7 @@ impl Session {
             {
                 held.still = still;
                 held.sprites.extend(sprites);
+                held.unanswered = 0;
             }
             if req.still != Some(held.still.number) {
                 // It shows a change that another reply replaced since.
@@ -151,6 +184,9 @@ impl Session {
             if shows_these {
                 let fresh = std::mem::take(&mut held.fresh);
                 held.sprites.extend(fresh.ids);
+                if std::mem::take(&mut self.pieces.awaited) {
+                    self.changed.send_replace(());
+                }
             }
         }
     }
@@ -166,10 +202,27 @@ impl Session {
             && !self.playback.switching()
     }
 
-    /// Whether this TV can move a map by itself. A lit place on the map has
-    /// to move with it, and comes with a new picture.
-    pub(super) fn can_follow(&self) -> bool {
-        self.takes_changes() && !self.visual.highlights()
+    /// Whether the GM still waits for this TV to show a change.
+    pub(super) fn awaits_change(&self) -> bool {
+        self.pieces.awaited && self.held().is_some()
+    }
+
+    /// Give this TV the next picture of its Show. Its sources are checked and
+    /// it is ready to draw. Everything that changes a running Show ends here.
+    pub(super) fn update_picture(
+        &mut self,
+        item: &Presentation,
+        update: &Update,
+        now: Instant,
+    ) -> Route {
+        if self.swap_pieces(item, update.fresh, update.keep_visuals) {
+            Route::Pieces
+        } else if self.change_picture(item, update, now) {
+            Route::Change
+        } else {
+            self.present_frame(item, update.live, update.keep_visuals, now);
+            Route::Whole
+        }
     }
 
     /// Whether this TV only needs new pieces to show the next picture.
@@ -191,7 +244,7 @@ impl Session {
 
     /// Change the pieces of the confirmed picture and keep everything else.
     /// False leaves the session as it was, for a new picture instead.
-    pub(super) fn swap_pieces(
+    fn swap_pieces(
         &mut self,
         item: &Presentation,
         fresh: Option<&Fresh>,
@@ -223,34 +276,32 @@ impl Session {
         true
     }
 
-    /// Move the maps of the confirmed picture and keep everything else. The
-    /// TV asks for the change when it is ready for one. False leaves the
+    /// Change the still picture under the pieces and keep everything else.
+    /// The TV asks for the change when it is ready for one. False leaves the
     /// session as it was, for a new picture instead.
-    pub(super) fn follow_camera(&mut self, item: &Presentation, now: Instant) -> bool {
-        let Some(picture) = item.picture.as_deref() else {
+    fn change_picture(&mut self, item: &Presentation, update: &Update, now: Instant) -> bool {
+        let old = self.item.as_ref().and_then(|item| item.picture.as_deref());
+        let Some((old, picture)) = old.zip(item.picture.as_deref()) else {
             return false;
         };
-        let follows = self.can_follow()
-            && self
-                .item
-                .as_ref()
-                .and_then(|item| item.picture.as_deref())
-                .is_some_and(|old| {
-                    old.change(picture) == Some(change::Change::Camera)
-                        && old
-                            .staged()
-                            .zip(picture.staged())
-                            .is_some_and(|(old, next)| next.stage.same_kind(&old.stage))
-                });
-        if !follows {
+        // A lit place on a map has to move with it, in one paint.
+        let lit =
+            self.visual.highlights() && old.geometry.highlights != picture.geometry.highlights;
+        if lit || !self.takes_changes() || !old.can_become(picture) {
             return false;
         }
+        let camera_only = old.change(picture) == Some(change::Change::Camera);
+        let keep_visuals = update.keep_visuals || camera_only;
         // The change brings every sprite that the TV lacks by then.
         if let Some(held) = &mut self.pieces.held {
             held.fresh = Fresh::default();
         }
-        self.output.swap(true, true);
-        self.pieces.moved_at = Some(now);
+        self.output.swap(keep_visuals, camera_only);
+        if !keep_visuals {
+            self.update_visual(|s| s.visual.advance_picture());
+        }
+        self.pieces.changed_at = Some(now);
+        self.pieces.awaited = update.confirm;
         self.replace_shown(item, picture);
         true
     }
@@ -296,18 +347,18 @@ impl Session {
         Some((held, self.item.as_ref()?.picture.as_ref()?))
     }
 
-    /// When this TV is due a change to its still picture. A new place for
-    /// the map goes at once, and the exact pixels only while it rests.
+    /// When this TV is due a change to its still picture. What is new goes at
+    /// once, and the exact pixels only while the picture rests.
     fn still_due(&self, req: &Poll) -> Option<(bool, Instant)> {
         let (held, picture) = self.shown_to(req)?;
         let staged = picture.staged()?;
-        let moved = self.pieces.moved_at?;
+        let changed = self.pieces.changed_at?;
         if !held.is_ready(staged) {
-            return Some((false, moved));
+            return Some((false, changed));
         }
         // New pieces on the same still picture go first, and by themselves.
         let rests = req.pieces.as_ref() == Some(&staged.tag) && !held.still.shown.is_exact();
-        rests.then_some((true, moved + REST))
+        rests.then_some((true, changed + REST))
     }
 
     pub(super) fn still_wait(&self, req: &Poll, now: Instant) -> Duration {
@@ -334,12 +385,22 @@ impl Session {
 
     /// Add a change to a reply. The TV can have been cleared, or have got
     /// another picture, since it was worked out.
-    pub(super) fn send_change(&mut self, req: &Poll, changed: Changed) -> Option<Value> {
+    pub(super) fn send_change(
+        &mut self,
+        req: &Poll,
+        changed: Changed,
+        now: Instant,
+    ) -> Option<Value> {
         self.shown_to(req)?;
         let held = self.pieces.held.as_mut()?;
         if held.revision != changed.revision || held.still.number != changed.from {
             return None;
         }
+        if held.unanswered >= MAX_UNANSWERED {
+            self.send_whole(changed.revision, now);
+            return None;
+        }
+        held.unanswered += 1;
         self.pieces.number += 1;
         let number = self.pieces.number;
         let mut pieces = changed.pieces;

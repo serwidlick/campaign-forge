@@ -163,7 +163,8 @@ fn first_frames_and_thumbnails_show_only_visible_video_layers_in_order() {
     let width = |bytes: &[u8]| image::load_from_memory(bytes).unwrap().width();
     assert_eq!(width(&large), width(&small) * 4);
     let live = render(&state, &scene).unwrap();
-    assert_colors(&live.thumbnail, 2);
+    let stage = live.stage.as_ref().unwrap();
+    assert_colors(&stage.thumbnail(&stage.ops(&live.show)), 2);
     let overlay = image::load_from_memory(&live.png()).unwrap().to_rgba8();
     assert!(overlay.pixels().all(|p| p[3] == 0));
     scene.still = true;
