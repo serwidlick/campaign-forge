@@ -101,14 +101,35 @@ test("a new end date can be filled in day first", () => {
   });
   // A day or month on or after the start is kept as picked.
   assert.deepEqual(pick(start, { ...start, day: 25 }), { ...start, day: 25 });
-  // An earlier year is still refused, and so is a change to a stored end.
+  // A typed year is taken as written, so an earlier one is still refused.
   assert.ok(commitEventYear(calendar, { when: start }, "until", "1489").error);
-  assert.ok(
-    commitEventDate(
-      calendar,
-      { when: start, until: { ...start, day: 25 } },
-      "until",
-      { ...start, day: 5 },
-    ).error,
-  );
+});
+
+test("an end date across a year can be filled in day, month, year", () => {
+  const start = { year: 1490, month: 11, day: 20 };
+  let stored = { when: start };
+  // What the picker sends: the end so far, or the start, with one part new.
+  const pick = (part) => {
+    const next = { ...(stored.until ?? start), ...part };
+    const result = commitEventDate(calendar, stored, "until", next);
+    assert.equal(result.error, undefined);
+    stored = { ...stored, ...result.patch };
+    return stored.until;
+  };
+  assert.deepEqual(pick({ day: 5 }), { year: 1490, month: 12, day: 5 });
+  assert.deepEqual(pick({ month: 1 }), { year: 1491, month: 1, day: 5 });
+  const typed = commitEventYear(calendar, stored, "until", "1492");
+  assert.deepEqual(typed.patch, { until: { year: 1492, month: 1, day: 5 } });
+
+  // A later day first, then the month.
+  stored = { when: start };
+  assert.deepEqual(pick({ day: 25 }), { year: 1490, month: 11, day: 25 });
+  assert.deepEqual(pick({ month: 1 }), { year: 1491, month: 1, day: 25 });
+  // An earlier day in a stored end date moves on a month as well.
+  stored = { when: start, until: { ...start, day: 25 } };
+  assert.deepEqual(pick({ day: 5 }), { year: 1490, month: 12, day: 5 });
+  // A typed year that puts a stored end before the start is refused.
+  assert.ok(commitEventYear(calendar, stored, "until", "1489").error);
+  stored = { when: start, until: { year: 1491, month: 1, day: 5 } };
+  assert.ok(commitEventYear(calendar, stored, "until", "1490").error);
 });

@@ -19,12 +19,16 @@ export interface EventDateResult {
   error?: string;
 }
 
-/** A whole date picked for one field, or `null` to remove it. */
+/**
+ * A whole date picked for one field, or `null` to remove it. `typedYear`
+ * says the year was typed, which is taken as written.
+ */
 export function commitEventDate(
   calendar: Calendar,
   { when, until }: EventDates,
   field: EventDateField,
   next: WorldDate | null,
+  typedYear = false,
 ): EventDateResult {
   if (!next) {
     return {
@@ -36,7 +40,8 @@ export function commitEventDate(
     };
   }
   if (field === "until") {
-    const end = until || !when ? next : firstEndDate(calendar, when, next);
+    const end =
+      when && !typedYear ? laterEndDate(calendar, when, until, next) : next;
     return when && compareDates(calendar, end, when) < 0
       ? { error: "The end date can't be before the start date." }
       : { patch: { until: end } };
@@ -56,25 +61,36 @@ export function commitEventDate(
 }
 
 /**
- * The first day or month picked in an empty end date. The picker fills the
- * other parts in from the start date and its fields run day, month, year, so
- * day 5 for an event that starts on the 20th would land before the start and
- * be refused. It means the next 5th: the following month, or for an earlier
- * month the following year. An earlier year is not moved.
+ * A day or month picked for the end date that lands before the start. The
+ * picker's fields run day, month, year and each pick is saved at once, with
+ * the other parts taken from the end date so far, or from the start date.
+ * So for an event that starts on 20 November, day 5 and then January would
+ * both be refused on the way to 5 January. A pick means the next such date:
+ * an earlier day the following month, an earlier month the following year.
+ * A date in an earlier year than the start is not moved.
  */
-function firstEndDate(
+function laterEndDate(
   calendar: Calendar,
   when: WorldDate,
+  until: WorldDate | null | undefined,
   next: WorldDate,
 ): WorldDate {
-  if (next.year !== when.year || compareDates(calendar, next, when) >= 0) {
+  // What the picker built on. A date in another year did not come from it.
+  const from = until ?? when;
+  if (
+    next.year !== when.year ||
+    next.year !== from.year ||
+    compareDates(calendar, next, when) >= 0
+  ) {
     return next;
   }
-  if (next.month !== when.month) return { ...next, year: next.year + 1 };
-  const last = when.month === calendar.months.length;
-  const month = last ? 1 : when.month + 1;
+  if (next.month !== from.month) {
+    return { ...next, year: next.year + 1 };
+  }
+  const last = next.month === calendar.months.length;
+  const month = last ? 1 : next.month + 1;
   return {
-    year: last ? when.year + 1 : when.year,
+    year: last ? next.year + 1 : next.year,
     month,
     day: Math.min(next.day, daysInMonth(calendar, month)),
   };
@@ -106,9 +122,15 @@ export function commitEventYear(
   const base = dates[field] ??
     dates.when ??
     calendar.today ?? { year: 1, month: 1, day: 1 };
-  return commitEventDate(calendar, dates, field, {
-    ...base,
-    year,
-    day: Math.min(base.day, daysInMonth(calendar, base.month)),
-  });
+  return commitEventDate(
+    calendar,
+    dates,
+    field,
+    {
+      ...base,
+      year,
+      day: Math.min(base.day, daysInMonth(calendar, base.month)),
+    },
+    true,
+  );
 }
