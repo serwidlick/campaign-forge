@@ -3116,8 +3116,35 @@
           state.marks.list(state.elements, resumed);
         }
 
+        var MOVED_AFTER_MS = 30000;
+
+        /** What the bar says while the GM cannot be reached, and after a
+         * while what may have happened. A page opened at a number address
+         * cannot follow the GM to another network; one at a name reconnects
+         * once the name points to the new address. */
+        function gmLost(token) {
+          var lost = { text: "Lost the GM. Trying again…", timer: null };
+          if (/^\d+(\.\d+){3}$/.test(location.hostname))
+            lost.timer = setTimeout(function () {
+              if (state.token !== token || !state.offline) return;
+              // A table with a certificate has its own name instead.
+              var name =
+                location.protocol === "https:"
+                  ? ""
+                  : " or open forge.local" +
+                    (location.port ? ":" + location.port : "");
+              lost.text =
+                "The GM may have changed network. Scan the new code" +
+                name +
+                ".";
+              setNotice(lost.text);
+            }, MOVED_AFTER_MS);
+          return lost;
+        }
+
         async function runTable(token) {
           var failures = 0;
+          var lost = null;
           while (state.token === token) {
             var socket;
             try {
@@ -3138,6 +3165,8 @@
                 if (v.closed) throw new Error("CLOSED");
                 if (failures) setNotice("");
                 failures = 0;
+                if (lost) clearTimeout(lost.timer);
+                lost = null;
                 var wasOffline = state.offline;
                 state.offline = false;
                 if (chat) chat.connected(true);
@@ -3244,7 +3273,8 @@
                 );
                 return;
               }
-              setNotice("Lost the GM. Trying again…");
+              if (!lost) lost = gmLost(token);
+              setNotice(lost.text);
               failures++;
               // The bubbles show the GM as gone until the table is back.
               if (!state.offline) {

@@ -621,7 +621,19 @@ async function rapidTurns(pages, show, routing) {
   await pressTurns(pages);
 }
 
+// The film lasts 24 seconds and does not loop. A check that expects it to
+// keep playing starts here, or a slow computer reaches its end first.
+async function rewind(page) {
+  await control("seek", 0);
+  await page.waitForFunction(() =>
+    window.turnPlayers.every(
+      ({ el }) => !el.paused && !el.seeking && el.currentTime < 2,
+    ),
+  );
+}
+
 async function slowRedraw(page) {
+  await rewind(page);
   // A competing edit can still overtake a paint. Hold the replacement
   // until the stale overlay expires and verify the independent A/V lease.
   const { revision } = await status(1);
@@ -666,13 +678,8 @@ async function switchTabs(page) {
       else delete document.hidden;
       document.dispatchEvent(new Event("visibilitychange"));
     }, hidden);
-  // Leave enough of the fixture's 24 seconds to cross a full display lease.
-  await control("seek", 0);
-  await page.waitForFunction(() =>
-    window.turnPlayers.every(
-      ({ el }) => !el.paused && !el.seeking && el.currentTime < 2,
-    ),
-  );
+  // Leave enough of the film to cross a full display lease.
+  await rewind(page);
   const before = await playing(1, "playing");
   await page.evaluate(() => {
     for (const player of window.turnPlayers) {
