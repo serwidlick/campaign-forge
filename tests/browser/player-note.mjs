@@ -1,6 +1,7 @@
 /* global console, document, sessionStorage, window */
-// Writing a note at the table, in the player app and on the page the host
-// serves to phones: node tests/browser/player-note.mjs
+// Writing a note at the table: on the phone app's own screen, in the player
+// view that tablets and the desktop app share, and on the page the host serves
+// to phones. node tests/browser/player-note.mjs
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -75,8 +76,10 @@ function host() {
 const browser = await launchBrowser();
 const failures = [];
 
-async function app(table) {
-  const tab = await browser.newPage({ viewport: { width: 375, height: 740 } });
+const PHONE = { width: 375, height: 740 };
+
+async function app(table, viewport) {
+  const tab = await browser.newPage({ viewport });
   await tab.exposeFunction("hostNext", table.next);
   await tab.exposeFunction("hostRead", table.read);
   await tab.exposeFunction("hostSave", table.save);
@@ -89,8 +92,8 @@ async function app(table) {
   return tab;
 }
 
-async function webPage(table) {
-  const tab = await browser.newPage({ viewport: { width: 375, height: 740 } });
+async function webPage(table, viewport) {
+  const tab = await browser.newPage({ viewport });
   await tab.exposeFunction("hostNext", table.next);
   await tab.addInitScript(() => {
     sessionStorage.setItem("cf.token", "seat");
@@ -146,9 +149,9 @@ async function until(check, what) {
   assert.fail("Timed out: " + what);
 }
 
-async function walk(where, open, back) {
+async function walk({ where, open, size, tab: area, back }) {
   const table = host();
-  const tab = await open(table);
+  const tab = await open(table, size);
   tab.setDefaultTimeout(10000);
   tab.on("pageerror", (error) => failures.push(where + ": " + error.message));
   await tab.goto("http://127.0.0.1/");
@@ -168,6 +171,7 @@ async function walk(where, open, back) {
   const expect = async (field, text, step) =>
     assert.equal(await typed(field), text, `${where}: ${step}`);
 
+  if (area) await tab.getByRole("button", { name: area }).click();
   await openNote();
   await body.click();
   await expect(body, "|", "a new note is empty");
@@ -212,18 +216,30 @@ async function walk(where, open, back) {
 
 try {
   const surfaces = [
-    ["app", app, /My notes/],
-    ["phone page", webPage, "‹ Back"],
+    {
+      where: "phone",
+      open: app,
+      size: PHONE,
+      tab: "Notes",
+      back: "Back to my notes",
+    },
+    {
+      where: "tablet",
+      open: app,
+      size: { width: 800, height: 1100 },
+      back: /My notes/,
+    },
+    { where: "phone page", open: webPage, size: PHONE, back: "‹ Back" },
   ];
   // Side by side: each walk has its own page and its own host.
-  const results = await Promise.allSettled(
-    surfaces.map((surface) => walk(...surface)),
-  );
+  const results = await Promise.allSettled(surfaces.map(walk));
   const errors = results.flatMap((r) => (r.reason ? [r.reason] : []));
-  for (const error of errors) console.error(error.message + "\n");
+  results.forEach(({ reason }, i) => {
+    if (reason) console.error(surfaces[i].where + ":", reason.stack, "\n");
+  });
   assert.deepEqual(failures, []);
   assert.equal(errors.length, 0);
-  console.log("Notes kept their text in the app and on the phone page.");
+  console.log("Notes kept their text on a phone, a tablet and the phone page.");
 } finally {
   await browser.close();
 }

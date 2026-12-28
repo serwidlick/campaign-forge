@@ -87,7 +87,7 @@ mod tests {
     }
 
     // The players' note editors undo this to show only what was typed:
-    // `textOf` in PlayerNoteEditor.tsx and `noteText` in player.html.
+    // `textOf` in use-note-draft.ts and `noteText` in player.html.
     #[test]
     fn saving_again_adds_no_lines() {
         for (typed, stored) in [

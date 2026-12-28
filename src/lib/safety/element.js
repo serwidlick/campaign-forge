@@ -224,6 +224,8 @@ export class TableSafetyElement extends Base {
     if (content.key === this.#dialogKey) return;
     // The same form in its next state keeps the caret where it is.
     this.#dialogKey = content.key;
+    // For stylesheets: "confirm", "paused", "list", "round"…
+    this.#dialog.dataset.panel = content.key.split(":")[0];
     fill(this.#dialog, content.paint());
     const heading = this.#dialog.querySelector("h2");
     if (heading) this.#dialog.setAttribute("aria-labelledby", heading.id);

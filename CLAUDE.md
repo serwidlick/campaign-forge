@@ -82,7 +82,7 @@ Pull requests:
 - Target `development`. The title is a Conventional Commit subject, since pull requests are squash-merged and the title becomes the commit.
 - Never merge a pull request, enable auto-merge, or approve one.
 - Never run the Release or Pages workflows (`workflow_dispatch`), create tags, or create releases. Promotion to `master` and tagging are done by a human.
-- Screenshot in the description. When the change is visible in the app (desktop or Android player), run it as described under "Running the app", capture a screenshot of the changed screen, and put it in the PR description under a `## Screenshot` heading with a one-line caption of what it shows. Take it after the final change, so it matches the diff. GitHub only hosts images uploaded through its web editor; if the agent cannot upload it, save the image outside the repo (never commit it), reference its full path in a `<!-- screenshot: <path> -->` comment in the description, and tell the user to drag it into the description. Skip the screenshot when there is nothing to show (Rust-only, docs, CI, tests, pure refactors) and say so in the description.
+- Screenshot in the description. When the change is visible in the app (desktop or Android player), get a screenshot of the changed screen as described under "Testing on the phone and in the app", and put it in the PR description under a `## Screenshot` heading with a one-line caption of what it shows. Take it after the final change, so it matches the diff. GitHub only hosts images uploaded through its web editor; if the agent cannot upload it, save the image outside the repo (never commit it), reference its full path in a `<!-- screenshot: <path> -->` comment in the description, and tell the user to drag it into the description. Skip the screenshot when there is nothing to show (Rust-only, docs, CI, tests, pure refactors) and say so in the description.
 - Developers can override this for a pull request: "no screenshot" skips it, and a screenshot they supply or describe is used instead of a fresh capture. Follow that instruction for that PR only.
 
 Always ask first:
@@ -93,6 +93,12 @@ Always ask first:
 ## Running the app
 
 When asked to run the app, start `pnpm tauri:dev` in a tab of the user's Terminal panel and show that tab, so the user can watch the output and stop it themselves. Do not run it only from a background shell or a one-off `pnpm tauri:build`. The user tests in the running window and does not rely on hot reload: after a change passes checks, stop the running instance and relaunch it so what they see is certainly the latest code. Only one instance can run at a time (it holds port 1420 and the Cargo build lock), so if the user already has `pnpm tauri:dev` running in their own terminal, do not start another. The Android player app is run with `pnpm android:dev` the same way (see below).
+
+## Testing on the phone and in the app
+
+Several agents share one phone and one desktop app. When the `test-queue` skill is available, agents never test on them directly: no `adb`, no `pnpm tauri:dev` or `pnpm android:dev`, no APK installs, no starting the built app. Add a test with the skill instead, also for a pull request screenshot and also as a subagent, and do not finish the task until its result has been read. A test runner session runs the queue and sends back a report with screenshots. Running a job that the queue gave you, with the commands of the skill, does not count as testing directly.
+
+"Running the app" above is for when the user asks to see the app themselves. On the phone that is the same installed app the tests use: pause the phone in the queue first, let a running test finish, and resume it when the user is done. Without the skill, use it for tests too, one agent at a time.
 
 ## Checks
 
@@ -107,7 +113,9 @@ pnpm tauri:dev         # run the app
 
 ## Android (player app)
 
-The Android build is the player side only: it boots into the join screen (`src/features/table/PlayerWelcomeScreen.tsx`) and shows the player view once seated. No campaign folder, hosting, assistant or updater. The frontend knows it is the mobile build from `isMobile` in `src/lib/platform.ts`, set at build time from Tauri's `TAURI_ENV_PLATFORM`; Rust gates desktop-only plugins and the keyring with `#[cfg(desktop)]`, and the device key lives in the app's private data directory instead (`src-tauri/src/identity.rs`). Capabilities are split by platform: `capabilities/default.json` is desktop, `capabilities/mobile.json` is Android/iOS.
+The Android build is the player side only: it boots into a join screen (`src/features/table/PlayerWelcomeScreen.tsx`, or the phone's own) and shows the player view once seated. No campaign folder, hosting, assistant or updater. The frontend knows it is the mobile build from `isMobile` in `src/lib/platform.ts`, set at build time from Tauri's `TAURI_ENV_PLATFORM`; Rust gates desktop-only plugins and the keyring with `#[cfg(desktop)]`, and the device key lives in the app's private data directory instead (`src-tauri/src/identity.rs`). Capabilities are split by platform: `capabilities/default.json` is desktop, `capabilities/mobile.json` is Android/iOS.
+
+On a phone the app has screens of its own in `src/features/mobile/` (`MobileJoin`, then `MobileTable`), chosen in `src/App.tsx` by `usePhone()` (`src/lib/use-phone.ts`). Tablets, TVs, the desktop app and a narrow desktop window keep `PlayerWelcomeScreen`, `TableScreen` and `PlayerScreen`. Both read the same store and `PlayerSource`, so a new thing for players at the table usually needs a place in each. `node tests/browser/mobile-player.mjs` walks through the phone's screens; set `PHONE_SHOTS` to a folder to keep pictures of them.
 
 The same APK runs on Android TV and Google TV. A TV is only known at runtime: `MainActivity.kt` marks the WebView's user agent when the device has the television UI mode or a leanback launcher, and `isTv` in `src/lib/platform.ts` reads it. On a TV the app boots into `src/features/table/TvWelcomeScreen.tsx` (pick a discovered table to use the TV as the table's screen), `<html>` carries `data-tv` for the ten-foot sizes and focus ring in `src/index.css`, and `src/lib/tv-navigation.ts` moves focus with the remote's D-pad. Every screen the mobile build shows must stay reachable with arrows, select and back. To try the TV layout in a desktop browser, run `TAURI_ENV_PLATFORM=android vite` and open the page with `?tv`.
 

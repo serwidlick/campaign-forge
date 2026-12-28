@@ -5554,9 +5554,9 @@
           activeNote = note;
           noteDrafts.set(el.id, note);
           // A live refresh cannot advance the base of unsaved edits. The copy
-          // that comes back after a save here has the version of that save. It
-          // brings nothing new, and the host tidies what it stores, so taking
-          // it over would change the text under the player's hands.
+          // that comes back after a save here has the version of that save. The
+          // host tidies what it stores, so taking that copy over would change
+          // the text under the player's hands.
           if (!note.dirty && !note.pending && note.version !== el.version) {
             note.name = el.name;
             note.body = noteText(el.body || "");
