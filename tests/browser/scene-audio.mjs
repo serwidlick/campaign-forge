@@ -96,7 +96,7 @@ async function checkTrackDrag({ page, button, mixer, inspector, library }) {
 
   // The whole row lifts at full size, follows the pointer from where it was
   // grabbed and leaves an empty slot. Escape puts it back.
-  const preview = page.locator("[data-drag-preview]");
+  const preview = page.locator("[data-drag-preview]:not([hidden])");
   const row = songs.locator("[data-sort-row]").first();
   const slot = await row.boundingBox();
   const handle = await button("Drag " + river, songs).boundingBox();
