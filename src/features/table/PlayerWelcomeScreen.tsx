@@ -1,14 +1,11 @@
 import { getVersion } from "@tauri-apps/api/app";
-import { ArrowLeft, Monitor } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import appIcon from "@/assets/icon.png";
-import { Button } from "@/components/Button";
 import { ThemePicker } from "@/components/ThemePicker";
 import { BroadcastRooms } from "@/features/table/BroadcastRooms";
 import { JoinTable } from "@/features/table/JoinTable";
 import { WhatsNewButton } from "@/features/updates/WhatsNewButton";
-import { useTableStore } from "@/stores/table-store";
 
 /**
  * The mobile app can join a GM's table as a player or a display.
@@ -59,41 +56,6 @@ export function PlayerWelcomeScreen({
           <span>Campaign Forge {version ?? ""}</span>
           <WhatsNewButton className="-my-3 -mr-2 px-2 py-3 text-ink-300" />
         </footer>
-      </div>
-    </div>
-  );
-}
-
-/**
- * The GM paired this phone as a GM device. The phone app has no GM screen,
- * so say what happened and offer the way out instead of a broken view.
- */
-export function GmOnPhoneScreen() {
-  const session = useTableStore((s) => s.session);
-  const leave = useTableStore((s) => s.leave);
-
-  return (
-    <div className="flex h-full flex-col items-center justify-center bg-ink-950 px-6 text-ink-100">
-      <div className="w-full max-w-md rounded-xl border border-ink-800 bg-ink-900 p-6">
-        <div className="flex items-center gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-ink-800 text-ink-200">
-            <Monitor size={18} />
-          </span>
-          <h1 className="font-serif text-xl font-semibold">
-            This device is a GM
-          </h1>
-        </div>
-        <p className="mt-4 text-sm leading-relaxed text-ink-300">
-          The GM at {session?.info.name ?? "the table"} made this device a GM.
-          The phone app only has the player view. To run the table from here,
-          open the hosting machine's address in a browser instead; to play, ask
-          the GM to pair this device with your character.
-        </p>
-        <div className="mt-5">
-          <Button onClick={() => void leave()}>
-            <ArrowLeft size={14} /> Leave table
-          </Button>
-        </div>
       </div>
     </div>
   );

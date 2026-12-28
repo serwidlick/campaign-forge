@@ -25,6 +25,9 @@ use super::share::search::TextMatch;
 /// Error text the frontend recognises as "the table closed".
 pub const CLOSED_ERROR: &str = "TABLE_CLOSED";
 
+/// The phone app: it only has the player view, so it never sits down as a GM.
+const PLAYER_APP: bool = cfg!(any(target_os = "android", target_os = "ios"));
+
 /// How long a GM's file upload may take on a slow Wi-Fi.
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -161,6 +164,7 @@ impl Session {
             "label": device_label(),
             "nonce": challenge.nonce,
             "signature": key.sign_b64(challenge.nonce.as_bytes()),
+            "playerApp": PLAYER_APP,
         });
 
         let resp = http
@@ -196,7 +200,8 @@ impl Session {
             player_name: joined.name,
             player_id: joined.player_id,
             recognized: joined.recognized,
-            gm: joined.gm,
+            // A host from before `playerApp` still says yes to a GM's phone.
+            gm: joined.gm && !PLAYER_APP,
         })
     }
 
@@ -633,7 +638,7 @@ impl Session {
         {
             return Err("unsupported table protocol".into());
         }
-        let hello = serde_json::json!({ "ticket": ticket.ticket, "player": cfg!(any(target_os="android", target_os="ios")) });
+        let hello = serde_json::json!({ "ticket": ticket.ticket, "player": PLAYER_APP });
         socket
             .send(Message::Text(hello.to_string().into()))
             .await

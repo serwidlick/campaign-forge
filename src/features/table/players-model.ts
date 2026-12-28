@@ -23,6 +23,7 @@ export function playersOf(campaign: CampaignMeta | null): PlayerRecord[] {
               publicKey: typeof x.publicKey === "string" ? x.publicKey : "",
               label: typeof x.label === "string" ? x.label : "",
               addedAt: typeof x.addedAt === "string" ? x.addedAt : "",
+              ...(x.playerApp === true && { playerApp: true }),
             },
           ];
         })
@@ -37,6 +38,12 @@ export function playersOf(campaign: CampaignMeta | null): PlayerRecord[] {
       },
     ];
   });
+}
+
+/** Whether the phone app is all this player has. It has no GM view, so they
+ *  cannot be made a GM; the host refuses it too. */
+export function onlyPlayerApp(player: PlayerRecord): boolean {
+  return player.devices.length > 0 && player.devices.every((d) => d.playerApp);
 }
 
 export function playerName(players: PlayerRecord[], id: string): string {

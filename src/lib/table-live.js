@@ -135,6 +135,26 @@ export function livePlayerName(name, playerId, frame) {
   return frame.roster?.find((entry) => entry.key === key)?.name ?? "";
 }
 
+/** The paired players a joined device can name. The host lists them once, on
+ * joining; anyone paired since, this device included, is named by the frames.
+ * Returns the same list when there is nobody to add. */
+export function pairedPlayers(players, playerId, playerName, frame) {
+  const known = new Map((players ?? []).map((p) => [p.id, p.name]));
+  let changed = false;
+  const name = (id, value) => {
+    if (!id || !value || known.get(id) === value) return;
+    known.set(id, value);
+    changed = true;
+  };
+  name(playerId, playerName);
+  for (const { key, name: shown } of frame.roster ?? []) {
+    // The roster's names are tidied for display, so a listed one stays.
+    const id = key.startsWith("player:") ? key.slice(7) : "";
+    if (!known.has(id)) name(id, shown);
+  }
+  return changed ? [...known].map(([id, name]) => ({ id, name })) : players;
+}
+
 /**
  * Roster icon backgrounds, shared by the app and the phone page so a person
  * has the same colour everywhere. Each meets WCAG 4.5:1 with white initials

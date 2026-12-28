@@ -4,10 +4,7 @@ import { deferredPanel } from "@/components/deferred-panel";
 import { CaptureBar } from "@/features/capture/CaptureBar";
 import { WelcomeScreen } from "@/features/campaign/WelcomeScreen";
 import { InstalledScreen } from "@/features/table/InstalledScreen";
-import {
-  GmOnPhoneScreen,
-  PlayerWelcomeScreen,
-} from "@/features/table/PlayerWelcomeScreen";
+import { PlayerWelcomeScreen } from "@/features/table/PlayerWelcomeScreen";
 import { PresenceBar } from "@/features/table/PresenceBar";
 import type { ScreenTable } from "@/features/table/ScreenLobby";
 import { PauseNotice } from "@/features/safety/PauseNotice";
@@ -82,8 +79,9 @@ export default function App() {
 
   const joinScreen = () => setAsScreen(true);
   let screen;
-  if (session?.gm) {
-    screen = isMobile ? <GmOnPhoneScreen /> : <RemoteGmScreen />;
+  // The phone app only has the player view; the host never makes it a GM.
+  if (session?.gm && !isMobile) {
+    screen = <RemoteGmScreen />;
   } else if (session) {
     screen = <TableScreen />;
   } else if (isTv) {

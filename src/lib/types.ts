@@ -687,7 +687,7 @@ export interface TablePlayer {
   /** Opaque connection ID used by the GM for pairing. */
   token: string;
   /** Present when the app joined; a browser has no device key. */
-  device: { fingerprint: string; publicKey: string; label: string } | null;
+  device: Omit<PlayerDevice, "addedAt"> | null;
   /** Set once the device is paired with a player. */
   playerId: string | null;
   /** The paired player is a GM: this connection runs the GM view. */
@@ -721,6 +721,8 @@ export interface PlayerDevice {
   publicKey: string;
   label: string;
   addedAt: string;
+  /** The phone app, which only has the player view and never gets GM rights. */
+  playerApp?: boolean;
 }
 
 /** A player of the campaign, stored in campaign.json under `players`. */

@@ -805,7 +805,7 @@ The same works from a phone or tablet joined through the web page, with no app i
 
 ## Phones and tablets
 
-The Android app can join as a [display](#controlling-tvs-and-projectors) or as a player. To play, use **Join your GM’s table** on the welcome page. You’ll see your character, maps, shared pages and roll requests. Once the GM pairs your device, you can join with your name alone. Opening a campaign folder, hosting and running the assistant require a computer. Android's Back goes one step at a time, from a page to its list and then to Home. On Home it leaves the app.
+The Android app can join as a [display](#controlling-tvs-and-projectors) or as a player. To play, use **Join your GM’s table** on the welcome page. You’ll see your character, maps, shared pages and roll requests. Once the GM pairs your device, you can join with your name alone. Opening a campaign folder, hosting and running the assistant require a computer. The app always has the player view: it can’t be made a GM, though the same person can be one [on a computer or in a browser](#running-the-table-from-a-second-machine). Android's Back goes one step at a time, from a page to its list and then to Home. On Home it leaves the app.
 
 To install the app, open the [download page](https://serwidlick.github.io/campaign-forge/), download the arm64 APK and open it on a compatible device. Allow installation from that source and local network access when Android asks. To update, install the new APK over the existing app.
 
@@ -820,7 +820,7 @@ The files can live on one machine while you run the session from another: a desk
 1. Host on the machine that has the files and keep it hosting.
 2. Join from the laptop like a player: find the table, give your name and the code, **Sit down**.
 3. On the hosting machine, pair the laptop's row with **Pair as new player** (yourself, under your own name).
-4. In the **Players** section, press **Make GM** on that player.
+4. In the **Players** section, press **Make GM** on that player. It isn’t offered while the phone app is all they have paired. If they also have a phone in the app, it stays in the player view.
 
 The laptop switches to the GM view on the spot, with a strip across the top naming the hosting machine. From then on it joins straight into the GM view with no code. Everything works as it does on the host: editing, creating and deleting elements, sharing and audiences, Show to players, pairing devices, the assistant with its saved conversations, importing pictures and PDFs from the laptop's own disk, the player preview. Opening or creating a campaign, starting and stopping the table and making a [ZIP backup](your-files.md#backups-and-cloud-drives) stay on the hosting machine. **Leave table** at the top of the sidebar takes the laptop back to its own campaigns.
 

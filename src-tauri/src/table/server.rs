@@ -235,6 +235,8 @@ pub struct ConnectedDevice {
     pub fingerprint: String,
     pub public_key: String,
     pub label: String,
+    /// The phone app. Its seat never gets GM rights, whoever it belongs to.
+    pub player_app: bool,
 }
 
 /// Proof that the joining app holds a device key: a signature over a nonce
@@ -247,6 +249,9 @@ pub struct DeviceProof {
     pub label: String,
     pub nonce: String,
     pub signature: String,
+    /// The phone app says so. Older versions of it do not.
+    #[serde(default)]
+    pub player_app: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1569,6 +1574,7 @@ fn authorize<R: tauri::Runtime>(s: &Served<R>, token: &str, seen: bool) -> Resul
             seats.remove(token);
             return Err(unauthorized());
         };
+        let gm = gm && !p.device.as_ref().is_some_and(|d| d.player_app);
         if gm && p.playback_revision != Some(super::PLAYBACK_REVISION) {
             return Err(ApiError(
                 StatusCode::CONFLICT,
@@ -1772,6 +1778,7 @@ async fn join<R: tauri::Runtime>(
                 fingerprint,
                 public_key: proof.public_key,
                 label: proof.label,
+                player_app: proof.player_app,
             })
         }
         None => None,
@@ -1783,13 +1790,15 @@ async fn join<R: tauri::Runtime>(
         .as_ref()
         .and_then(|d| players::find_by_device(&registry, &d.fingerprint))
         .cloned();
+    let player_app = device.as_ref().is_some_and(|d| d.player_app);
+    let gm = !player_app && known.as_ref().is_some_and(|p| p.gm);
 
-    if req.gm_only && !known.as_ref().is_some_and(|p| p.gm) {
+    if req.gm_only && !gm {
         return Err(ApiError(StatusCode::FORBIDDEN, NOT_A_GM_DEVICE.to_owned()));
     }
     // Check the paired identity even if a client omitted gmOnly. An
     // incompatible reconnect must never replace the GM's working seat.
-    if known.as_ref().is_some_and(|p| p.gm) {
+    if gm {
         super::require_playback(req.playback_revision)
             .map_err(|e| ApiError(StatusCode::CONFLICT, e))?;
     }
@@ -1879,7 +1888,10 @@ async fn join<R: tauri::Runtime>(
     let token = uuid::Uuid::new_v4().to_string();
     let stamp = now();
     let player_id = known.as_ref().map(|p| p.id.clone());
-    let gm = known.as_ref().is_some_and(|p| p.gm);
+    let app_key = device
+        .as_ref()
+        .filter(|d| d.player_app)
+        .map(|d| d.fingerprint.clone());
     let seat = Player {
         playback_revision: req.playback_revision,
         map_fog_v1: req.map_fog_v1,
@@ -1939,6 +1951,14 @@ async fn join<R: tauri::Runtime>(
     }
     s.roster.wake();
     if let Some(p) = &known {
+        // Paired before the app said what it is.
+        if let Some(key) = app_key
+            && p.devices
+                .iter()
+                .any(|d| d.fingerprint == key && !d.player_app)
+        {
+            let _ = players::mark_player_app(&state, &key);
+        }
         let _ = players::touch(&state, &p.id);
     }
     Ok(Json(JoinResponse {
@@ -2697,6 +2717,7 @@ mod tests {
                 fingerprint: fp.into(),
                 public_key: "key".into(),
                 label: "phone".into(),
+                player_app: false,
             });
             seat
         };

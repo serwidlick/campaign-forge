@@ -533,6 +533,7 @@ async fn the_agreed_list_goes_to_paired_players_and_those_with_the_code() {
                     label: String::new(),
                     signature: BASE64_STANDARD.encode(key.sign(nonce.as_bytes()).to_bytes()),
                     nonce,
+                    player_app: false,
                 }),
                 gm_only: false,
             }),

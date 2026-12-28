@@ -3091,6 +3091,12 @@
                   state.playerId,
                   v,
                 );
+                state.info.players = module.pairedPlayers(
+                  state.info.players,
+                  playerId,
+                  playerName,
+                  v,
+                );
                 var identityChanged =
                   playerId !== state.playerId || playerName !== state.name;
                 if (identityChanged) {
