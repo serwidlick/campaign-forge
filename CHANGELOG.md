@@ -23,6 +23,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 - A table that could not be announced when hosting started is announced once the network allows it.
 - When the GM stops hosting or quits the app, every connected player's device now says that the GM ended the table. Before, some of them kept showing “Lost the GM” and trying to reconnect.
+- The GM’s page in a browser no longer opens with an error saying “get campaign is only available in the Campaign Forge app”, and reloading it keeps your place at the table instead of joining again.
 
 ### For developers
 
