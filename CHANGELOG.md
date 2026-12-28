@@ -59,6 +59,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 ### Fixed
 
 - Players' devices receive only the page details meant for them. Before, they also got any the host did not know to be private, such as those added by other programs.
+- A guest can no longer sit down under a player’s ID and read, change or delete that player’s private notes. The table no longer tells a device that has not joined who the players are.
 - Page links open in the player reader and the assistant.
 - A note the assistant adds to a page, and a section a book import adds to one, no longer land under **Players know**, where players at the table could read them at once. They go above that heading. The assistant leaves a shared page without a **Players know** section alone and says why, a book import stops before writing anything, and its review marks every match that is **shared with players**.
 - Text you had just typed on an open page is no longer replaced when the assistant or a book import changes that page. Your text is saved first, and the page then shows both.
@@ -79,6 +80,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - A picture with a map or a turn order is split into a still picture and small sprites. A display that says it can draw them gets a turn or a move as positions in its next poll, under the same picture revision (#186).
 - Players receive only the frontmatter keys listed for each kind of page. A test fails when a new field has no decision about who sees it (#170).
 - The host checks the seat before it reads a request body, and limits what a device can send (#168).
+- `GET /api/table` gives the players and the calendar only to a request with a session token, and a guest name shaped like an ID is refused at the join. `Viewer::is` in `table/share.rs` is the one check that a note, a sheet or a stash claim is the caller’s (#206).
 - Plugins are registered in Rust, and each campaign's choices are saved in `campaign.json` (#132, #134).
 - A write to a page from outside its editor goes through `writeOutsideEditor` in the campaign store: it saves the editor’s draft, takes its turn in the page’s write queue and refreshes an open copy. `addGmText` in `features/bible/gm-text.ts` places text outside the players’ section (#198).
 - One list decides which files an import may write (#172), and one helper retries settings that another GM changed first (#171).

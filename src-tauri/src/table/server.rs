@@ -2,7 +2,8 @@
 //! players the shared parts of the open campaign.
 //!
 //! ```text
-//! GET  /api/table                       who is hosting what (no auth)
+//! GET  /api/table                       who is hosting what (no auth; the
+//!                                       players' names only with a session)
 //! POST /api/join   {name, liveProtocol, code or device proof} -> {token, info}
 //! GET  /api/elements                    shared summaries
 //! GET  /api/elements/{id}               one shared element
@@ -387,6 +388,15 @@ fn name_taken(
     None
 }
 
+/// Whether a typed guest name is, or could pass for, a player's id. Ids
+/// are what notes, sheets and the stash name their owners by, so nobody
+/// sits down under one: not anything shaped like an id, and not the id of
+/// anyone in the registry, whatever its shape.
+fn name_is_an_id(registry: &[players::PlayerRecord], name: &str) -> bool {
+    let name = name.trim();
+    crate::storage::looks_like_uuid(name) || registry.iter().any(|p| same_name(&p.id, name))
+}
+
 /// Names compare as notes authorize them: trimmed, ignoring ASCII case.
 fn same_name(a: &str, b: &str) -> bool {
     a.trim().eq_ignore_ascii_case(b.trim())
@@ -497,6 +507,21 @@ pub fn guest_names_of(seats: &HashMap<String, Player>, key: &str) -> Vec<String>
         .filter(|p| p.player_id.is_none() && p.person_key() == key)
         .map(|p| p.name.clone())
         .collect()
+}
+
+impl TableInfo {
+    /// What somebody who has not sat down may read: the table's name and
+    /// system for the join screen, and what the host can do, so a client
+    /// can tell whether it is able to join. The players and the campaign's
+    /// own settings come with a seat (`JoinResponse::info`, or this route
+    /// asked with a session token).
+    fn before_joining(self) -> Self {
+        Self {
+            players: Vec::new(),
+            calendar: None,
+            ..self
+        }
+    }
 }
 
 pub type Players = Arc<Mutex<HashMap<String, Player>>>;
@@ -1682,10 +1707,18 @@ async fn challenge<R: tauri::Runtime>(
     Ok(Json(Challenge { nonce }))
 }
 
+/// Anyone on the network may ask, so a caller without a seat gets only
+/// what a join screen needs. A missing, stale or refused token is not an
+/// error here: a client asks before it has one.
 async fn table_info<R: tauri::Runtime>(
     State(s): State<Served<R>>,
+    headers: HeaderMap,
 ) -> Result<Json<TableInfo>, ApiError> {
-    Ok(Json(info_of(&s)?))
+    let info = info_of(&s)?;
+    Ok(Json(match authorize(&s, bearer(&headers), false) {
+        Ok(_) => info,
+        Err(_) => info.before_joining(),
+    }))
 }
 
 /// The tables broadcasting on this network, this one marked, for the phone
@@ -1828,6 +1861,14 @@ async fn join<R: tauri::Runtime>(
             return Err(ApiError(
                 StatusCode::BAD_REQUEST,
                 "give yourself a name first".to_owned(),
+            ));
+        }
+        // One answer whether or not the id is anybody's, so it tells a
+        // caller nothing about who plays here.
+        None if name_is_an_id(&registry, typed) => {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "that looks like an ID, not a name: give yourself another name".to_owned(),
             ));
         }
         None => typed.to_owned(),
@@ -2450,6 +2491,28 @@ mod tests {
 
     fn seated(name: &str, seconds_ago: i64) -> HashMap<String, Player> {
         HashMap::from([("tok".to_owned(), guest_seat(name, seconds_ago))])
+    }
+
+    #[test]
+    fn a_guest_name_is_never_an_id() {
+        let registry = vec![players::PlayerRecord {
+            id: "p1".to_owned(),
+            name: "Mira".to_owned(),
+            devices: Vec::new(),
+            last_seen: None,
+            gm: false,
+        }];
+        let id = "11111111-2222-3333-4444-555555555555";
+        // Shaped like an id, whether or not anybody has it.
+        assert!(name_is_an_id(&registry, id));
+        assert!(name_is_an_id(&[], &id.to_uppercase()));
+        assert!(name_is_an_id(&[], &format!("  {id}\t")));
+        // A registry written by hand may hold ids of any shape.
+        assert!(name_is_an_id(&registry, "p1"));
+        assert!(name_is_an_id(&registry, " P1 "));
+        assert!(!name_is_an_id(&[], "p1"));
+        assert!(!name_is_an_id(&registry, "Tam"));
+        assert!(!name_is_an_id(&registry, "Mira"));
     }
 
     #[test]
