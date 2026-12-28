@@ -4,20 +4,6 @@ What changed in each version of Campaign Forge. The first part of each version i
 
 Downloads for every version are on the [Releases page](https://github.com/serwidlick/campaign-forge/releases). To add an entry, see [Changelog entries](https://github.com/serwidlick/campaign-forge/blob/development/README.md#changelog-entries).
 
-## Unreleased
-
-### Improved
-
-- If the GM's computer changes network while hosting, the Table panel shows the new address and QR code within about ten seconds and says what players need to do.
-- A phone that opened the table at a number address now says when the GM may have changed network, instead of only trying again.
-
-### Fixed
-
-- A table that could not be announced when hosting started is announced once the network allows it.
-
-### For developers
-
-- Editing the title or description of a pull request runs **commitlint** again instead of skipping it. The skip blocked the release pull request until it was closed and reopened (#217).
 - Workflow actions are pinned to commit SHAs, with Dependabot proposing updates, and CI and releases build with Rust 1.101.0 and the Node version in `.nvmrc`. The Release workflow compiles the desktop app with no secret in the environment; only the `tauri bundle` step sees the updater key and the Apple credentials (#202).
 
 ## 0.8.0 - 2026-12-28
