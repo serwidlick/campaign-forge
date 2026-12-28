@@ -50,6 +50,11 @@ export function playerName(players: PlayerRecord[], id: string): string {
   return players.find((p) => p.id === id)?.name ?? "Unknown player";
 }
 
+/** Whether this player is a GM anywhere, as the host's `is_gm` has it. */
+export function isGm(player: PlayerRecord): boolean {
+  return player.gm && !onlyPlayerApp(player);
+}
+
 /** The registry with player `id`'s GM standing set to `gm`; the rest as is.
  *  Build it from the campaign as it is now: it replaces the whole list. */
 export function withGm(
