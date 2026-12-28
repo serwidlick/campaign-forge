@@ -22,10 +22,12 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 - The Android player app is now built to work on devices that use 16 KB memory pages.
 - The phone page in a browser shows the turn order of a shared encounter. Without a battle map it showed only the title and any text.
+- A picture in an assistant reply, or in a page a player reads in the app, is shown as its description and is no longer fetched from the internet, where its address could give away what you wrote. The app now loads pictures only from the campaign and the table.
 
 ### For developers
 
 - A picture with a battle map or a turn order is split into a still picture and small sprites. A display that says it can draw them gets a turn or a move as positions in its next poll, under the same picture revision. See [Changing what players see](https://github.com/serwidlick/campaign-forge/blob/development/docs/architecture.md#changing-what-players-see).
+- The desktop content security policy no longer allows `https:` in `img-src`, and the Markdown renderers for assistant replies and the player reader map `img` to `imageAsText` in `src/lib/markdown-image.tsx`. A feature that needs a remote picture should fetch it in Rust or allow its one host.
 
 ## 0.8.0
 
