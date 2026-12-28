@@ -147,3 +147,11 @@ jobs:
       # else fails the job.
       - run: cargo audit --deny warnings
         working-directory: src-tauri
+      # The job keeps its name because the master ruleset requires it by name.
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Reads the lockfile, so nothing is installed. Fails on high and critical;
+      # temporary exceptions are listed in pnpm-workspace.yaml.
+      - run: pnpm audit --audit-level high
