@@ -74,6 +74,7 @@ pub(super) fn own_name(shown: &str, page: &str) -> bool {
     named
 }
 
+#[derive(Clone)]
 pub(super) struct Face {
     pub digest: [u8; 32],
     /// Only when the board is about to be drawn.

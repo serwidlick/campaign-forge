@@ -366,7 +366,7 @@ impl ScreenHub {
                     if slots
                         .iter()
                         .map(|&i| &displays.slots[i])
-                        .all(|s| s.ack == Some(s.revision))
+                        .all(|s| s.ack == Some(s.revision) && !s.awaits_change())
                     {
                         let (_, proof) = self.confirmed_picture(displays, &slots, target, owner)?;
                         let mut status = displays.status(&self.epoch, target);

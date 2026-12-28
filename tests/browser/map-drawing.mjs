@@ -179,8 +179,9 @@ export async function checkMapDrawing(browser, shot) {
       .locator("svg");
     await home.waitFor({ state: "attached" });
     assert.deepEqual(await shapes(home), ["polyline", "rect"]);
-    const off = await home.evaluate((svg) => {
+    const off = await home.evaluate(async (svg) => {
       const picture = svg.parentElement.querySelector("img");
+      await picture.decode();
       const { left, top, width, height } = picture.getBoundingClientRect();
       const { naturalWidth: w, naturalHeight: h } = picture;
       const scale = Math.max(width / w, height / h);
