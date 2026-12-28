@@ -106,6 +106,7 @@ export function observeDisplay(
       else if (
         picture &&
         (!picture.ready ||
+          outdated() ||
           (output.playback?.current &&
             (!picture.videoStatus || picture.videoStatus === "buffering")))
       )
@@ -113,6 +114,17 @@ export function observeDisplay(
       else state = "ready";
     }
     status(state, display.bounds(), output);
+  }
+
+  // Whether the map has moved on since the picture on show. The GM's app
+  // keeps its own copy of the map over it until this is no longer so.
+  function outdated() {
+    return (
+      display.pieces !== undefined &&
+      !!output.pieces &&
+      output.revision !== paintedRevision &&
+      output.pieces.base !== display.base
+    );
   }
 
   function cancel(camera = false, keepMarks = false) {
@@ -250,9 +262,11 @@ export function observeDisplay(
     }
   }
   // The host sends a TV only what a drag changes. A monitor reads the whole
-  // picture, so it waits for the map to rest, or a moment at most.
+  // picture, so it waits for the map to rest, or a moment at most. The GM who
+  // let go of the map needs no wait.
   async function dragPause(signal) {
-    for (let waits = 0; dragging && waits < 3 && !signal.aborted; waits++) {
+    const held = () => dragging && localCamera?.()?.moving !== false;
+    for (let waits = 0; held() && waits < 3 && !signal.aborted; waits++) {
       const { revision } = output;
       await new Promise((resolve) => window.setTimeout(resolve, 200));
       dragging &&= output?.revision !== revision;
