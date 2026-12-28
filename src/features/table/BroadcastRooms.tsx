@@ -15,7 +15,7 @@ import { useTableStore } from "@/stores/table-store";
  * address still works there.
  */
 export function BroadcastRooms() {
-  const rooms = useTableStore((s) => s.found);
+  const rooms = useTableStore((s) => s.found).filter((t) => !t.screensOnly);
   const picked = useTableStore((s) => s.pickedRoom);
   const pickRoom = useTableStore((s) => s.pickRoom);
   const listenForRooms = useTableStore((s) => s.listenForRooms);

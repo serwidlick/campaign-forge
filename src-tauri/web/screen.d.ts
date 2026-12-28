@@ -15,4 +15,6 @@ export function startScreen(
   window: Window,
   send?: ScreenTransport,
   onView?: (view: ScreenView) => void,
+  /** Ask to join at once, for a table already chosen in the app. */
+  ask?: boolean,
 ): () => void;

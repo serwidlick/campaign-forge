@@ -481,6 +481,7 @@ async fn blanking_another_tv_interrupts_group_confirmation_immediately() {
         campaign: Default::default(),
         source_edits: Mutex::new(()),
         displays: Mutex::new(displays),
+        connecting: watch::channel(false).0,
     };
     let waiting = hub.confirm_update(sent, None, None, false);
     tokio::pin!(waiting);
@@ -494,6 +495,28 @@ async fn blanking_another_tv_interrupts_group_confirmation_immediately() {
         futures_util::poll!(&mut waiting),
         std::task::Poll::Ready(Err(error)) if error == STALE
     ));
+}
+
+/// The announcement to screens must end when nobody comes, even if the GM's
+/// window no longer asks for the status.
+#[test]
+fn waiting_for_a_screen_ends_without_another_request() {
+    let now = Instant::now();
+    let hub = ScreenHub {
+        epoch: "host".into(),
+        campaign: Default::default(),
+        source_edits: Mutex::new(()),
+        displays: Mutex::new(Displays::new(now)),
+        connecting: watch::channel(false).0,
+    };
+    let connecting = hub.connecting();
+    hub.change(|displays, now| displays.slots[0].apply(Action::Open, None, now))
+        .unwrap();
+    hub.expire();
+    assert!(*connecting.borrow());
+    hub.displays.lock().unwrap().slots[0].deadline = now;
+    hub.expire();
+    assert!(!*connecting.borrow());
 }
 
 #[test]

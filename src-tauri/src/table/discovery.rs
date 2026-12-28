@@ -33,6 +33,9 @@ pub struct FoundTable {
     pub addresses: Vec<String>,
     /// Resolved service endpoints used to dial a discovered TLS name.
     pub endpoints: Vec<std::net::SocketAddr>,
+    /// An unlisted table whose GM is connecting a screen: see
+    /// [`Registration::show_to_screens`]. Not for players' lists.
+    pub screens_only: bool,
 }
 
 /// A service type nobody browses for, registered while the GM has the
@@ -48,6 +51,9 @@ const HOST_ONLY_TYPE: &str = "_forgehost._tcp.local.";
 /// so the name alone may point two tables at one machine.
 const IPS_KEY: &str = "ips";
 
+/// The TXT key on a table shown to screens only.
+const SCREENS_KEY: &str = "screens";
+
 /// The longest TXT entry mDNS takes, key and `=` included.
 const TXT_MAX: usize = 255;
 
@@ -60,6 +66,22 @@ const INSTANCE_MAX: usize = 50;
 /// two tables never share a label (which mDNS would rename).
 static HOST_TAG: LazyLock<String> =
     LazyLock::new(|| uuid::Uuid::new_v4().simple().to_string()[..6].to_owned());
+
+/// Who can find the table on the network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Audience {
+    Everyone,
+    /// Screens, while the GM is connecting one.
+    Screens,
+    /// Nobody: only the host name answers.
+    Nobody,
+}
+
+impl From<bool> for Audience {
+    fn from(listed: bool) -> Self {
+        if listed { Self::Everyone } else { Self::Nobody }
+    }
+}
 
 /// What a table announces, kept so it can announce again.
 struct Advert {
@@ -75,11 +97,21 @@ struct Advert {
 }
 
 impl Advert {
-    /// The table's own service when `listed`, else the bare host name.
-    fn service_info(&self, listed: bool) -> Result<ServiceInfo, String> {
-        let host = format!("{HOST_NAME}.");
+    /// The table's own service, or with nobody to find it, the bare host
+    /// name. For screens it has a label and a host name of its own, so
+    /// withdrawing it leaves [`HOST_NAME`] in everyone's caches.
+    fn service_info(&self, audience: Audience) -> Result<ServiceInfo, String> {
+        let screens = audience == Audience::Screens;
+        let (host, instance) = if screens {
+            (
+                format!("forge-{}.local.", *HOST_TAG),
+                format!("tv {}", self.instance),
+            )
+        } else {
+            (format!("{HOST_NAME}."), self.instance.clone())
+        };
         let addrs: Vec<IpAddr> = self.ips.iter().copied().map(IpAddr::V4).collect();
-        let info = if listed {
+        let info = if audience != Audience::Nobody {
             let mut props: Vec<(&str, String)> = vec![("campaign", self.campaign.clone())];
             if let Some(ips) = &self.listed_ips {
                 props.push((IPS_KEY, ips.clone()));
@@ -90,9 +122,12 @@ impl Advert {
             if let Some(system) = &self.system {
                 props.push(("system", system.clone()));
             }
+            if screens {
+                props.push((SCREENS_KEY, "only".to_owned()));
+            }
             ServiceInfo::new(
                 SERVICE_TYPE,
-                &self.instance,
+                &instance,
                 &host,
                 &addrs[..],
                 self.port,
@@ -171,6 +206,8 @@ pub struct Registration {
     listed: bool,
     /// The full name registered now: the table's, or the bare host's.
     fullname: String,
+    /// The full name shown to screens as well, while the GM connects one.
+    screens: Option<String>,
 }
 
 impl Registration {
@@ -183,7 +220,7 @@ impl Registration {
         if listed == self.listed {
             return Ok(());
         }
-        let info = self.advert.service_info(listed)?;
+        let info = self.advert.service_info(listed.into())?;
         let fullname = info.get_fullname().to_owned();
         self.daemon
             .register(info)
@@ -191,12 +228,36 @@ impl Registration {
         let old = std::mem::replace(&mut self.fullname, fullname);
         self.listed = listed;
         let _ = self.daemon.unregister(&old);
+        if listed {
+            self.show_to_screens(false)?;
+        }
+        Ok(())
+    }
+
+    /// While the GM connects a screen, a TV finds the table in its list even
+    /// if the GM keeps it off the players' lists.
+    pub fn show_to_screens(&mut self, connecting: bool) -> Result<(), String> {
+        let show = connecting && !self.listed;
+        if show == self.screens.is_some() {
+            return Ok(());
+        }
+        if let Some(old) = self.screens.take() {
+            let _ = self.daemon.unregister(&old);
+            return Ok(());
+        }
+        let info = self.advert.service_info(Audience::Screens)?;
+        let fullname = info.get_fullname().to_owned();
+        self.daemon
+            .register(info)
+            .map_err(|e| format!("mDNS registration failed: {e}"))?;
+        self.screens = Some(fullname);
         Ok(())
     }
 }
 
 impl Drop for Registration {
     fn drop(&mut self) {
+        let _ = self.show_to_screens(false);
         let _ = self.daemon.unregister(&self.fullname);
         let _ = self.daemon.shutdown();
     }
@@ -223,7 +284,7 @@ pub fn register(
         port,
         origin: origin.map(str::to_owned),
     };
-    let info = advert.service_info(listed)?;
+    let info = advert.service_info(listed.into())?;
     let fullname = info.get_fullname().to_owned();
     daemon
         .register(info)
@@ -233,6 +294,7 @@ pub fn register(
         advert,
         listed,
         fullname,
+        screens: None,
     })
 }
 
@@ -267,6 +329,7 @@ impl Browser {
                             .map(str::to_owned)
                             .unwrap_or_else(|| instance_of(&fullname));
                         let system = info.get_property_val_str("system").map(str::to_owned);
+                        let screens_only = info.get_property(SCREENS_KEY).is_some();
                         if let Ok(mut map) = sink.lock() {
                             map.insert(
                                 fullname.clone(),
@@ -276,6 +339,7 @@ impl Browser {
                                     system,
                                     addresses,
                                     endpoints,
+                                    screens_only,
                                 },
                             );
                         }
@@ -495,18 +559,71 @@ mod discovery_tests {
             port: 47530,
             origin: None,
         };
-        let listed = advert.service_info(true).unwrap();
+        let listed = advert.service_info(Audience::Everyone).unwrap();
         assert!(listed.get_fullname().ends_with(SERVICE_TYPE));
         assert_eq!(listed.get_property_val_str("campaign"), Some("Vault"));
         assert_eq!(listed.get_property_val_str(IPS_KEY), Some("192.168.1.20"));
         assert!(announced_by(listed.get_fullname(), "a1b2c3"));
         assert!(!announced_by(listed.get_fullname(), "b2c3"));
-        let unlisted = advert.service_info(false).unwrap();
+        assert!(listed.get_property(SCREENS_KEY).is_none());
+        let unlisted = advert.service_info(Audience::Nobody).unwrap();
         assert!(unlisted.get_fullname().ends_with(HOST_ONLY_TYPE));
         assert_eq!(unlisted.get_hostname(), format!("{HOST_NAME}."));
         assert!(unlisted.get_property_val_str("campaign").is_none());
         assert!(!unlisted.get_fullname().contains("Vault"));
+        // While a screen connects, both are up. Taking the second one down
+        // must not take the host name with it.
+        let screens = advert.service_info(Audience::Screens).unwrap();
+        assert!(screens.get_fullname().ends_with(SERVICE_TYPE));
+        assert_eq!(screens.get_property_val_str("campaign"), Some("Vault"));
+        assert_eq!(screens.get_property_val_str(IPS_KEY), Some("192.168.1.20"));
+        assert!(screens.get_property(SCREENS_KEY).is_some());
+        assert!(announced_by(screens.get_fullname(), "a1b2c3"));
+        assert_ne!(screens.get_fullname(), listed.get_fullname());
+        assert_ne!(screens.get_hostname(), unlisted.get_hostname());
     }
+
+    /// Uses the real network, so it is run by hand.
+    #[test]
+    #[ignore = "announces a table on this network"]
+    fn a_screen_finds_an_unlisted_table_only_while_it_connects() {
+        let browser = Browser::start().unwrap();
+        let find = |shown: bool| {
+            let start = std::time::Instant::now();
+            while start.elapsed() < std::time::Duration::from_secs(10) {
+                let found = browser.tables().into_iter().find(FoundTable::is_ours);
+                if found.is_some() == shown {
+                    println!("shown {shown} after {:?}", start.elapsed());
+                    return found;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            panic!("still not shown {shown}");
+        };
+        let ips = lan_ipv4_addresses();
+        let mut table = register("Probe", None, &ips, 47999, None, false).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        assert!(!browser.tables().iter().any(FoundTable::is_ours));
+        for _ in 0..2 {
+            table.show_to_screens(true).unwrap();
+            let found = find(true).unwrap();
+            assert!(found.screens_only);
+            assert_eq!(found.name, "Probe");
+            assert_eq!(found.endpoints[0].port(), 47999);
+            table.show_to_screens(false).unwrap();
+            find(false);
+        }
+        // Listed for everyone while a screen connects: one row, not two.
+        table.show_to_screens(true).unwrap();
+        find(true);
+        table.set_listed(true).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        let ours: Vec<_> = browser.tables();
+        let ours: Vec<_> = ours.iter().filter(|t| t.is_ours()).collect();
+        assert_eq!(ours.len(), 1);
+        assert!(!ours[0].screens_only);
+    }
+
     #[test]
     fn tables_with_one_campaign_name_get_their_own_lower_case_labels() {
         assert_eq!(instance_label("The Vault", "a1"), "the vault a1");
@@ -516,6 +633,7 @@ mod discovery_tests {
         let long = instance_label(&"\u{e9}".repeat(40), "e5f6a7");
         assert!(long.len() <= 63, "{} bytes", long.len());
         assert!(long.ends_with(" e5f6a7"));
+        assert!(format!("tv {long}").len() <= 63);
         assert_eq!(HOST_TAG.len(), 6);
     }
 

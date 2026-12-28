@@ -216,6 +216,36 @@ fn join_code() -> String {
     format!("{:06}", n % 1_000_000)
 }
 
+/// Shows an unlisted table to the screens on the network while the GM is
+/// connecting one. Best effort: the address and room code always work.
+async fn announce_to_screens(
+    app: AppHandle,
+    hub: std::sync::Arc<server::screen::ScreenHub>,
+    mut stop: watch::Receiver<bool>,
+) {
+    let mut connecting = hub.connecting();
+    loop {
+        let open = *connecting.borrow_and_update();
+        if let Ok(mut guard) = app.state::<TableState>().host.lock()
+            && let Some(host) = guard.as_mut()
+            && std::sync::Arc::ptr_eq(&host.screen, &hub)
+            && let Some(registration) = host.registration.as_mut()
+        {
+            let _ = registration.show_to_screens(open);
+        }
+        tokio::select! {
+            _ = stop.changed() => return,
+            changed = connecting.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+            }
+            // It also closes by itself, with nobody asking.
+            () = tokio::time::sleep(std::time::Duration::from_secs(1)), if open => hub.expire(),
+        }
+    }
+}
+
 // ---- Hosting --------------------------------------------------------------
 
 /// Starts hosting. `broadcast` (on unless said otherwise) lists the table
@@ -395,7 +425,9 @@ async fn host_table(
     // The new table has it now. Before this, starting could still fail.
     lock(&table.sent_away)?.take_if(|(campaign, _)| *campaign == meta.id);
     let status = host.status();
+    let announcing = announce_to_screens(app.clone(), host.screen.clone(), host.stop.subscribe());
     *lock(&table.host)? = Some(host);
+    tauri::async_runtime::spawn(announcing);
     Ok(status)
 }
 

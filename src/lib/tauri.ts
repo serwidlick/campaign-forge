@@ -78,6 +78,7 @@ import type {
   TableInfo,
   TableSession,
   TextMatch,
+  SkippedFile,
   TrashedElement,
   PackChoices,
   PackDetails,
@@ -725,6 +726,11 @@ export const storage = {
 
   listElements() {
     return call<ElementSummary[]>("list_elements");
+  },
+
+  /** Files left out of the last listing because they could not be read. */
+  listSkippedFiles() {
+    return call<SkippedFile[]>("list_skipped_files");
   },
 
   readElement(id: string) {

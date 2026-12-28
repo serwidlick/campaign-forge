@@ -565,6 +565,34 @@ pub(super) fn files(root: &Path, dir: &str) -> Result<Vec<PathBuf>, String> {
     Ok(paths)
 }
 
+/// Media records the library leaves out, such as a sync tool's conflicted
+/// copy. `media::original` refuses each of them, so nothing can show or play
+/// one. They are listed for the GM and stay on disk untouched.
+pub(super) fn skipped_records(root: &Path) -> Vec<super::SkippedFile> {
+    let mut skipped: Vec<_> = files(root, RECORDS)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|path| {
+            let name = path.file_name()?.to_string_lossy().into_owned();
+            let id = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default();
+            let reason = if check_id(id).is_err() {
+                "The file name is not a media ID. A sync tool may have made this copy.".to_owned()
+            } else {
+                media::original(root, id).err()?
+            };
+            Some(super::SkippedFile {
+                path: format!("{RECORDS}/{name}"),
+                reason,
+            })
+        })
+        .collect();
+    skipped.sort_by(|a, b| a.path.cmp(&b.path));
+    skipped
+}
+
 /// Include a sentinel byte so an oversized document's header can still
 /// identify which scene it belongs to without reading its entire body.
 fn prefix(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
