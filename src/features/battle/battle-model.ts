@@ -7,9 +7,6 @@ import type { MapGrid, Point } from "@/features/map/map-model";
  * here is in image pixels from the top left, like the rest of the map code.
  */
 
-/** What a drag from the tray carries: the combatant's id. */
-export const TOKEN_DRAG_TYPE = "application/x-campaign-forge-token";
-
 export interface Token {
   id: string;
   name: string;

@@ -1,5 +1,12 @@
 import L from "leaflet";
-import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useImperativeHandle,
+  useMemo,
+  useState,
+  type Ref,
+} from "react";
 
 import type { Cell } from "@/features/encounters/encounter-model";
 import {
@@ -11,13 +18,7 @@ import { readMap, type Point } from "@/features/map/map-model";
 import { useMapView } from "@/features/map/use-map-view";
 import type { ElementSummary } from "@/lib/types";
 
-import {
-  cellAt,
-  cellCorner,
-  cellOnMap,
-  TOKEN_DRAG_TYPE,
-  type Token,
-} from "./battle-model";
+import { cellAt, cellCorner, cellOnMap, type Token } from "./battle-model";
 
 const TOKEN_PANE = "cf-tokens";
 const SVG = "http://www.w3.org/2000/svg";
@@ -91,6 +92,11 @@ function tokenArt(token: Token, portrait: string | undefined) {
   return svg;
 }
 
+export interface BoardHandle {
+  /** The square under a point of the window, if the board shows one there. */
+  cellAt: (x: number, y: number) => Cell | null;
+}
+
 function nameLabel(text: string) {
   const label = document.createElement("span");
   label.textContent = text;
@@ -108,8 +114,8 @@ export function BattleMap({
   readAsset,
   scope,
   onMove,
-  onDropToken,
   height = 480,
+  ref,
 }: {
   /** A map page, or the board a table serves with an encounter: anything
    * with the image, size and grid of a map. */
@@ -118,9 +124,8 @@ export function BattleMap({
   readAsset: AssetLoader;
   scope: "local" | "player";
   onMove: (id: string, cell: Cell) => void;
-  /** A combatant dragged in from outside the map, by id. */
-  onDropToken?: (id: string, cell: Cell) => void;
   height?: number;
+  ref?: Ref<BoardHandle>;
 }) {
   // World-map marks have no place on a battle board.
   const data = useMemo(
@@ -245,33 +250,28 @@ export function BattleMap({
     fromLatLng,
   ]);
 
-  function cellUnder(e: React.DragEvent): Cell | null {
-    const leaflet = mapRef.current;
-    if (!leaflet || !grid || !width || !imageHeight) return null;
-    const cell = cellAt(
-      grid,
-      fromLatLng(leaflet.mouseEventToLatLng(e.nativeEvent)),
-    );
-    return cellOnMap(grid, width, imageHeight, cell) ? cell : null;
-  }
+  useImperativeHandle(
+    ref,
+    () => ({
+      cellAt(x, y) {
+        const leaflet = mapRef.current;
+        if (!leaflet || !grid || !width || !imageHeight) return null;
+        const hit = document.elementFromPoint(x, y);
+        if (!hit || !leaflet.getContainer().contains(hit)) return null;
+        const at = leaflet.mouseEventToLatLng(
+          new MouseEvent("mouseup", { clientX: x, clientY: y }),
+        );
+        const cell = cellAt(grid, fromLatLng(at));
+        return cellOnMap(grid, width, imageHeight, cell) ? cell : null;
+      },
+    }),
+    [mapRef, fromLatLng, grid, width, imageHeight],
+  );
 
   return (
     <div
       className="relative overflow-hidden rounded-lg border border-ink-800 bg-ink-900/60"
       style={{ height }}
-      onDragOver={(e) => {
-        if (!onDropToken || !e.dataTransfer.types.includes(TOKEN_DRAG_TYPE))
-          return;
-        e.preventDefault();
-        e.dataTransfer.dropEffect = "move";
-      }}
-      onDrop={(e) => {
-        const id = e.dataTransfer.getData(TOKEN_DRAG_TYPE);
-        if (!onDropToken || !id) return;
-        e.preventDefault();
-        const cell = cellUnder(e);
-        if (cell) onDropToken(id, cell);
-      }}
     >
       <div ref={containerRef} className="h-full w-full" />
       {!data.image && (
