@@ -718,6 +718,7 @@ mod tests {
             campaign: Default::default(),
             source_edits: Mutex::new(()),
             displays: Mutex::new(Displays::new(now)),
+            connecting: watch::channel(false).0,
         };
         let mut displays = Displays::new(now);
         let both = &[0, 1];

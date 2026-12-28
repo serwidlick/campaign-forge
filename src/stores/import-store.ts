@@ -326,11 +326,11 @@ export const useImportStore = create<ImportState>((set, get) => ({
             ? { pages: pageText, pageCount: source.text.pageCount }
             : undefined,
         onProgress: (done, total) => set({ writeProgress: { done, total } }),
+        // An element that gets a section may be open in an editor: what the
+        // GM typed there is saved first, and the page then shows the result.
+        withPage: useCampaignStore.getState().writeOutsideEditor,
       });
-      const store = useCampaignStore.getState();
-      await store.refreshElements();
-      // An element that got a section appended may be open in an editor.
-      for (const u of result.updated) await store.reloadElement(u.id);
+      await useCampaignStore.getState().refreshElements();
       set({ stage: "done", result });
     } catch (err) {
       // Whatever was written stays; the list shows it after a refresh.

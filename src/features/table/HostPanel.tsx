@@ -1001,7 +1001,7 @@ export function StartHosting({ onPreview }: { onPreview?: () => void }) {
           <p className="mt-1 text-xs text-ink-500">
             {broadcast
               ? "Anyone on this Wi-Fi can join as a player without a code."
-              : "The table stays unlisted. Players need the address and room code to join."}
+              : "The table stays unlisted. Players need the address and room code to join. TVs on this network see its name only while you connect one."}
           </p>
         </div>
       )}

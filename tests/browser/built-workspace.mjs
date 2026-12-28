@@ -125,6 +125,7 @@ try {
           case "list_trash":
           case "list_conversations":
           case "list_shared_elements":
+          case "list_skipped_files":
             return [];
           default:
             return null;

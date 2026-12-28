@@ -998,6 +998,142 @@ async fn a_seat_removed_after_its_ticket_gets_no_presence() {
     table.close().await;
 }
 
+/// Review finding H1: a guest who joined under a paired player's id was
+/// taken for the author of that player's notes.
+#[tokio::test]
+async fn a_guest_cannot_sit_down_as_a_player_id_or_reach_that_players_notes() {
+    let table = plain_table().await;
+    let mira = table.seat("Mira").await;
+    let id = table.pair(&mira.token, "Mira", false);
+    let note = table
+        .http
+        .post(format!("{}/api/notes", table.origin))
+        .bearer_auth(&mira.token)
+        .json(&json!({"name": "Mine", "body": "for my eyes"}))
+        .send()
+        .await
+        .unwrap();
+    assert!(note.status().is_success(), "{}", note.status());
+    let note: Value = note.json().await.unwrap();
+    let note = note["id"].as_str().unwrap().to_owned();
+
+    // Nobody who has not sat down is told who the players are.
+    let anonymous = table
+        .http
+        .get(format!("{}/api/table", table.origin))
+        .send()
+        .await
+        .unwrap();
+    assert!(anonymous.status().is_success());
+    let anonymous = anonymous.text().await.unwrap();
+    assert!(!anonymous.contains(&id), "{anonymous}");
+    assert!(!anonymous.contains("Mira"), "{anonymous}");
+    let info: Value = serde_json::from_str(&anonymous).unwrap();
+    assert_eq!(info["players"], json!([]));
+    assert_eq!(info["liveProtocol"], json!(LIVE_PROTOCOL));
+    assert_eq!(
+        info["playbackRevision"],
+        json!(crate::table::PLAYBACK_REVISION)
+    );
+    assert!(info["name"].is_string());
+    // A made-up or stale token is nobody too.
+    let stale = table
+        .http
+        .get(format!("{}/api/table", table.origin))
+        .bearer_auth("not-a-seat")
+        .send()
+        .await
+        .unwrap();
+    assert!(stale.status().is_success());
+    assert!(!stale.text().await.unwrap().contains(&id));
+
+    // Knowing the id anyway buys no seat under it.
+    let before = table.served.players.lock().unwrap().len();
+    for name in [id.clone(), id.to_uppercase(), format!("  {id} ")] {
+        let refused = table.join(&name).await;
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST, "{name}");
+    }
+    let unused = table.join("9b2f7c1e-0d3a-4e5f-8a6b-7c8d9e0f1a2b").await;
+    assert_eq!(unused.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(table.served.players.lock().unwrap().len(), before);
+
+    // A seat that holds the id as its name all the same (an older host's,
+    // say) reads, changes and deletes nothing of hers.
+    let guest = table.seat("Guest").await;
+    table
+        .served
+        .players
+        .lock()
+        .unwrap()
+        .get_mut(&guest.token)
+        .unwrap()
+        .name
+        .clone_from(&id);
+    let page = format!("{}/api/elements/{note}", table.origin);
+    let read = table
+        .http
+        .get(&page)
+        .bearer_auth(&guest.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(read.status(), StatusCode::NOT_FOUND);
+    let list = table
+        .http
+        .get(format!("{}/api/elements", table.origin))
+        .bearer_auth(&guest.token)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(!list.contains(&note), "{list}");
+    let address = format!("{}/api/notes/{note}", table.origin);
+    let change = table
+        .http
+        .put(&address)
+        .bearer_auth(&guest.token)
+        .json(&json!({"name": "Theirs", "body": "taken"}))
+        .send()
+        .await
+        .unwrap();
+    assert!(!change.status().is_success(), "{}", change.status());
+    let delete = table
+        .http
+        .delete(&address)
+        .bearer_auth(&guest.token)
+        .send()
+        .await
+        .unwrap();
+    assert!(!delete.status().is_success(), "{}", delete.status());
+    let kept = table.app.state::<AppState>().read_element(&note).unwrap();
+    assert_eq!(kept.meta.name, "Mine");
+    assert!(kept.body.contains("for my eyes"));
+
+    // Mira herself, and anyone seated, still get the players' names.
+    let hers = table
+        .http
+        .get(format!("{}/api/table", table.origin))
+        .bearer_auth(&mira.token)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(hers.contains(&id) && hers.contains("Mira"), "{hers}");
+    let own = table
+        .http
+        .get(&page)
+        .bearer_auth(&mira.token)
+        .send()
+        .await
+        .unwrap();
+    assert!(own.status().is_success());
+    table.close().await;
+}
+
 #[tokio::test]
 async fn simultaneous_joins_under_one_name_admit_exactly_one() {
     let table = plain_table().await;

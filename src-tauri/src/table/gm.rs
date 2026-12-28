@@ -204,6 +204,7 @@ pub async fn call<R: Runtime>(
     match command {
         "get_campaign" => ok(state.current_campaign()),
         "list_elements" => ok(state.list_elements().map_err(storage_error)?),
+        "list_skipped_files" => ok(state.skipped_files().map_err(storage_error)?),
         "list_plugins" => ok(state.list_plugins().map_err(storage_error)?),
         "set_plugin_audience" => {
             let a: SetAudience = args(args_json)?;
