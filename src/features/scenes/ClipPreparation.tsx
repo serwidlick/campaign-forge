@@ -153,14 +153,14 @@ export function ClipPreparation({
     clip.status === "ready" &&
     (cuts.find((c) => c.approved && matches(c)) ?? cuts.find(matches));
 
-  function prepare() {
+  async function prepare() {
     if (
-      !confirmPreparation(
+      !(await confirmPreparation(
         clip.size,
         endMs - startMs,
         video,
         audioTrack !== null,
-      )
+      ))
     )
       return;
     original.current?.pause();
