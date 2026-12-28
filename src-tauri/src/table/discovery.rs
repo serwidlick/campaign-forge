@@ -527,12 +527,20 @@ fn instance_of(fullname: &str) -> String {
         .to_owned()
 }
 
-/// A DNS-safe label for this machine.
+/// One of this machine's addresses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LanAddress {
+    pub ip: Ipv4Addr,
+    /// On an adapter that looks like a VPN or a virtual switch, which can
+    /// stay up with no network behind it.
+    pub is_virtual: bool,
+}
+
 /// This machine's LAN IPv4 addresses, most useful first: home-network
 /// ranges on physical adapters before VPN tunnels and virtual switches, so
 /// the address players are told (and the QR code) points at the Wi-Fi
 /// rather than at a VPN. `None` when the adapters could not be read.
-pub fn lan_ipv4_addresses() -> Option<Vec<Ipv4Addr>> {
+pub fn lan_ipv4_addresses() -> Option<Vec<LanAddress>> {
     let adapters = if_addrs::get_if_addrs().ok()?;
     Some(usable_addresses(adapters.iter().filter_map(
         |adapter| match adapter.ip() {
@@ -549,7 +557,7 @@ pub fn lan_ipv4_addresses() -> Option<Vec<Ipv4Addr>> {
 /// not even loopback: then the system does not say, and a guess is better.
 fn usable_addresses<'a>(
     adapters: impl IntoIterator<Item = (&'a str, Ipv4Addr, bool)>,
-) -> Vec<Ipv4Addr> {
+) -> Vec<LanAddress> {
     let mut adapters: Vec<_> = adapters.into_iter().collect();
     if adapters.iter().any(|(_, _, up)| *up) {
         adapters.retain(|(_, _, up)| *up);
@@ -560,14 +568,20 @@ fn usable_addresses<'a>(
         .map(|(name, ip, _)| (address_rank(name, ip), ip))
         .collect();
     found.sort();
-    let mut out: Vec<Ipv4Addr> = Vec::new();
-    for (_, ip) in found {
-        if !out.contains(&ip) {
-            out.push(ip);
+    let mut out: Vec<LanAddress> = Vec::new();
+    for (rank, ip) in found {
+        if out.iter().all(|known| known.ip != ip) {
+            out.push(LanAddress {
+                ip,
+                is_virtual: rank >= VIRTUAL_RANK,
+            });
         }
     }
     out
 }
+
+/// Added to the rank of a virtual adapter: see [`address_rank`].
+const VIRTUAL_RANK: u8 = 10;
 
 /// Lower is better. Adapter names that smell of VPNs or virtual machines go
 /// after everything else; within a group, 192.168.x.x beats 172.16-31.x.x
@@ -604,7 +618,11 @@ fn address_rank(adapter: &str, ip: Ipv4Addr) -> u8 {
     } else {
         3
     };
-    if is_virtual { 10 + range } else { range }
+    if is_virtual {
+        VIRTUAL_RANK + range
+    } else {
+        range
+    }
 }
 
 #[cfg(test)]
@@ -663,7 +681,8 @@ mod discovery_tests {
             }
             panic!("still not shown {shown}");
         };
-        let ips = lan_ipv4_addresses().unwrap();
+        let found = lan_ipv4_addresses().unwrap();
+        let ips: Vec<_> = found.iter().map(|a| a.ip).collect();
         let mut table = register("Probe", None, &ips, 47999, None, false).unwrap();
         std::thread::sleep(std::time::Duration::from_secs(2));
         assert!(!browser.tables().iter().any(FoundTable::is_ours));
@@ -746,6 +765,10 @@ mod discovery_tests {
     #[test]
     fn a_host_never_offers_the_address_of_an_adapter_that_is_down() {
         let ip = |s: &str| s.parse::<Ipv4Addr>().unwrap();
+        let at = |s: &str, is_virtual| LanAddress {
+            ip: ip(s),
+            is_virtual,
+        };
         // A disconnected Wi-Fi card keeps a lease that sorts before the
         // wired address players can actually reach.
         assert_eq!(
@@ -755,7 +778,7 @@ mod discovery_tests {
                 ("Tailscale", ip("100.120.185.45"), true),
                 ("Loopback", ip("127.0.0.1"), true),
             ]),
-            [ip("192.168.0.147"), ip("100.120.185.45")]
+            [at("192.168.0.147", false), at("100.120.185.45", true)]
         );
         // Off the network altogether, the old lease is not an address.
         assert!(
@@ -769,7 +792,7 @@ mod discovery_tests {
         // With nothing at all reporting up, guessing beats offering nothing.
         assert_eq!(
             usable_addresses([("WiFi", ip("192.168.0.132"), false)]),
-            [ip("192.168.0.132")]
+            [at("192.168.0.132", false)]
         );
     }
 

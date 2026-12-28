@@ -33,6 +33,7 @@ This was found by reading the code. The run on two real networks is the acceptan
 | New address on the same or another Wi-Fi | **Your address changed**, the new QR code, and how many people have come back | The app reconnects by itself once it is on the same network                                 |
 | No network                               | **This computer isn't on a network. Players can't reach the table.**          | "Trying to reconnect", as now                                                               |
 | A VPN turns on                           | The Wi-Fi address stays first. The list gains the VPN's address.              | Nothing, if the VPN allows local traffic                                                    |
+| Wi-Fi drops while a VPN stays up         | The same as no network                                                        | "Trying to reconnect", as now                                                               |
 | A phone joined at `forge.local`          | Nothing to do                                                                 | The page reconnects when the name points to the new address                                 |
 | A phone joined at a numeric address      | **Phones that opened a number address need to scan the new code**             | After 30 seconds: "The GM may have changed network. Scan the new code or open forge.local." |
 
@@ -46,10 +47,11 @@ Check `lan_ipv4_addresses()` every five seconds while hosting. The `if-addrs` cr
 
 When the list changes:
 
-1. Replace `Host.addresses`. The panel already polls the status, so the QR code follows. If the GM picked an address by hand and it is gone, fall back to the first one, as `tableAddresses` does now.
+1. Replace `Host.addresses`. The panel already polls the status, so the QR code follows. If the GM picked a number address by hand and it is gone, use the first number address, not the name: they picked a number because the name does not open on some phones.
 2. Update the announcement. Add `Registration::set_addresses`, which rebuilds the advert and registers it again. The `mdns-sd` documentation says that calling `register` again re-announces a changed service. Keep the same name and the same listed or unlisted choice.
 3. If there was no announcement, try to make one. Apply the GM's listing choice only when it succeeds, since one-tap joining depends on being listed.
 4. With no usable address, keep the server and all seats. Keep the last announcement rather than withdrawing it.
+5. When the network drops, a VPN or virtual switch can stay up. If only virtual adapters are left and the first address is gone, treat it as no network. A computer whose first address was already on a virtual switch, as with a Hyper-V external switch, is back once any new address appears.
 
 A table set up with a certificate keeps its fixed name in the panel. Update the addresses in its announcement. If the GM manages DNS for that name, say in the guide that they must update it.
 
@@ -84,9 +86,9 @@ A display polls with a short permission and clears itself when it expires. The i
 
 ## Tests
 
-- **Rust:** a fake address source covers a change, a flicker, an empty list, a VPN joining and a late first announcement. Changing addresses never changes the port, code, seats or listing choice.
+- **Rust:** a fake address source covers a change, a flicker, an empty list, a VPN joining, a VPN left behind and a late first announcement. Changing addresses never changes the port, code, seats or listing choice.
 - **Loopback:** serve the same host on a second loopback address and check that the session moves with its token. Offer an impostor with the right `table` ID and the wrong key and assert that it receives only the proof request.
-- **Frontend:** the QR code follows the status, a missing hand-picked address falls back, and leaving during a search cancels it.
+- **Frontend:** the QR code follows the status, a missing hand-picked number falls back to the new number, and leaving during a search cancels it.
 - **By hand:** seat the Android phone, a phone browser at `forge.local`, a browser at the numeric address and a second computer. Move the host from home Wi-Fi to a hotspot and back. Repeat with the table unlisted and with a VPN on. Record how long each takes, including devices where `forge.local` does not resolve.
 
 ## Not included

@@ -11,7 +11,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager};
 use tokio::sync::watch;
 
-use super::discovery::{self, Announcement};
+use super::discovery::{self, Announcement, LanAddress};
 use super::{Host, TableState};
 
 /// How long the panel goes on saying that the address changed.
@@ -71,6 +71,8 @@ pub(super) struct Network {
     ips: Vec<Ipv4Addr>,
     /// The last ones there were, kept while there are none.
     last: Vec<Ipv4Addr>,
+    /// Whether the first of `last` was on a virtual adapter.
+    last_is_virtual: bool,
     /// A different list seen once, and when.
     candidate: Option<(Vec<Ipv4Addr>, Instant)>,
     moved: Option<Move>,
@@ -80,14 +82,16 @@ impl Network {
     pub fn new(
         port: u16,
         origin: Option<String>,
-        ips: Vec<Ipv4Addr>,
+        addresses: Vec<LanAddress>,
         announce: Announce,
     ) -> Network {
+        let ips: Vec<_> = addresses.iter().map(|a| a.ip).collect();
         Network {
             port,
             origin,
             announce,
             last: ips.clone(),
+            last_is_virtual: addresses.first().is_some_and(|a| a.is_virtual),
             ips,
             candidate: None,
             moved: None,
@@ -121,6 +125,29 @@ impl Network {
         !self.ips.is_empty()
     }
 
+    /// The addresses players could reach: all of them, or none when only
+    /// virtual adapters outlived the network. A VPN or a virtual switch can
+    /// stay up with nothing behind it. But a computer can also have its real
+    /// address on a virtual switch, so where the first address was on one,
+    /// any new address is an arrival.
+    fn reachable(&mut self, seen: &[LanAddress]) -> Vec<Ipv4Addr> {
+        let first = self.last.first();
+        let kept = seen.iter().find(|a| Some(&a.ip) == first);
+        if let Some(kept) = kept {
+            // The same address can move to a switch made while hosting.
+            self.last_is_virtual = kept.is_virtual;
+        }
+        let reachable = first.is_none()
+            || kept.is_some()
+            || seen
+                .iter()
+                .any(|a| !a.is_virtual || (self.last_is_virtual && !self.last.contains(&a.ip)));
+        if !reachable {
+            return Vec::new();
+        }
+        seen.iter().map(|a| a.ip).collect()
+    }
+
     /// Takes a list only when two looks in a row agree on it, so a Wi-Fi
     /// reconnect does not flash through its half-finished states. Returns
     /// when the new list was first seen.
@@ -145,10 +172,15 @@ impl Network {
 impl Host {
     /// Acts on one look at this computer's addresses. Never touches the
     /// port, the code, the seats or the GM's listing choice.
-    pub(super) fn see_addresses(&mut self, seen: Vec<Ipv4Addr>, now: Instant) {
-        if let Some(since) = self.network.settle(seen, now) {
+    pub(super) fn see_addresses(&mut self, seen: &[LanAddress], now: Instant) {
+        let reachable = self.network.reachable(seen);
+        if let Some(since) = self.network.settle(reachable, now) {
             self.addresses = self.network.addresses();
             self.note_move(since, now);
+            if self.network.is_up() {
+                self.network.last.clone_from(&self.network.ips);
+                self.network.last_is_virtual = seen.first().is_some_and(|a| a.is_virtual);
+            }
             // With no address, the last announcement stands: this computer
             // may come back to the same one.
             if self.network.is_up()
@@ -213,9 +245,6 @@ impl Host {
             // Back at the same address: nobody has to do anything.
             self.network.moved = None;
         }
-        if up {
-            self.network.last.clone_from(&self.network.ips);
-        }
     }
 
     /// Roster keys of the people connected now whose seat `counts`.
@@ -252,7 +281,7 @@ pub(super) async fn follow<R: tauri::Runtime>(
     app: AppHandle<R>,
     mut stop: watch::Receiver<bool>,
     pace: Pace,
-    look: impl Fn() -> Option<Vec<Ipv4Addr>> + Clone + Send + 'static,
+    look: impl Fn() -> Option<Vec<LanAddress>> + Clone + Send + 'static,
 ) {
     let mut wait = pace.settled;
     loop {
@@ -273,7 +302,7 @@ pub(super) async fn follow<R: tauri::Runtime>(
             return;
         }
         let Some(host) = guard.as_mut() else { return };
-        host.see_addresses(seen, Instant::now());
+        host.see_addresses(&seen, Instant::now());
         wait = if host.network.candidate.is_some() {
             pace.confirm
         } else {

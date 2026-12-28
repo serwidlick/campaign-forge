@@ -5,13 +5,24 @@ use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
-use crate::table::discovery::Announcement;
+use crate::table::discovery::{Announcement, LanAddress};
 use crate::table::network::{Network, Pace, follow};
 use crate::table::{Host, HostStatus, TableState};
 
 const HOME: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 20);
 const HOTSPOT: Ipv4Addr = Ipv4Addr::new(172, 20, 10, 2);
 const VPN: Ipv4Addr = Ipv4Addr::new(10, 8, 0, 3);
+/// Another virtual adapter's address.
+const SWITCH: Ipv4Addr = Ipv4Addr::new(172, 28, 0, 1);
+
+fn on_adapters(ips: &[Ipv4Addr]) -> Vec<LanAddress> {
+    ips.iter()
+        .map(|&ip| LanAddress {
+            ip,
+            is_virtual: ip == VPN || ip == SWITCH,
+        })
+        .collect()
+}
 
 /// What the fake announcement was told, in order.
 type Log = Arc<Mutex<Vec<String>>>;
@@ -53,7 +64,7 @@ fn host_at(
     host.network = Network::new(
         47530,
         origin.map(str::to_owned),
-        ips.to_vec(),
+        on_adapters(ips),
         Box::new(move |ips, listed| {
             if tries.fetch_add(1, Ordering::Relaxed) < failures {
                 return Err("no network".into());
@@ -87,8 +98,8 @@ fn with_host<T>(table: &Table, act: impl FnOnce(&mut Host) -> T) -> T {
 /// Two looks that agree.
 fn settle(table: &Table, ips: &[Ipv4Addr]) -> HostStatus {
     with_host(table, |host| {
-        host.see_addresses(ips.to_vec(), Instant::now());
-        host.see_addresses(ips.to_vec(), Instant::now());
+        host.see_addresses(&on_adapters(ips), Instant::now());
+        host.see_addresses(&on_adapters(ips), Instant::now());
         host.status()
     })
 }
@@ -108,13 +119,13 @@ async fn a_new_address_reaches_the_panel_and_the_announcement_and_nothing_else()
         assert!(before.address_change.is_none());
 
         let once = with_host(&table, |host| {
-            host.see_addresses(vec![HOTSPOT], Instant::now());
+            host.see_addresses(&on_adapters(&[HOTSPOT]), Instant::now());
             host.status()
         });
         assert_eq!(once.addresses, before.addresses, "one look is not enough");
 
         let after = with_host(&table, |host| {
-            host.see_addresses(vec![HOTSPOT], Instant::now());
+            host.see_addresses(&on_adapters(&[HOTSPOT]), Instant::now());
             host.status()
         });
         assert_eq!(after.addresses, ["172.20.10.2:47530"]);
@@ -137,7 +148,7 @@ async fn a_flicker_changes_nothing() {
     let log = host_at(&table, &[HOME], None, true, 0);
     with_host(&table, |host| {
         for ips in [vec![], vec![HOME], vec![HOTSPOT], vec![], vec![HOME]] {
-            host.see_addresses(ips, Instant::now());
+            host.see_addresses(&on_adapters(&ips), Instant::now());
             assert_eq!(host.status().addresses, ["192.168.1.20:47530"]);
             assert!(host.status().on_network);
         }
@@ -183,6 +194,77 @@ async fn a_vpn_joins_the_list_without_being_a_move() {
 }
 
 #[tokio::test]
+async fn a_vpn_left_behind_is_not_a_network() {
+    let table = plain_table().await;
+    let log = host_at(&table, &[HOME, VPN], None, true, 0);
+    // The Wi-Fi drops and the VPN's adapter stays. Another virtual one may
+    // even start meanwhile.
+    for left in [&[VPN][..], &[VPN, SWITCH]] {
+        let off = settle(&table, left);
+        assert!(!off.on_network && off.addresses.is_empty(), "{left:?}");
+        assert!(off.address_change.is_none());
+        assert!(told(&log).is_empty(), "the last announcement stands");
+    }
+    let back = settle(&table, &[HOME, VPN]);
+    assert!(back.on_network && back.address_change.is_none());
+
+    // The real arrival is the move, however long it took.
+    settle(&table, &[VPN]);
+    let away = Instant::now() + Duration::from_secs(3600);
+    let moved = with_host(&table, |host| {
+        host.see_addresses(&on_adapters(&[HOTSPOT, VPN]), away);
+        host.see_addresses(&on_adapters(&[HOTSPOT, VPN]), away);
+        host.address_change(away)
+    });
+    assert!(moved.is_some());
+    let status = with_host(&table, |host| host.status());
+    assert_eq!(status.addresses, ["172.20.10.2:47530", "10.8.0.3:47530"]);
+    table.close().await;
+}
+
+#[tokio::test]
+async fn a_second_real_adapter_takes_over_at_once() {
+    let table = plain_table().await;
+    host_at(&table, &[HOME, HOTSPOT], None, true, 0);
+    // The cable is pulled and the Wi-Fi was on all along.
+    let after = settle(&table, &[HOTSPOT]);
+    assert!(after.on_network && after.address_change.is_some());
+    table.close().await;
+}
+
+#[tokio::test]
+async fn a_computer_whose_real_address_is_on_a_virtual_switch_is_followed() {
+    let table = plain_table().await;
+    // Hyper-V moves the network card's address to its external switch.
+    let on = host_at(&table, &[SWITCH], None, true, 0);
+    assert!(with_host(&table, |host| host.status()).on_network);
+    assert!(settle(&table, &[SWITCH, VPN]).on_network);
+    assert!(!settle(&table, &[]).on_network);
+    let elsewhere = settle(&table, &[VPN]);
+    assert!(!elsewhere.on_network, "the VPN was there before");
+    assert!(settle(&table, &[SWITCH, VPN]).on_network);
+    told(&on);
+
+    // The same address moving to such a switch while hosting is no loss.
+    let table2 = plain_table().await;
+    host_at(&table2, &[HOME], None, true, 0);
+    let bridged = with_host(&table2, |host| {
+        let seen = [LanAddress {
+            ip: HOME,
+            is_virtual: true,
+        }];
+        host.see_addresses(&seen, Instant::now());
+        host.see_addresses(&seen, Instant::now());
+        host.status()
+    });
+    assert!(bridged.on_network && bridged.address_change.is_none());
+    let moved = settle(&table2, &[SWITCH]);
+    assert!(moved.on_network && moved.address_change.is_some());
+    table2.close().await;
+    table.close().await;
+}
+
+#[tokio::test]
 async fn a_late_first_announcement_follows_the_listing_choice() {
     for broadcast in [true, false] {
         let table = plain_table().await;
@@ -192,12 +274,12 @@ async fn a_late_first_announcement_follows_the_listing_choice() {
         assert!(off.host_name.is_none() && off.announce_error.is_some());
 
         with_host(&table, |host| {
-            host.see_addresses(vec![HOME], Instant::now());
-            host.see_addresses(vec![HOME], Instant::now());
+            host.see_addresses(&on_adapters(&[HOME]), Instant::now());
+            host.see_addresses(&on_adapters(&[HOME]), Instant::now());
         });
         assert!(!table.served.easy.is_on(), "not listed yet");
         with_host(&table, |host| {
-            host.see_addresses(vec![HOME], Instant::now())
+            host.see_addresses(&on_adapters(&[HOME]), Instant::now())
         });
         let up = with_host(&table, |host| host.status());
         assert_eq!(
@@ -252,7 +334,7 @@ async fn a_move_counts_who_was_here_and_who_has_connected_since() {
 async fn the_addresses_are_followed_until_hosting_stops() {
     let table = plain_table().await;
     host_at(&table, &[HOME], None, true, 0);
-    let seen = Arc::new(Mutex::new(Some(vec![HOME])));
+    let seen = Arc::new(Mutex::new(Some(on_adapters(&[HOME]))));
     let looks = Arc::new(AtomicUsize::new(0));
     let (source, count) = (seen.clone(), looks.clone());
     let pace = Pace {
@@ -280,7 +362,7 @@ async fn the_addresses_are_followed_until_hosting_stops() {
         *seen.lock().unwrap() = None;
         looked(4).await;
         assert!(with_host(&table, |host| host.status()).on_network);
-        *seen.lock().unwrap() = Some(vec![HOTSPOT]);
+        *seen.lock().unwrap() = Some(on_adapters(&[HOTSPOT]));
         looked(4).await;
         let status = with_host(&table, |host| host.status());
         assert_eq!(status.addresses, ["172.20.10.2:47530"]);
