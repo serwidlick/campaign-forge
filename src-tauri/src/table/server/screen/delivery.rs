@@ -256,6 +256,8 @@ pub(super) struct Poll {
     /// Presence says that this TV draws tokens itself. Names the pieces it
     /// shows on the picture it acknowledges.
     pub(super) pieces: Option<String>,
+    /// The number of the still picture under them, as a change named it.
+    pub(super) still: Option<u64>,
     pub(super) pointer_seq: Option<u64>,
     pub(super) countdown_seq: Option<u64>,
     pub(super) failed: Option<u64>,
@@ -297,6 +299,7 @@ impl Session {
         Ok(self
             .poll_wait(now)
             .min(self.pointer_wait(req, now))
+            .min(self.still_wait(req, now))
             .min(self.visual.receipt_wait()))
     }
 
@@ -329,7 +332,7 @@ impl Session {
             .observe(req.playback.as_ref(), req.ack.is_some());
         self.observe_sound(req);
         self.observe_visual(req);
-        self.observe_pieces(req);
+        self.observe_pieces(req, now);
         self.can_scale = req.motion && req.inline_frame;
         self.countdowns.supported = req.countdown_seq.is_some();
         if !self.countdowns.supported && !self.countdowns.clocks.is_empty() {
@@ -470,6 +473,16 @@ impl Session {
 }
 
 impl Presentation {
+    /// Whether a check of one covers the other.
+    fn same_sources(&self, other: &Self) -> bool {
+        self.fingerprint == other.fingerprint
+            || self
+                .picture
+                .as_ref()
+                .zip(other.picture.as_ref())
+                .is_some_and(|(a, b)| a.same_sources(b))
+    }
+
     pub(super) fn verify_sources(&self, state: &AppState) -> Result<(), String> {
         if let Some(picture) = &self.picture
             && !picture.valid(state, &self.fingerprint)
@@ -642,9 +655,13 @@ impl ScreenHub {
                 if verified == Some(s.revision) {
                     // A turn or a move replaces the picture under the same
                     // revision. This check was for its predecessor.
-                    if s.item.as_ref().map(|item| &item.fingerprint)
-                        != candidate.as_ref().map(|(_, item)| &item.fingerprint)
-                    {
+                    // A map that moved was drawn from the very same sources.
+                    let same = s
+                        .item
+                        .as_ref()
+                        .zip(candidate.as_ref())
+                        .is_some_and(|(now, (_, then))| now.same_sources(then));
+                    if !same {
                         return Err(STALE.into());
                     }
                     if s.revealing {
@@ -752,6 +769,30 @@ async fn poll<R: tauri::Runtime>(
     if let Some(visual) = visual {
         return Ok(private(visual));
     }
+    let change = s
+        .screen
+        .with_tv(&token, |screen, now| {
+            Ok(screen.still_change(&token, &req, now))
+        })
+        .map_err(unauthorized)?;
+    let changed = match change {
+        Some(change) => {
+            let revision = req.ack.unwrap_or_default();
+            let changed = tokio::task::spawn_blocking(|| change.work_out())
+                .await
+                .map_err(|_| poisoned())?;
+            s.screen
+                .with_tv(&token, |screen, now| {
+                    let Some(changed) = changed else {
+                        screen.send_whole(revision, now);
+                        return Ok(None);
+                    };
+                    Ok(screen.send_change(&req, changed))
+                })
+                .map_err(unauthorized)?
+        }
+        None => None,
+    };
     if (req.pointer_seq.is_some() || req.visual_seq.is_some())
         && let Some(overlay) = s
             .screen
@@ -768,7 +809,7 @@ async fn poll<R: tauri::Runtime>(
                     screen.pointer_reply(&token, &req, now)
                 };
                 // A turn never waits for the sound or the cue it starts.
-                Ok(screen.quick_reply(&token, &req, overlay, now))
+                Ok(screen.quick_reply(&token, &req, overlay, changed, now))
             })
             .map_err(unauthorized)?
     {

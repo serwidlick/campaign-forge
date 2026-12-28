@@ -15,6 +15,7 @@ use super::stage::{Builder, Op, Rect as Frame, Turns, intersect};
 use super::text::{self, Style};
 use super::tokens;
 use super::*;
+use crate::storage::side_by_side::side_by_side;
 
 /// More tokens than this is a mistake, not a fight.
 const MAX_TOKENS: usize = 64;
@@ -128,6 +129,7 @@ impl Sources {
         item: &SceneItem,
         hash: &mut Sha256,
         draw: bool,
+        reads: &mut FrameReads,
     ) -> Result<(&str, Board), ItemIssue> {
         let id = item.source_id.as_deref().unwrap_or_default();
         let (map, mut board) = self
@@ -145,11 +147,18 @@ impl Sources {
             .iter()
             .filter_map(|token| token.portrait.clone())
             .collect();
-        let faces = self
-            .faces(state, &portraits, draw)
-            .map_err(|message| ItemIssue::new(item, "source", message))?;
+        if !reads.approved {
+            let faces = self
+                .faces(state, &portraits, draw)
+                .map_err(|message| ItemIssue::new(item, "source", message))?;
+            reads.faces.extend(faces);
+        }
         for token in &mut board.tokens {
-            if let Some(face) = token.portrait.as_ref().and_then(|path| faces.get(path)) {
+            if let Some(face) = token
+                .portrait
+                .as_ref()
+                .and_then(|path| reads.faces.get(path))
+            {
                 token.face = Some(face.digest);
                 token.pixels.clone_from(&face.pixels);
             }
@@ -429,26 +438,21 @@ pub(super) fn pieces(
         .get("combatants")
         .and_then(Value::as_array)
         .map_or(&[][..], Vec::as_slice);
-    let mut laid = Vec::with_capacity(board.tokens.len());
-    for token in &board.tokens {
-        let [x, y] = centre(token);
-        let outside = |at: f32, edge: f32| at + cell < 0.0 || at - cell > edge;
-        if outside(x, width) || outside(y, height) {
-            continue;
-        }
-        let number = rows
-            .get(token.row)
-            .map_or(0, |row| stage.token(&encounter.meta.id, row));
-        let mut place = |drawn: Option<(Pixmap, [i32; 2])>| {
-            let (image, at) = drawn?;
-            stage.sprite(image, at, frame, number)
-        };
-        let middle = [tile[0] + x as i32, tile[1] + y as i32];
-        let ring = place(sprite(middle, radius * 1.16, frame, |image, [x, y]| {
+    let outside = |at: f32, edge: f32| at + cell < 0.0 || at - cell > edge;
+    let tokens: Vec<_> = board
+        .tokens
+        .iter()
+        .map(|token| (token, centre(token)))
+        .filter(|(_, [x, y])| !outside(*x, width) && !outside(*y, height))
+        .collect();
+    // Several threads draw them, because a drag draws every token again.
+    let drawn = side_by_side(&tokens, 2, |(token, [x, y])| {
+        let middle = [tile[0] + *x as i32, tile[1] + *y as i32];
+        let ring = sprite(middle, radius * 1.16, frame, |image, [x, y]| {
             let alpha = if token.down { 115 } else { 255 };
             disc(image, x, y, radius * 1.16, &rgba(TURN, alpha));
-        }));
-        let body = place(body(token, middle, radius, frame));
+        });
+        let body = body(token, middle, radius, frame);
         let gap = board
             .tokens
             .iter()
@@ -458,8 +462,19 @@ pub(super) fn pieces(
             .min();
         let tag = token.name.as_ref().and_then(|name| {
             let (image, [x, y]) =
-                tokens::tag([width, height], name, [x, y], cell, gap, token.down)?;
-            stage.sprite(image, [tile[0] + x, tile[1] + y], frame, number)
+                tokens::tag([width, height], name, [*x, *y], cell, gap, token.down)?;
+            Some((image, [tile[0] + x, tile[1] + y]))
+        });
+        [ring, body, tag]
+    });
+    let mut laid = Vec::with_capacity(tokens.len());
+    for ((token, _), drawn) in tokens.into_iter().zip(drawn) {
+        let number = rows
+            .get(token.row)
+            .map_or(0, |row| stage.token(&encounter.meta.id, row));
+        let [ring, body, tag] = drawn.map(|drawn| {
+            let (image, at) = drawn?;
+            stage.sprite(image, at, frame, number)
         });
         laid.push(Laid {
             row: token.row,
