@@ -17,9 +17,11 @@ import {
   UserRound,
   Video,
 } from "lucide-react";
-import { memo, useMemo, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/Button";
+import { DragPreview } from "@/components/DragPreview";
+import { useDragOnto } from "@/components/use-drag-onto";
 import { canManageMedia } from "@/lib/tauri";
 
 import {
@@ -28,7 +30,6 @@ import {
   labels,
   newScene,
   searchByName,
-  sourceType,
   visibleVideos,
   type Library,
   type Scene,
@@ -472,6 +473,7 @@ export function SceneLibrary({
   organise,
   insert,
   drag,
+  drop,
 }: {
   editor: ReturnType<typeof useScenes>;
   live: DisplayRow[];
@@ -481,13 +483,22 @@ export function SceneLibrary({
   pictures: () => void;
   organise: () => void;
   insert: (kind: keyof Sources, id: string) => void;
-  drag: (source?: [keyof Sources, string]) => void;
+  drag: (kind?: keyof Sources) => void;
+  /** Something was dropped at this point of the window. */
+  drop: (kind: keyof Sources, id: string, x: number, y: number) => void;
 }) {
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState<keyof Sources>("map");
   const [query, setQuery] = useState("");
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [focusId, setFocusId] = useState<string>();
+  const sourceList = useRef<HTMLDetailsElement>(null);
+  const preview = useDragOnto(
+    sourceList,
+    false,
+    (id, x, y) => drop(kind, id, x, y),
+    (id) => drag(id ? kind : undefined),
+  );
   const {
     scene,
     library: { scenes, warnings, media, clips },
@@ -647,6 +658,7 @@ export function SceneLibrary({
         ))}
       </div>
       <details
+        ref={sourceList}
         onToggle={(event) => setSourcesOpen(event.currentTarget.open)}
         className="shrink-0 space-y-2 overflow-auto border-t border-ink-800 px-3 py-2 text-xs text-ink-300 open:h-[45%] open:[scrollbar-gutter:stable]"
       >
@@ -692,15 +704,9 @@ export function SceneLibrary({
             type="button"
             key={source.id}
             className="flex w-full cursor-grab items-center gap-2 rounded border border-ink-700 px-2 py-1.5 hover:bg-ink-800 disabled:opacity-40"
-            draggable
+            data-drag-source={source.id}
             onPointerEnter={() => setFocusId(source.id)}
             onFocus={() => setFocusId(source.id)}
-            onDragStart={(event) => {
-              event.dataTransfer.effectAllowed = "copy";
-              event.dataTransfer.setData(sourceType, "source");
-              drag([kind, source.id]);
-            }}
-            onDragEnd={() => drag()}
             onClick={() => insert(kind, source.id)}
           >
             <span className="min-w-0 flex-1 truncate text-left">
@@ -717,6 +723,7 @@ export function SceneLibrary({
       <div className="shrink-0 border-t border-ink-800 px-3 py-2 empty:hidden">
         <MediaButton open={pictures} />
       </div>
+      <DragPreview box={preview} />
     </div>
   );
 }

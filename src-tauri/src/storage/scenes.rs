@@ -278,6 +278,22 @@ fn check_name(name: &str) -> Result<(), String> {
 
 /// Validate the layout independently of source availability. A GM can
 /// always save a draft with missing or private items for later repair.
+/// Everything a scene can show. A test changes each of them on a running TV,
+/// so a new one has to work there without a whole new picture as well.
+pub(crate) const LAYER_KINDS: [&str; 11] = [
+    "map",
+    "portrait",
+    "image",
+    "text",
+    "handout",
+    "initiative",
+    "battle",
+    "progress",
+    "countdown",
+    "dice",
+    "date",
+];
+
 pub fn validate(scene: &Scene) -> Result<(), String> {
     validate_layout(scene)?;
     visual::validate_cues(scene)
@@ -314,20 +330,8 @@ pub(crate) fn validate_layout(scene: &Scene) -> Result<(), String> {
         if !ids.insert(&item.id) {
             return Err("Two layers have the same ID.".into());
         }
-        if !matches!(
-            item.kind.as_str(),
-            "map"
-                | "portrait"
-                | "image"
-                | "text"
-                | "handout"
-                | "initiative"
-                | "battle"
-                | "progress"
-                | "countdown"
-                | "dice"
-                | "date"
-        ) || !matches!(item.fit.as_str(), "contain" | "cover")
+        if !LAYER_KINDS.contains(&item.kind.as_str())
+            || !matches!(item.fit.as_str(), "contain" | "cover")
         {
             return Err("Unknown layer type or fit mode.".into());
         }
