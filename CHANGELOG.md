@@ -6,14 +6,6 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 ## Unreleased
 
-### Fixed
-
-- In the Windows app, characters can be dragged onto a battle map. You can also drag combatants and the scenes of a playlist into order, and drag campaign sources onto a scene. Before, none of these did anything there.
-
-### For developers
-
-- Things inside the page are dragged with `useListDrag` or `useDragOnto` from `src/components`. HTML drag and drop does nothing in the Windows app, so lint and the browser checks refuse it.
-
 ## 0.8.0
 
 ### Before you update
@@ -71,6 +63,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - A film or soundtrack no longer gets stuck when a TV, or the preview in **Now playing**, joins it at an unlucky moment.
 - On the desktop app, saying no now stops the action when you are asked about removing every drawing from a map, replacing the image of a map with fog, importing or preparing very large media, downloading from YouTube, or cancelling a media task before you close. Before, the action went ahead without waiting for your answer.
 - The phone page in a browser shows the turn order of a shared encounter. Without a battle map it showed only the title and any text.
+- In the Windows app, characters can be dragged onto a battle map. You can also drag combatants and the scenes of a playlist into order, and drag campaign sources onto a scene. Before, none of these did anything there.
 
 ### For developers
 
@@ -88,6 +81,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - The website is written in `site-src/` and built into `site/` with `pnpm site:build` (#130).
 - The macOS check in CI runs on Intel runners (#145).
 - Release pages, the app's **What’s new** window and the notes in `latest.json` all come from this file.
+- Things inside the page are dragged with `useListDrag` or `useDragOnto` from `src/components`. HTML drag and drop does nothing in the Windows app, so lint and the browser checks refuse it.
 
 ## 0.7.4 - 2026-12-18
 
