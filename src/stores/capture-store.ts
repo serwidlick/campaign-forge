@@ -12,6 +12,7 @@ import {
   unsentCount,
   type UnsentQueue,
 } from "@/features/capture/capture-model";
+import { confirmAction } from "@/lib/confirm";
 import { rowId } from "@/lib/row-id";
 import { captures, errorMessage, isRemoteGm } from "@/lib/tauri";
 import type {
@@ -384,5 +385,5 @@ export async function leaveCaptures(): Promise<boolean> {
   const { link, queues } = useCaptureStore.getState();
   const queue = link && queues[link.key];
   if (!queue || !unsentCount(queue)) return true;
-  return window.confirm(leaveText(queue, link.remote));
+  return confirmAction(leaveText(queue, link.remote));
 }

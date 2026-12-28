@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -38,6 +39,7 @@ const body = [
   "[Malformed](cf://element/nope)",
   "[Script](javascript:alert(1))",
   "[Site](https://example.com/)",
+  "![A map of the keep](https://pictures.example/keep.png?seen=secret)",
 ].join("\n\n");
 
 /** What a component returns, run where its hooks work. */
@@ -65,6 +67,10 @@ function assertSafeLinks(html) {
   assert.match(html, /<a href="">Malformed<\/a>/);
   assert.match(html, /<a href="">Script<\/a>/);
   assert.match(html, /<a href="https:\/\/example\.com\/">Site<\/a>/);
+  // A picture is never fetched: its address could carry what the page says.
+  assert.match(html, /<span>A map of the keep<\/span>/);
+  assert.ok(!html.includes("<img"));
+  assert.ok(!html.includes("pictures.example"));
 }
 
 test("a page link in the player reader opens the page, and a hidden page stays plain text", async (t) => {
@@ -128,4 +134,11 @@ test("a page link in an assistant reply opens the page", (t) => {
       [MIRA, { pane: true }],
     ],
   );
+});
+
+test("the desktop app loads pictures only from itself", () => {
+  const { csp } = JSON.parse(readFileSync("src-tauri/tauri.conf.json")).app
+    .security;
+  const sources = /(?:^|;)\s*img-src ([^;]*)/.exec(csp)[1].trim().split(/\s+/);
+  assert.deepEqual(sources, ["'self'", "data:", "blob:"]);
 });

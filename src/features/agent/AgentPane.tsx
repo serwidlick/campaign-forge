@@ -23,6 +23,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { Button } from "@/components/Button";
+import { imageAsText } from "@/lib/markdown-image";
 import { pageUrlTransform } from "@/lib/markdown-urls";
 import { elementIdFromHref, type ConversationSummary } from "@/lib/types";
 import {
@@ -518,6 +519,7 @@ function MessageView({ message }: { message: UiMessage }) {
                 remarkPlugins={[remarkGfm]}
                 urlTransform={pageUrlTransform}
                 components={{
+                  img: imageAsText,
                   a: ({ href, children }) => {
                     const id = elementIdFromHref(href);
                     if (id) {

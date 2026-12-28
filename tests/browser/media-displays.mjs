@@ -106,18 +106,37 @@ async function checkWatch(monitor, [speaker, silent]) {
 }
 
 // Exercise both a drag and a settled zoom through the joined GM's controls.
-// The final updateLive reply includes both TVs' paint receipts.
+// The TVs slide their own maps, a moment after the reply to the GM.
 async function moveMap(page, frame, pages) {
   const zoom = page.getByRole("button", { name: "Zoom in" });
   async function move(gesture) {
-    const [response] = await Promise.all([
-      page.waitForResponse((res) => {
-        if (!res.url().endsWith("/api/gm/call")) return false;
-        const command = res.request().postDataJSON().args.input;
-        return command?.action === "updateLive" && !command.moving;
-      }),
-      gesture(),
-    ]);
+    // The last sample of a drag is also its final frame when the TVs got
+    // every pixel of it. Wait for the updates to stop, not for one of them.
+    let waiting = 0;
+    let response;
+    let last = performance.now();
+    const updates = (request) =>
+      request.url().endsWith("/api/gm/call") &&
+      request.postDataJSON().args.input?.action === "updateLive";
+    const asked = (request) => {
+      if (updates(request)) waiting++;
+    };
+    const answered = (reply) => {
+      if (!updates(reply.request())) return;
+      waiting--;
+      response = reply;
+      last = performance.now();
+    };
+    page.on("request", asked);
+    page.on("response", answered);
+    await gesture();
+    const until = performance.now() + 8000;
+    while (!response || waiting || performance.now() - last < 300) {
+      assert.ok(performance.now() < until, "The map did not settle");
+      await delay(20);
+    }
+    page.off("request", asked);
+    page.off("response", answered);
     if (!response.ok()) assert.fail(await response.text());
     const { screens } = await response.json();
     await page
@@ -133,10 +152,41 @@ async function moveMap(page, frame, pages) {
     await page.mouse.move(x + width * 0.9, y + height / 2);
     await page.mouse.down();
     await page.mouse.move(x + width * 0.1, y + height / 2, { steps: 6 });
+    // From now on every frame shows where the map was let go.
+    await page.evaluate(() => {
+      const { contentDocument: view } = document.querySelector(
+        "[data-screen-monitor] iframe",
+      );
+      const context = document
+        .createElement("canvas")
+        .getContext("2d", { willReadFrequently: true });
+      window.jumps = [];
+      window.watched = 0;
+      const look = () => {
+        window.watching = requestAnimationFrame(look);
+        if (view.querySelector("[data-local-map]")) return;
+        const image = view.querySelector("#picture > *");
+        const { naturalWidth, naturalHeight } = image;
+        context.drawImage(image, -naturalWidth / 2, -naturalHeight / 2);
+        const [red, , blue] = context.getImageData(0, 0, 1, 1).data;
+        window.watched++;
+        if (red > blue) window.jumps.push(Math.round(performance.now()));
+      };
+      look();
+    });
     await page.mouse.up();
   });
-  for (const display of [...pages, frame])
-    assert.deepEqual(await colour(display), [0, 0, 255]);
+  const { jumps, watched } = await page.evaluate(() => {
+    cancelAnimationFrame(window.watching);
+    return { jumps: window.jumps, watched: window.watched };
+  });
+  assert.deepEqual(jumps, [], "The map jumped back after the drag");
+  assert.ok(watched > 0, "The finished picture never took over");
+  for (const display of [...pages, frame]) {
+    const until = performance.now() + 5000;
+    while (String(await colour(display)) !== "0,0,255")
+      assert.ok(performance.now() < until, String(await colour(display)));
+  }
   return move(() => zoom.click());
 }
 
@@ -571,7 +621,19 @@ async function rapidTurns(pages, show, routing) {
   await pressTurns(pages);
 }
 
+// The film lasts 24 seconds and does not loop. A check that expects it to
+// keep playing starts here, or a slow computer reaches its end first.
+async function rewind(page) {
+  await control("seek", 0);
+  await page.waitForFunction(() =>
+    window.turnPlayers.every(
+      ({ el }) => !el.paused && !el.seeking && el.currentTime < 2,
+    ),
+  );
+}
+
 async function slowRedraw(page) {
+  await rewind(page);
   // A competing edit can still overtake a paint. Hold the replacement
   // until the stale overlay expires and verify the independent A/V lease.
   const { revision } = await status(1);
@@ -616,13 +678,8 @@ async function switchTabs(page) {
       else delete document.hidden;
       document.dispatchEvent(new Event("visibilitychange"));
     }, hidden);
-  // Leave enough of the fixture's 24 seconds to cross a full display lease.
-  await control("seek", 0);
-  await page.waitForFunction(() =>
-    window.turnPlayers.every(
-      ({ el }) => !el.paused && !el.seeking && el.currentTime < 2,
-    ),
-  );
+  // Leave enough of the film to cross a full display lease.
+  await rewind(page);
   const before = await playing(1, "playing");
   await page.evaluate(() => {
     for (const player of window.turnPlayers) {

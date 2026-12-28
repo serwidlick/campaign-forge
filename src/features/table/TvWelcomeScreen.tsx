@@ -8,8 +8,10 @@ import { useTableStore } from "@/stores/table-store";
 
 import { PlayerWelcomeScreen } from "./PlayerWelcomeScreen";
 import type { ScreenTable } from "./ScreenLobby";
+import { useReadyTables } from "./use-ready-tables";
 import { useRemoteBack } from "./use-remote-back";
 
+const NONE: never[] = [];
 const ACTION =
   "inline-flex min-h-11 items-center gap-2 rounded-lg border border-ink-700 bg-ink-850 px-4 text-sm font-medium text-ink-100 disabled:opacity-50";
 
@@ -17,8 +19,8 @@ const ACTION =
  * The first screen on a TV. A TV at a game table is nearly always the
  * shared display, so the tables on the network are the whole screen and
  * picking one goes straight to pairing it as the table's screen: one press
- * of select, then the room code. Typing an address and sitting down as a
- * player are still there, a step away.
+ * of select, then the GM allows it. The room code, typing an address and
+ * sitting down as a player are still there, a step away.
  */
 export function TvWelcomeScreen({
   onShowTable,
@@ -32,6 +34,7 @@ export function TvWelcomeScreen({
   const rooms = useTableStore((s) => s.found);
   const listenForRooms = useTableStore((s) => s.listenForRooms);
   const [asPlayer, setAsPlayer] = useState(false);
+  const waiting = useReadyTables(asPlayer ? NONE : rooms);
   const [version, setVersion] = useState<string | null>(null);
   const list = useRef<HTMLUListElement>(null);
   const address = useRef<HTMLButtonElement>(null);
@@ -86,8 +89,8 @@ export function TvWelcomeScreen({
             Show a table on this TV
           </h1>
           <p className="text-sm text-ink-300">
-            Choose your GM’s table. They read out a room code to pair this
-            screen, then send it the scene, the map and the sound.
+            Choose your GM’s table. Once the GM allows this TV, they can send it
+            the scene, the map and the sound.
           </p>
         </div>
       </header>
@@ -133,12 +136,21 @@ export function TvWelcomeScreen({
                         {name}
                       </span>
                       <span className="block truncate text-sm text-ink-300">
-                        {system ? `${system} · ` : ""}
-                        {host ?? "Finding its address…"}
+                        {waiting.has(id) ? (
+                          <span className="font-medium text-ember-300">
+                            Ready to connect a screen
+                          </span>
+                        ) : (
+                          <>
+                            {system ? `${system} · ` : ""}
+                            {host ?? "Finding its address…"}
+                          </>
+                        )}
                       </span>
                     </span>
                     <span className="flex shrink-0 items-center gap-2 text-sm font-medium text-ember-300">
-                      Show here <ArrowRight aria-hidden className="size-5" />
+                      {waiting.has(id) ? "Join" : "Show here"}{" "}
+                      <ArrowRight aria-hidden className="size-5" />
                     </span>
                   </button>
                 </li>
@@ -147,9 +159,9 @@ export function TvWelcomeScreen({
           </ul>
         ) : (
           <p className="rounded-xl border border-dashed border-ink-700 px-5 py-6 text-base text-ink-300">
-            Looking for a table… When the GM hosts on this network, their table
-            appears here. If it does not, enter the address shown on the GM’s
-            screen.
+            Looking for a table… When the GM chooses Connect a screen, their
+            table appears here. If it does not, enter the address shown on the
+            GM’s screen.
           </p>
         )}
       </section>

@@ -63,6 +63,13 @@ export interface Element extends ElementSummary {
   version?: string;
 }
 
+/** A file the campaign left out because it could not be read. GM only. */
+export interface SkippedFile {
+  /** Relative to the campaign folder. */
+  path: string;
+  reason: string;
+}
+
 /** A deleted element as "Recently deleted" lists it: `.trash/<kind>/<slug>.md`. */
 export interface TrashedElement extends ElementSummary {
   /** When it was deleted, RFC 3339. */
@@ -1156,6 +1163,12 @@ export interface HostStatus {
   code: string;
   /** `ip:port` pairs players can type if discovery fails. */
   addresses: string[];
+  /** Whether the host has any address on a network right now. Absent, like
+   *  the next one, from hosts that read their addresses only once. */
+  onNetwork?: boolean;
+  /** Set for ten minutes after the address players were told first is gone:
+   *  how many people were connected then, and how many have connected since. */
+  addressChange?: { people: number; connected: number } | null;
   /** mDNS name browsers can open instead of an IP, when announced. */
   hostName: string | null;
   players: TablePlayer[];
@@ -1187,6 +1200,8 @@ export interface FoundTable {
   name: string;
   system: string | null;
   addresses: string[];
+  /** An unlisted table whose GM is connecting a screen. For TVs' lists only. */
+  screensOnly?: boolean;
 }
 
 export interface TableInfo {

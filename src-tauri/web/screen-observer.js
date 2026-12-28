@@ -1,5 +1,8 @@
 import { createDisplay } from "./screen-display.js";
 
+// How a change to a picture starts. It is JSON, and a picture never is.
+const BRACE = "{".charCodeAt(0);
+
 // A controller or draft supplies snapshots directly. No pairing, TV session,
 // transport votes or acknowledgements are created by this adapter.
 export function observeDisplay(
@@ -8,6 +11,7 @@ export function observeDisplay(
 ) {
   const { performance } = window;
   let output, picture, feedback, paintedRevision;
+  let dragging = false;
   let received = 0,
     feedbackAt = 0;
   let monitor, redrawTimer;
@@ -105,6 +109,7 @@ export function observeDisplay(
       else if (
         picture &&
         (!picture.ready ||
+          outdated() ||
           (output.playback?.current &&
             (!picture.videoStatus || picture.videoStatus === "buffering")))
       )
@@ -112,6 +117,17 @@ export function observeDisplay(
       else state = "ready";
     }
     status(state, display.bounds(), output);
+  }
+
+  // Whether the map has moved on since the picture on show. The GM's app
+  // keeps its own copy of the map over it until this is no longer so.
+  function outdated() {
+    return (
+      display.pieces !== undefined &&
+      !!output.pieces &&
+      output.revision !== paintedRevision &&
+      output.pieces.base !== display.base
+    );
   }
 
   function cancel(camera = false, keepMarks = false) {
@@ -183,10 +199,15 @@ export function observeDisplay(
     void pieces(attempt);
   }
   async function load(attempt, request, url) {
+    // The picture on show can be enough to make the next one from.
+    const from =
+      !url && attempt.ready && !attempt.whole ? display.base : undefined;
     const [imageBytes, revision] = url
       ? [png(url), output.revision]
-      : await readPicture(attempt, request);
+      : await readPicture(attempt, from ? { ...request, from } : request);
     if (attempt.signal.aborted) return;
+    if (from && new Uint8Array(imageBytes)[0] === BRACE)
+      return change(attempt, request, imageBytes, revision);
     const image = await display.decode(
       new Blob([imageBytes], { type: "image/png" }),
     );
@@ -201,6 +222,24 @@ export function observeDisplay(
     endRedraw();
     display.paint(image, frame, paintedRevision);
     attempt.ready = true;
+    attempt.whole = false;
+    approve(revision);
+    overlays();
+    report();
+  }
+  // The host sent only what changed. Number it as it does for a TV.
+  async function change(attempt, request, bytes, revision) {
+    if (monitor?.revision > output.revision) return;
+    const next = JSON.parse(new TextDecoder().decode(bytes));
+    const from = display.still;
+    next.still = { ...next.still, from, to: from + 1 };
+    if (!(await display.receivePieces(next))) {
+      if (attempt.signal.aborted) return;
+      attempt.whole = true;
+      return load(attempt, request);
+    }
+    if (attempt.signal.aborted) return;
+    endRedraw();
     approve(revision);
     overlays();
     report();
@@ -231,6 +270,7 @@ export function observeDisplay(
           report();
           continue;
         }
+        await dragPause(attempt.signal);
         if (attempt.signal.aborted) return;
         try {
           await paint(attempt, { frame: output.frame });
@@ -245,6 +285,17 @@ export function observeDisplay(
       void failedPaint(attempt, output?.revision);
     } finally {
       attempt.moving = false;
+    }
+  }
+  // The host sends a TV only what a drag changes. A monitor reads the whole
+  // picture, so it waits for the map to rest, or a moment at most. The GM who
+  // let go of the map needs no wait.
+  async function dragPause(signal) {
+    const held = () => dragging && localCamera?.()?.moving !== false;
+    for (let waits = 0; held() && waits < 3 && !signal.aborted; waits++) {
+      const { revision } = output;
+      await new Promise((resolve) => window.setTimeout(resolve, 200));
+      dragging &&= output?.revision !== revision;
     }
   }
   async function poster(attempt) {
@@ -336,7 +387,10 @@ export function observeDisplay(
     if (data === output) return overlays();
     const previous = output;
     output = data;
+    const last = received;
     received = performance.now();
+    if (data?.revision !== previous?.revision)
+      dragging = data?.cameraOnly === true && received - last < 250;
     if (data?.state !== "present") {
       clear();
       report();
