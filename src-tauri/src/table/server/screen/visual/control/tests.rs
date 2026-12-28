@@ -620,6 +620,7 @@ fn offscreen_highlights_keep_their_deadline_without_exposing_old_coordinates() {
         false,
     );
     let before = visual.monitor(&[])["layers"][0].clone();
+    assert!(visual.highlights());
     let mut geometry = share::scene::Geometry::default();
     visual.move_camera(&geometry);
     let hidden = visual.monitor(&[])["layers"][0].clone();
