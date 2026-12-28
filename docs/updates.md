@@ -18,6 +18,10 @@ The same list is [on GitHub](https://github.com/serwidlick/campaign-forge/blob/m
 
 Update the computer that hosts, every GM and the installed player and TV apps together, and reload any browser that has the table open. Searching inside pages, **Updated** marks, **Pause** and the party stash need a current version on both sides.
 
+Hosts on 0.7.4 or older can send quest statuses, private relations, secrets and hidden theory pins to players. Don't open a campaign with those on an older version while players are connected.
+
+**Look through your older encounters.** Combatants you ticked **Show on screen** now appear on a TV with their portrait and name, not one letter. [An alias](encounters.md) keeps the portrait hidden.
+
 **Chat is now off until the GM switches it on.** To have it back in a campaign, open [**Plugins**](playing-at-the-table.md#plugins) and set **Chat** to **Everyone**. You do this once for each campaign.
 
 The **Pause** button is on in every campaign, older ones included. Read [what it can and can't hide](playing-at-the-table.md#safety) with your players before the first session.
