@@ -65,6 +65,9 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - The table no longer offers the address of a network adapter that is down.
 - A picture in an assistant reply, or in a page a player reads in the app, is shown as its description and is no longer fetched from the internet, where its address could give away what you wrote. The app now loads pictures only from the campaign and the table.
 - The Android player app is now built to work on devices that use 16 KB memory pages.
+- A paragraph that starts with **Mr.**, **Dr.**, **St.**, **No.**, **Ms.** or another short word and a full stop is no longer saved as `1.`. Check pages you edited before this update for paragraphs that now start with `1.`.
+- Clicking into a page that ends in a list, heading, quote or code block no longer saves it again. To write below one of these, press **Enter** at its end, twice in a list or quote, or the down arrow in a code block.
+- `&`, `<` and `>` in a page stay as you typed them instead of being saved as `&amp;`, `&lt;` and `&gt;`. Ones saved that way before are put right the next time you edit the page.
 - A film or soundtrack no longer gets stuck when a TV, or the preview in **Now playing**, joins it at an unlucky moment.
 - On the desktop app, saying no now stops the action when you are asked about removing every drawing from a map, replacing the image of a map with fog, importing or preparing very large media, downloading from YouTube, or cancelling a media task before you close. Before, the action went ahead without waiting for your answer.
 - The phone page in a browser shows the turn order of a shared encounter. Without a battle map it showed only the title and any text.
@@ -81,6 +84,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - One list decides which files an import may write (#172), and one helper retries settings that another GM changed first (#171).
 - The desktop content security policy no longer allows `https:` in `img-src`, and the Markdown renderers for assistant replies and the player reader map `img` to `imageAsText` in `src/lib/markdown-image.tsx`. A feature that needs a remote picture should fetch it in Rust or allow its one host.
 - The website is written in `site-src/` and built into `site/` with `pnpm site:build` (#130).
+- The rich editor's Markdown setup lives in `src/features/bible/editor-extensions.ts`, and `tests/markdown.test.mjs` runs against it. It reads ordered lists with marked alone, has no trailing node, and writes `&`, `<` and `>` as entities only where they would be read as an entity, a tag or a quote marker.
 - The macOS check in CI runs on Intel runners (#145).
 - Release pages, the app's **What’s new** window and the notes in `latest.json` all come from this file.
 
