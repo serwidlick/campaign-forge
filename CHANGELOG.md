@@ -6,8 +6,14 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 ## Unreleased
 
+### Improved
+
+- If the GM's computer changes network while hosting, the Table panel shows the new address and QR code within about ten seconds and says what players need to do.
+- A phone that opened the table at a number address now says when the GM may have changed network, instead of only trying again.
+
 ### Fixed
 
+- A table that could not be announced when hosting started is announced once the network allows it.
 - When the GM stops hosting or quits the app, every connected player's device now says that the GM ended the table. Before, some of them kept showing “Lost the GM” and trying to reconnect.
 
 ### For developers
