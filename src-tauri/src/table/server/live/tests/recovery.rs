@@ -231,6 +231,18 @@ async fn until_unknown(session: &Session) {
     panic!("the restarted host still knows the old seat");
 }
 
+/// Asks for the seat back as the app does, trying again when nobody answers.
+/// The first try may go out on a kept connection that the crash has cut.
+async fn come_back(session: &Session, key: &DeviceKey) -> Result<Session, NoSeat> {
+    for _ in 0..5 {
+        match session.rejoin_with(key).await {
+            Err(NoSeat::Unreachable(_)) => {}
+            answer => return answer,
+        }
+    }
+    session.rejoin_with(key).await
+}
+
 fn refused<T>(result: Result<T, NoSeat>) -> String {
     match result {
         Err(NoSeat::Refused(why)) => why,
@@ -271,7 +283,7 @@ async fn everyone_comes_back_as_they_were_after_a_crash() {
         let now = session.host_info().await.unwrap();
         assert_ne!(now.run, session.info.run);
         assert_eq!(now.table, session.info.table);
-        let again = session.rejoin_with(key).await.unwrap();
+        let again = come_back(session, key).await.unwrap();
         // Everything still works, starting with a whole snapshot.
         let first = again.next_event().await.unwrap();
         assert_eq!(first.gm, again.gm);
@@ -318,7 +330,7 @@ async fn a_gm_whose_role_was_taken_back_meanwhile_returns_as_a_player() {
     let night = night
         .restart(true, |state| set_gm(state, &gm.fingerprint(), false))
         .await;
-    let back = session.rejoin_with(&gm).await.unwrap();
+    let back = come_back(&session, &gm).await.unwrap();
     assert!(!back.gm && back.player_id.is_some());
     assert!(!back.next_event().await.unwrap().gm);
     night.close().await;
@@ -332,8 +344,8 @@ async fn a_fresh_table_takes_back_paired_devices_and_not_guests() {
     let second = night.sit(&tam, "Tam").await;
     night.pair(&mira, false);
     let night = night.restart(false, |_| {}).await;
-    assert!(first.rejoin_with(&mira).await.unwrap().recognized);
-    assert!(refused(second.rejoin_with(&tam).await).contains("enter the join code"));
+    assert!(come_back(&first, &mira).await.unwrap().recognized);
+    assert!(refused(come_back(&second, &tam).await).contains("enter the join code"));
     night.close().await;
 }
 
@@ -369,7 +381,7 @@ async fn a_removed_device_is_not_let_back_before_or_after_a_restart() {
             .remove_person(&person)
             .unwrap();
         let night = night.restart(resume, |_| {}).await;
-        assert_eq!(refused(session.rejoin_with(&mira).await), SENT_AWAY);
+        assert_eq!(refused(come_back(&session, &mira).await), SENT_AWAY);
         // By hand, under the usual rules, a paired device still gets in, and
         // then it counts as back.
         night.sit(&mira, "Mira").await;
@@ -496,7 +508,7 @@ async fn an_impostor_with_the_right_table_id_is_only_asked_for_its_proof() {
         .unwrap();
     let router = Router::new().fallback(answers);
     let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    refused(session.rejoin_with(&tam).await);
+    refused(come_back(&session, &tam).await);
     assert_eq!(*seen.lock().unwrap(), ["/api/host-proof"]);
     task.abort();
     night.table.close().await;
