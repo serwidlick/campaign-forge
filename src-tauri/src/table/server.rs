@@ -824,6 +824,7 @@ fn rooms_of(
 ) -> Vec<Room> {
     let mut rooms: Vec<Room> = found
         .into_iter()
+        .filter(|t| !t.screens_only)
         .filter_map(|t| {
             let here = here(&t);
             let url = room_url(t.addresses.first()?);
@@ -2387,11 +2388,14 @@ mod tests {
             system: None,
             addresses: vec![addr.to_owned()],
             endpoints: vec![endpoint.parse().unwrap()],
+            screens_only: name == "Hidden",
         };
         let rooms = rooms_of(
             vec![
                 table("Ours", "192.168.1.20:80", "192.168.1.20:80"),
                 table("Vault", "192.168.1.31:80", "192.168.1.31:80"),
+                // Unlisted, and connecting a screen: not a player's room.
+                table("Hidden", "192.168.1.32:80", "192.168.1.32:80"),
                 table("Keep", "192.168.1.20:47530", "192.168.1.20:47530"),
                 table("Secure", "https://gm.lan", "192.168.1.40:443"),
             ],

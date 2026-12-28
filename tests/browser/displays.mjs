@@ -60,7 +60,7 @@ async function pair(target, viewport, reduce) {
       attributeFilter: ["hidden"],
     });
   });
-  const ready = await connect(page, target);
+  const ready = await connect(page, target, target === 1);
   assert.equal(ready.fades, !reduce);
   assert.equal(ready.tableMarks, true);
   return page;

@@ -1194,6 +1194,8 @@ export interface FoundTable {
   name: string;
   system: string | null;
   addresses: string[];
+  /** An unlisted table whose GM is connecting a screen. For TVs' lists only. */
+  screensOnly?: boolean;
 }
 
 export interface TableInfo {
