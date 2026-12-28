@@ -22,9 +22,12 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 - The Android player app is now built to work on devices that use 16 KB memory pages.
 - The phone page in a browser shows the turn order of a shared encounter. Without a battle map it showed only the title and any text.
+- A note the assistant adds to a page, and a section a book import adds to one, no longer land under **Players know**, where players at the table could read them at once. They go above that heading. The assistant leaves a shared page without a **Players know** section alone and says why, a book import stops before writing anything, and its review marks every match that is **shared with players**.
+- Text you had just typed on an open page is no longer replaced when the assistant or a book import changes that page. Your text is saved first, and the page then shows both.
 
 ### For developers
 
+- A write to a page from outside its editor goes through `writeOutsideEditor` in the campaign store: it saves the editor’s draft, takes its turn in the page’s write queue and refreshes an open copy. `addGmText` in `features/bible/gm-text.ts` places text outside the players’ section.
 - A picture with a battle map or a turn order is split into a still picture and small sprites. A display that says it can draw them gets a turn or a move as positions in its next poll, under the same picture revision. See [Changing what players see](https://github.com/serwidlick/campaign-forge/blob/development/docs/architecture.md#changing-what-players-see).
 
 ## 0.8.0
