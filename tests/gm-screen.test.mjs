@@ -80,6 +80,25 @@ test("the QR code follows the host to a new address, and a missing choice falls 
   assert.equal(tableAddresses(at(), chosen).browserUrl, null);
 });
 
+test("a GM who chose a number address gets the new number, not the name", () => {
+  const at = (...addresses) => ({
+    hostName: "forge.local",
+    port: 47530,
+    addresses,
+  });
+  const name = "http://forge.local:47530/";
+  const chosen = "http://192.168.1.40:47530/";
+  const moved = at("172.20.10.2:47530", "10.8.0.3:47530");
+  const codes = tableAddresses(moved, chosen);
+  assert.equal(codes.browserUrl, "http://172.20.10.2:47530/");
+  assert.equal(codes.screenUrl, "http://172.20.10.2:47530/screen");
+  // Without such a choice the name stays first, and it is all there is
+  // while the computer has no address.
+  for (const choice of [null, name])
+    assert.equal(tableAddresses(moved, choice).browserUrl, name);
+  assert.equal(tableAddresses(at(), chosen).browserUrl, name);
+});
+
 test("the panel says when the host moved or has no network", () => {
   const host = { addresses: ["172.20.10.2:47530"], onNetwork: true };
   // An older host says nothing about its network.
