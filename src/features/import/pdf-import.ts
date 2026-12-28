@@ -20,6 +20,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { bookFields, characterEvidence } from "./book-fields";
 import type { Row } from "./character-draft";
+import { matchWords } from "./match-key";
 
 import { createClient, describeError } from "@/features/agent/agent";
 import {
@@ -512,12 +513,9 @@ export interface Proposal {
 }
 
 export function normaliseName(name: string): string {
-  return name
-    .normalize("NFKD")
-    .toLowerCase()
-    .replace(/^(the|a|an)\s+/, "")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
+  const key = matchWords(name.replace(/^(the|a|an)\s+/i, "")).join(" ");
+  // A name of symbols alone matches only itself.
+  return key || name.trim();
 }
 
 export function proposalKey(kind: string, name: string): string {

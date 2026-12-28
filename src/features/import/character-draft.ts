@@ -4,6 +4,7 @@ import {
   SKILLS,
   newId,
 } from "@/features/templates/dnd5e-model";
+import { matchWords } from "./match-key";
 
 export const fields = {
   name: ["Character name"],
@@ -108,8 +109,7 @@ export const splitList = (text: string) =>
     .split(/[,;\n•]+/)
     .map((x) => x.trim())
     .filter(Boolean);
-export const norm = (text: string) =>
-  text.toLowerCase().replace(/[^a-z0-9]/g, "");
+export const norm = (text: string) => matchWords(text).join("") || text.trim();
 export function abilityName(text: string) {
   const n = norm(text);
   return ABILITIES.find((a) => n === a || n === norm(ABILITY_NAMES[a])) ?? "";

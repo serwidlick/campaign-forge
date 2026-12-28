@@ -22,6 +22,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 - The Android player app is now built to work on devices that use 16 KB memory pages.
 - The phone page in a browser shows the turn order of a shared encounter. Without a battle map it showed only the title and any text.
+- Importing a book or a character sheet no longer mixes up names written in Cyrillic, Greek, Chinese, Japanese and other alphabets. Different names could be merged into one, or matched to the wrong page.
 
 ### For developers
 
