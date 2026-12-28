@@ -6,19 +6,12 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 ## Unreleased
 
-### New
-
-- **Ask for initiative** in an encounter sends each player a card to roll on, or to type the total of a real die. The answers wait beside their rows until you press **Use rolls and sort**.
-- **Roll for the rest** rolls initiative for the creatures and one-offs in an encounter, with or without a table.
-- **Ask for a roll**, in the Table panel or on a person's card, asks for anything else. Results can be for you and the player, for everyone, or hidden from the player. Update the GM's computer and the players' apps to use it.
-
 ### Fixed
 
 - In the Windows app, characters can be dragged onto a battle map. You can also drag combatants and the scenes of a playlist into order, and drag campaign sources onto a scene. Before, none of these did anything there.
 
 ### For developers
 
-- Roll requests live in memory in `table/server/rolls.rs`, and `table/share/rolls.rs` decides what each viewer gets. Clients send `rollAnswer` only after a `rolls` frame, and `rollsV1` in the join request tells the GM who can answer (#193).
 - Things inside the page are dragged with `useListDrag` or `useDragOnto` from `src/components`. HTML drag and drop does nothing in the Windows app, so lint and the browser checks refuse it.
 
 ## 0.8.0
@@ -50,6 +43,9 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - The **party stash** holds shared loot and coins that players claim onto their sheets.
 - **Safety tools**: anyone can pause the table without the app showing who asked, and the group's lines and veils are in reach.
 - **Turn alerts** tell players when their character is up or next in a shared encounter, with a banner on every page and a buzz on phones that can. The bell at the top turns the alerts, or all buzzing, off on that device.
+- **Ask for initiative** in an encounter sends each player a card to roll on, or to type the total of a real die. The answers wait beside their rows until you press **Use rolls and sort**.
+- **Roll for the rest** rolls initiative for the creatures and one-offs in an encounter, with or without a table.
+- **Ask for a roll**, in the Table panel or on a person's card, asks for anything else. Results can be for you and the player, for everyone, or hidden from the player. Update the GM's computer and the players' apps to use it.
 - Players can search the pages shared with them, and see which are new or updated.
 - **What’s new** on the welcome screen shows this list in the app, on Android too. On a computer, the update strip also shows what a new version brings before you install it.
 - The Android app has a layout for Android TV and Google TV that works with the remote.
@@ -77,6 +73,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - Every change to a running scene goes through `Session::update_picture`, which sends a display the difference between two pictures instead of a new one. A new kind of layer gets this without code of its own, and a test fails until it has an example. See [Changing a picture that a TV shows](https://github.com/serwidlick/campaign-forge/blob/development/docs/architecture.md#changing-a-picture-that-a-tv-shows) (#209).
 - A map that is dragged or zoomed live is sent to a display as a shift and the parts that are new, worked out against the picture that display confirmed. Maps are drawn on whole pixels, with a dedicated scaling routine on several threads. Loops over every pixel live in the small `src-tauri/pixels` crate, so `pnpm tauri:dev` and the tests optimize them (#194).
 - A picture with a map or a turn order is split into a still picture and small sprites. A display that says it can draw them gets a turn or a move as positions in its next poll, under the same picture revision (#186).
+- Roll requests live in memory in `table/server/rolls.rs`, and `table/share/rolls.rs` decides what each viewer gets. Clients send `rollAnswer` only after a `rolls` frame, and `rollsV1` in the join request tells the GM who can answer (#193).
 - Players receive only the frontmatter keys listed for each kind of page. A test fails when a new field has no decision about who sees it (#170).
 - The host checks the seat before it reads a request body, and limits what a device can send (#168).
 - Plugins are registered in Rust, and each campaign's choices are saved in `campaign.json` (#132, #134).
