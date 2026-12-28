@@ -63,7 +63,12 @@ function drawPin(
   project: Project,
   linked: ElementSummary | undefined,
   portraits: Record<string, string>,
-  { selected = false, draggable = false, interactive = true } = {},
+  {
+    selected = false,
+    draggable = false,
+    interactive = true,
+    label = false,
+  } = {},
 ) {
   const portrait = linked && portraitOf(linked);
   const { html, size } = pinMarker(pin, {
@@ -91,6 +96,8 @@ function drawPin(
       direction: "top",
       offset: [0, -(size / 2 + 2)],
       className: "cf-pin-label",
+      // Whether the label stands for its pin when pressed.
+      interactive: label,
     },
   );
 }
@@ -100,6 +107,12 @@ type Editor = {
   selection: MarkSelection | null;
   select: (mark: MarkSelection) => void;
   movePin: (id: string, point: Point) => void;
+};
+
+/** Someone who may look but not change: picking a mark says which it was. */
+type Viewer = {
+  selection: MarkSelection | null;
+  pick: (mark: MarkSelection) => void;
 };
 
 // A player can open a shared link. Only the GM can select and move marks.
@@ -116,10 +129,12 @@ export function useMapAnnotations(
   }: ReturnType<typeof useMapView>,
   open: (id: string) => void,
   editor?: Editor,
+  viewer?: Viewer,
 ) {
   const ready = !!imageUrl && !!data.width && !!data.height;
   const active = editor?.active;
-  const selection = editor?.selection;
+  const label = !!viewer;
+  const selection = (editor ?? viewer)?.selection;
   const pinId = selection?.group === "pins" ? selection.id : null;
   const routeId = selection?.group === "routes" ? selection.id : null;
   const areaId = selection?.group === "territories" ? selection.id : null;
@@ -131,7 +146,12 @@ export function useMapAnnotations(
       link?: string | null,
     ) => {
       if (!editor) {
-        if (link && event.type === "click") open(link);
+        if (event.type !== "click") return;
+        if (viewer) {
+          // An area's click would go on to the map, which lets go of it.
+          L.DomEvent.stopPropagation(event);
+          viewer.pick({ group, id });
+        } else if (link) open(link);
         return;
       }
       if (!editor.active) return;
@@ -178,6 +198,7 @@ export function useMapAnnotations(
         selected: pin.id === pinId,
         draggable: active === true,
         interactive: active !== false,
+        label,
       });
       marker.on("click dblclick", (e) =>
         activate(e, "pins", pin.id, pin.element),
@@ -185,5 +206,15 @@ export function useMapAnnotations(
       if (active) marker.on("dragend", () => move(pin.id, marker.getLatLng()));
       marker.addTo(layers.pins);
     }
-  }, [layers, ready, data.pins, pages, toLatLng, pinPortraits, pinId, active]);
+  }, [
+    layers,
+    ready,
+    data.pins,
+    pages,
+    toLatLng,
+    pinPortraits,
+    pinId,
+    active,
+    label,
+  ]);
 }

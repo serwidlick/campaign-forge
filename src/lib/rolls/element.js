@@ -37,6 +37,8 @@ export class TableRollsElement extends Base {
   #nodes = new Map();
   #othersKey = "";
   #resized = null;
+  /** How far it is moved up, for a keyboard. */
+  #up = 0;
 
   constructor() {
     super();
@@ -84,7 +86,8 @@ export class TableRollsElement extends Base {
   }
 
   /** Android lays its keyboard over the page without making the page any
-   *  shorter, so the card moves up by what is covered. A page zoomed in with
+   *  shorter, so the card moves up by what is covered of it: nothing in a
+   *  layout that makes way by itself, as the app has on a phone. A page zoomed in with
    *  two fingers is left alone, and so is a field outside the card. A press
    *  on a button takes the focus before it counts as a click, so the card must
    *  not move for that: only a field brings it up. */
@@ -94,11 +97,15 @@ export class TableRollsElement extends Base {
     const field = document.activeElement;
     const covered =
       this.contains(field) &&
-      (this.style.transform || field.matches("input")) &&
+      (this.#up || field.matches("input")) &&
       view.scale < 1.05
-        ? document.documentElement.clientHeight - view.offsetTop - view.height
+        ? this.getBoundingClientRect().bottom +
+          this.#up -
+          view.offsetTop -
+          view.height
         : 0;
     const up = Math.max(0, Math.round(covered));
+    this.#up = up;
     this.style.transform = up ? `translateY(${-up}px)` : "";
     this.#card.style.maxHeight = up ? `min(50dvh, ${view.height}px)` : "";
     this.#measure();

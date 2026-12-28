@@ -1,0 +1,600 @@
+/*
+ * The phone app (src/features/mobile/): what Tailwind's classes can't say.
+ * Only the mobile app loads this file, with its screens.
+ */
+
+html {
+  --phone-low: #f87171;
+  --phone-here: #4ade80;
+}
+
+html:is(
+  [data-theme="parchment"],
+  [data-theme="daylight"],
+  [data-theme="sage"]
+) {
+  --phone-low: #b91c1c;
+  --phone-here: #15803d;
+}
+
+.phone {
+  /* The app draws edge to edge, so each screen keeps clear of the status bar
+     and the gesture pill itself, and pictures can run under both. Android's
+     WebView reports no bottom inset for the pill. */
+  --phone-top: calc(env(safe-area-inset-top) + 12px);
+  --phone-bottom: max(env(safe-area-inset-bottom), 16px);
+  --phone-nav: calc(var(--phone-bottom) + 64px);
+
+  position: relative;
+  top: var(--phone-shift, 0);
+  height: var(--phone-height, 100%);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding-right: env(safe-area-inset-right);
+  padding-left: env(safe-area-inset-left);
+  background: var(--color-ink-950);
+  color: var(--color-ink-100);
+  font-size: 16px;
+  line-height: 1.45;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.phone button,
+.phone-sheet button {
+  touch-action: manipulation;
+}
+
+/* Android draws the clock and the battery in white, whatever the theme. The
+   light ones keep a dark strip behind them. */
+html:is([data-theme="parchment"], [data-theme="daylight"], [data-theme="sage"])
+  .phone::after {
+  content: "";
+  position: absolute;
+  z-index: 40;
+  inset: 0 0 auto;
+  height: env(safe-area-inset-top);
+  background: #1b1c22;
+  pointer-events: none;
+}
+
+/* Panels the desktop has too (plugins, theories, the whole sheet, games): the
+   same controls, big enough for a finger. */
+.phone-shared
+  :is(button, select, input:not([type="checkbox"], [type="radio"])) {
+  min-height: 44px;
+  min-width: 44px;
+  font-size: 15px;
+}
+
+.phone table-games {
+  --table-games-target: 44px;
+}
+
+/* A line along the top (lost the GM, paused) takes the status bar's room. */
+.phone-notice {
+  padding-top: calc(env(safe-area-inset-top) + 6px);
+}
+
+.phone-notice ~ .phone-body {
+  --phone-top: 8px;
+}
+
+/* Pressed, not hovered: a finger has no hover, and a tap leaves one behind. */
+.phone :is(button, a):active,
+.phone-sheet :is(button, a):active {
+  filter: brightness(1.15);
+}
+
+[data-theme="parchment"] :is(.phone, .phone-sheet) :is(button, a):active,
+[data-theme="daylight"] :is(.phone, .phone-sheet) :is(button, a):active,
+[data-theme="sage"] :is(.phone, .phone-sheet) :is(button, a):active {
+  filter: brightness(0.94);
+}
+
+.phone :focus-visible,
+.phone-sheet :focus-visible {
+  outline: none;
+}
+
+/* Fields show the focus in their own border. */
+html[data-keys]
+  :is(.phone, .phone-sheet)
+  :focus-visible:not(input, textarea, [tabindex="-1"]) {
+  outline: 2px solid var(--color-ember-400);
+  outline-offset: 2px;
+}
+
+.phone-chips {
+  scrollbar-width: none;
+}
+
+/* The keyboard has the bottom of the screen: the text gets what is left. */
+html[data-keyboard] .phone nav[aria-label="Main"] {
+  display: none;
+}
+
+html[data-keyboard] .phone {
+  --phone-bottom: 8px;
+  --phone-nav: 0px;
+}
+
+/* Settings below the words can wait until the keyboard has gone. */
+html[data-keyboard] .phone-while-reading {
+  display: none;
+}
+
+/* The button that sends a form stays above the keyboard. */
+.phone-submit {
+  position: sticky;
+  bottom: 0;
+  margin: 0 -20px;
+  padding: 8px 20px 0;
+  background: var(--color-ink-850);
+}
+
+html[data-keyboard] .phone-sheet {
+  padding-bottom: 12px;
+}
+
+html[data-keyboard] .phone-sheet:has(.phone-submit) {
+  padding-bottom: 0;
+  scroll-padding-bottom: 92px;
+}
+
+html[data-keyboard] .phone-submit {
+  padding-bottom: 12px;
+}
+
+@media (max-height: 560px) {
+  .phone-spotlight {
+    display: none;
+  }
+}
+
+/* The rings on the join screen, as tall as the screen can spare. */
+.phone-rings {
+  height: clamp(150px, 39dvh, 330px);
+  mask-image: linear-gradient(#000 72%, transparent);
+}
+
+/* ---- Sheets ------------------------------------------------------------ */
+
+.phone-sheet {
+  position: fixed;
+  inset: auto 0 var(--phone-keyboard, 0);
+  width: 100%;
+  max-width: 40rem;
+  max-height: calc(
+    var(--phone-height, 100dvh) - env(safe-area-inset-top) - 24px
+  );
+  margin: 0 auto;
+  padding: 0 20px calc(max(env(safe-area-inset-bottom), 16px) + 12px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 0;
+  border-radius: 28px 28px 0 0;
+  background: var(--color-ink-850);
+  color: var(--color-ink-100);
+  font-size: 16px;
+  line-height: 1.45;
+  opacity: 0;
+  transition:
+    opacity 200ms ease-out,
+    translate 320ms cubic-bezier(0.2, 0.9, 0.25, 1),
+    overlay 320ms,
+    display 320ms;
+  transition-behavior: allow-discrete;
+}
+
+.phone-sheet[open] {
+  opacity: 1;
+}
+
+.phone-sheet::backdrop {
+  background: rgb(4 5 8 / 0);
+  transition:
+    background 200ms ease-out,
+    overlay 320ms,
+    display 320ms;
+  transition-behavior: allow-discrete;
+}
+
+.phone-sheet[open]::backdrop {
+  background: rgb(4 5 8 / 0.62);
+}
+
+@starting-style {
+  .phone-sheet[open] {
+    opacity: 0;
+  }
+
+  .phone-sheet[open]::backdrop {
+    background: rgb(4 5 8 / 0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .phone-sheet {
+    translate: 0 100%;
+  }
+
+  .phone-sheet[open] {
+    translate: 0 var(--drag, 0);
+  }
+
+  .phone-sheet[data-dragging] {
+    transition: none;
+  }
+
+  @starting-style {
+    .phone-sheet[open] {
+      translate: 0 100%;
+    }
+  }
+
+  .phone-rise {
+    animation: phone-rise 320ms cubic-bezier(0.2, 0.9, 0.25, 1);
+  }
+}
+
+@keyframes phone-rise {
+  from {
+    opacity: 0;
+    transform: translateY(40px);
+  }
+}
+
+/* ---- Going to a page and back ------------------------------------------ */
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-phone]::view-transition-group(root) {
+    animation-duration: 280ms;
+    animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  html[data-phone]:active-view-transition-type(forward)::view-transition-old(
+      root
+    ) {
+    animation: phone-to-left 280ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+
+  html[data-phone]:active-view-transition-type(forward)::view-transition-new(
+      root
+    ) {
+    animation: phone-from-right 280ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+
+  html[data-phone]:active-view-transition-type(backward)::view-transition-old(
+      root
+    ) {
+    z-index: 1;
+    animation: phone-to-right 280ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+
+  html[data-phone]:active-view-transition-type(backward)::view-transition-new(
+      root
+    ) {
+    animation: phone-from-left 280ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+}
+
+@keyframes phone-to-left {
+  to {
+    transform: translateX(-25%);
+    opacity: 0.4;
+  }
+}
+
+@keyframes phone-from-right {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes phone-to-right {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes phone-from-left {
+  from {
+    transform: translateX(-25%);
+    opacity: 0.4;
+  }
+}
+
+/* ---- Map ---------------------------------------------------------------- */
+
+/* Leaflet's own grey comes after ours in the bundle. */
+.phone-map .leaflet-container {
+  background: var(--color-ink-900);
+}
+
+/* The zoom buttons go to the thumb's corner. Pinching works too. */
+.phone-map .leaflet-top.leaflet-left {
+  top: auto;
+  right: 12px;
+  bottom: var(--map-controls, 16px);
+  left: auto;
+}
+
+.phone-map .leaflet-control-zoom {
+  margin: 0;
+  border: 0;
+  border-radius: 24px;
+  overflow: hidden;
+}
+
+.phone-map .leaflet-control-zoom a {
+  width: 48px;
+  height: 48px;
+  font-size: 24px;
+  line-height: 48px;
+}
+
+/* A dot for the eye, and a finger's worth around it. */
+.phone-map .cf-pin {
+  position: relative;
+  scale: 1.6;
+}
+
+.phone-map .cf-pin.cf-pin-icon {
+  scale: 1.3;
+}
+
+.phone-map .cf-pin::after {
+  content: "";
+  position: absolute;
+  inset: 50%;
+  width: 30px;
+  height: 30px;
+  translate: -50% -50%;
+}
+
+.phone-map .cf-pin-label.leaflet-tooltip {
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+/* ---- Words on a page ---------------------------------------------------- */
+
+.phone-prose {
+  font-family: var(--font-serif);
+  font-size: 17px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.phone-prose > * + * {
+  margin-top: 14px;
+}
+
+.phone-prose h1,
+.phone-prose h2,
+.phone-prose h3 {
+  margin-top: 26px;
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--color-ink-100);
+}
+
+.phone-prose .element-chip {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  text-align: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(
+    in srgb,
+    var(--color-ember-500) 50%,
+    transparent
+  );
+  text-underline-offset: 4px;
+}
+
+/* ---- Roll requests ------------------------------------------------------- */
+
+/* The card (src/lib/rolls/) lies below the screen it came up on, tabs and
+   all, and takes the room above the gesture pill over from it. */
+.phone-rolls {
+  flex-shrink: 0;
+  background: var(--color-ink-900);
+}
+
+.phone-rolls:has(:is(.cfr-card, .cfr-tab):not([hidden])) {
+  padding-bottom: var(--phone-bottom);
+}
+
+.phone-body:has(+ .phone-rolls :is(.cfr-card, .cfr-tab):not([hidden])) {
+  --phone-bottom: 8px;
+  --phone-nav: 72px;
+}
+
+html[data-keyboard]
+  .phone-body:has(+ .phone-rolls :is(.cfr-card, .cfr-tab):not([hidden])) {
+  --phone-nav: 0px;
+}
+
+/* Someone writing elsewhere keeps the room the keyboard left. Not hidden, or
+   the card could not take the focus. */
+html[data-keyboard] .phone-rolls:not(:focus-within) {
+  height: 0;
+  padding: 0 !important;
+  overflow: hidden;
+}
+
+.phone-rolls table-rolls {
+  font-size: 15px;
+}
+
+/* It comes up where the tabs were: a tap meant for one is not an answer. */
+.phone-rolls table-rolls .cfr-card {
+  max-height: calc(var(--phone-height, 100dvh) * 0.5);
+  padding: 12px 20px 4px;
+  animation: phone-rolls-wait 500ms;
+}
+
+@keyframes phone-rolls-wait {
+  0%,
+  99% {
+    pointer-events: none;
+  }
+}
+
+.phone-rolls table-rolls :is(.cfr-btn, .cfr-input) {
+  min-width: 48px;
+  min-height: 48px;
+  border-radius: 24px;
+}
+
+.phone-rolls table-rolls .cfr-btn {
+  padding: 6px 12px;
+}
+
+/* ---- Safety tools -------------------------------------------------------- */
+
+/* The phone has its own Pause button, in every header. The dialogs behind it
+   are the shared ones (src/lib/safety/), drawn as sheets. */
+html[data-phone] table-safety {
+  display: none;
+}
+
+/* A document that fills the screen starts under the header with Pause in it.
+   The hidden bar measures itself as nothing and would say zero. */
+html[data-phone] {
+  --table-safety-bottom: calc(env(safe-area-inset-top) + 64px) !important;
+}
+
+html[data-phone] .cfs-dialog {
+  inset: auto 0 var(--phone-keyboard, 0);
+  width: 100%;
+  max-width: 40rem;
+  max-height: calc(
+    var(--phone-height, 100dvh) - env(safe-area-inset-top) - 24px
+  );
+  margin: 0 auto;
+  padding: 28px 20px calc(max(env(safe-area-inset-bottom), 16px) + 12px);
+  border: 0;
+  border-radius: 28px 28px 0 0;
+  background: var(--color-ink-850);
+  font-size: 16px;
+  line-height: 1.55;
+}
+
+html[data-phone] .cfs-dialog::backdrop {
+  background: rgb(4 5 8 / 0.62);
+}
+
+html[data-phone] .cfs-dialog h2 {
+  font-family: var(--font-serif);
+  font-size: 26px;
+  line-height: 1.25;
+}
+
+html[data-phone] .cfs-dialog p {
+  color: var(--color-ink-200);
+}
+
+html[data-phone] .cfs-dialog .cfs-muted {
+  color: var(--color-ink-300);
+  font-size: 14px;
+}
+
+html[data-phone] .cfs-dialog summary {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  color: var(--color-ember-300);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+html[data-phone] .cfs-dialog .cfs-input {
+  min-height: 52px;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 16px;
+}
+
+/* The one that answers the question first, nearest the words. */
+html[data-phone] .cfs-dialog .cfs-actions {
+  flex-flow: column-reverse nowrap;
+  gap: 8px;
+}
+
+html[data-phone] .cfs-dialog .cfs-actions .cfs-btn {
+  width: 100%;
+  min-height: 56px;
+  border: 0;
+  border-radius: 28px;
+  background: var(--color-ink-700);
+  font-size: 16px;
+  font-weight: 500;
+}
+
+html[data-phone] .cfs-dialog .cfs-actions .cfs-primary {
+  background: var(--color-ember-500);
+  color: var(--color-ink-950);
+  font-weight: 700;
+}
+
+/* The pause itself takes the whole screen, on every phone alike. */
+html[data-phone] .cfs-dialog[data-panel="paused"] {
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  padding: env(safe-area-inset-top) 28px
+    calc(max(env(safe-area-inset-bottom), 16px) + 20px);
+  border-radius: 0;
+  background: var(--color-ink-950);
+}
+
+html:is(
+    [data-theme="parchment"],
+    [data-theme="daylight"],
+    [data-theme="sage"]
+  )[data-phone]
+  .cfs-dialog[data-panel="paused"] {
+  background: linear-gradient(
+    #1b1c22 env(safe-area-inset-top),
+    var(--color-ink-950) 0
+  );
+}
+
+html[data-phone] .cfs-dialog[data-panel="paused"][open] {
+  display: flex;
+  flex-direction: column;
+}
+
+html[data-phone] .cfs-dialog[data-panel="paused"]::before {
+  content: "";
+  flex: 1;
+  min-height: 160px;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 24 24' fill='none' stroke='%230e0f13' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 11V6a2 2 0 0 0-4 0M14 10V4a2 2 0 0 0-4 0v2M10 10.500V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.800 0-4.500-.860-5.990-2.340l-3.600-3.600a2 2 0 0 1 2.830-2.820L7 15'/%3E%3C/svg%3E")
+      center no-repeat,
+    radial-gradient(
+      circle at center,
+      var(--color-ember-500) 75px,
+      transparent 76px 111px,
+      color-mix(in srgb, var(--color-ember-500) 40%, transparent) 111.5px
+        112.5px,
+      transparent 113px 147px,
+      color-mix(in srgb, var(--color-ember-500) 22%, transparent) 147.5px
+        148.5px,
+      transparent 149px
+    );
+}
+
+html[data-phone] .cfs-dialog[data-panel="paused"] h2 {
+  font-size: 38px;
+  line-height: 1.15;
+}
+
+html[data-phone] .cfs-dialog[data-panel="paused"] p {
+  font-size: 18px;
+}
