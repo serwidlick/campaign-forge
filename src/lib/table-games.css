@@ -124,7 +124,8 @@ button:disabled {
   border-radius: 8px;
   padding: 7px 12px;
   font-size: 13px;
-  min-height: 34px;
+  /* A page made for fingers can ask for more. */
+  min-height: var(--table-games-target, 34px);
 }
 
 .action:hover:not(:disabled) {
@@ -687,7 +688,7 @@ button:disabled {
 
 .actions .action {
   min-width: 96px;
-  min-height: 42px;
+  min-height: var(--table-games-target, 42px);
   font-size: 15px;
 }
 

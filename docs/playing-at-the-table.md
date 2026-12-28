@@ -583,7 +583,7 @@ What you have learned of the GM's [secrets](world-bible.md#secrets) is under **C
 
 ### Who is at the table
 
-Everyone at the table, the GM included, sees a bubble for each person along the left edge of the screen (the bottom edge on a phone held upright): their initials, in a colour that stays the same for them on every device. A green dot means they are here; a crown marks the GM and any player the GM has made a GM. The bubbles float over whatever you are looking at and stay put as you move between pages. Hover over a bubble to see the name, or press it to open that person's card. When there are more people than fit, a **+N** bubble shows the rest.
+In the [Android app on a phone](#phones-and-tablets) the people are behind the faces at the top. Everywhere else, everyone at the table, the GM included, sees a bubble for each person along the left edge of the screen (the bottom edge on a phone held upright): their initials, in a colour that stays the same for them on every device. A green dot means they are here; a crown marks the GM and any player the GM has made a GM. The bubbles float over whatever you are looking at and stay put as you move between pages. Hover over a bubble to see the name, or press it to open that person's card. When there are more people than fit, a **+N** bubble shows the rest.
 
 Drag any bubble and they all move together; let go and they snap to the nearest edge of the screen, top, bottom, left or right. With a keyboard, focus a bubble and use the arrow keys. To get them out of the way, press the small eye at the start of the row: everyone hides behind it, and the eye shows how many are at the table; press it again to bring them back. Each device remembers where you put them and whether you hid them.
 
@@ -807,13 +807,31 @@ The same works from a phone or tablet joined through the web page, with no app i
 
 ## Phones and tablets
 
-The Android app can join as a [display](#controlling-tvs-and-projectors) or as a player. To play, use **Join your GM’s table** on the welcome page. You’ll see your character, maps, shared pages and roll requests. Once the GM pairs your device, you can join with your name alone. Opening a campaign folder, hosting and running the assistant require a computer. Android's Back goes one step at a time, from a page to its list and then to Home. On Home it leaves the app.
+The Android app can join as a [display](#controlling-tvs-and-projectors) or as a player. Opening a campaign folder, hosting and running the assistant require a computer.
+
+On a phone the app looks for tables on your Wi-Fi as soon as it opens. The first time at a table, tap it, give your name and the code, and press **Sit down**. **Skip** sits you down without the code. If the code was wrong, the app says so and asks again when you next join. After that a tap is enough. The code changes each time the GM starts hosting, and only paired players and those who typed it see the agreed [lines and veils](#safety), so ask the GM to pair your phone. The app knows a table again by the campaign’s name and system. If your table isn’t listed, use **Type the GM’s address**. **Use this device as a screen** makes the phone a display.
+
+At the table, five tabs run along the bottom:
+
+- **Home**: the picture the GM is showing, or the newest map, then the party’s hit points, what is new to you and where the last session stopped.
+- **Character**: your sheet. Press **−** and **+** for one hit point, or tap the number to type damage, healing or temporary hit points. **Now** has your attacks, conditions, what you have left today and both rests. **Checks**, **Spells**, **Pack** and **About** have the rest. To change anything else, use **Change anything on the sheet** under **Pack** or **About**.
+- **Map**: pinch to zoom, and tap a place to see what it is. Tap the map’s name for a list of its places and the other maps.
+- **Known**: everything shared with you, with the search and the **New** and **Updated** filters.
+- **Notes**: [your notes](#notes), and those others let you read.
+
+**Pause** and the faces of the people at the table are at the top of every screen. Tap the faces to see who is here, write to one person or to everyone, and open the games, the party stash, the dice tray, theories, turn alerts, the theme, and lines and veils. **Leave table** is there too. The phone has no floating bubbles: a number on the faces counts unread messages and games that wait for you.
+
+When the GM shows something while you are on another screen, a card offers it. **Look** opens it and **Not now** puts it away. When it is your turn, **You’re up** fills the screen. While you are typing it is a line at the top, so nothing moves under your fingers.
+
+Android’s Back goes one step at a time, from a page to its tab and then to Home. On Home it leaves the app.
+
+Tablets have the same player view as the desktop app. There, use **Join your GM’s table** on the welcome page.
 
 To install the app, open the [download page](https://serwidlick.github.io/campaign-forge/), download the arm64 APK and open it on a compatible device. Allow installation from that source and local network access when Android asks. To update, install the new APK over the existing app.
 
 For anyone without the app, the hosting panel also shows a QR code and a web address. Anyone on the same Wi-Fi can scan it or type it into a browser and join with their name and the code, with nothing installed. The page makes itself a key like the app does, so you can pair the browser with a player; after that it joins with the name alone, receives that player's private pages, and shows as them in the hosting panel. The table keeps the same port from one evening to the next so the browser is recognised again. The page shows the shared elements with their pictures, opens maps with their shared pins, opens PDFs, follows Show to players, and leaves when the GM ends the table. Everything on it is read-only except your own notes and your own character. Notes work as in the app: **＋ Note** above the list asks for a title, and your own notes open with an editable title and body, a sharing switch and a Delete button. For your character, once the GM has paired the browser with you and handed you a character, opening it shows your [character sheet and play controls](#your-own-character). Open a character the GM has not handed to you and it stays a read-only summary.
 
-When it is your character's turn in a shared encounter, or nearly, a [banner](encounters.md#turn-alerts) says so on every page and the phone buzzes. The bell at the top opens **Turn alerts**, where you can turn off the alerts, or all buzzing, on that device. A phone that has gone to sleep shows and buzzes nothing until you wake it. Android buzzes after your first touch on the page. iPhone browsers cannot buzz, so they show the banner only.
+On the web page, when it is your character's turn in a shared encounter, or nearly, a [banner](encounters.md#turn-alerts) says so on every page and the phone buzzes. The bell at the top opens **Turn alerts**, where you can turn off the alerts, or all buzzing, on that device. A phone that has gone to sleep shows and buzzes nothing until you wake it. Android buzzes after your first touch on the page. iPhone browsers cannot buzz, so they show the banner only.
 
 ## Running the table from a second machine
 
