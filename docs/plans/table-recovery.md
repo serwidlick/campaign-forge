@@ -98,6 +98,6 @@ An older host sends no `run`. Clients then behave as they do now. An older clien
 - **Frontend:** a sheet edit and a note in progress survive `reseat`. A changed identity does not inherit them. A same-`run` 401 never triggers a rejoin.
 - **By hand:** end the app from Task Manager with the Android phone, a phone browser and a second computer seated. Time how long each takes to return after **Resume table**.
 
-## Decision for the GM
+## Decided: a crash keeps the join code
 
-**Should a crash keep the old join code?** The app does so by default, so latecomers can use the code already on the whiteboard. The GM has not confirmed this choice. A fresh start still makes a new one.
+**A resumed table keeps its old join code** (decided 28 December 2026), so latecomers can use the code already on the whiteboard. A fresh start still makes a new one.
