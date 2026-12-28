@@ -410,6 +410,105 @@ test("clock corrections and buffered rewinds keep useful transfers, missing grou
   stream.freeze();
 });
 
+test("a seek whose group was skipped starts again at the clock", async () => {
+  let clock = 2840;
+  let player;
+  const asked = [];
+  const window = {
+    AbortController,
+    performance: { now: () => clock },
+    setTimeout() {},
+    clearTimeout() {},
+    document: {
+      getElementById: () => new EventTarget(),
+      createElement() {
+        let at = 0;
+        player = Object.assign(new EventTarget(), {
+          readyState: 0,
+          seeking: false,
+          paused: true,
+          async play() {},
+          pause() {},
+          removeAttribute() {},
+          load() {},
+        });
+        Object.defineProperty(player, "currentTime", {
+          get: () => at,
+          set(seconds) {
+            at = seconds;
+            player.seeking = true;
+          },
+        });
+        return player;
+      },
+    },
+    MediaSource: class extends EventTarget {
+      static isTypeSupported() {
+        return true;
+      }
+      addSourceBuffer() {
+        return Object.assign(new EventTarget(), {
+          buffered: { length: 0 },
+          appendBuffer() {
+            player.readyState = 1;
+            queueMicrotask(() => this.dispatchEvent(new Event("updateend")));
+          },
+        });
+      }
+    },
+    URL: {
+      createObjectURL(source) {
+        queueMicrotask(() => source.dispatchEvent(new Event("sourceopen")));
+        return "blob:music";
+      },
+      revokeObjectURL() {},
+    },
+  };
+  // Only the start of the file arrives before the clock moves on.
+  const receiver = createPlayback(window, async (_, { index }) => {
+    asked.push(index);
+    if (index) return new Promise(() => {});
+    return fragment(undefined, { "X-Screen-Time": String(clock) });
+  });
+  const music = {
+    id: "music",
+    kind: "music",
+    mime: 'audio/mp4; codecs="mp4a.40.2"',
+    lowerDuringCues: false,
+    ...samples(10000),
+    times: Array.from({ length: 10 }, (_, second) => second * 1000),
+    level: 1,
+  };
+  const sync = () => {
+    const current = {
+      id: "show",
+      seq: 1,
+      startMs: 0,
+      positionMs: 0,
+      volume: 1,
+    };
+    const playback = { nowMs: clock, current: { ...current, tracks: [music] } };
+    receiver.sync({ state: "present", frame: "a", playback }, "paired", 15000);
+  };
+  sync();
+  receiver.paint({ naturalWidth: 1280, naturalHeight: 720 });
+  while (asked.length < 2) await setImmediate();
+  sync();
+  assert.equal(player.currentTime, 2.84);
+  assert.deepEqual(asked, [0, 3]);
+  // The picture kept the page busy. Nothing asks for group 3 any more.
+  clock = 3080;
+  sync();
+  await setImmediate();
+  assert.deepEqual(asked, [0, 3, 4]);
+  assert.equal(player.currentTime, 3.08);
+  // Group 4 is still on its way. Another seek would only start again.
+  clock = 3400;
+  sync();
+  assert.equal(player.currentTime, 3.08);
+  receiver.dispose();
+});
+
 test("receivers report each AVC profile independently", () => {
   function report(codec) {
     const button = new EventTarget();

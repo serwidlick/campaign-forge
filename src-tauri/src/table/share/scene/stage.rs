@@ -1,7 +1,7 @@
 //! The parts of a picture that change during a fight: the tokens with their
 //! name tags, and the active row of a turn order.
 //!
-//! A picture with a battle map or a turn order is drawn once without them,
+//! A picture with a map or a turn order is drawn once without them,
 //! and they become small sprites. A turn or a move then only changes where
 //! sprites go. The flattened picture is put together here from exactly those
 //! sprites, and a TV that keeps them does the same in web/screen-pieces.js,
@@ -14,10 +14,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
-use tiny_skia::{IntRect, Pixmap, PixmapPaint};
+use tiny_skia::IntRect;
 use uuid::Uuid;
 
 use super::*;
+use crate::storage::side_by_side::side_by_side;
 
 /// x, y, width and height in picture pixels.
 pub(super) type Rect = [i32; 4];
@@ -108,6 +109,22 @@ pub(crate) struct Stage {
     sprites: HashMap<u64, Arc<Pixmap>>,
     encounters: HashMap<String, Arc<Extra>>,
     tokens: BTreeMap<String, u32>,
+    cameras: Vec<Camera>,
+}
+
+/// Where a map is in the picture: its layer, the part of its frame inside
+/// the border, and x, y and scale from the frame's corner.
+#[derive(Clone, PartialEq)]
+pub(super) struct Camera {
+    layer: String,
+    pub(super) frame: Rect,
+    pub(super) place: [f64; 3],
+}
+
+impl Camera {
+    pub(super) fn same_frame(&self, other: &Self) -> bool {
+        self.layer == other.layer && self.frame == other.frame
+    }
 }
 
 pub(super) struct Builder {
@@ -118,6 +135,7 @@ pub(super) struct Builder {
     /// Frames with pieces so far. A layer over one cannot be part of the
     /// still picture alone.
     frames: Vec<Rect>,
+    cameras: Vec<Camera>,
     show: ShowState,
     pub(super) key: Sha256,
     pub(super) reusable: bool,
@@ -190,6 +208,7 @@ impl Builder {
             // A token keeps its number through every save of the same Show.
             tokens: previous.map(|s| s.tokens.clone()).unwrap_or_default(),
             frames: Vec::new(),
+            cameras: Vec::new(),
             show: show.clone(),
             key: Sha256::new(),
             reusable: true,
@@ -205,6 +224,14 @@ impl Builder {
 
     pub(super) fn add_frame(&mut self, rect: Rect) {
         self.frames.push(rect);
+    }
+
+    pub(super) fn camera(&mut self, layer: &str, frame: Rect, place: [f64; 3]) {
+        self.cameras.push(Camera {
+            layer: layer.to_owned(),
+            frame,
+            place,
+        });
     }
 
     pub(super) fn encounter(&mut self, page: &Element) {
@@ -329,13 +356,12 @@ impl Builder {
         }
     }
 
-    pub(super) fn finished_key(&self) -> Option<[u8; 32]> {
-        self.reusable.then(|| self.key.clone().finalize().into())
+    pub(super) fn has_pieces(&self) -> bool {
+        !self.parts.is_empty()
     }
 
-    /// Nothing moves on a picture without a battle map or a turn order.
-    pub(super) fn is_empty(&self) -> bool {
-        self.encounters.is_empty()
+    pub(super) fn finished_key(&self) -> Option<[u8; 32]> {
+        self.reusable.then(|| self.key.clone().finalize().into())
     }
 
     /// Take the pixels out of a sprite that a solid layer covers.
@@ -412,6 +438,7 @@ impl Builder {
             sprites: self.sprites,
             encounters: self.encounters,
             tokens: self.tokens,
+            cameras: self.cameras,
         }
     }
 }
@@ -466,7 +493,7 @@ impl Base {
     ) -> Arc<Self> {
         Arc::new(Self {
             key,
-            digest: Sha256::digest(pixels.data()).into(),
+            digest: digest(&pixels),
             pixels,
             overlay,
             under,
@@ -475,12 +502,31 @@ impl Base {
         })
     }
 
+    /// The same films, with other pixels over them.
+    pub(super) fn moved(&self, key: Option<[u8; 32]>, pixels: Pixmap) -> Arc<Self> {
+        let (under, poster) = (self.under.clone(), self.poster.clone());
+        Self::new(key, pixels, self.overlay, under, poster)
+    }
+
     fn png(&self) -> &[u8] {
         // The size is that of a picture this module already holds, so this
         // cannot fail. An empty reply is refused by the TV like a lost one.
         self.png
             .get_or_init(|| encode(self.pixels.clone(), self.overlay).unwrap_or_default())
     }
+}
+
+/// The same for the same pixels. Several parts are hashed at once, because
+/// a full-HD picture takes longer to hash than to draw on some computers.
+fn digest(pixels: &Pixmap) -> [u8; 32] {
+    let part = pixels.data().len().div_ceil(8).max(1);
+    let parts: Vec<_> = pixels.data().chunks(part).collect();
+    let mut hash = Sha256::new();
+    hash.update(pixels.width().to_le_bytes());
+    for part in side_by_side(&parts, 1, |part| Sha256::digest(part)) {
+        hash.update(part);
+    }
+    hash.finalize().into()
 }
 
 fn encode(pixels: Pixmap, overlay: bool) -> Result<Vec<u8>, String> {
@@ -501,6 +547,59 @@ impl Stage {
         self.base.digest == other.base.digest
             && self.base.pixels.width() == other.base.pixels.width()
             && self.base.overlay == other.base.overlay
+    }
+
+    /// Transparent, over a film.
+    pub(super) fn is_overlay(&self) -> bool {
+        self.base.overlay
+    }
+
+    pub(super) fn pixels(&self) -> &Pixmap {
+        &self.base.pixels
+    }
+
+    /// Whether a TV can turn one still picture into the other.
+    pub(crate) fn same_kind(&self, other: &Self) -> bool {
+        let size = |stage: &Self| [stage.base.pixels.width(), stage.base.pixels.height()];
+        size(self) == size(other) && self.base.overlay == other.base.overlay
+    }
+
+    /// The frames whose map is somewhere else in the next picture, and how far
+    /// it moved. None when it also grew, shrank or left the frame.
+    pub(super) fn moves_to(&self, next: &Self) -> Vec<(Rect, Option<[i32; 2]>)> {
+        let same = self.cameras.len() == next.cameras.len()
+            && self
+                .cameras
+                .iter()
+                .zip(&next.cameras)
+                .all(|(a, b)| a.same_frame(b));
+        if !same {
+            return Vec::new();
+        }
+        self.cameras
+            .iter()
+            .zip(&next.cameras)
+            .filter(|(a, b)| a.place != b.place)
+            .map(|(a, b)| {
+                let [_, _, w, h] = a.frame;
+                let (dx, dy) = (b.place[0] - a.place[0], b.place[1] - a.place[1]);
+                let slides = a.place[2] == b.place[2]
+                    && dx.fract() == 0.
+                    && dy.fract() == 0.
+                    && dx.abs() < f64::from(w)
+                    && dy.abs() < f64::from(h);
+                (a.frame, slides.then_some([dx as i32, dy as i32]))
+            })
+            .collect()
+    }
+
+    pub(super) fn part(&self, part: Rect, detail: change::Detail) -> Option<Vec<u8>> {
+        change::encode(crop(&self.base.pixels, part)?, self.base.overlay, detail)
+    }
+
+    /// Names the still picture, for a screen that has to know which it has.
+    pub(crate) fn base_name(&self) -> String {
+        scenes::hex_digest(&self.base.digest)[..16].to_owned()
     }
 
     pub(crate) fn encounter(&self, id: &str) -> Option<&Extra> {
@@ -578,7 +677,10 @@ impl Stage {
     /// with the sprites and their places in a private chunk of it.
     pub(crate) fn bundle(&self, ops: &[Op], tag: &str) -> Option<Vec<u8>> {
         let (sheet, sprites) = self.sheet(&self.held(ops))?;
-        let layout = json!({"tag": tag, "sprites": sprites, "items": json(ops)}).to_string();
+        let layout = json!({
+            "tag": tag, "base": self.base_name(), "sprites": sprites, "items": json(ops)
+        })
+        .to_string();
         let mut data = Vec::with_capacity(4 + layout.len() + sheet.len());
         data.extend((layout.len() as u32).to_be_bytes());
         data.extend(layout.as_bytes());
