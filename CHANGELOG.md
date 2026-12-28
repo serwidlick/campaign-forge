@@ -10,6 +10,10 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 - The GM’s page in a browser no longer opens with an error saying “get campaign is only available in the Campaign Forge app”, and reloading it keeps your place at the table instead of joining again.
 
+### For developers
+
+- Editing the title or description of a pull request runs **commitlint** again instead of skipping it. The skip blocked the release pull request until it was closed and reopened (#217).
+
 ## 0.8.0 - 2026-12-28
 
 ### Before you update
