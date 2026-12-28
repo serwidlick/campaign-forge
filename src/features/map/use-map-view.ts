@@ -23,6 +23,8 @@ import {
 type Options = {
   elements: ElementSummary[];
   readAsset: AssetLoader;
+  /** For the map's own picture, when that outlives `readAsset`. */
+  readImage?: AssetLoader;
   scope: "local" | "player";
   locked?: boolean;
   setError?: (message: string) => void;
@@ -52,9 +54,16 @@ function drawingNode(drawing: MapDrawing) {
 // supply its own asset reader. A player view never falls back to GM files.
 export function useMapView(
   data: MapData,
-  { elements, readAsset, scope, locked = false, setError }: Options,
+  {
+    elements,
+    readAsset,
+    readImage = readAsset,
+    scope,
+    locked = false,
+    setError,
+  }: Options,
 ) {
-  const imageUrl = useMapImage(data.image, readAsset, setError);
+  const imageUrl = useMapImage(data.image, readImage, setError);
   const pages = useMemo(
     () => new Map(elements.map((page) => [page.id, page])),
     [elements],

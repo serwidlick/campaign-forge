@@ -1,31 +1,13 @@
 import { Eye, EyeOff, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 import { Button } from "@/components/Button";
 import type { Element, NoteInput } from "@/lib/types";
 
-import { afterPlayerSaves, createPlayerSave } from "./player-saves";
-
-const AUTOSAVE_MS = 600;
+import { useNoteDraft } from "./use-note-draft";
 
 const FIELD =
   "w-full rounded-md border border-ink-700 bg-ink-900 px-3 py-2 text-ink-100 outline-none placeholder:text-ink-600 focus:border-ember-500";
-
-type Status = "saved" | "unsaved" | "saving" | "failed";
-
-interface Draft {
-  name: string;
-  body: string;
-  shared: boolean;
-}
-
-function draftOf(element: Element): Draft {
-  return {
-    name: element.name,
-    body: element.body,
-    shared: element.shared === true,
-  };
-}
 
 /**
  * A note of the player's own, edited at the table: title, Markdown body and
@@ -49,73 +31,9 @@ export function PlayerNoteEditor({
   /** The title as typed, so the header can follow before the save lands. */
   onNameChange?: (name: string) => void;
 }) {
-  const [draft, setDraft] = useState<Draft>(() => draftOf(element));
-  const [status, setStatus] = useState<Status>("saved");
-  const [error, setError] = useState<string | null>(null);
+  const { draft, status, error, deleting, update, remove, retry, discard } =
+    useNoteDraft({ element, onSave, onDelete, onDeleted, onNameChange });
   const [confirming, setConfirming] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-
-  const [save] = useState(() => createPlayerSave(AUTOSAVE_MS));
-  const version = useRef(element.version);
-  useEffect(() => save.register(), [save]);
-
-  // The GM's copy arriving (after our own save, or an edit of theirs) is
-  // adopted only while nothing is typed here, so a draft is never lost.
-  const [seen, setSeen] = useState(element);
-  if (seen !== element) {
-    setSeen(element);
-    if (status === "saved") setDraft(draftOf(element));
-  }
-  useEffect(() => {
-    if (!save.busy()) version.current = element.version;
-  }, [element, save]);
-
-  function update(patch: Partial<Draft>) {
-    const next = { ...draft, ...patch };
-    setDraft(next);
-    setStatus("unsaved");
-    if (patch.name !== undefined) onNameChange?.(patch.name);
-    save.queue(() => flush(next));
-  }
-
-  async function flush(d: Draft) {
-    setStatus("saving");
-    setError(null);
-    try {
-      const saved = await onSave({
-        name: d.name,
-        body: d.body,
-        shared: d.shared,
-        baseVersion: version.current,
-      });
-      version.current = saved.version;
-      if (!save.queued()) setStatus("saved");
-      return true;
-    } catch (err) {
-      setStatus("failed");
-      const text = err instanceof Error ? err.message : String(err);
-      setError(
-        text.startsWith("conflict:")
-          ? "The note changed on the GM's side. Retry to save your version over it."
-          : `Could not save: ${text}`,
-      );
-      return false;
-    }
-  }
-
-  async function handleDelete() {
-    setConfirming(false);
-    setDeleting(true);
-    try {
-      if (await afterPlayerSaves(onDelete)) onDeleted();
-      else setDeleting(false);
-    } catch (err) {
-      setDeleting(false);
-      setError(
-        `Could not delete: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-  }
 
   return (
     <div className="space-y-3">
@@ -135,28 +53,10 @@ export function PlayerNoteEditor({
         </span>
         {status === "failed" && (
           <>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                version.current = element.version;
-                save.retry();
-              }}
-            >
+            <Button size="sm" variant="ghost" onClick={retry}>
               Retry
             </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                save.discard();
-                version.current = element.version;
-                setDraft(draftOf(element));
-                onNameChange?.(element.name);
-                setStatus("saved");
-                setError(null);
-              }}
-            >
+            <Button size="sm" variant="ghost" onClick={discard}>
               Discard draft and use host copy
             </Button>
           </>
@@ -204,7 +104,10 @@ export function PlayerNoteEditor({
               variant="danger"
               size="sm"
               autoFocus
-              onClick={() => void handleDelete()}
+              onClick={() => {
+                setConfirming(false);
+                void remove();
+              }}
               onKeyDown={(e) => {
                 if (e.key !== "Escape") return;
                 e.preventDefault();
