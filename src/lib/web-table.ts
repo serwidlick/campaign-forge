@@ -42,6 +42,17 @@ interface JoinResponse {
 interface Stored {
   token: string;
   session: TableSession;
+  /** The key the host proved when this seat was taken, for knowing it again
+   *  after a restart. Missing when it proved none. */
+  hostKey?: string;
+}
+
+/** The answer to `/api/host-proof`: see src-tauri/src/table/proof.rs. */
+interface HostProof {
+  table: string;
+  run: string;
+  publicKey: string;
+  signature: string;
 }
 
 function b64(bytes: Uint8Array): string {
@@ -162,6 +173,51 @@ function postJson(body: unknown): RequestInit {
   };
 }
 
+const UNPROVEN = "this browser can't tell whether it is the same GM's computer";
+
+/** Asks who answers at this address without saying who is asking: until it
+ *  has proved itself, it may not be the host this page came from. */
+async function ask(path: string): Promise<Response> {
+  try {
+    return await fetch(path, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch {
+    throw UNREACHABLE;
+  }
+}
+
+/** What the host proves about itself, or null when it proves nothing.
+ *  Throws only when it cannot be reached. */
+async function hostProof(): Promise<HostProof | null> {
+  const nonce = nacl.randomBytes(32);
+  const hex = Array.from(nonce, (b) => b.toString(16).padStart(2, "0"));
+  const resp = await ask(`/api/host-proof?nonce=${hex.join("")}`);
+  if (!resp.ok) return null;
+  try {
+    const proof = (await resp.json()) as HostProof;
+    const said = new TextEncoder().encode(
+      `campaign-forge host-proof v1\n${proof.table}\n${proof.run}\n`,
+    );
+    const message = new Uint8Array(said.length + nonce.length);
+    message.set(said);
+    message.set(nonce, said.length);
+    return nacl.sign.detached.verify(
+      message,
+      fromB64(proof.signature),
+      fromB64(proof.publicKey),
+    )
+      ? proof
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+const isFrom = (info: TableInfo, proof: HostProof) =>
+  info.run === proof.run && info.table === proof.table;
+
 const UPGRADE_HOST =
   "Update the GM’s host and your client to compatible WebSocket versions to join this table.";
 
@@ -228,24 +284,41 @@ export const web = {
     closeLive();
     current = null;
     requireLiveHost(await json<TableInfo>("/api/table"));
-    current = await sitDown(name, false);
+    // Without a proof the seat still works, for this run.
+    const host = await hostProof().catch(() => null);
+    const seat = await sitDown(name, false);
+    if (host && isFrom(seat.session.info, host)) seat.hostKey = host.publicKey;
+    current = seat;
     remember(current);
     return current.session;
   },
 
   /** What the host says about itself now. */
-  hostInfo(): Promise<TableInfo> {
-    return json<TableInfo>("/api/table");
+  async hostInfo(): Promise<TableInfo> {
+    const resp = await ask("/api/table");
+    if (!resp.ok) throw await failure(resp);
+    return resp.json() as Promise<TableInfo>;
   },
 
   /**
-   * Asks a restarted host for this seat back. The page comes from the
-   * host's own address and relies on that; it does not check the host key.
-   * Throws only when the host cannot be reached.
+   * Asks a restarted host for this seat back. Nothing about this browser is
+   * sent until the host has proved the key it had when the seat was taken:
+   * after a change of network, another computer may answer at this address.
+   * Throws only when the host cannot be reached, or was started yet again.
    */
   async rejoin(): Promise<Rejoined<TableSession>> {
     const seat = current;
     if (!seat) return { refused: "this browser has left the table" };
+    const host = await hostProof();
+    if (current !== seat) return { refused: "this browser has left the table" };
+    const { run, table } = seat.session.info;
+    if (
+      !host ||
+      host.publicKey !== seat.hostKey ||
+      host.table !== table ||
+      host.run === run
+    )
+      return { refused: UNPROVEN };
     let back: Stored;
     try {
       back = await sitDown(seat.session.playerName, true);
@@ -254,6 +327,8 @@ export const web = {
       return { refused: String(err) };
     }
     if (current !== seat) return { refused: "this browser has left the table" };
+    if (!isFrom(back.session.info, host)) throw UNREACHABLE;
+    back.hostKey = host.publicKey;
     closeLive();
     current = back;
     remember(back);
