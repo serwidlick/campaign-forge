@@ -26,7 +26,7 @@ export function NoteEditor({
   const { back, gm, settled } = usePhoneApp();
   const [confirming, setConfirming] = useState(false);
   const { draft, status, error, deleting, update, remove, retry, discard } =
-    useNoteDraft({ element, onSave, onDelete, onDeleted: back, trim: true });
+    useNoteDraft({ element, onSave, onDelete, onDeleted: back });
   const words = useRef<HTMLTextAreaElement>(null);
   useCaretInView(words);
 

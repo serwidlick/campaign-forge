@@ -3,6 +3,14 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
+import { act } from "react";
+
+import { loadModule } from "./load-module.mjs";
+import { find, mount } from "./react-probe.mjs";
+
+const { PlayerNoteEditor } = await loadModule(
+  "/src/features/player/PlayerNoteEditor.tsx",
+);
 
 const page = readFileSync(
   new URL("../src-tauri/web/player.html", import.meta.url),
@@ -304,4 +312,100 @@ test("late saves and deletes cannot affect the same note ID after a forced disco
   assert.equal(browser.current().body, "different campaign");
   assert.equal(browser.current().version, "v2");
   assert.equal(browser.current().failed, undefined);
+});
+
+// The body as storage/frontmatter.rs writes it to the file and reads it back.
+function stored(body) {
+  const text = body.replace(/^(?:\r?\n)+/, "").replace(/\n$/, "");
+  return "\n" + text + (text && "\n");
+}
+
+test("the phone page keeps the text as typed when its own save comes back", async () => {
+  const { browser, calls } = phone();
+  let saves = 0;
+  // Types, lets the save finish and paints the copy that the host has now.
+  async function pause(fields) {
+    browser.edit(fields);
+    browser.save();
+    const { name, body } = calls.at(-1).body;
+    const saved = note("a", stored(body), "a" + ++saves);
+    calls.at(-1).answer(200, { version: saved.version });
+    await setImmediate();
+    browser.open({ ...saved, name: name.trim() });
+    return saved.body;
+  }
+  browser.open(note("a", "\n"));
+  assert.equal(browser.current().body, "");
+  assert.equal(await pause({ body: "abc" }), "\nabc\n");
+  assert.equal(browser.current().body, "abc");
+  // A line break or a space that the player has just typed is theirs.
+  assert.equal(await pause({ body: "abc\n" }), "\nabc\n\n");
+  assert.equal(browser.current().body, "abc\n");
+  await pause({ name: "Clues " });
+  assert.equal(browser.current().name, "Clues ");
+  // Opened again it reads the same, and saving it adds no lines.
+  browser.back();
+  browser.open(note("a", "\nabc\n\n", "a3"));
+  assert.equal(browser.current().body, "abc\n");
+  assert.equal(await pause({ shared: true }), "\nabc\n\n");
+  browser.open(note("a", "\nFrom the GM\n", "gm"));
+  assert.equal(browser.current().body, "From the GM");
+});
+
+test("the player app keeps the text as typed when its own save comes back", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let host = { ...note("a", "\n"), name: "Clues", shared: false };
+  let saves = 0;
+  let view;
+  const render = await mount(t, ({ element = host }) => {
+    view = PlayerNoteEditor({
+      element,
+      async onSave(input) {
+        assert.equal(input.baseVersion, host.version);
+        const { name, body, shared } = input;
+        host = { ...host, name: name.trim(), body: stored(body), shared };
+        host.version = "a" + ++saves;
+        return { ...host, body };
+      },
+    });
+  });
+  const field = (label) => find(view, (p) => p["aria-label"] === label).props;
+  const type = (label, value) =>
+    act(() => field(label).onChange({ target: { value } }));
+  // Every change at the table reads the note again, even when it is the same.
+  const refresh = () => render({ element: { ...host } });
+  async function pause() {
+    await act(async () => t.mock.timers.tick(600));
+    await refresh();
+  }
+  assert.equal(field("Note").value, "");
+  await type("Note", "abc");
+  await pause();
+  assert.equal(field("Note").value, "abc");
+  assert.equal(host.body, "\nabc\n");
+  await type("Note", "abc\n");
+  await pause();
+  assert.equal(field("Note").value, "abc\n");
+  await type("Title", "Clues ");
+  await pause();
+  await refresh();
+  assert.equal(field("Title").value, "Clues ");
+  assert.equal(host.body, "\nabc\n\n");
+  assert.equal(saves, 3);
+
+  // An edit of the GM's waits for a draft, and arrives when there is none.
+  host = { ...host, name: "Leads", body: "\nFrom the GM\n", version: "gm" };
+  await refresh();
+  assert.equal(field("Note").value, "From the GM");
+  assert.equal(field("Title").value, "Leads");
+  await type("Note", "Mine");
+  host = { ...host, body: "\nTheirs\n", version: "gm2" };
+  await refresh();
+  assert.equal(field("Note").value, "Mine");
+
+  // A note opened again starts and ends with the player's own words.
+  host = { ...host, body: "\nabc\n\n" };
+  await render(null);
+  await render({});
+  assert.equal(field("Note").value, "abc\n");
 });
