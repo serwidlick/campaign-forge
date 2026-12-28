@@ -46,7 +46,7 @@ pub(crate) use initiative::TurnOrder;
 mod show;
 pub(crate) use show::{ShowState, Step};
 mod change;
-pub(crate) use change::Shown;
+pub(crate) use change::{Shown, exact_change};
 mod stage;
 pub(crate) use stage::{Fresh, Op, Stage, json as pieces_json};
 mod tokens;
@@ -694,11 +694,7 @@ pub(crate) fn render_show(
     let sources = scene_sources(state, scene, None)?;
     let mut reads = FrameReads::default();
     show.prepare(&sources, scene, step)?;
-    let can_advance_day = scene
-        .items
-        .iter()
-        .any(|item| !item.hidden && !item.locked && item.kind == "date")
-        && sources.next_day(show.day()).is_some();
+    let can_advance_day = can_advance_day(scene, &sources, &show);
     let finish = |show, resolved, sources, reads| {
         let approved = Arc::new(Approved { sources, reads });
         rendered(scene, show, can_advance_day, resolved, approved)
@@ -755,7 +751,7 @@ pub(crate) fn render_show(
         }
         under = Some(small);
     }
-    if stage.is_empty() {
+    if scene.still {
         output.thumbnail = raster::thumbnail(&canvas, 8, under)?;
         output.video_poster = poster;
         output.png = if overlay {
@@ -774,6 +770,14 @@ pub(crate) fn render_show(
         std::sync::atomic::Ordering::Relaxed,
     );
     Ok(output)
+}
+
+fn can_advance_day(scene: &Scene, sources: &Sources, show: &ShowState) -> bool {
+    scene
+        .items
+        .iter()
+        .any(|item| !item.hidden && !item.locked && item.kind == "date")
+        && sources.next_day(show.day()).is_some()
 }
 
 fn rendered(
@@ -801,26 +805,27 @@ fn rendered(
     })
 }
 
-/// Draw a picture again after only its maps moved, from what the last render
-/// had checked. It reads no file, so the caller has to know that nothing has
-/// changed since. None for a picture that is not kept in pieces.
-pub(crate) fn render_moved(
+/// Draw the next picture of a Show from what the last render had checked. It
+/// reads no file, so the caller has to know that nothing has changed since.
+/// None when it needs a source that the last picture did not show.
+pub(crate) fn render_again(
     state: &AppState,
-    scene: &Scene,
-    show: &ShowState,
-    can_advance_day: bool,
+    [drawn, scene]: [&Scene; 2],
+    mut show: ShowState,
+    step: Option<&Step>,
     approved: &Arc<Approved>,
     previous: &Stage,
 ) -> Result<Option<Rendered>, RenderError> {
     scenes::validate(scene)?;
-    if scene.still {
+    if scene.still || !dependencies(drawn).eq(dependencies(scene)) {
         return Ok(None);
     }
+    show.prepare(&approved.sources, scene, step)?;
     let mut canvas = raster::canvas(scene.canvas)?;
     if previous.is_overlay() {
         canvas.data_mut().fill(0);
     }
-    let mut stage = stage::Builder::new(Some(previous), show);
+    let mut stage = stage::Builder::new(Some(previous), &show);
     let paint = Paint::Full {
         stage: &mut stage,
         canvas: &mut canvas,
@@ -831,19 +836,11 @@ pub(crate) fn render_moved(
         paint,
         &approved.sources,
         TurnOrder::OnScreen,
-        show,
+        &show,
         &mut approved.reads.again(),
     )?;
-    if stage.is_empty() {
-        return Ok(None);
-    }
-    let mut output = rendered(
-        scene,
-        show.clone(),
-        can_advance_day,
-        resolved,
-        approved.clone(),
-    )?;
+    let can_advance_day = can_advance_day(scene, &approved.sources, &show);
+    let mut output = rendered(scene, show, can_advance_day, resolved, approved.clone())?;
     let base = previous.base.moved(stage.finished_key(), canvas);
     output.stage = Some(stage.on(base));
     Ok(Some(output))
@@ -897,7 +894,7 @@ fn resolve(
         &show,
         &mut FrameReads::default(),
     )?;
-    if !stage.is_empty() {
+    if stage.has_pieces() {
         let base = stage::Base::new(None, canvas.clone(), false, None, None);
         let stage = stage.on(base);
         *canvas = stage.flatten(&stage.ops(&show));

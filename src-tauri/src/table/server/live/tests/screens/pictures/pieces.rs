@@ -3,6 +3,7 @@
 use super::*;
 
 mod drags;
+mod kinds;
 
 const CHUNK: &[u8] = b"cfPc";
 
@@ -24,7 +25,7 @@ async fn poll(table: &Table, tv: &str, ack: &Value, shown: &str) -> Value {
 async fn poll_still(table: &Table, tv: &str, ack: &Value, shown: &str, still: u64) -> Value {
     let body = json!({
         "pages":1,"dimensions":[1280,720],"ack":ack,"pieces":shown,"still":still,"pointerSeq":0,
-        "visualSeq":0,"visualLayers":[]
+        "visualSeq":0,"visualLayers":[],"countdownSeq":0
     });
     read(request(&table.http, &table.origin, "poll", tv, body).await).await
 }
@@ -35,6 +36,25 @@ async fn download(table: &Table, tv: &str, item: &Value) -> Bytes {
     assert_eq!(reply.status(), StatusCode::OK);
     assert_eq!(reply.headers()[header::CONTENT_TYPE], "image/png");
     reply.bytes().await.unwrap()
+}
+
+/// The next picture of a screen that only takes whole ones. It asks again when
+/// a reply brings nothing new, as one does when the host takes long to draw.
+async fn next_whole(table: &Table, tv: &str, before: &Value) -> Value {
+    loop {
+        let next = poll_media(table, tv, before["revision"].as_u64()).await;
+        assert_eq!(next["state"], "present");
+        if next["revision"] != before["revision"] {
+            return next;
+        }
+    }
+}
+
+/// Keep telling the host that a screen shows this picture.
+async fn keep_showing(table: &Table, tv: &str, item: &Value) {
+    loop {
+        poll_media(table, tv, item["revision"].as_u64()).await;
+    }
 }
 
 /// Confirm a picture with its pieces, as a TV does after painting it.
@@ -346,20 +366,24 @@ async fn a_screen_that_cannot_draw_pieces_still_gets_every_picture() {
     // The group still waits for the screen that has to paint.
     let mut press = Box::pin(command(host, next));
     let changed = tokio::select! {
-        _ = &mut press => panic!("the older screen had not painted"),
-        changed = poll_media(&table, &old, before["revision"].as_u64()) => changed,
+        early = &mut press => panic!("the older screen had not painted: {early:?}"),
+        changed = next_whole(&table, &old, &before) => changed,
     };
-    assert_eq!(changed["state"], "present");
-    assert_ne!(changed["revision"], before["revision"]);
     let turned = bytes(&changed).await;
     assert!(!has_pieces(&turned) && turned != whole);
     let after = tokio::select! {
         after = &mut press => after.unwrap(),
-        _ = poll_media(&table, &old, changed["revision"].as_u64()) => panic!("Missing receipt"),
+        () = keep_showing(&table, &old, &changed) => unreachable!(),
     };
     drop(press);
     assert!(after["liveProof"].is_string());
-    let quick = poll(&table, &new, &first["revision"], "").await;
+    let ask = || poll(&table, &new, &first["revision"], "");
+    let mut quick = ask().await;
+    if quick["state"] == "present" {
+        // A regular check of its sources came first.
+        assert_eq!(quick["revision"], first["revision"]);
+        quick = ask().await;
+    }
     assert_eq!(quick["state"], "pieces");
     // The same turn on both, one as numbers and one as a picture.
     let (_, approved) = review(&table, &scene, 1).await;

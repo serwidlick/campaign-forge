@@ -26,6 +26,7 @@ pub(in crate::table) use media::library;
 pub(super) use media::remote_library;
 pub(super) use observer::remote_watch;
 pub(in crate::table) use observer::{Watch, read_asset, watch_screen};
+use pieces::{Route, Update};
 use pointer::Pointer;
 pub(in crate::table) use source_save::{patch_campaign, save_scene_source};
 pub(super) use source_save::{remote_patch, remote_save};
@@ -887,7 +888,8 @@ impl ScreenHub {
                 slots
                     .iter()
                     .all(|i| displays.slots[*i].checked_picture(version)),
-                slots.iter().all(|i| displays.slots[*i].can_follow()),
+                slots.iter().all(|i| displays.slots[*i].takes_changes()),
+                slots.iter().any(|i| displays.slots[*i].visual.highlights()),
                 slots
                     .iter()
                     .all(|i| displays.slots[*i].output.checked_version == Some(version)),
@@ -900,11 +902,12 @@ impl ScreenHub {
         };
         let mut picture = None;
         let mut change = None;
+        // The GM goes on at once after these. Anything else, like a hidden
+        // layer, only counts as done when the TV shows it.
+        let mut quick = false;
         let mut public_turn_changed = false;
         // Drawn from sources that a check has covered already.
         let mut from_check = false;
-        // Only a map moves, and every TV can move it by itself.
-        let mut follows = false;
         let mut data = None;
         let card_approvals = Arc::new(
             cmd.scene
@@ -921,6 +924,7 @@ impl ScreenHub {
                     moving,
                     checked,
                     takes_changes,
+                    lit,
                     same_version,
                 )) = previous
                 {
@@ -936,16 +940,6 @@ impl ScreenHub {
                             return Err(STALE.into());
                         }
                     }
-                    // A dragged map needs no new check either. Each TV still
-                    // makes its own before it gets a change, every few seconds.
-                    follows = takes_changes
-                        && !inspecting
-                        && cmd.scene_step.is_none()
-                        && change::classify(&old.scene, scene) == Some(change::Change::Camera);
-                    let moved = (follows && same_version)
-                        .then(|| old.moved(state, scene))
-                        .flatten();
-                    from_check = moved.is_some();
                     // Every turn of this picture is already laid out. Only
                     // its sources need a check, and not again within the
                     // few seconds that a TV's own check covers.
@@ -954,19 +948,34 @@ impl ScreenHub {
                         .as_ref()
                         .and_then(|step| old.stepped(step))
                         .filter(|_| checked || old.valid(state, &proof));
-                    from_check |= turn.is_some();
-                    let prepared = match (turn, moved) {
+                    // A dragged map, a counter or the next day needs no new
+                    // check either. Each TV still makes its own before it gets
+                    // a change, every few seconds. Something new on the screen
+                    // always gets a full render.
+                    let steps = cmd.scene_step.is_some();
+                    let kind = change::classify(&old.scene, scene).filter(|_| !steps);
+                    let camera = kind == Some(change::Change::Camera);
+                    quick = steps || kind.is_some_and(|kind| kind != change::Change::Review);
+                    let follows = takes_changes && !inspecting && !(lit && camera);
+                    let again = (follows
+                        && same_version
+                        && turn.is_none()
+                        && (steps || camera || kind == Some(change::Change::Value)))
+                    .then(|| old.again(state, scene, cmd.scene_step.as_ref()))
+                    .flatten();
+                    from_check = turn.is_some() || again.is_some();
+                    let prepared = match (turn, again) {
                         (Some(turn), _) => Ok((turn, old.whole_body, proof.clone())),
-                        (None, Some(moved)) => {
-                            let fingerprint = moved.approved_sources.clone();
-                            Ok((moved, old.whole_body, fingerprint))
+                        (None, Some(again)) => {
+                            let fingerprint = again.approved_sources.clone();
+                            Ok((again, old.whole_body, fingerprint))
                         }
                         (None, None) => Picture::prepare_live(
                             state,
                             scene,
                             &old,
                             &proof,
-                            // A TV that slides its own map needs every pixel.
+                            // A TV that changes its own picture needs every pixel.
                             moving && !follows,
                             cmd.scene_step.as_ref(),
                         ),
@@ -1224,16 +1233,22 @@ impl ScreenHub {
                         .clone();
                 }
                 let slot = &mut displays.slots[i];
-                let fresh = pieces.get(i).and_then(Option::as_ref);
-                if slot.swap_pieces(&item, fresh, true) {
+                if updating {
+                    let update = Update {
+                        fresh: pieces.get(i).and_then(Option::as_ref),
+                        live: true,
+                        keep_visuals: scoped,
+                        confirm: !quick,
+                    };
                     // The next press can rely on the check made for this one.
-                    slot.output.checked_version = from_check.then_some(version);
-                } else if follows && slot.follow_camera(&item, now) {
-                    // Nor does the next step of a drag, after a full render.
                     let read_at = item.picture.as_ref().map(|p| p.approved.version());
-                    slot.output.checked_version = read_at.filter(|at| *at == version);
+                    slot.output.checked_version = match slot.update_picture(&item, &update, now) {
+                        Route::Pieces => from_check.then_some(version),
+                        Route::Change => read_at.filter(|at| *at == version),
+                        Route::Whole => None,
+                    };
                 } else {
-                    slot.present_frame(&item, updating, scoped, now);
+                    slot.present_frame(&item, false, scoped, now);
                     slot.fade = fade;
                 }
                 if public_turn_changed {

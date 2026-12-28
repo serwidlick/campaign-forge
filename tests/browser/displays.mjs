@@ -95,15 +95,29 @@ async function centre(page) {
     return Array.from(ctx.getImageData(0, 0, 1, 1).data).slice(0, 3);
   });
 }
-// A TV that slides its own map follows a moment after the GM's reply.
-async function reaches(page, colour) {
+// A TV that changes its own picture gets the exact colours last.
+async function reaches(page, colour, part = (now) => now) {
   const until = performance.now() + 5000;
   let now;
   do {
-    now = await centre(page);
+    now = part(await centre(page));
     if (String(now) === String(colour)) return;
   } while (performance.now() < until);
   assert.deepEqual(now, colour);
+}
+const green = (colour) => colour[1];
+// An app from before a TV could change its own picture gets a new one each
+// time. So does every TV for a clock or another film.
+async function actOlder(page) {
+  const older = async (route) => {
+    const body = { ...route.request().postDataJSON() };
+    delete body.pieces;
+    delete body.still;
+    await route.continue({ postData: JSON.stringify(body) });
+  };
+  const polls = "**/api/screen/v3/poll";
+  await page.route(polls, older);
+  return () => page.unroute(polls, older);
 }
 
 try {
@@ -125,6 +139,7 @@ try {
   // displays. The road crosses (20, 7.5), and (10, 32.5) is inside Forest.
   const roads = { pins: false, routes: true, territories: false };
   const areas = { pins: false, routes: false, territories: true };
+  const actNewer = await actOlder(left);
   await show(1, 0.2, false, 0.15, roads);
   const forest = await show(2, 0.1, false, 0.65, areas);
   const [, roadGreen, roadBlue] = await centre(left);
@@ -144,7 +159,7 @@ try {
   road.shared = false;
   await saveMarks();
   const hidden = await receipt(1, "showing");
-  assert.deepEqual(await centre(left), [255, 0, 0]);
+  await reaches(left, [255, 0, 0]);
   const before = await left.evaluate(() => {
     window.pictureBefore = document.querySelector("#picture > *");
     return { count: window.framesShown.length, gaps: window.pictureGaps };
@@ -195,6 +210,7 @@ try {
     before.count + 1,
   );
   assert.equal((await centre(left))[1], roadGreen);
+  await actNewer();
   assert.equal((await receipt(2, "showing")).revision, forest.revision);
   assert.equal((await centre(right))[1], forestGreen);
 
@@ -216,12 +232,12 @@ try {
     },
     areaLive,
   );
-  assert.deepEqual(await centre(left), [255, 0, 0]);
+  await reaches(left, [255, 0, 0]);
   assert.equal((await centre(right))[1], forestGreen);
   extra.territories[1].points[1].x = 60;
   await saveMarks();
   await receipt(2, "showing");
-  assert.deepEqual(await centre(right), [255, 0, 0]);
+  await reaches(right, [255, 0, 0]);
   assert.equal((await receipt(1, "showing")).revision, roadRevision);
   // Restore both public details in one checked save.
   road.points[1].x = 35;
@@ -231,8 +247,8 @@ try {
     receipt(1, "showing"),
     receipt(2, "showing"),
   ]);
-  assert.equal((await centre(left))[1], roadGreen);
-  assert.equal((await centre(right))[1], forestGreen);
+  await reaches(left, roadGreen, green);
+  await reaches(right, forestGreen, green);
 
   // Keep the map visible under a public turn order on Screen 1. Private HP
   // should not repaint it. Both edits racing on the next turn must survive.
@@ -273,13 +289,13 @@ try {
   await Promise.all([save(encounter), saveMarks()]);
   const nextTurn = await receipt(1, "showing");
   assert.equal(nextTurn.pairingRevision, firstTurn.pairingRevision);
-  assert.deepEqual(await centre(left), [255, 0, 0]);
+  await reaches(left, [255, 0, 0]);
   const guide = await orderPixels();
   assert.ok(!mira.equals(guide));
   road.shared = true;
   await saveMarks();
   await receipt(1, "showing");
-  assert.equal((await centre(left))[1], roadGreen);
+  await reaches(left, roadGreen, green);
   assert.ok(guide.equals(await orderPixels()));
   const { live: retained } = await send("readLive", 1);
   assert.deepEqual(
@@ -343,8 +359,8 @@ try {
   });
   assert.equal(applied.updated, 2);
   await Promise.all([receipt(1, "showing"), receipt(2, "showing")]);
-  assert.deepEqual(await centre(left), [255, 0, 0]);
-  assert.deepEqual(await centre(right), [0, 0, 255]);
+  await reaches(left, [255, 0, 0]);
+  await reaches(right, [0, 0, 255]);
   assert.equal(await left.locator("#countdown").isVisible(), false);
   // Switch both displays to a single cue, then update that group live.
   await show(0, 0.35, true);
@@ -425,7 +441,9 @@ try {
   await receipt(1, "showing");
 
   // Cut the browser connection after decode and before the host confirms
-  // the next frame, which a map of another size needs. Blank must win over that in-flight revision.
+  // the next frame. Blank must win over that in-flight revision.
+  await actOlder(left);
+  await show(1, 0.35, false);
   const next = await send("editLive", 1);
   const pictures = await left.evaluate(() => window.framesShown.length);
   await left.route(
