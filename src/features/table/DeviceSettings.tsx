@@ -10,6 +10,14 @@ export function DeviceSettings() {
   return canKeepScreenOn() ? <DeviceMenu /> : null;
 }
 
+/** Back on the phone or the remote, and Escape. Mounted with the open menu,
+ *  since the screen that appeared last goes first: the page around the gear
+ *  would otherwise take it. */
+function MenuBack({ onBack }: { onBack: () => void }) {
+  useRemoteBack(onBack);
+  return null;
+}
+
 function DeviceMenu() {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -17,12 +25,6 @@ function DeviceMenu() {
   const id = useId();
   const on = useKeepScreenOn((s) => s.on);
   const set = useKeepScreenOn((s) => s.set);
-
-  // Back on the phone or the remote, and Escape.
-  useRemoteBack(() => {
-    setOpen(false);
-    button.current?.focus();
-  }, open);
 
   useEffect(() => {
     if (!open) return;
@@ -55,6 +57,12 @@ function DeviceMenu() {
           id={id}
           className="absolute top-full right-0 z-50 mt-1 w-64 rounded-lg border border-ink-700 bg-ink-850 p-1 shadow-xl shadow-ink-950/60"
         >
+          <MenuBack
+            onBack={() => {
+              setOpen(false);
+              button.current?.focus();
+            }}
+          />
           {/* A button, not a checkbox: a TV remote's OK sends Enter. */}
           <button
             type="button"
