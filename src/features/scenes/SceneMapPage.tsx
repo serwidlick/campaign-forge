@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import { imageAsText } from "@/lib/markdown-image";
 import { storage } from "@/lib/tauri";
 import type { Element } from "@/lib/types";
 
@@ -37,7 +38,7 @@ export function SceneMapPage({ id, close }: { id: string; close: () => void }) {
             skipHtml
             components={{
               a: ({ children }) => <span>{children}</span>,
-              img: ({ alt }) => <span>{alt}</span>,
+              img: imageAsText,
             }}
           >
             {page.body.trim() || "Nothing written here yet."}

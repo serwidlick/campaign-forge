@@ -44,6 +44,7 @@ import {
 
 import { Portrait } from "@/features/images/Portrait";
 import { portraitOf } from "@/features/images/portrait-model";
+import { imageAsText } from "@/lib/markdown-image";
 import { pageUrlTransform } from "@/lib/markdown-urls";
 import { hiddenTurn } from "@/lib/turn-alert.js";
 import { isMobile, openExternal } from "@/lib/platform";
@@ -1269,6 +1270,7 @@ function PlayerElementView({
                 remarkPlugins={[remarkGfm]}
                 urlTransform={pageUrlTransform}
                 components={{
+                  img: imageAsText,
                   a: ({ href, children }) => {
                     const id = elementIdFromHref(href);
                     if (id) {

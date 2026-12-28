@@ -10,6 +10,7 @@ import {
 
 import { Button } from "@/components/Button";
 import { useTableStore } from "@/stores/table-store";
+import { useReadyTables } from "./use-ready-tables";
 
 export type ScreenTable = {
   address: string;
@@ -37,7 +38,7 @@ function screenOrigin(value: string) {
 const focus =
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember-400";
 
-/** Choose the host only. Pairing and the room code belong to the TV receiver. */
+/** Choose the host only. Joining and the room code belong to the TV receiver. */
 export function ScreenLobby({
   onSelect,
   onExit,
@@ -47,6 +48,7 @@ export function ScreenLobby({
 }) {
   const rooms = useTableStore((s) => s.found);
   const listenForRooms = useTableStore((s) => s.listenForRooms);
+  const ready = useReadyTables(rooms);
   const [invalid, setInvalid] = useState(false);
   const lobby = useRef<HTMLElement>(null);
   useEffect(() => listenForRooms(), [listenForRooms]);
@@ -103,8 +105,7 @@ export function ScreenLobby({
               Join as screen
             </h1>
             <p className="text-sm text-ink-300">
-              Choose your GM’s table, then enter the room code to pair this
-              display.
+              Choose your GM’s table. The GM then allows this display.
             </p>
           </header>
           <div aria-live="polite">
@@ -125,9 +126,20 @@ export function ScreenLobby({
                           {name}
                         </span>
                         <span className="block truncate text-sm text-ink-300">
-                          {address ?? "Finding address…"}
+                          {ready.has(id) ? (
+                            <span className="font-medium text-ember-300">
+                              Ready to connect a screen
+                            </span>
+                          ) : (
+                            (address ?? "Finding address…")
+                          )}
                         </span>
                       </span>
+                      {ready.has(id) && (
+                        <span className="text-sm font-medium text-ember-300">
+                          Join
+                        </span>
+                      )}
                       <ArrowRight
                         size={18}
                         aria-hidden
@@ -139,8 +151,9 @@ export function ScreenLobby({
               </ul>
             ) : (
               <p className="text-sm text-ink-400">
-                Looking for tables on this network… If the GM isn’t
-                broadcasting, enter their address below.
+                Looking for tables on this network… Yours appears when the GM
+                chooses Connect a screen. If it does not, enter their address
+                below.
               </p>
             )}
           </div>

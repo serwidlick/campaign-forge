@@ -1,5 +1,5 @@
 // Only the Node fixture controls the campaign. Each independent browser
-// joins the real screen page using the temporary room code.
+// joins the real screen page with the temporary room code, or by pressing Join.
 /* global fetch, AbortSignal */
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
@@ -51,10 +51,12 @@ export function screenClient({ origin, token, code }) {
     }
     throw Error("No " + display + " receipt from Screen " + target);
   }
-  async function connect(page, target) {
+  async function connect(page, target, withCode = true) {
     await send("open", target);
-    await page.getByLabel("Room code").fill(code);
-    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    if (withCode) {
+      await page.getByLabel("Room code").fill(code);
+      await page.getByRole("button", { name: "Connect", exact: true }).click();
+    } else await page.getByRole("button", { name: "Join this table" }).click();
     await page.locator("#phrase").waitFor();
     const pending = await status(target);
     assert.equal(pending.phase, "pending");

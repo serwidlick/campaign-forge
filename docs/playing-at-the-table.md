@@ -67,6 +67,8 @@ The **Preview** tile (the eye) at the bottom of the sidebar switches the whole w
 
 While you host, every edit or share change reaches players within about a second. **Stop hosting** ends the table; every player's app returns to its welcome screen with a note that the GM ended the table. Quitting the app while hosting does the same.
 
+The table is announced on the local network with mDNS, the same mechanism printers use, so players see it under **Rooms on this network** and can join it with one tap, no code. Untick **Broadcast this table on the network** (before **Start hosting**, or any time in the Table panel) to take it off those lists and require the code again: players then join by address and code, and anyone already seated (phones on `forge.local` included) stays. While you [connect a screen](#pair-each-screen), an unlisted table still announces its name so that TVs can find it. Players’ lists leave it out. A device you remove needs the code to come back either way; while the table is broadcast anyone else on the network can still join with one tap, so untick Broadcast to keep someone out. Nothing leaves the network. A device that gets the code wrong five times is turned away for a minute before it may try again, and the hosting machine logs it.
+
 ### Keep the computer awake
 
 If the hosting computer goes to sleep, every player loses the table until it wakes. **Keep this computer awake while hosting**, in the Table panel, stops it from sleeping by itself for as long as the table runs. It is on by default, and each computer remembers its own choice. The display may still turn off.
@@ -74,8 +76,6 @@ If the hosting computer goes to sleep, every player loses the table until it wak
 - **On a laptop, plug in.** Many Windows laptops ignore the request on battery and sleep a few minutes after their usual time. The panel says **Plug in to keep the table running** while you are on battery.
 - **Closing the lid or choosing Sleep** still puts the computer to sleep.
 - If the panel says the computer did not accept the request, turn off automatic sleep in the system's power settings before you play.
-
-The table is announced on the local network with mDNS, the same mechanism printers use, so players see it under **Rooms on this network** and can join it with one tap, no code. Untick **Broadcast this table on the network** (before **Start hosting**, or any time in the Table panel) to take it off those lists and require the code again: players then join by address and code, and anyone already seated (phones on `forge.local` included) stays. A device you remove needs the code to come back either way; while the table is broadcast anyone else on the network can still join with one tap, so untick Broadcast to keep someone out. Nothing leaves the network. A device that gets the code wrong five times is turned away for a minute before it may try again, and the hosting machine logs it.
 
 ## Controlling TVs and projectors
 
@@ -88,10 +88,10 @@ Connect up to eight TVs or projectors on the same network. Use the installed app
 ### Pair each screen
 
 1. Open **Scenes** and choose **Connect a screen** below the canvas. If you haven’t started a table, confirm hosting here. The table starts unlisted unless you choose to broadcast it. Your scene stays private and your draft stays open. If you’re already hosting, you can also start pairing from **Manage screens** in the Table panel.
-2. On the TV, open Campaign Forge and choose **Join as screen** on the welcome page. Select the GM’s table or enter the address shown by the GM. If the table is unlisted, enter the address. In a browser, scan the QR code or open the full screen address, for example `http://forge.local/screen`. Keep the scheme and port shown by the GM. For [HTTPS](#secure-table-connections), the TV must trust the host certificate.
-3. Enter the six-digit room code on the TV, including leading zeroes. Even a broadcast table needs the code. Check that the screen number and phrase match what the GM sees before pressing **Allow screen**. Pairing closes after two minutes. If you close the dialog early, choose **Finish pairing** or **Check phrase** below the canvas.
+2. On the TV, open Campaign Forge and choose **Join as screen** on the welcome page. Android TV starts there. Your table appears in the list, marked **Ready to connect a screen**. Choose it to join. If it isn’t there, enter the address shown by the GM. In a browser, scan the QR code or open the full screen address, for example `http://forge.local/screen`. Keep the scheme and port shown by the GM. For [HTTPS](#secure-table-connections), the TV must trust the host certificate. Then press **Join this table**.
+3. A phrase appears on the TV and on the GM’s screen. Check that the screen number and phrase match before pressing **Allow screen**. Nothing shows on the TV until then. If they don’t match, someone else asked: press **Deny** and connect again. You can always enter the six-digit room code on the TV instead of pressing Join, including leading zeroes. A device you denied needs the code. Pairing closes after two minutes. If you close the dialog early, choose **Finish pairing** or **Check phrase** below the canvas.
 4. A small label such as **Screen 1 connected** identifies a blank display. On a computer or supported browser, choose **Full screen**. On Android TV, the app hides the system bars automatically.
-5. To connect another TV, choose **Add screen** and repeat the process with the same address and room code. Pair one screen at a time and approve each phrase separately. The other screens keep showing their current content.
+5. To connect another TV, choose **Add screen** and repeat the process. Pair one screen at a time and approve each phrase separately. The other screens keep showing their current content.
 
 ### Test screen sound
 

@@ -25,6 +25,7 @@ import {
 } from "react";
 import { useTableStore } from "@/stores/table-store";
 import { Button } from "@/components/Button";
+import { confirmAction } from "@/lib/confirm";
 import { errorMessage, storage } from "@/lib/tauri";
 import { type Element } from "@/lib/types";
 import { shownElement, useCampaignStore } from "@/stores/campaign-store";
@@ -813,8 +814,8 @@ export function MapPanel({ element }: { element: Element }) {
           reach={reach}
           canUndo={undoable.length > 0}
           onUndo={undoDrawing}
-          onClear={() => {
-            if (window.confirm("Remove every drawing from this map?"))
+          onClear={async () => {
+            if (await confirmAction("Remove every drawing from this map?"))
               void saveDrawing({ clear: true });
           }}
         />
