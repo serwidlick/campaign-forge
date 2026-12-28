@@ -166,7 +166,7 @@ pnpm format:check
 pnpm test
 pnpm test:scenes  # headless browser checks with Edge or Chrome (or set SCENE_BROWSER)
 pnpm rust:test
-pnpm rust:test browser_display_walkthrough -- --ignored --nocapture  # optional two-browser loopback
+pnpm rust:test browser_display_walkthrough -- --ignored --nocapture  # optional two-browser loopback, on an idle computer
 pnpm rust:check
 pnpm rust:clippy
 ```
