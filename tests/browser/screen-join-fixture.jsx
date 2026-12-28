@@ -6,6 +6,7 @@ import { ScreenControls } from "@/features/table/ScreenControls";
 import { TvWelcomeScreen } from "@/features/table/TvWelcomeScreen";
 import { table } from "@/lib/tauri";
 import { installTvNavigation } from "@/lib/tv-navigation";
+import { useTableStore } from "@/stores/table-store";
 
 // Tables on the network, and what their GMs do. The real screens and the real
 // receiver page run against these answers. One is unlisted, and one is gone
@@ -68,14 +69,17 @@ table.screen = async (input) => {
     expiredTargets: [],
   };
 };
-const host = {
+gm.host = {
   port: 80,
   code: "003002",
   addresses: ["192.168.1.10:80"],
   hostName: "forge.local",
 };
+table.hostStatus = async () => structuredClone(gm.host);
 function Gm() {
   const [open, setOpen] = useState(true);
+  const [qrChoice, setQrChoice] = useState(null);
+  const host = useTableStore((s) => s.hosting);
   return (
     <ScreenControls
       pairOnOpen
@@ -83,8 +87,8 @@ function Gm() {
       setOpen={setOpen}
       onOpenScenes={async () => true}
       host={host}
-      qrChoice={null}
-      setQrChoice={() => {}}
+      qrChoice={qrChoice}
+      setQrChoice={setQrChoice}
     />
   );
 }
@@ -102,7 +106,9 @@ function Tv() {
   );
 }
 const isGm = location.search === "?gm";
-if (!isGm) {
+if (isGm) {
+  useTableStore.setState({ hosting: structuredClone(gm.host) });
+} else {
   document.documentElement.dataset.tv = "";
   installTvNavigation();
 }
