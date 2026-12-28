@@ -1,0 +1,9 @@
+# pnpm audit: advisories the build is allowed to carry, the JavaScript
+# counterpart of src-tauri/.cargo/audit.toml. `pnpm js:audit` fails on a high
+# or critical advisory that is not listed here; lower severities only print.
+# A vulnerability is listed only as a temporary exception that a maintainer
+# has approved, when no compatible fix exists, and its comment says so.
+# Revisit when a dependency releases and drop the line as soon as it is gone.
+# Add GHSA IDs: pnpm 12 does not read `ignoreCves`.
+auditConfig:
+  ignoreGhsas: []

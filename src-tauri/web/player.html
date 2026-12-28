@@ -5547,16 +5547,25 @@
           return author.toLowerCase() === state.name.trim().toLowerCase();
         }
 
+        /** The player's own text, without the line breaks that the note's file
+         *  has around it (`join` in storage/frontmatter.rs). */
+        function noteText(body) {
+          return body.replace(/^(?:\r?\n)+/, "").replace(/\n$/, "");
+        }
+
         function renderNote(el) {
           if (activeNote?.id !== el.id) releaseActiveNote();
           const note = noteDrafts.get(el.id) || { id: el.id, type: el.type };
           note.author = el.author;
           activeNote = note;
           noteDrafts.set(el.id, note);
-          if (!note.dirty && !note.pending) {
-            // A live refresh cannot advance the base of unsaved edits.
+          // A live refresh cannot advance the base of unsaved edits. The copy
+          // that comes back after a save here has the version of that save. The
+          // host tidies what it stores, so taking that copy over would change
+          // the text under the player's hands.
+          if (!note.dirty && !note.pending && note.version !== el.version) {
             note.name = el.name;
-            note.body = el.body || "";
+            note.body = noteText(el.body || "");
             note.shared = el.shared === true;
             note.version = el.version;
           }
@@ -5745,7 +5754,9 @@
           note.dirty = false;
           const input = {
             name: note.name,
-            body: note.body,
+            // The file takes the last line break for its own, so one that the
+            // player typed there needs another after it.
+            body: note.body.endsWith("\n") ? note.body + "\n" : note.body,
             shared: note.shared,
           };
           if (note.version) input.baseVersion = note.version;
@@ -5766,14 +5777,9 @@
               });
               if (noteDrafts.get(id) !== note) return;
               if (!ownsNote(latest)) throw new Error("DENIED");
-              // Reading back the file includes the frontmatter separator
-              // and a final newline added by storage::frontmatter::join.
-              const body = input.body.replace(/^(?:\r?\n)+/, "");
-              const storedBody =
-                "\n" + body + (body && !body.endsWith("\n") ? "\n" : "");
               if (
                 latest.name === input.name.trim() &&
-                (latest.body === input.body || latest.body === storedBody) &&
+                noteText(latest.body) === noteText(input.body) &&
                 (latest.shared === true) === input.shared
               )
                 return latest;

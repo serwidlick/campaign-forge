@@ -86,6 +86,24 @@ mod tests {
         assert_eq!(body, "\n\r## Players know\nGM only\n");
     }
 
+    // The players' note editors undo this to show only what was typed:
+    // `textOf` in use-note-draft.ts and `noteText` in player.html.
+    #[test]
+    fn saving_again_adds_no_lines() {
+        for (typed, stored) in [
+            ("", "\n"),
+            ("One", "\nOne\n"),
+            ("One\n", "\nOne\n"),
+            ("One\n\n", "\nOne\n\n"),
+            ("\n\nOne", "\nOne\n"),
+        ] {
+            let doc = join("name: Bob", typed);
+            let (yaml, body) = split(&doc).unwrap();
+            assert_eq!(body, stored);
+            assert_eq!(join(yaml, body), doc);
+        }
+    }
+
     #[test]
     fn round_trips() {
         let doc = join("name: Bob", "# Bob\n");

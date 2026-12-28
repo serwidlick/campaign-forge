@@ -51,6 +51,9 @@ export default function App() {
   // joined; pick them up. The table first: a GM's device shows the hosted
   // campaign, not whatever this machine has open.
   useEffect(() => {
+    // The /gm page has no campaign of its own, and its join screen takes up
+    // the stored seat. Doing it here as well would race that screen's join.
+    if (!inTauri && !isMobile) return;
     void restoreTable().then(() => {
       // The phone app has no campaign of its own to pick up.
       if (!isMobile && !useTableStore.getState().session?.gm) void restore();

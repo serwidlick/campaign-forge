@@ -34,7 +34,7 @@ Commit subjects follow `type: subject` and are enforced by commitlint + husky. T
 
 ## Changelog
 
-`CHANGELOG.md` serves users and developers. When either would notice a change, add a line under **Unreleased** in the same pull request, as described in README.md, "Changelog entries". Write the user sections in plain words from the user's side, and put technical changes under **For developers**. Release notes are taken from this file, and `pnpm test` fails when the current version has no section.
+The changelog serves users and developers. When either would notice a change, add `changelog/<branch name>.md` in the same pull request, as described in README.md, "Changelog entries". Do not edit `CHANGELOG.md` for a change: every pull request would conflict there, and a release fills it from those files. Write the user sections in plain words from the user's side, and put technical changes under **For developers**. Release notes are taken from `CHANGELOG.md`. `pnpm test` fails when an entry file is written wrongly, when `CHANGELOG.md` has an **Unreleased** section, and when the current version has no section.
 
 ## Git
 
@@ -110,6 +110,8 @@ pnpm rust:check        # needs a Rust toolchain
 pnpm rust:audit        # needs cargo-audit (cargo install cargo-audit --locked); allowed warnings live in src-tauri/.cargo/audit.toml
 pnpm tauri:dev         # run the app
 ```
+
+Every worktree builds in its own `src-tauri/target`. Never point `CARGO_TARGET_DIR`, `--target-dir` or `build.build-dir` at a folder that another worktree uses, not even to save time or disk space: Cargo compares file times, so it can take the other worktree's newer build for yours, and a check then passes on code it never read.
 
 ## Android (player app)
 
