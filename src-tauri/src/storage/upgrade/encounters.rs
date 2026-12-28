@@ -31,16 +31,24 @@ fn scan(root: &Path, mut changes: Option<&mut Changes>) -> Result<bool, String> 
             .min_depth(2)
             .max_depth(2)
         {
-            let entry = entry.map_err(error)?;
+            // An ordinary open leaves out a page that cannot be read, and
+            // the element scan lists it for the GM. The offline upgrade
+            // converts files, so it still has to account for every one.
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(_) if changes.is_none() => continue,
+                Err(e) => return Err(error(e)),
+            };
             let path = entry.path();
             if !entry.file_type().is_file() || path.extension().is_none_or(|ext| ext != "md") {
                 continue;
             }
             let relative = path.strip_prefix(root).map_err(error)?;
-            if check(path, relative, changes.as_deref_mut())
-                .map_err(|e| format!("{}: {e}", relative.display()))?
-            {
-                return Ok(true);
+            match check(path, relative, changes.as_deref_mut()) {
+                Ok(true) => return Ok(true),
+                Ok(false) => {}
+                Err(_) if changes.is_none() => {}
+                Err(e) => return Err(format!("{}: {e}", relative.display())),
             }
         }
     }

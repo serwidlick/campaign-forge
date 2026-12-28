@@ -22,26 +22,79 @@ thread_local! {
 /// How many pages are held at once. A campaign can have thousands.
 const PAGES_AT_ONCE: usize = 256;
 
+/// A file a scan left out because it could not be read or understood. It
+/// stays on disk untouched and is listed for the GM, never for players.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkippedFile {
+    /// Relative to the campaign folder, with forward slashes.
+    pub path: String,
+    pub reason: String,
+}
+
+impl SkippedFile {
+    pub(super) fn at(root: &Path, path: &Path, reason: impl Into<String>) -> Self {
+        Self {
+            path: relative(root, path),
+            reason: reason.into(),
+        }
+    }
+}
+
+const NO_FRONTMATTER: &str = "missing frontmatter block";
+
+fn unreadable(error: &std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::InvalidData {
+        "The text is not valid UTF-8.".into()
+    } else {
+        format!("The file could not be read: {error}")
+    }
+}
+
 /// Visit the same set of live Markdown files for indexing and duplicate checks.
 pub(super) fn visit(
     root: &Path,
-    mut inspect: impl FnMut(&Path, Element) -> Result<(), StorageError>,
+    inspect: impl FnMut(&Path, Element) -> Result<(), StorageError>,
 ) -> Result<(), StorageError> {
+    visit_reporting(root, inspect).map(|_| ())
+}
+
+/// As [`visit`], and returns the files it had to leave out. One bad file must
+/// not hide every other page, so only `inspect` itself can stop the walk.
+pub(super) fn visit_reporting(
+    root: &Path,
+    mut inspect: impl FnMut(&Path, Element) -> Result<(), StorageError>,
+) -> Result<Vec<SkippedFile>, StorageError> {
     #[cfg(test)]
     VISITS.set(VISITS.get() + 1);
+    let mut skipped = Vec::new();
     let dir = root.join(ELEMENTS_DIR);
     if !dir.is_dir() {
-        return Ok(());
+        return Ok(skipped);
     }
 
-    let mut inspect_all = |paths: &mut Vec<PathBuf>| {
+    let mut inspect_all = |paths: &mut Vec<PathBuf>, skipped: &mut Vec<SkippedFile>| {
         let pages = side_by_side(paths, 8, |path| read(root, path));
         for (path, page) in paths.iter().zip(pages) {
             match page {
                 Ok(element) => inspect(path, element)?,
-                // Skip files we cannot parse rather than failing the whole scan.
-                // The user may have a stray Markdown file in the folder.
-                Err(StorageError::InvalidFrontmatter { .. }) => {}
+                // The user may keep a stray Markdown file in the folder. It
+                // was never a page, so it is not worth a notice.
+                Err(StorageError::InvalidFrontmatter { reason, .. })
+                    if reason == NO_FRONTMATTER => {}
+                Err(StorageError::InvalidFrontmatter { reason, .. }) => {
+                    skipped.push(SkippedFile::at(
+                        root,
+                        path,
+                        format!("The page header could not be read: {reason}"),
+                    ));
+                }
+                // Deleted between the walk and the read: gone, not skipped.
+                Err(StorageError::Io { source, .. })
+                    if source.kind() == std::io::ErrorKind::NotFound => {}
+                Err(StorageError::Io { source, .. }) => {
+                    skipped.push(SkippedFile::at(root, path, unreadable(&source)));
+                }
                 Err(other) => return Err(other),
             }
         }
@@ -54,17 +107,27 @@ pub(super) fn visit(
         .max_depth(2)
         .sort_by_file_name()
     {
-        let entry = entry.map_err(|e| StorageError::io(dir.clone(), std::io::Error::other(e)))?;
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                let reason = e
+                    .io_error()
+                    .map_or_else(|| format!("The file could not be read: {e}"), unreadable);
+                skipped.push(SkippedFile::at(root, e.path().unwrap_or(&dir), reason));
+                continue;
+            }
+        };
         let is_markdown = entry.path().extension().and_then(|e| e.to_str()) == Some("md");
         if !entry.file_type().is_file() || !is_markdown {
             continue;
         }
         paths.push(entry.into_path());
         if paths.len() == PAGES_AT_ONCE {
-            inspect_all(&mut paths)?;
+            inspect_all(&mut paths, &mut skipped)?;
         }
     }
-    inspect_all(&mut paths)
+    inspect_all(&mut paths, &mut skipped)?;
+    Ok(skipped)
 }
 
 /// The index only shows one path per ID. Before moving a file to or from
@@ -84,15 +147,21 @@ pub fn check_unique(root: &Path, id: &str, current: Option<&Path>) -> Result<(),
     })
 }
 
-/// Walks `elements/` and returns every element's metadata plus an id -> path index.
-pub fn scan(
-    root: &Path,
-) -> Result<(Vec<super::TableEntry>, HashMap<String, PathBuf>), StorageError> {
+pub struct Scan {
+    pub entries: Vec<super::TableEntry>,
+    /// element id -> absolute path of its Markdown file
+    pub index: HashMap<String, PathBuf>,
+    pub skipped: Vec<SkippedFile>,
+}
+
+/// Walks `elements/` and returns every element's metadata, an id -> path
+/// index and the files that could not be read.
+pub fn scan(root: &Path) -> Result<Scan, StorageError> {
     let mut summaries = Vec::new();
     let mut index = HashMap::<String, PathBuf>::new();
     let mut ids = std::collections::HashSet::new();
     let mut duplicates = std::collections::HashSet::new();
-    visit(root, |path, element| {
+    let skipped = visit_reporting(root, |path, element| {
         let key = element.meta.id.to_ascii_lowercase();
         if !ids.insert(key.clone()) {
             duplicates.insert(key);
@@ -119,7 +188,11 @@ pub fn scan(
             .cmp(&b.summary.meta.kind)
             .then_with(|| a.summary.meta.name.cmp(&b.summary.meta.name))
     });
-    Ok((summaries, index))
+    Ok(Scan {
+        entries: summaries,
+        index,
+        skipped,
+    })
 }
 
 fn file_name_len(path: &Path) -> usize {
@@ -135,7 +208,7 @@ pub(super) fn parse(root: &Path, path: &Path, text: &str) -> Result<Element, Sto
     let (yaml, body) =
         frontmatter::split(text).ok_or_else(|| StorageError::InvalidFrontmatter {
             path: path.to_path_buf(),
-            reason: "missing frontmatter block".into(),
+            reason: NO_FRONTMATTER.into(),
         })?;
     let mut meta: ElementMeta =
         serde_yaml_ng::from_str(yaml).map_err(|e| StorageError::InvalidFrontmatter {

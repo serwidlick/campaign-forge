@@ -64,6 +64,7 @@ pub use assets::{ImportedDocument, ImportedImage, MAX_DOCUMENT_BYTES, MAX_IMAGE_
 pub use captures::{Capture, CaptureList, CaptureRef, NewCapture, PreparedSort, Settle};
 pub use clocks::{ClockDecision, ClockOutcome};
 pub use conversations::{Conversation, ConversationSummary};
+pub use elements::SkippedFile;
 pub(crate) use elements::version_of;
 pub use error::StorageError;
 pub(crate) use frontmatter::body_content;
@@ -93,6 +94,8 @@ struct OpenCampaign {
     meta: CampaignMeta,
     /// element id -> absolute path of its Markdown file
     index: HashMap<String, PathBuf>,
+    /// Pages the last scan could not read. Shown to the GM only.
+    skipped: Vec<SkippedFile>,
     /// Element version last written or reported, or a saved scene layout's
     /// exact content revision. Scene files never enter the element index.
     /// The folder watcher uses it to tell the app's own writes apart from
@@ -655,7 +658,12 @@ impl AppState {
     fn scan_elements(&self, return_summaries: bool) -> Result<Vec<ElementSummary>, StorageError> {
         let mut guard = self.lock()?;
         let open = guard.as_mut().ok_or(StorageError::NoCampaignOpen)?;
-        let (entries, index) = elements::scan(&open.root)?;
+        let elements::Scan {
+            entries,
+            index,
+            skipped,
+        } = elements::scan(&open.root)?;
+        open.skipped = skipped;
         let changed = open.index != index
             || entries.iter().any(|entry| {
                 open.table_index
@@ -681,6 +689,19 @@ impl AppState {
             self.bump_with(DiskChanges::list());
         }
         Ok(summaries)
+    }
+
+    /// Files left out of the campaign because they could not be read: pages
+    /// from the last scan, and screen media records as they are now. For the
+    /// GM's notice only. Nothing here is ever part of what players get.
+    pub fn skipped_files(&self) -> Result<Vec<SkippedFile>, StorageError> {
+        let (root, mut skipped) = {
+            let guard = self.lock()?;
+            let open = guard.as_ref().ok_or(StorageError::NoCampaignOpen)?;
+            (open.root.clone(), open.skipped.clone())
+        };
+        skipped.extend(scenes::skipped_records(&root));
+        Ok(skipped)
     }
 
     pub fn table_entries(&self) -> Result<Vec<TableEntry>, StorageError> {
@@ -1043,9 +1064,14 @@ impl AppState {
         if let Err(err) = trash::prune(&root, chrono::Duration::days(trash::KEEP_DAYS)) {
             eprintln!("trash: could not prune {}: {err}", root.display());
         }
-        let (entries, index) = elements::scan(&root)?;
+        let elements::Scan {
+            entries,
+            index,
+            skipped,
+        } = elements::scan(&root)?;
         let mut guard = self.lock()?;
         *guard = Some(OpenCampaign {
+            skipped,
             fog_edits: HashMap::new(),
             devices: crate::table::players::DeviceRegistry::from_meta(&meta),
             root,
@@ -1977,7 +2003,7 @@ mod tests {
     }
 
     #[test]
-    fn a_large_campaign_is_read_in_order_and_an_unreadable_page_still_stops_it() {
+    fn a_large_campaign_is_read_in_order_and_an_unreadable_page_is_left_out() {
         let root = TempRoot::new("large");
         let state = AppState::default();
         state
@@ -2005,9 +2031,134 @@ mod tests {
         };
         assert_eq!(visit().unwrap(), names);
 
-        // Text that is not UTF-8 must not pass for a page that is gone.
+        // Text that is not UTF-8 is left out and named, not taken for a
+        // page that is gone, and the pages after it are still read.
         std::fs::write(lore.join("page-270.md"), [0xff, 0xfe]).unwrap();
-        assert!(matches!(visit(), Err(StorageError::Io { .. })));
+        let rest: Vec<_> = names.iter().filter(|n| *n != "page-270").cloned().collect();
+        assert_eq!(visit().unwrap(), rest);
+        let skipped = elements::visit_reporting(&root.0, |_, _| Ok(())).unwrap();
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].path, "elements/lore/page-270.md");
+    }
+
+    /// Holds a file so that reading it fails, as a sync tool or a virus
+    /// scanner can. `None` where that cannot be arranged (running as root).
+    #[allow(dead_code)]
+    struct Unreadable(Option<std::fs::File>, PathBuf);
+
+    impl Unreadable {
+        fn new(path: &Path) -> Option<Self> {
+            #[cfg(windows)]
+            let held = {
+                use std::os::windows::fs::OpenOptionsExt;
+                // No sharing: every other open fails until this one closes.
+                let file = std::fs::OpenOptions::new()
+                    .read(true)
+                    .share_mode(0)
+                    .open(path)
+                    .unwrap();
+                Some(file)
+            };
+            #[cfg(unix)]
+            let held = {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+                None
+            };
+            let guard = Unreadable(held, path.to_path_buf());
+            std::fs::read(path).is_err().then_some(guard)
+        }
+    }
+
+    impl Drop for Unreadable {
+        fn drop(&mut self) {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&self.1, std::fs::Permissions::from_mode(0o600));
+            }
+        }
+    }
+
+    #[test]
+    fn files_that_cannot_be_read_are_left_out_reported_and_never_touched() {
+        let root = TempRoot::new("skipped");
+        let state = AppState::default();
+        state
+            .create_campaign(root.path(), "Skipped".into(), None)
+            .unwrap();
+        let real = state.create_element("lore", "Real", None).unwrap();
+        let text = std::fs::read_to_string(root.0.join(&real.meta.path)).unwrap();
+        let lore = root.0.join("elements").join("lore");
+
+        // Latin-1 from another editor, a page something else holds open, a
+        // header that no longer parses, and plain notes that never were a page.
+        let latin = lore.join("caf\u{e9}.md");
+        let latin_bytes = b"---\nid: x\nname: Caf\xe9\n---\nBody\n".to_vec();
+        std::fs::write(&latin, &latin_bytes).unwrap();
+        let locked = lore.join("locked.md");
+        let locked_text = text.replace(&real.meta.id, "locked-id");
+        std::fs::write(&locked, &locked_text).unwrap();
+        let broken = lore.join("broken.md");
+        let broken_text = "---\nid: [unclosed\n---\nBody\n";
+        std::fs::write(&broken, broken_text).unwrap();
+        std::fs::write(lore.join("notes.md"), "# just notes\n").unwrap();
+        let hold = Unreadable::new(&locked);
+
+        // The campaign still opens, lists and searches its good pages.
+        let reopened = AppState::default();
+        reopened.open_campaign(root.path()).unwrap();
+        for state in [&state, &reopened] {
+            let listed = state.list_elements().unwrap();
+            assert_eq!(listed.len(), 1);
+            assert_eq!(listed[0].meta.id, real.meta.id);
+            assert_eq!(state.search_elements("Real", 10).unwrap().len(), 1);
+
+            let skipped = state.skipped_files().unwrap();
+            let mut expected = vec!["elements/lore/broken.md", "elements/lore/caf\u{e9}.md"];
+            if hold.is_some() {
+                expected.push("elements/lore/locked.md");
+            }
+            let paths: Vec<_> = skipped.iter().map(|file| file.path.as_str()).collect();
+            assert_eq!(paths, expected);
+            assert!(skipped.iter().all(|file| !file.reason.is_empty()));
+            assert!(skipped[1].reason.contains("UTF-8"));
+
+            // Nothing a player can be sent knows about them.
+            let mut live = vec![];
+            state
+                .visit_live_elements(|page| live.push(page.meta.id))
+                .unwrap();
+            assert_eq!(live, std::slice::from_ref(&real.meta.id));
+            let table = state.table_entries().unwrap();
+            assert_eq!(table.len(), 1);
+            assert_eq!(table[0].summary.meta.id, real.meta.id);
+            assert!(state.read_element("locked-id").is_err());
+        }
+
+        // A new page of the same name takes another file, and the trash
+        // round trip of a good page leaves the others as they were.
+        let twin = state.create_element("lore", "Broken", None).unwrap();
+        assert_ne!(root.0.join(&twin.meta.path), broken);
+        state.delete_element(&twin.meta.id).unwrap();
+        state.restore_element(&twin.meta.id).unwrap();
+        drop(hold);
+        assert_eq!(std::fs::read(&latin).unwrap(), latin_bytes);
+        assert_eq!(std::fs::read_to_string(&locked).unwrap(), locked_text);
+        assert_eq!(std::fs::read_to_string(&broken).unwrap(), broken_text);
+
+        // Once it can be read again the page is back and off the list.
+        assert_eq!(state.list_elements().unwrap().len(), 3);
+        let paths: Vec<_> = state
+            .skipped_files()
+            .unwrap()
+            .into_iter()
+            .map(|file| file.path)
+            .collect();
+        assert_eq!(
+            paths,
+            ["elements/lore/broken.md", "elements/lore/caf\u{e9}.md"]
+        );
     }
 
     fn save_input(element: &Element, body: &str, base: Option<&str>) -> SaveElementInput {

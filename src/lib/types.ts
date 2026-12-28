@@ -63,6 +63,13 @@ export interface Element extends ElementSummary {
   version?: string;
 }
 
+/** A file the campaign left out because it could not be read. GM only. */
+export interface SkippedFile {
+  /** Relative to the campaign folder. */
+  path: string;
+  reason: string;
+}
+
 /** A deleted element as "Recently deleted" lists it: `.trash/<kind>/<slug>.md`. */
 export interface TrashedElement extends ElementSummary {
   /** When it was deleted, RFC 3339. */

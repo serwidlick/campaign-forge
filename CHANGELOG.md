@@ -22,10 +22,12 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 - The Android player app is now built to work on devices that use 16 KB memory pages.
 - The phone page in a browser shows the turn order of a shared encounter. Without a battle map it showed only the title and any text.
+- **One damaged file no longer stops a campaign opening.** A page that is not plain UTF-8 text or cannot be read, or a second copy of a screen media file left by Dropbox, OneDrive or Syncthing, is left out and the rest of the campaign opens. A notice at the top lists the files that were left out and why. They stay on disk untouched and are never sent to players.
 
 ### For developers
 
 - A picture with a battle map or a turn order is split into a still picture and small sprites. A display that says it can draw them gets a turn or a move as positions in its next poll, under the same picture revision. See [Changing what players see](https://github.com/serwidlick/campaign-forge/blob/development/docs/architecture.md#changing-what-players-see).
+- The element scan skips a file it cannot read or decode instead of failing, and an ordinary open skips a screen media record or playback record that is unreadable or not named by an ID. `list_skipped_files` (also a remote GM command) returns their paths and reasons. The offline scene upgrade still refuses such records.
 
 ## 0.8.0
 
