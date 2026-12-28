@@ -16,9 +16,11 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useMemo, useState, type DragEvent, type KeyboardEvent } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 
 import { Button } from "@/components/Button";
+import { DragPreview, DropLine } from "@/components/DragPreview";
+import { dropIndex, useListDrag } from "@/components/use-list-drag";
 import { BattleSection } from "@/features/battle/BattleSection";
 import { useElementDraft } from "@/features/bible/use-element-draft";
 import { Portrait } from "@/features/images/Portrait";
@@ -87,11 +89,7 @@ export function EncounterPanel({ element }: { element: Element }) {
   const elements = useCampaignStore((s) => s.elements);
   const navigate = useCampaignStore((s) => s.navigate);
 
-  const {
-    draft: data,
-    update,
-    flush,
-  } = useElementDraft(
+  const { draft: data, update } = useElementDraft(
     element.id,
     () => readEncounter(element),
     // An encounter that never had a battle map keeps a file without one.
@@ -149,34 +147,23 @@ export function EncounterPanel({ element }: { element: Element }) {
   }
 
   // ---- Drag to reorder -----------------------------------------------------
-  // Only a drag that began on the grip handle moves a row, so selecting text
-  // in a notes field never picks the row up by accident.
-  const [armed, setArmed] = useState<string | null>(null);
-  const [dragging, setDragging] = useState<string | null>(null);
-
-  function onDragStart(e: DragEvent<HTMLLIElement>, id: string) {
-    e.dataTransfer.effectAllowed = "move";
-    e.dataTransfer.setData("text/plain", id);
-    setDragging(id);
-  }
-
-  function onDragOver(e: DragEvent<HTMLLIElement>, overId: string) {
-    if (!dragging || dragging === overId) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = "move";
-    // Reorder live as the pointer passes rows; the save waits for the drop.
-    update((current) => {
-      const from = current.combatants.findIndex((c) => c.id === dragging);
-      const to = current.combatants.findIndex((c) => c.id === overId);
-      return moveCombatant(current, from, to);
-    }, "manual");
-  }
-
-  function onDragEnd() {
-    setDragging(null);
-    setArmed(null);
-    flush();
-  }
+  // The drop is worked out by id on the newest list, so a player who moves or
+  // a turn that passes meanwhile does not end the drag.
+  const rows = useRef<HTMLOListElement>(null);
+  const { drag, preview } = useListDrag(
+    rows,
+    null,
+    data.combatants.length < 2,
+    (id, target) =>
+      update((current) => {
+        const ids = current.combatants.map((c) => c.id);
+        return moveCombatant(
+          current,
+          ids.indexOf(id),
+          dropIndex(ids, id, target),
+        );
+      }, "immediate"),
+  );
 
   // Display names typed for unticked combatants, by id. They are only saved,
   // and only reach a TV, together with the tick.
@@ -557,7 +544,7 @@ export function EncounterPanel({ element }: { element: Element }) {
           then press Start.
         </p>
       ) : (
-        <ol className="mt-2 space-y-1.5">
+        <ol ref={rows} data-sort-rows className="mt-2 space-y-1.5">
           {combatants.map((c, i) => (
             <CombatantRow
               key={c.id}
@@ -580,13 +567,12 @@ export function EncounterPanel({ element }: { element: Element }) {
               current={status === "running" && i === turn}
               isFirst={i === 0}
               isLast={i === combatants.length - 1}
-              dragging={dragging === c.id}
-              draggable={armed === c.id}
-              onArm={() => setArmed(c.id)}
-              onDisarm={() => setArmed(null)}
-              onDragStart={(e) => onDragStart(e, c.id)}
-              onDragOver={(e) => onDragOver(e, c.id)}
-              onDragEnd={onDragEnd}
+              dragging={drag?.id === c.id}
+              dropEdge={
+                drag && drag.id !== c.id && drag.target?.anchorId === c.id
+                  ? drag.target.edge
+                  : undefined
+              }
               onChange={(patch, timing) =>
                 update((d) => patchCombatant(d, c.id, patch), timing)
               }
@@ -605,6 +591,7 @@ export function EncounterPanel({ element }: { element: Element }) {
           ))}
         </ol>
       )}
+      <DragPreview box={preview} />
     </section>
   );
 }
@@ -650,12 +637,7 @@ function CombatantRow({
   isFirst,
   isLast,
   dragging,
-  draggable,
-  onArm,
-  onDisarm,
-  onDragStart,
-  onDragOver,
-  onDragEnd,
+  dropEdge,
   onChange,
   onMove,
   onRemove,
@@ -677,12 +659,8 @@ function CombatantRow({
   isFirst: boolean;
   isLast: boolean;
   dragging: boolean;
-  draggable: boolean;
-  onArm: () => void;
-  onDisarm: () => void;
-  onDragStart: (e: DragEvent<HTMLLIElement>) => void;
-  onDragOver: (e: DragEvent<HTMLLIElement>) => void;
-  onDragEnd: () => void;
+  /** Where a dragged row would land beside this one. */
+  dropEdge?: "before" | "after";
   onChange: (patch: Partial<Combatant>, timing?: "immediate") => void;
   onMove: (delta: -1 | 1) => void;
   onRemove: () => void;
@@ -768,25 +746,20 @@ function CombatantRow({
 
   return (
     <li
-      draggable={draggable}
-      onDragStart={onDragStart}
-      onDragOver={onDragOver}
-      onDrop={(e) => e.preventDefault()}
-      onDragEnd={onDragEnd}
-      className={`rounded-md border border-l-2 bg-ink-900 px-2 py-2 ${accent} ${
+      data-sort-row={c.id}
+      className={`relative rounded-md border border-l-2 bg-ink-900 px-2 py-2 ${accent} ${
         dragging ? "opacity-40" : ""
       }`}
       aria-current={current ? "step" : undefined}
     >
+      <DropLine edge={dropEdge} />
       <div className="flex items-center gap-2">
         <button
           type="button"
-          onMouseDown={onArm}
-          onMouseUp={onDisarm}
-          onMouseLeave={onDisarm}
+          data-sort-handle
           title="Drag to reorder"
           aria-label="Drag to reorder"
-          className="cursor-grab text-ink-600 hover:text-ink-300 active:cursor-grabbing"
+          className="cursor-grab touch-none text-ink-600 hover:text-ink-300 active:cursor-grabbing"
         >
           <GripVertical size={14} />
         </button>

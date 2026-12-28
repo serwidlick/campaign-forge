@@ -157,21 +157,17 @@ test("adding and removing a stat block trait saves immediately with outstanding 
   assert.equal(writes.length, 3);
 });
 
-test("encounter drag cancels typing debounce and saves the final order on drop", async (t) => {
+test("a new encounter order is saved at once, together with a note being typed", async (t) => {
   const { row, writes, tick } = await panel(t, EncounterPanel, {
     type: "encounter",
     combatants: [{ id: "a" }, { id: "b" }],
   });
   const combatant = (id) => row((p) => p.combatant?.id === id);
-  const event = { preventDefault() {}, dataTransfer: { setData() {} } };
-  await act(() => {
+  await act(async () => {
     combatant("a").onChange({ notes: "Lookout" });
-    combatant("a").onDragStart(event);
+    combatant("a").onMove(1);
   });
-  await act(() => combatant("b").onDragOver(event));
   await tick(500);
-  assert.equal(writes.length, 0);
-  await act(async () => combatant("a").onDragEnd());
   assert.equal(writes.length, 1);
   assert.equal(writes[0].extra.combatants[1].notes, "Lookout");
 });

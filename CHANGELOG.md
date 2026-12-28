@@ -12,9 +12,14 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - **Roll for the rest** rolls initiative for the creatures and one-offs in an encounter, with or without a table.
 - **Ask for a roll**, in the Table panel or on a person's card, asks for anything else. Results can be for you and the player, for everyone, or hidden from the player. Update the GM's computer and the players' apps to use it.
 
+### Fixed
+
+- In the Windows app, characters can be dragged onto a battle map. You can also drag combatants and the scenes of a playlist into order, and drag campaign sources onto a scene. Before, none of these did anything there.
+
 ### For developers
 
 - Roll requests live in memory in `table/server/rolls.rs`, and `table/share/rolls.rs` decides what each viewer gets. Clients send `rollAnswer` only after a `rolls` frame, and `rollsV1` in the join request tells the GM who can answer (#193).
+- Things inside the page are dragged with `useListDrag` or `useDragOnto` from `src/components`. HTML drag and drop does nothing in the Windows app, so lint and the browser checks refuse it.
 
 ## 0.8.0
 
