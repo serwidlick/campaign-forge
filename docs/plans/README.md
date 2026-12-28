@@ -1,23 +1,42 @@
 # Campaign Forge feature plans
 
-The [roadmap](../../ROADMAP.md) tracks progress on [development at `f0175fd`](https://github.com/serwidlick/campaign-forge/commit/f0175fdcacfa8c4b451bdb260a1874f62ce53389). For step-by-step instructions, use the [campaign guide](../README.md). New work marked **Implemented here** is in this checkout. Installed versions may differ.
+The [roadmap](../../ROADMAP.md) lists what version 0.8.0 has and what comes next. For step-by-step instructions, use the [campaign guide](../README.md). This index covers features that had a written plan. Many of the features in 0.8.0 did not, and are described in the guide and the roadmap only.
 
 ## Feature plans
 
-| Plan                                                            | Implementation status                                                                                                                             | Next work                                                                                        |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| [GM-controlled screens](screen-mode.md)                         | Available. Pair up to eight displays and present maps, pictures or handouts on one or all of them.                                                | Verify live updates and recovery on physical TVs with different resolutions.                     |
-| [Scenes](scenes.md)                                             | Available. Save layouts offline, swap items, explore maps and edit a scene live.                                                                  | Test the new [session controls](../playing-at-the-table.md#run-a-session) with two physical TVs. |
-| [Scene item quality](scene-item-quality.md)                     | Implemented here. Eleven foreground item types have editor controls, host checks and private preview workflows.                                   | Rehearse the mixed encounter and video scene on two physical displays.                           |
-| [Scenes from preparation to play](scene-workflows.md)           | Available. Recovery, editing, playlists, [motion](scene-performance.md), tabletop tools and presentation.                                         | Measure the real displays and check Wi-Fi loss, reconnect and emergency blanking.                |
-| [Scene audio and video](scene-media.md)                         | Local preparation, routing, mixing, video, coordinated playback and [desktop YouTube import](scene-media-import.md) implemented in this checkout. | Verify authorised online import, physical TV timing, sustained playback and Wi-Fi recovery.      |
-| [Visual cues for scenes](scene-visual-cues.md)                  | This checkout supports repeated effects and Together groups on one overlay.                                                                       | Follow the [shared overlay plan](shared-visual-overlay.md) and verify physical TVs over Wi-Fi.   |
-| [Effect library and creator](effect-library.md)                 | Browse, create and reuse campaign effects. Combine cue rows in a Together group.                                                                  | Test independent copies of a custom effect alongside Waves.                                      |
-| [Faster media preparation](scene-media-performance.md)          | Indexed review, reuse, per-track timing and adaptive encoding in this checkout. Remuxing is experimental.                                         | Verify physical displays and decide which compressed streams can be shared.                      |
-| [5e character sheets and PDF import](character-sheet-import.md) | Implemented. Synthetic import, storage, React and paired browser checks cover the reported issues.                                                | Verify the original character files and a physical phone when available.                         |
-| [Command palette](command-palette.md)                           | Proposed. Existing page search covers names, tags and notes.                                                                                      | Use the new page retry controls when adding Ctrl+K or Cmd+K and GM commands.                     |
-| [Campaign and handout exports](campaign-and-handout-exports.md) | Proposed. Campaign backups contain private material.                                                                                              | Start with a printable public handout and PDF, then add recaps, arcs and an offline HTML folder. |
-| [Map fog of war](map-fog-of-war.md)                             | Available. The host renders saved reveals for compatible players and screens.                                                                     | Verify device recovery. Future public exports need their own filtered output tests.              |
+| Plan                                                            | Implementation status                                                                                                              | Next work                                                                                        |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| [GM-controlled screens](screen-mode.md)                         | Available. Pair up to eight displays and present maps, pictures or handouts on one or all of them.                                 | Verify live updates and recovery on physical TVs with different resolutions.                     |
+| [Scenes](scenes.md)                                             | Available. Save layouts offline, swap items, explore maps and edit a scene live.                                                   | Test the new [session controls](../playing-at-the-table.md#run-a-session) with two physical TVs. |
+| [Scene item quality](scene-item-quality.md)                     | Available. Eleven foreground item types have editor controls, host checks and private preview workflows.                           | Rehearse the mixed encounter and video scene on two physical displays.                           |
+| [Scenes from preparation to play](scene-workflows.md)           | Available. Recovery, editing, playlists, [motion](scene-performance.md), tabletop tools and presentation.                          | Measure the real displays and check Wi-Fi loss, reconnect and emergency blanking.                |
+| [Scene audio and video](scene-media.md)                         | Local preparation, routing, mixing, video, coordinated playback and [desktop YouTube import](scene-media-import.md) are available. | Verify authorised online import, physical TV timing, sustained playback and Wi-Fi recovery.      |
+| [Visual cues for scenes](scene-visual-cues.md)                  | Available. Repeated effects and Together groups play on one overlay.                                                               | Follow the [shared overlay plan](shared-visual-overlay.md) and verify physical TVs over Wi-Fi.   |
+| [Effect library and creator](effect-library.md)                 | Browse, create and reuse campaign effects. Combine cue rows in a Together group.                                                   | Test independent copies of a custom effect alongside Waves.                                      |
+| [Faster media preparation](scene-media-performance.md)          | Indexed review, reuse, per-track timing and adaptive encoding are available. Remuxing is experimental.                             | Verify physical displays and decide which compressed streams can be shared.                      |
+| [5e character sheets and PDF import](character-sheet-import.md) | Implemented. Synthetic import, storage, React and paired browser checks cover the reported issues.                                 | Verify the original character files and a physical phone when available.                         |
+| [Command palette](command-palette.md)                           | Proposed. Existing page search covers names, tags and notes.                                                                       | Use the new page retry controls when adding Ctrl+K or Cmd+K and GM commands.                     |
+| [Campaign and handout exports](campaign-and-handout-exports.md) | Proposed. Campaign backups contain private material.                                                                               | Start with a printable public handout and PDF, then add recaps, arcs and an offline HTML folder. |
+| [Map fog of war](map-fog-of-war.md)                             | Available. The host renders saved reveals for compatible players and screens.                                                      | Verify device recovery. Future public exports need their own filtered output tests.              |
+
+## Local table reliability
+
+Three plans keep a table on the local network running when something goes wrong. Build them in this order. The third needs the first step of the recovery plan, which gives the host an identity that clients can check.
+
+| Plan                                              | Implementation status                                         | Next work                                                                              |
+| ------------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| [Recover after a host restart](table-recovery.md) | Proposed. A restart sends every player back to the join form. | Add the host's identity, then return paired devices, then add **Resume table**.        |
+| [Keep devices awake](keep-devices-awake.md)       | Proposed. Only TV displays keep their screen on.              | Keep a Windows host awake and add the Android player setting. The two are independent. |
+| [Follow network changes](network-changes.md)      | Proposed. Addresses are read once, when hosting starts.       | Reproduce on two networks, then update the panel, QR code and announcement.            |
+
+## Combat on players' devices
+
+Neither plan depends on the other. Both work better once player screens stay awake. Turn alerts are the smaller of the two and need nothing new from the host.
+
+| Plan                                             | Implementation status                                                   | Next work                                                              |
+| ------------------------------------------------ | ----------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| ["You're up" and "you're next"](turn-alerts.md)  | Available. A banner and a buzz on every page, in the app and on phones. | Run three rounds on the Android phone and in a phone browser.          |
+| [Initiative and roll requests](roll-requests.md) | Proposed. The GM types every initiative value.                          | Add **Roll for the rest**, then initiative requests, then other rolls. |
 
 ## Engineering work
 
@@ -32,7 +51,7 @@ The [project structure plan](project-structure.md) tracks work on playback consi
 1. **Verify current presentation.** Begin with [scene reliability](scene-workflows.md#phase-1-reliability). Follow the [pairing guide](../playing-at-the-table.md#pair-each-screen), [present a map or image](screen-mode.md#show-a-map-or-image-directly) and run the [two-screen example](scenes.md#one-evening-at-the-table). Check that a disconnect stops queued updates and that an unsaved layout survives losing its last live copy.
 2. **Protect drafts before adding shortcuts.** Check failed reads, pane changes and unsaved work. The palette can then open [screen controls](screen-mode.md#available-on-development) or a saved scene in the editor without publishing anything.
 3. **Reuse the public renderer for exports.** Start with handouts, comparing private previews to the public output with hosting turned off. This work can proceed independently of the palette.
-4. **Keep protected maps private across versions.** [Map tools](../../ROADMAP.md#foundations) and [host-rendered fog](map-fog-of-war.md) are in this checkout. Repeat the legacy-host checks on release builds and verify each new output before enabling it.
+4. **Keep protected maps private across versions.** [Map tools](../../ROADMAP.md#foundations) and [host-rendered fog](map-fog-of-war.md) are available. Repeat the legacy-host checks on release builds and verify each new output before enabling it.
 
 ## Public content rules
 

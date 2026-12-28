@@ -1,9 +1,11 @@
 use super::*;
+mod joining;
 #[cfg(desktop)]
 mod media_browser;
 mod pictures;
 #[cfg(desktop)]
 mod playback;
+mod relations;
 
 // All normal fixture calls use a current client. Keep explicitly supplied
 // stale revisions intact when testing rejection.
@@ -104,6 +106,8 @@ pub(super) async fn pair_display(
         assert!(html.contains("function createSoundTest("));
         assert!(html.contains("function createVisualCues("));
         assert!(!html.contains("./screen-cues.js"));
+        assert!(html.contains("async function openPieces("));
+        assert!(!html.contains("./screen-pieces.js"));
         assert!(html.contains("const screenEffects ="));
         assert!(!html.contains("./screen-effects.js"));
         assert!(html.contains("function particleField("));
@@ -231,6 +235,17 @@ async fn pending_display(table: &Table, target: u8) -> String {
     assert_eq!(pending["phase"], "pending");
     assert_eq!(pending["phrase"], paired["phrase"]);
     paired["token"].as_str().unwrap().to_owned()
+}
+
+// The first TV is paired outright; the second is paired and then allowed.
+async fn two_displays(table: &Table) -> (String, String) {
+    let s = &table.served;
+    let first = pair_display(s, &table.http, &table.origin).await;
+    let second = pending_display(table, 2).await;
+    command(s, json!({"action":"allow","target":2}))
+        .await
+        .unwrap();
+    (first, second)
 }
 
 async fn tv_frame(table: &Table, token: &str) -> Value {
@@ -424,11 +439,7 @@ async fn all_screens_approval_is_bound_to_the_reviewed_set_of_approved_tvs() {
 async fn sound_test_wakes_blank_polls_and_only_serves_the_current_test() {
     let table = plain_table().await;
     let s = &table.served;
-    let first = pair_display(s, &table.http, &table.origin).await;
-    let second = pending_display(&table, 2).await;
-    command(s, json!({"action":"allow", "target":2}))
-        .await
-        .unwrap();
+    let (first, second) = two_displays(&table).await;
     let poll = |token, ack: Value| {
         request(
             &table.http,
@@ -546,11 +557,7 @@ async fn sound_test_wakes_blank_polls_and_only_serves_the_current_test() {
 async fn all_screens_waits_for_individual_receipts_and_blanks_every_tv() {
     let table = plain_table().await;
     let s = &table.served;
-    let first = pair_display(s, &table.http, &table.origin).await;
-    let second = pending_display(&table, 2).await;
-    command(s, json!({"action":"allow","target":2}))
-        .await
-        .unwrap();
+    let (first, second) = two_displays(&table).await;
     let shown = command(s, prepare_show(&table, 0, "Together").await)
         .await
         .unwrap();
@@ -626,7 +633,7 @@ async fn playback_revision_is_checked_before_pairing_or_controlling_any_screen()
     let preflight = request(&table.http, &table.origin, "preflight", "", json!({})).await;
     assert_eq!(
         read(preflight).await,
-        json!({"playbackRevision":crate::table::PLAYBACK_REVISION})
+        json!({"playbackRevision":crate::table::PLAYBACK_REVISION,"joinable":false})
     );
     command(host, json!({"action":"open"})).await.unwrap();
     let before = command(host, json!({"action":"status"})).await.unwrap();

@@ -1,6 +1,8 @@
-import { Plus, Sparkles } from "lucide-react";
-import { useMemo, useState } from "react";
+import { ClipboardList, Plus, Sparkles, Unlink } from "lucide-react";
+import { useContext, useMemo, useState } from "react";
 
+import { Button } from "@/components/Button";
+import { OpenPrep } from "@/features/prep/open-prep";
 import {
   bySessionNumber,
   displayName,
@@ -38,13 +40,17 @@ function nodePosition(index: number): { x: number; y: number } {
  */
 export function OverviewPanel({
   onNew,
+  onLooseEnds,
 }: {
   /** Start creating an element in this list (a kind, or a character role). */
   onNew: (filter: ListFilter) => void;
+  /** Open "Loose ends"; only the GM's own screen gives this. */
+  onLooseEnds?: () => void;
 }) {
   const campaign = useCampaignStore((s) => s.campaign);
   const elements = useCampaignStore((s) => s.elements);
   const navigate = useCampaignStore((s) => s.navigate);
+  const openPrep = useContext(OpenPrep);
 
   const [active, setActive] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
@@ -86,6 +92,19 @@ export function OverviewPanel({
   return (
     <div className="flex-1 overflow-y-auto px-8 py-6">
       <div className="mx-auto max-w-4xl">
+        <div className="flex justify-end gap-1">
+          {onLooseEnds && (
+            <Button size="sm" variant="ghost" onClick={onLooseEnds}>
+              <Unlink size={14} /> Loose ends
+            </Button>
+          )}
+          {openPrep && (
+            <Button size="sm" variant="ghost" onClick={() => openPrep()}>
+              <ClipboardList size={14} /> Prep next session
+            </Button>
+          )}
+        </div>
+
         {/* ---- Wheel ---------------------------------------------------- */}
         <div
           className="relative mx-auto select-none"

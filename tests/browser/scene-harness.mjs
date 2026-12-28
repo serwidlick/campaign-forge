@@ -25,17 +25,22 @@ export async function openTvCopy(page, button) {
 
 export async function launchScenes() {
   const platform =
-    'export const inTauri=new URLSearchParams(location.search).has("media"),isMobile=false,pickFile=async()=>undefined;';
+    'export const inTauri=new URLSearchParams(location.search).has("media"),isMobile=false,isTv=false,pickFile=async()=>undefined;';
   const modules = {
     // Exercise the production host-only media wrappers with fake native plugins.
-    "@/lib/tauri": `export { canManageMedia, pickSceneMedia, sceneImportSize, importSceneMedia, removeSceneClip, sceneClipUrl, sceneCutUrl, prepareSceneClip, approveSceneCut, removeSceneCut } from "@/lib/tauri.ts";
+    "@/lib/tauri": `export { canManageMedia, captures, isRemoteGm, notifyFilesChanged, setRemoteGm, pickSceneMedia, sceneImportSize, importSceneMedia, removeSceneClip, sceneClipUrl, sceneCutUrl, prepareSceneClip, approveSceneCut, removeSceneCut } from "@/lib/tauri.ts";
    export const table={
      watchScreen:(...args)=>window.watchScreen(...args),
-     watchAsset:(...args)=>window.watchAsset(...args)
+     watchAsset:(...args)=>window.watchAsset(...args),
+     onRoster:async()=>()=>{}
+   }, safety={
+     resume:id=>window.resumeTable(id),
+     onChange:async()=>()=>{}
    }, sceneCommand=input=>window.project(input),
    checkSceneLayers=(campaignId,scene)=>sceneCommand({action:"checkScene",campaignId,scene}),
    errorMessage=e=>e.message||String(e),storage={
    readAsset:async path=>window.readAsset(path),
+   readThumbnail:async path=>window.readAsset(path),
    readElement:async id=>structuredClone(id==="encounter" ? window.encounterFile : window.sessionFile),
    saveElement:async input=>window.saveEncounter(input),
    updateCampaign:async input=>{window.calendarSaves=(window.calendarSaves??0)+1;window.savedSettings=input;return {id:input.campaignId,...input.extra}},

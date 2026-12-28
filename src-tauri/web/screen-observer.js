@@ -1,5 +1,8 @@
 import { createDisplay } from "./screen-display.js";
 
+// How a change to a picture starts. It is JSON, and a picture never is.
+const BRACE = "{".charCodeAt(0);
+
 // A controller or draft supplies snapshots directly. No pairing, TV session,
 // transport votes or acknowledgements are created by this adapter.
 export function observeDisplay(
@@ -8,6 +11,7 @@ export function observeDisplay(
 ) {
   const { performance } = window;
   let output, picture, feedback, paintedRevision;
+  let dragging = false;
   let received = 0,
     feedbackAt = 0;
   let monitor, redrawTimer;
@@ -105,6 +109,7 @@ export function observeDisplay(
       else if (
         picture &&
         (!picture.ready ||
+          outdated() ||
           (output.playback?.current &&
             (!picture.videoStatus || picture.videoStatus === "buffering")))
       )
@@ -112,6 +117,17 @@ export function observeDisplay(
       else state = "ready";
     }
     status(state, display.bounds(), output);
+  }
+
+  // Whether the map has moved on since the picture on show. The GM's app
+  // keeps its own copy of the map over it until this is no longer so.
+  function outdated() {
+    return (
+      display.pieces !== undefined &&
+      !!output.pieces &&
+      output.revision !== paintedRevision &&
+      output.pieces.base !== display.base
+    );
   }
 
   function cancel(camera = false, keepMarks = false) {
@@ -156,11 +172,42 @@ export function observeDisplay(
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
     return bytes;
   }
+  function approve(revision) {
+    paintedRevision = revision;
+    visuals.approveFrame({ revision });
+  }
+  // A turn can retire a read in flight without changing the picture it is
+  // for. Read that picture again under its newly approved revision.
+  async function readPicture(attempt, request) {
+    if (display.pieces !== undefined) request = { ...request, pieces: true };
+    for (;;) {
+      const { revision } = output;
+      try {
+        return [await read(request, attempt.signal, revision), revision];
+      } catch (error) {
+        if (attempt.signal.aborted || output.revision === revision) throw error;
+      }
+    }
+  }
   async function paint(attempt, request, url) {
-    const imageBytes = url
-      ? png(url)
-      : await read(request, attempt.signal, output.revision);
+    attempt.loading = true;
+    try {
+      await load(attempt, request, url);
+    } finally {
+      attempt.loading = false;
+    }
+    void pieces(attempt);
+  }
+  async function load(attempt, request, url) {
+    // The picture on show can be enough to make the next one from.
+    const from =
+      !url && attempt.ready && !attempt.whole ? display.base : undefined;
+    const [imageBytes, revision] = url
+      ? [png(url), output.revision]
+      : await readPicture(attempt, from ? { ...request, from } : request);
     if (attempt.signal.aborted) return;
+    if (from && new Uint8Array(imageBytes)[0] === BRACE)
+      return change(attempt, request, imageBytes, revision);
     const image = await display.decode(
       new Blob([imageBytes], { type: "image/png" }),
     );
@@ -169,16 +216,87 @@ export function observeDisplay(
     if (attempt.signal.aborted) return;
     // The GM has already moved this map. Interpolating again on handoff
     // would rewind the camera to its previous position for one animation.
-    const frame = { ...output, nowMs: time() };
+    const frame = { ...output, revision, nowMs: time() };
     if (attempt.localCamera && localCamera()?.projected) delete frame.motion;
-    if (monitor?.revision > frame.revision) return;
+    if (monitor?.revision > output.revision) return;
     endRedraw();
     display.paint(image, frame, paintedRevision);
-    paintedRevision = output.revision;
     attempt.ready = true;
-    visuals.approveFrame({ revision: paintedRevision });
+    attempt.whole = false;
+    approve(revision);
     overlays();
     report();
+  }
+  // The host sent only what changed. Number it as it does for a TV.
+  async function change(attempt, request, bytes, revision) {
+    if (monitor?.revision > output.revision) return;
+    const next = JSON.parse(new TextDecoder().decode(bytes));
+    const from = display.still;
+    next.still = { ...next.still, from, to: from + 1 };
+    if (!(await display.receivePieces(next))) {
+      if (attempt.signal.aborted) return;
+      attempt.whole = true;
+      return load(attempt, request);
+    }
+    if (attempt.signal.aborted) return;
+    endRedraw();
+    approve(revision);
+    overlays();
+    report();
+  }
+  // A turn or a move is a new revision of the picture already on show.
+  // Only its pieces change, and a running effect or film carries on.
+  async function pieces(attempt) {
+    if (attempt.moving || attempt.loading || attempt.fallback) return;
+    attempt.moving = true;
+    let misses = 0;
+    try {
+      while (
+        !attempt.signal.aborted &&
+        output.pieces &&
+        output.revision !== paintedRevision &&
+        !(monitor?.revision > output.revision)
+      ) {
+        const { pieces: next, revision } = output;
+        if (
+          display.pieces === next.tag ||
+          (await display.receivePieces(next))
+        ) {
+          if (attempt.signal.aborted) return;
+          if (!attempt.ready) continue;
+          if (output.revision === revision) endRedraw();
+          approve(revision);
+          overlays();
+          report();
+          continue;
+        }
+        await dragPause(attempt.signal);
+        if (attempt.signal.aborted) return;
+        try {
+          await paint(attempt, { frame: output.frame });
+        } catch (error) {
+          // The host refuses reads while it checks a save. The picture on
+          // show stays within its own deadline until then.
+          if (++misses > 5) throw error;
+          await new Promise((resolve) => window.setTimeout(resolve, 200));
+        }
+      }
+    } catch {
+      void failedPaint(attempt, output?.revision);
+    } finally {
+      attempt.moving = false;
+    }
+  }
+  // The host sends a TV only what a drag changes. A monitor reads the whole
+  // picture, so it waits for the map to rest, or a moment at most. The GM who
+  // let go of the map needs no wait.
+  async function dragPause(signal) {
+    const held = () => dragging && localCamera?.()?.moving !== false;
+    for (let waits = 0; held() && waits < 3 && !signal.aborted; waits++) {
+      const { revision } = output;
+      await new Promise((resolve) => window.setTimeout(resolve, 200));
+      dragging &&= output?.revision !== revision;
+    }
   }
   async function poster(attempt) {
     if (attempt.signal.aborted || attempt.fallback) return;
@@ -269,7 +387,10 @@ export function observeDisplay(
     if (data === output) return overlays();
     const previous = output;
     output = data;
+    const last = received;
     received = performance.now();
+    if (data?.revision !== previous?.revision)
+      dragging = data?.cameraOnly === true && received - last < 250;
     if (data?.state !== "present") {
       clear();
       report();
@@ -289,14 +410,22 @@ export function observeDisplay(
       }
       return;
     }
+    // Only a picture that is on show, or on its way, can take new pieces.
+    const swaps =
+      !!data.pieces &&
+      display.pieces !== undefined &&
+      !!picture &&
+      !picture.fallback &&
+      (picture.loading || (picture.ready && paintedRevision !== undefined));
     const changed =
       !picture ||
       data.frame !== previous?.frame ||
-      data.revision !== previous?.revision ||
+      (data.revision !== previous?.revision && !swaps) ||
       data.still !== previous?.still ||
       data.poster !== previous?.poster;
-    const redraw = sameShow && data.revision > paintedRevision;
-    const camera = data.keepVisuals === true && data.revision > paintedRevision;
+    const later = changed && data.revision > paintedRevision;
+    const redraw = sameShow && later;
+    const camera = data.keepVisuals === true && later;
     const retained = camera && visuals.retain(data.visual);
     const timer =
       (redraw || camera) &&
@@ -334,6 +463,7 @@ export function observeDisplay(
     } else {
       overlays();
       report();
+      void pieces(attempt);
     }
   }
   return {

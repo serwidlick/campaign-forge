@@ -7,6 +7,7 @@ use base64::prelude::*;
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tiny_skia::{Pixmap, PixmapPaint, Transform};
 
 use crate::storage::{
     AppState, Element, ElementMeta, Extra,
@@ -16,7 +17,7 @@ use crate::storage::{
 };
 
 use super::{
-    ScreenHandout, Viewer, can_see, fog, handout,
+    ScreenHandout, Viewer, can_see, drawing, fog, handout,
     map::{self, Kind},
     project_handout,
 };
@@ -44,6 +45,12 @@ mod initiative;
 pub(crate) use initiative::TurnOrder;
 mod show;
 pub(crate) use show::{ShowState, Step};
+mod change;
+pub(crate) use change::{Shown, exact_change};
+mod stage;
+pub(crate) use stage::{Fresh, Op, Stage, json as pieces_json};
+mod tokens;
+pub(crate) use tokens::looks_differ;
 mod paths;
 mod pins;
 pub(super) mod raster;
@@ -65,7 +72,17 @@ pub(crate) struct RunningRoster {
     can_previous: bool,
     names: Vec<String>,
     current: Option<usize>,
+    /// Rows of the encounter. Host only.
+    #[serde(skip)]
+    rows: Vec<usize>,
 }
+
+impl RunningRoster {
+    pub(crate) fn current(&self) -> Option<usize> {
+        self.current
+    }
+}
+
 pub(crate) type TurnRosters = HashMap<String, RunningRoster>;
 
 pub(crate) struct Rendered {
@@ -77,12 +94,45 @@ pub(crate) struct Rendered {
     pub turn_rosters: TurnRosters,
     pub review_required: bool,
     pub(crate) geometry: Geometry,
+    /// A picture with a battle map or a turn order is kept in pieces. Its
+    /// flattened picture, thumbnail and poster are made when one is needed.
+    pub stage: Option<Stage>,
     pub thumbnail: Vec<u8>,
     /// The approved video backdrop before interactive layers are painted.
     pub video_poster: Option<Vec<u8>>,
     pub png: Vec<u8>,
     pub fingerprint: String,
     pub whole_body: bool,
+    pub approved: Arc<Approved>,
+}
+
+/// The picture on the screen now. Its tokens keep their numbers, and with
+/// its geometry its still parts can be used again.
+#[derive(Clone, Copy)]
+pub(crate) struct Previous<'a> {
+    pub stage: &'a Stage,
+    pub geometry: Option<&'a Geometry>,
+}
+
+/// Every page and picture that one checked render was made from. The same
+/// layers can be drawn again from it without reading a file, for as long as
+/// the caller knows that check still holds.
+#[cfg_attr(test, derive(Default))]
+pub(crate) struct Approved {
+    sources: Sources,
+    reads: FrameReads,
+}
+
+impl Approved {
+    /// The version of the campaign that these were read from.
+    pub(crate) fn version(&self) -> u64 {
+        self.sources.epoch
+    }
+
+    /// The campaign has not changed since these were read.
+    pub(crate) fn is_current(&self, state: &AppState) -> bool {
+        self.sources.epoch == state.version()
+    }
 }
 
 const DUPLICATE: &str = "Reconcile duplicate copies of this page or its references first.";
@@ -93,13 +143,19 @@ const CONFLICT: &str =
 
 /// Protected pages never qualify for the ordinary raw-source path.
 pub(crate) fn protected(extra: &Extra) -> bool {
-    extra.contains_key("fog")
+    extra.contains_key("fog") || extra.contains_key(crate::storage::secrets::SECRET)
+}
+
+/// Pages no screen may show by themselves: covered maps have their own path,
+/// and a secret's words go on a screen only as text the GM writes there.
+pub(crate) fn withheld(meta: &ElementMeta) -> bool {
+    protected(&meta.extra) || super::gm_only(&meta.kind, &meta.extra)
 }
 
 /// A link can point to a published fog map, never to its raw image.
 pub(crate) fn map_link_visible(state: &AppState, meta: &ElementMeta) -> bool {
     if !protected(&meta.extra) {
-        return super::visible_to(&meta.extra, None);
+        return super::page_visible_to(&meta.kind, &meta.extra, None);
     }
     let read_digest = || {
         let path = meta.extra.get("image")?.as_str()?;
@@ -116,6 +172,9 @@ struct SceneLink {
     name: Option<String>,
     is_map: bool,
     is_character: bool,
+    // For the token of a combatant the GM ticked Show on screen, on a page
+    // that can stay private.
+    likeness: Option<tokens::Likeness>,
 }
 
 #[derive(Eq, Hash, PartialEq)]
@@ -128,6 +187,7 @@ struct AssetReference {
 
 /// None denotes a duplicate ID. Keep only the metadata needed for permission
 /// checks and the selected sources. Never index a conflict by picking a winner.
+#[cfg_attr(test, derive(Default))]
 struct Sources {
     epoch: u64,
     pages: HashMap<String, Option<(String, bool)>>,
@@ -206,8 +266,9 @@ impl Sources {
                         public = map_link_visible(state, meta);
                     }
                 }
-                // A combatant needs the linked page's kind, even when the GM
-                // keeps the sheet private. Never copy a private name here.
+                // A combatant needs the linked page's kind and portrait, even
+                // when the GM keeps the sheet private. Never copy a private
+                // name into `name`: that one supplies captions.
                 if !selected.is_empty() && (public || !protected(&meta.extra)) {
                     let name = (public && meta.name.len() <= text::MAX_CAPTION_BYTES)
                         .then(|| meta.name.clone());
@@ -219,6 +280,7 @@ impl Sources {
                             name,
                             is_map,
                             is_character,
+                            likeness: tokens::Likeness::of(meta),
                         },
                     );
                 }
@@ -301,6 +363,12 @@ impl Sources {
         }
         let public = self.public_version(id)?.is_some();
         let source = self.selected.get(id).ok_or(PRIVATE)?;
+        if super::theories::kept_from_screens(&source.meta.kind, &source.meta.extra) {
+            return Err(PRIVATE.into());
+        }
+        if super::gm_only(&source.meta.kind, &source.meta.extra) {
+            return Err("Choose another page. A secret cannot be shown on a screen.".into());
+        }
         if !public && protected(&source.meta.extra) {
             return Err(PRIVATE.into());
         }
@@ -488,6 +556,15 @@ impl Sources {
     }
 }
 
+/// The sources of a still layer prove the picture and decide its pixels.
+fn bind_layer(own: Sha256, hash: &mut Sha256, stage: Option<&mut stage::Builder>) {
+    let own = own.finalize();
+    hash.update(own);
+    if let Some(stage) = stage {
+        stage.key.update(own);
+    }
+}
+
 fn bind(hash: &mut Sha256, value: &impl Serialize) -> Result<(), String> {
     let bytes = serde_json::to_vec(value).map_err(|_| "Could not verify this scene.")?;
     hash.update(Sha256::digest(bytes));
@@ -496,8 +573,9 @@ fn bind(hash: &mut Sha256, value: &impl Serialize) -> Result<(), String> {
 
 /// Player access changes the file version, even when the GM's chosen
 /// content hasn't changed. Keep storage's full version for writes and
-/// protected maps. Only top-level sharing and the edit timestamp are
-/// irrelevant to the ordinary scene source. Row and pin flags still count.
+/// protected maps. Top-level sharing, the edit timestamp, relations and a
+/// status that isn't part of play are irrelevant to the ordinary scene
+/// source. Row and pin flags still count.
 pub(crate) fn scene_revision(page: &Element) -> Result<String, String> {
     let meta = &page.meta;
     if protected(&meta.extra) {
@@ -506,7 +584,11 @@ pub(crate) fn scene_revision(page: &Element) -> Result<String, String> {
     let fields: std::collections::BTreeMap<_, _> = meta
         .extra
         .iter()
-        .filter(|(key, _)| !matches!(key.as_str(), "shared" | "audience"))
+        .filter(|(key, _)| match key.as_str() {
+            "shared" | "audience" | "relations" => false,
+            "status" => super::has_public_status(&meta.kind),
+            _ => true,
+        })
         .collect();
     let mut hash = Sha256::new();
     bind(
@@ -550,7 +632,7 @@ pub(crate) fn thumbnail(
     // first-frame-only presentations, including the post-render check.
     scene.still = true;
     let mut canvas = raster::canvas(scene.canvas)?;
-    let (fingerprint, _, _) = resolve(state, &scene, Some(&mut canvas))?;
+    let (fingerprint, _, _) = resolve(state, &scene, &mut canvas)?;
     // Library rows have no running display overlay.
     for item in scene
         .items
@@ -566,7 +648,7 @@ pub(crate) fn thumbnail(
         }
         tile.composite(&mut canvas);
     }
-    let pixels = raster::thumbnail(&canvas, if large { 2 } else { 8 }, |_| Ok(()))?;
+    let pixels = raster::thumbnail(&canvas, if large { 2 } else { 8 }, None)?;
     check_render(state, &scene, &fingerprint, None)?;
     Ok(pixels)
 }
@@ -585,7 +667,15 @@ pub(crate) fn render_at(
     moving: bool,
     order: TurnOrder,
 ) -> Result<Rendered, RenderError> {
-    render_show(state, scene, moving, order, ShowState::default(), None)
+    render_show(
+        state,
+        scene,
+        moving,
+        order,
+        ShowState::default(),
+        None,
+        None,
+    )
 }
 
 pub(crate) fn render_show(
@@ -595,32 +685,52 @@ pub(crate) fn render_show(
     order: TurnOrder,
     mut show: ShowState,
     step: Option<&Step>,
+    previous: Option<Previous<'_>>,
 ) -> Result<Rendered, RenderError> {
     scenes::validate(scene)?;
     #[cfg(test)]
     let begin = std::time::Instant::now();
-    let mut canvas = raster::canvas_at(scene.canvas, if moving { 0.5 } else { 1.0 })?;
     let overlay = !scene.still && scene.visible_videos().next().is_some();
+    let sources = scene_sources(state, scene, None)?;
+    let mut reads = FrameReads::default();
+    show.prepare(&sources, scene, step)?;
+    let can_advance_day = can_advance_day(scene, &sources, &show);
+    let finish = |show, resolved, sources, reads| {
+        let approved = Arc::new(Approved { sources, reads });
+        rendered(scene, show, can_advance_day, resolved, approved)
+    };
+    // A turn or a move leaves the map and the other layers as they were.
+    // Check every one of them again, but draw only the pieces.
+    if let Some(Previous {
+        stage: old,
+        geometry: Some(geometry),
+    }) = previous
+        && !moving
+    {
+        let mut stage = stage::Builder::new(Some(old), &show);
+        let paint = Paint::Pieces {
+            stage: &mut stage,
+            size: raster::canvas_size(scene.canvas, 1.),
+            previous: geometry,
+        };
+        let resolved = resolve_with(state, scene, paint, &sources, order, &show, &mut reads)?;
+        if old.matches(stage.finished_key()) {
+            let mut output = finish(show, resolved, sources, reads)?;
+            output.stage = Some(stage.on(old.base.clone()));
+            return Ok(output);
+        }
+    }
+    let mut canvas = raster::canvas_at(scene.canvas, if moving { 0.5 } else { 1.0 })?;
     if overlay {
         canvas.data_mut().fill(0);
     }
-    let sources = scene_sources(state, scene, None)?;
-    show.prepare(&sources, scene, step)?;
-    let can_advance_day = scene
-        .items
-        .iter()
-        .any(|item| !item.hidden && !item.locked && item.kind == "date")
-        && sources.next_day(show.day()).is_some();
-    let Resolved {
-        date_labels,
-        turn_rosters,
-        review_required,
-        hash,
-        whole_body,
-        geometry,
-        active_turn,
-    } = resolve_with(state, scene, Some(&mut canvas), sources, order, &show)?;
-    let fingerprint = scene_proof(hash, scene)?;
+    let mut stage = stage::Builder::new(previous.map(|p| p.stage), &show);
+    let paint = Paint::Full {
+        stage: &mut stage,
+        canvas: &mut canvas,
+    };
+    let resolved = resolve_with(state, scene, paint, &sources, order, &show, &mut reads)?;
+    let mut output = finish(show, resolved, sources, reads)?;
     #[cfg(test)]
     let encoding = {
         timings::RENDER.store(
@@ -629,62 +739,170 @@ pub(crate) fn render_show(
         );
         std::time::Instant::now()
     };
-    let mut video_poster = None;
-    let thumbnail = raster::thumbnail(&canvas, 8, |small| {
-        if overlay {
-            posters(state, scene, Some(small), None)?;
-            // Capture exactly the checked frames. Reuse the comparison image
-            // for video-only scenes and never reopen a cut on a preview read.
-            if scene.items.iter().any(|item| !item.hidden) {
-                video_poster = Some(raster::encode(small.clone())?);
-            }
+    let mut under = None;
+    let mut poster = None;
+    if overlay {
+        let mut small = raster::small(&canvas, 8)?;
+        posters(state, scene, Some(&mut small), None)?;
+        // Capture exactly the checked frames. Reuse the comparison image
+        // for video-only scenes and never reopen a cut on a preview read.
+        if scene.items.iter().any(|item| !item.hidden) {
+            poster = Some(raster::encode(small.clone())?);
         }
-        Ok(())
-    })?;
-    let png = if overlay {
-        raster::encode_overlay(canvas)?
+        under = Some(small);
+    }
+    if scene.still {
+        output.thumbnail = raster::thumbnail(&canvas, 8, under)?;
+        output.video_poster = poster;
+        output.png = if overlay {
+            raster::encode_overlay(canvas)?
+        } else {
+            raster::encode(canvas)?
+        };
     } else {
-        raster::encode(canvas)?
-    };
+        let key = stage.finished_key();
+        let base = stage::Base::new(key, canvas, overlay, under, poster);
+        output.stage = Some(stage.on(base));
+    }
     #[cfg(test)]
     timings::ENCODE.store(
         encoding.elapsed().as_micros() as u64,
         std::sync::atomic::Ordering::Relaxed,
     );
+    Ok(output)
+}
+
+fn can_advance_day(scene: &Scene, sources: &Sources, show: &ShowState) -> bool {
+    scene
+        .items
+        .iter()
+        .any(|item| !item.hidden && !item.locked && item.kind == "date")
+        && sources.next_day(show.day()).is_some()
+}
+
+fn rendered(
+    scene: &Scene,
+    show: ShowState,
+    can_advance_day: bool,
+    resolved: Resolved,
+    approved: Arc<Approved>,
+) -> Result<Rendered, RenderError> {
     Ok(Rendered {
         show,
         can_advance_day,
-        date_labels,
-        turn_rosters,
-        review_required,
-        active_turn,
-        geometry,
-        thumbnail,
-        video_poster,
-        png,
-        fingerprint,
-        whole_body,
+        date_labels: resolved.date_labels,
+        turn_rosters: resolved.turn_rosters,
+        review_required: resolved.review_required,
+        active_turn: resolved.active_turn,
+        geometry: resolved.geometry,
+        fingerprint: scene_proof(resolved.hash, scene)?,
+        whole_body: resolved.whole_body,
+        approved,
+        stage: None,
+        thumbnail: Vec::new(),
+        video_poster: None,
+        png: Vec::new(),
     })
+}
+
+/// Draw the next picture of a Show from what the last render had checked. It
+/// reads no file, so the caller has to know that nothing has changed since.
+/// None when it needs a source that the last picture did not show.
+pub(crate) fn render_again(
+    state: &AppState,
+    [drawn, scene]: [&Scene; 2],
+    mut show: ShowState,
+    step: Option<&Step>,
+    approved: &Arc<Approved>,
+    previous: &Stage,
+) -> Result<Option<Rendered>, RenderError> {
+    scenes::validate(scene)?;
+    if scene.still || !dependencies(drawn).eq(dependencies(scene)) {
+        return Ok(None);
+    }
+    show.prepare(&approved.sources, scene, step)?;
+    let mut canvas = raster::canvas(scene.canvas)?;
+    if previous.is_overlay() {
+        canvas.data_mut().fill(0);
+    }
+    let mut stage = stage::Builder::new(Some(previous), &show);
+    let paint = Paint::Full {
+        stage: &mut stage,
+        canvas: &mut canvas,
+    };
+    let resolved = resolve_with(
+        state,
+        scene,
+        paint,
+        &approved.sources,
+        TurnOrder::OnScreen,
+        &show,
+        &mut approved.reads.again(),
+    )?;
+    let can_advance_day = can_advance_day(scene, &approved.sources, &show);
+    let mut output = rendered(scene, show, can_advance_day, resolved, approved.clone())?;
+    let base = previous.base.moved(stage.finished_key(), canvas);
+    output.stage = Some(stage.on(base));
+    Ok(Some(output))
+}
+
+impl Rendered {
+    /// The whole picture, however it is kept.
+    pub(crate) fn into_png(self) -> Vec<u8> {
+        match self.stage {
+            Some(stage) => stage.flat_png(&stage.ops(&self.show)),
+            None => self.png,
+        }
+    }
+
+    #[cfg(test)]
+    fn png(&self) -> Vec<u8> {
+        self.stage.as_ref().map_or_else(
+            || self.png.clone(),
+            |stage| stage.flat_png(&stage.ops(&self.show)),
+        )
+    }
 }
 
 /// Recheck current permissions and exact source bytes without a second
 /// decode, pixel pass or PNG encode on every TV poll.
 pub(crate) fn fingerprint(state: &AppState, scene: &Scene) -> Result<String, String> {
     scenes::validate(scene)?;
-    let resolved = resolve_sources(state, scene, None, None, TurnOrder::OnScreen)?;
+    let resolved = resolve_sources(state, scene, None)?;
     scene_proof(resolved.hash, scene)
 }
 
+/// Draw a scene as it is saved, in one piece.
 fn resolve(
     state: &AppState,
     scene: &Scene,
-    canvas: Option<&mut tiny_skia::Pixmap>,
+    canvas: &mut tiny_skia::Pixmap,
 ) -> Result<(String, bool, Geometry), String> {
-    let sources = resolve_sources(state, scene, canvas, None, TurnOrder::RequireNames)?;
+    let show = ShowState::default();
+    let mut stage = stage::Builder::new(None, &show);
+    let paint = Paint::Full {
+        stage: &mut stage,
+        canvas: &mut *canvas,
+    };
+    let sources = scene_sources(state, scene, None)?;
+    let output = resolve_with(
+        state,
+        scene,
+        paint,
+        &sources,
+        TurnOrder::RequireNames,
+        &show,
+        &mut FrameReads::default(),
+    )?;
+    if stage.has_pieces() {
+        let base = stage::Base::new(None, canvas.clone(), false, None, None);
+        let stage = stage.on(base);
+        *canvas = stage.flatten(&stage.ops(&show));
+    }
     Ok((
-        scene_proof(sources.hash, scene)?,
-        sources.whole_body,
-        sources.geometry,
+        scene_proof(output.hash, scene)?,
+        output.whole_body,
+        output.geometry,
     ))
 }
 
@@ -703,7 +921,7 @@ pub(crate) fn check_render(
     rendered: &str,
     previous: Option<(&Scene, &str)>,
 ) -> Result<(), String> {
-    let sources = resolve_sources(state, scene, None, None, TurnOrder::OnScreen)?.hash;
+    let sources = resolve_sources(state, scene, None)?.hash;
     if scene_proof(sources.clone(), scene)? != rendered {
         return Err("A scene source changed during rendering. Preview again.".into());
     }
@@ -751,9 +969,8 @@ pub(crate) fn prior_to_source_edit(
     saved: &str,
     proof: &str,
 ) -> bool {
-    resolve_sources(state, scene, None, Some((old, saved)), TurnOrder::OnScreen).is_ok_and(
-        |resolved| scene_proof(resolved.hash, scene).is_ok_and(|current| current == proof),
-    )
+    resolve_sources(state, scene, Some((old, saved)))
+        .is_ok_and(|resolved| scene_proof(resolved.hash, scene).is_ok_and(|now| now == proof))
 }
 
 struct Resolved {
@@ -799,20 +1016,42 @@ fn scene_sources(
     }
 }
 
+/// What a resolution leaves behind besides its proof.
+enum Paint<'a> {
+    /// Permissions and exact source bytes only, as in a TV's regular check.
+    Check,
+    /// The pieces, for a picture that may use its still parts again.
+    Pieces {
+        stage: &'a mut stage::Builder,
+        size: [u32; 2],
+        previous: &'a Geometry,
+    },
+    /// The still parts on the canvas and the pieces separately.
+    Full {
+        stage: &'a mut stage::Builder,
+        canvas: &'a mut tiny_skia::Pixmap,
+    },
+}
+
+/// The pieces of one layer, laid out once its still part is in place.
+enum Moving<'a> {
+    Tokens(battle::Board, [f64; 3]),
+    Turns(initiative::Roster<'a>),
+}
+
 fn resolve_sources(
     state: &AppState,
     scene: &Scene,
-    canvas: Option<&mut tiny_skia::Pixmap>,
     previous: Option<(&Element, &str)>,
-    order: TurnOrder,
 ) -> Result<Resolved, RenderError> {
     resolve_with(
         state,
         scene,
-        canvas,
-        scene_sources(state, scene, previous)?,
-        order,
+        Paint::Check,
+        &scene_sources(state, scene, previous)?,
+        TurnOrder::OnScreen,
         &ShowState::default(),
+        &mut FrameReads::default(),
     )
 }
 
@@ -835,10 +1074,11 @@ pub(crate) fn prior_to_calendar_edit(
     resolve_with(
         state,
         scene,
-        None,
-        sources,
+        Paint::Check,
+        &sources,
         TurnOrder::OnScreen,
         &ShowState::default(),
+        &mut FrameReads::default(),
     )
     .is_ok_and(|resolved| scene_proof(resolved.hash, scene).is_ok_and(|current| current == proof))
 }
@@ -846,14 +1086,36 @@ pub(crate) fn prior_to_calendar_edit(
 fn resolve_with(
     state: &AppState,
     scene: &Scene,
-    mut canvas: Option<&mut tiny_skia::Pixmap>,
-    sources: Sources,
+    paint: Paint<'_>,
+    sources: &Sources,
     order: TurnOrder,
     show: &ShowState,
+    reads: &mut FrameReads,
 ) -> Result<Resolved, RenderError> {
     let mut hash = Sha256::new();
     let mut reviewed = Sha256::new();
     let mut geometry = Geometry::default();
+    let (mut canvas, mut stage, size) = match paint {
+        Paint::Check => (None, None, [0; 2]),
+        Paint::Pieces {
+            stage,
+            size,
+            previous,
+        } => {
+            geometry = Geometry::of_same_base(previous);
+            (None, Some(stage), size)
+        }
+        Paint::Full { stage, canvas } => {
+            let size = [canvas.width(), canvas.height()];
+            (Some(canvas), Some(stage), size)
+        }
+    };
+    if let Some(stage) = stage.as_deref_mut() {
+        // Together with what each layer adds below, this is everything the
+        // still parts are drawn from.
+        bind(&mut stage.key, &(&sources.campaign, scene, size))?;
+        stage.reusable = !scene.still;
+    }
     let mut active_turn = None;
     let mut date_labels = HashMap::new();
     let mut turn_rosters = TurnRosters::new();
@@ -865,7 +1127,6 @@ fn resolve_with(
     if scene.still {
         posters(state, scene, canvas.as_deref_mut(), Some(&mut hash))?;
     }
-    let mut reads = FrameReads::default();
     let mut inputs = HashMap::new();
     let mut whole_body = false;
     // Countdown digits are a live overlay. Flatten their mattes above the
@@ -878,11 +1139,30 @@ fn resolve_with(
         .collect();
     layers.sort_by_key(|(_, item)| item.kind == "countdown");
     for (index, item) in layers {
-        let mut tile = canvas
-            .as_ref()
-            .map(|c| raster::tile(c, item))
-            .transpose()
-            .map_err(|message| RenderError::reject(item, "layout", message))?;
+        let mut frame = [[0; 4]; 2];
+        // A layer over the pieces cannot be part of the picture under them.
+        let mut above = false;
+        if let Some(stage) = stage.as_deref_mut() {
+            frame = raster::frame(size, item);
+            above = stage.covers_pieces(frame[0]);
+        }
+        let over = above && item.transparent;
+        let written = matches!(
+            item.kind.as_str(),
+            "text" | "date" | "progress" | "dice" | "initiative" | "countdown"
+        );
+        let mut tile = if over && (canvas.is_some() || written) {
+            Some(raster::clear_tile(size, item))
+        } else {
+            canvas.as_ref().map(|c| raster::tile(c, item))
+        }
+        .transpose()
+        .map_err(|message| RenderError::reject(item, "layout", message))?;
+        if let Some(stage) = stage.as_deref_mut() {
+            // Words are quick to draw again. A picture over the tokens is not.
+            stage.reusable &= written || !over;
+        }
+        let mut moving = None;
         let mut projection = None;
         let mut text_layout = None;
         let mut draw_text = |t: &mut raster::Tile, message: &str| {
@@ -907,7 +1187,7 @@ fn resolve_with(
         let id = item.source_id.as_deref().unwrap_or_default();
         // Keep this read-only projection separate from the permission to
         // publish a new initiative layer, which still requires visible names.
-        if tile.is_some()
+        if stage.is_some()
             && matches!(item.kind.as_str(), "initiative" | "battle")
             && !turn_rosters.contains_key(id)
             && let Ok(mut roster) = sources.initiative(id, &mut Sha256::new(), TurnOrder::OnScreen)
@@ -940,8 +1220,9 @@ fn resolve_with(
                             .counter_at(item, Some(day))
                             .map_err(|err| RenderError::reject(item, "source", err))?;
                     }
-                    if tile.is_some() {
+                    if let Some(stage) = stage.as_deref_mut() {
                         date_labels.insert(item.id.clone(), message.clone());
+                        bind(&mut stage.key, &message)?;
                     }
                 }
                 if let Some(t) = tile.as_mut() {
@@ -950,46 +1231,71 @@ fn resolve_with(
                 Ok(())
             }
             "initiative" => {
-                let mut roster = sources.initiative(id, &mut hash, order)?;
+                let saved = sources.initiative(id, &mut hash, order)?;
+                let mut roster = saved.clone();
                 roster.show_turn(show.turn(id));
                 active_turn = roster.current;
-                if item.compact {
-                    roster.compact();
+                if let Some(stage) = stage.as_deref_mut() {
+                    stage.encounter(sources.scene_page(id)?);
+                    if item.compact {
+                        // A compact board is a different one on each turn.
+                        roster.compact();
+                        let mut whole = raster::clear_tile(size, item)?;
+                        let style = item.style.as_ref();
+                        text_layout = Some(board::draw(&mut whole.image, &roster, style)?);
+                    } else {
+                        bind(&mut stage.key, &saved.names)?;
+                        if let Some(t) = tile.as_mut() {
+                            let style = item.style.as_ref();
+                            text_layout = Some(board::draw(&mut t.image, &saved.at_rest(), style)?);
+                        }
+                    }
+                    moving = Some(Moving::Turns(saved));
                 }
-                tile.as_mut().map_or(Ok(()), |t| {
-                    text_layout = Some(board::draw(&mut t.image, &roster, item.style.as_ref())?);
-                    Ok(())
-                })
+                Ok(())
             }
             "battle" => {
-                let (map, mut board) = sources.battle(item, &mut hash).map_err(String::from)?;
-                if let Some(turn) = show.turn(id) {
-                    board.show_turn(sources.scene_page(id)?, turn);
-                }
-                if tile.is_some() {
+                let (map, board) = sources
+                    .battle(state, item, &mut hash, stage.is_some(), reads)
+                    .map_err(String::from)?;
+                geometry.token_pages.extend(board.pages());
+                if let Some(stage) = stage.as_deref_mut() {
                     let settings = super::battle::board_of(&sources.scene_page(map)?.meta.extra);
                     bind(&mut reviewed, &(map, settings))?;
+                    stage.encounter(sources.scene_page(id)?);
+                    bind(&mut stage.key, &(map, board.still()))?;
                 }
                 battle::check_size(board.cell_px(scene.canvas, item))
                     .map_err(|message| RenderError::reject(item, "grid", message))?;
+                let mut own = Sha256::new();
                 sources
                     .artwork(
                         state,
                         "map",
                         map,
                         MapAnnotations::default(),
-                        &mut hash,
-                        &mut reads,
+                        &mut own,
+                        reads,
                     )
                     .and_then(|picture| {
-                        if let Some(t) = tile.as_mut() {
-                            let source = picture.decode(&sources, state)?;
+                        bind_layer(own, &mut hash, stage.as_deref_mut());
+                        let transform = if let Some(t) = tile.as_mut() {
+                            let source = picture.decode(sources, state)?;
                             board.check_image(&source)?;
                             let transform = t.picture(item, &source, Annotations::default())?;
-                            battle::draw(&mut t.image, &board, transform);
+                            battle::ground(&mut t.image, &board, transform);
+                            transform
                         } else {
-                            picture.check_or_collect(&sources, state, &mut inputs)?;
+                            picture.check_or_collect(sources, state, &mut inputs)?;
+                            if stage.is_none() {
+                                return Ok(());
+                            }
+                            raster::placement(size, item, board.natural_size())
+                        };
+                        if let Some(stage) = stage.as_deref_mut() {
+                            stage.camera(&item.id, frame[1], transform);
                         }
+                        moving = Some(Moving::Tokens(board, transform));
                         Ok(())
                     })
             }
@@ -999,8 +1305,9 @@ fn resolve_with(
                 // A scene binds the exact handout plus its public text.
                 // Links are rechecked above. A turn or route change on a
                 // linked page cannot alter a handout's own link label.
+                let mut own = Sha256::new();
                 bind(
-                    &mut hash,
+                    &mut own,
                     &(
                         id,
                         scene_revision(sources.scene_page(id)?)?,
@@ -1009,45 +1316,89 @@ fn resolve_with(
                         page.whole_body,
                     ),
                 )?;
-                if let Some(t) = tile.as_mut() {
+                bind_layer(own, &mut hash, stage.as_deref_mut());
+                if stage.is_some() {
                     bind(&mut reviewed, &(&page.title, &page.text, page.whole_body))?;
+                }
+                if let Some(t) = tile.as_mut() {
                     draw_text(t, &format!("{}\n\n{}", page.title, page.text))?;
                 }
                 Ok(())
             }
-            "image" | "portrait" | "map" => sources
-                .picture(state, item, &mut hash, &mut reads)
-                .and_then(|picture| {
-                    if let Some(t) = tile.as_mut() {
-                        let source = picture.decode(&sources, state)?;
-                        if item.kind == "map" && item.annotations.any() {
-                            geometry
-                                .record_highlights(scene, index, &sources, &picture, &source)?;
+            "image" | "portrait" | "map" => {
+                if let Some(stage) = stage.as_deref_mut() {
+                    // The links of a map can change without its pixels.
+                    stage.reusable &= item.kind != "map";
+                }
+                let mut own = Sha256::new();
+                sources
+                    .picture(state, item, &mut own, reads)
+                    .and_then(|picture| {
+                        bind_layer(own, &mut hash, stage.as_deref_mut());
+                        if let Some(t) = tile.as_mut() {
+                            let source = picture.decode(sources, state)?;
+                            if item.kind == "map" && item.annotations.any() {
+                                geometry
+                                    .record_highlights(scene, index, sources, &picture, &source)?;
+                            }
+                            let mut annotations = picture.annotations?;
+                            geometry.map_links.extend(annotations.links.drain());
+                            let plain_map = item.kind == "map"
+                                && picture.mask.is_none()
+                                && annotations.is_empty();
+                            let transform = t.picture(item, &source, annotations)?;
+                            projection = plain_map.then_some(transform);
+                            if item.kind == "map"
+                                && let Some(stage) = stage.as_deref_mut()
+                            {
+                                stage.camera(&item.id, frame[1], transform);
+                            }
+                        } else {
+                            picture.check_or_collect(sources, state, &mut inputs)?;
+                            picture.annotations?;
                         }
-                        let mut annotations = picture.annotations?;
-                        geometry.map_links.extend(annotations.links.drain());
-                        let plain_map =
-                            item.kind == "map" && picture.mask.is_none() && annotations.is_empty();
-                        let transform = t.picture(item, &source, annotations)?;
-                        projection = plain_map.then_some(transform);
-                    } else {
-                        picture.check_or_collect(&sources, state, &mut inputs)?;
-                        picture.annotations?;
-                    }
-                    Ok(())
-                }),
+                        Ok(())
+                    })
+            }
             _ => return Err("This item type cannot be presented.".into()),
         };
         layer.map_err(|err| format!("Item {}. {err}", index + 1))?;
-        if let (Some(c), Some(mut t)) = (canvas.as_deref_mut(), tile) {
+        let Some(stage) = stage.as_deref_mut() else {
+            continue;
+        };
+        if let Some(mut t) = tile {
             if let Some(style) = &item.style
                 && style.border != "none"
             {
                 t.border(&style.border);
                 projection = None;
             }
-            geometry.record(item, t.bounds(), projection, text_layout);
-            t.composite(c);
+            if canvas.is_some() {
+                geometry.record(item, t.bounds(), projection, text_layout);
+            }
+            if over {
+                let words = stage.trimmed(&t.image, frame[0], frame[0]);
+                stage.fixed(words);
+                stage.add_frame(frame[0]);
+            } else if let Some(c) = canvas.as_deref_mut() {
+                t.composite(c);
+            }
+        }
+        let [whole, inside] = frame;
+        if above && !over {
+            stage.restore(whole);
+        }
+        let encounter = || sources.scene_page(id);
+        match moving {
+            Some(Moving::Tokens(board, transform)) => {
+                battle::pieces(stage, encounter()?, &board, transform, whole, inside)?;
+                stage.add_frame(whole);
+            }
+            Some(Moving::Turns(roster)) => {
+                roster.pieces(stage, encounter()?, item, whole, inside)?;
+                stage.add_frame(whole);
+            }
+            None => {}
         }
     }
     let sizes: Vec<_> = inputs.values().copied().collect();
@@ -1055,9 +1406,9 @@ fn resolve_with(
     // Motion compares the same source proofs with only the movable geometry
     // removed. Permission checks still bind the complete scene below.
     bind(&mut hash, &sources.campaign)?;
-    if let Some(canvas) = canvas {
+    if stage.is_some() {
         geometry.reviewed = reviewed.finalize().into();
-        geometry.seal(hash.clone(), scene, [canvas.width(), canvas.height()])?;
+        geometry.seal(hash.clone(), scene, size)?;
     }
     // A cue has no unambiguous target on a scene with multiple boards.
     if scene
@@ -1189,13 +1540,25 @@ struct CheckedImage {
 /// Each owner has a single source and import policy in this resolution.
 /// Layer-specific permissions, annotations and framing remain independent.
 /// A delivery, renewal or post-render check always starts with a new set.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct FrameReads {
     bytes: usize,
     images: HashMap<[u8; 32], CheckedImage>,
+    /// Portraits on tokens that passed the same checks, by their path.
+    faces: HashMap<String, tokens::Face>,
+    /// These are from an approved render. Do not compare them again with
+    /// the protected files of the campaign.
+    approved: bool,
 }
 
 impl FrameReads {
+    fn again(&self) -> Self {
+        Self {
+            approved: true,
+            ..self.clone()
+        }
+    }
+
     fn read(
         &mut self,
         state: &AppState,
@@ -1231,6 +1594,10 @@ struct Picture<'a> {
     bytes: Arc<Vec<u8>>,
     digest: [u8; 32],
     annotations: Result<Annotations<'a>, String>,
+    approved: bool,
+    /// What the GM drew on a map, as part of its picture. A battle layer has
+    /// none here: its board draws them over the grid.
+    drawings: Vec<drawing::Shape>,
 }
 
 impl Picture<'_> {
@@ -1255,23 +1622,29 @@ impl Picture<'_> {
         sources: &Sources,
         state: &AppState,
     ) -> Result<std::sync::Arc<tiny_skia::Pixmap>, String> {
-        sources.check_aliases(state, &[self.bytes.len()], self.selected, |digest| {
-            digest == self.digest
-        })?;
+        if !self.approved {
+            sources.check_aliases(state, &[self.bytes.len()], self.selected, |digest| {
+                digest == self.digest
+            })?;
+        }
         if let Some((_, mask, size)) = &self.mask {
             let mut proof = Sha256::new();
-            bind(&mut proof, &(mask, size))?;
+            bind(&mut proof, &(mask, size, &self.drawings))?;
             return state.scene_pixels.get(
                 sources.epoch,
                 self.owner,
                 proof.finalize().into(),
-                || fog::pixels(mask, *size, &self.bytes),
+                || fog::pixels(mask, *size, &self.bytes, &self.drawings),
             );
         }
+        let mut proof = Sha256::new();
+        bind(&mut proof, &(self.digest, &self.drawings))?;
         state
             .scene_pixels
-            .get(sources.epoch, self.owner, self.digest, || {
-                raster::premultiply(scenes::decode(&self.bytes)?)
+            .get(sources.epoch, self.owner, proof.finalize().into(), || {
+                let mut picture = raster::premultiply(scenes::decode(&self.bytes)?)?;
+                drawing::paint(&mut picture, &self.drawings, Transform::identity(), None);
+                Ok(picture)
             })
     }
 }
@@ -1284,14 +1657,12 @@ impl Sources {
         hash: &mut Sha256,
         reads: &mut FrameReads,
     ) -> Result<Picture<'a>, String> {
-        self.artwork(
-            state,
-            &item.kind,
-            item.source_id.as_deref().ok_or(PRIVATE)?,
-            item.annotations,
-            hash,
-            reads,
-        )
+        let id = item.source_id.as_deref().ok_or(PRIVATE)?;
+        let mut picture = self.artwork(state, &item.kind, id, item.annotations, hash, reads)?;
+        if item.kind == "map" {
+            picture.drawings = drawing::public(&self.scene_page(id)?.meta.extra);
+        }
+        Ok(picture)
     }
 
     // Visual cards and scene layers use the same approval and alias policy.
@@ -1367,6 +1738,8 @@ impl Sources {
                 bytes,
                 digest,
                 annotations,
+                approved: reads.approved,
+                drawings: Vec::new(),
             })
         };
         read().inspect_err(|_| state.scene_pixels.evict(owner))
@@ -1415,14 +1788,16 @@ pub(crate) fn inspect_layer(
     let sources = Sources::read(state, None, &selected)?;
     let output = match item.kind.as_str() {
         "battle" => {
-            let (map, board) = sources.battle(item, &mut Sha256::new())?;
+            let mut reads = FrameReads::default();
+            let (map, board) =
+                sources.battle(state, item, &mut Sha256::new(), !check_only, &mut reads)?;
             let picture = sources.artwork(
                 state,
                 "map",
                 map,
                 MapAnnotations::default(),
                 &mut Sha256::new(),
-                &mut FrameReads::default(),
+                &mut reads,
             )?;
             let source = picture.decode(&sources, state)?;
             board.check_image(&source)?;
@@ -1432,7 +1807,7 @@ pub(crate) fn inspect_layer(
                 // The editor shows exactly what a screen would: the board is
                 // drawn here, over the whole map, by the same code.
                 let mut image = source.as_ref().clone();
-                battle::draw(&mut image, &board, [0.0, 0.0, 1.0]);
+                battle::draw(&mut image, sources.scene_page(id)?, &board)?;
                 json!({
                     "width":image.width(), "height":image.height(), "mime":"image/png", "cellSize":board.size,
                     "data":BASE64_STANDARD.encode(raster::encode(image)?),
@@ -1473,13 +1848,13 @@ pub(crate) fn inspect_layer(
                 picture.annotations?;
                 json!({"wholeBody":false})
             } else {
-                let masked = picture.mask.is_some();
-                let mime = if masked || picture.bytes.starts_with(b"\x89PNG") {
+                let painted = picture.mask.is_some() || !picture.drawings.is_empty();
+                let mime = if painted || picture.bytes.starts_with(b"\x89PNG") {
                     "image/png"
                 } else {
                     "image/jpeg"
                 };
-                let data = if masked {
+                let data = if painted {
                     BASE64_STANDARD.encode(raster::encode(source.as_ref().clone())?)
                 } else {
                     BASE64_STANDARD.encode(picture.bytes.as_slice())

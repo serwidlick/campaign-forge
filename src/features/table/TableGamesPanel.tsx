@@ -9,6 +9,8 @@ import {
   type TableGamesElement,
 } from "@/lib/table-games.js";
 
+import { useRemoteBack } from "./use-remote-back";
+
 /**
  * The minigames, over the player view: the self-contained `<table-games>`
  * element (src/lib/games/) fed by the store's controller, which keeps the
@@ -23,6 +25,7 @@ export function TableGamesPanel({
   onClose: () => void;
 }) {
   const host = useRef<HTMLDivElement | null>(null);
+  useRemoteBack(onClose);
 
   useEffect(() => {
     const parent = host.current;
@@ -39,7 +42,10 @@ export function TableGamesPanel({
   }, [games]);
 
   return (
-    <div className="absolute inset-0 z-20 flex flex-col bg-ink-950">
+    <div
+      data-tv-scope
+      className="absolute inset-0 z-20 flex flex-col bg-ink-950"
+    >
       <div className="flex items-center gap-3 border-b border-ink-800 bg-ink-900 px-3 py-2">
         <Button variant="ghost" size="sm" onClick={onClose}>
           <ArrowLeft size={13} /> Back to the table

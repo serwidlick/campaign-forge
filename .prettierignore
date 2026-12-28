@@ -6,3 +6,7 @@ pnpm-lock.yaml
 src-tauri/web/marked.umd.js
 src-tauri/web/nacl-fast.min.js
 src-tauri/web/purify.min.js
+# Built from site-src/ by scripts/build-site.mjs
+site/*.html
+site/guide/index.html
+site/vendor

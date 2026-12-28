@@ -1,0 +1,448 @@
+<!--meta {"nav":"home","title":"{{name}}: {{tagline}}","description":"World bible, maps, scenes, sessions, timeline and journals as plain Markdown files in a folder you choose. No account, works offline. Host a table over your own Wi-Fi and players join from the app, an Android phone or a browser."}-->
+<div class="hero">
+  <div>
+    <img class="app-icon" src="icon.png?v=2" alt="" width="72" height="72" />
+    <p class="eyebrow">For game masters</p>
+    <h1>Your whole campaign, in a folder you own.</h1>
+    <p class="lede">
+      {{name}} is a desktop campaign manager for tabletop game masters. Write
+      your world, plan your sessions and run the table from one app. Everything
+      is saved as plain Markdown on your own disk, with no account and no
+      server.
+    </p>
+
+    <div class="download" id="download" data-repo="{{repo}}">
+      <div class="download-top">
+        <a class="btn" id="primary" href="{{repoUrl}}/releases/latest">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M12 3v12" />
+            <path d="m7 10 5 5 5-5" />
+            <path d="M5 21h14" />
+          </svg>
+          <span id="primary-label">Download</span>
+        </a>
+        <a class="btn quiet" href="features.html">See the features</a>
+      </div>
+      <div class="meta" id="meta" aria-live="polite">
+        The latest version, from GitHub Releases.
+      </div>
+      <div class="note hidden" id="note-windows">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke-width="2"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 8v5M12 16h.01" />
+        </svg>
+        <div>
+          <strong>Windows:</strong> run the installer. It installs just for you,
+          no admin rights needed. SmartScreen may say the publisher is unknown
+          because the app is not code-signed. Click <strong>More info</strong>,
+          then <strong>Run anyway</strong>.
+        </div>
+      </div>
+      <div class="note hidden" id="note-mac">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke-width="2"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 8v5M12 16h.01" />
+        </svg>
+        <div>
+          <strong>macOS:</strong> Apple Silicon only. Open the disk image and
+          drag {{appName}} to Applications. If macOS says the app is damaged,
+          open Terminal and run
+          <code>xattr -cr "/Applications/{{appName}}.app"</code> once, then open
+          it again.
+        </div>
+      </div>
+      <div class="note hidden" id="note-linux">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke-width="2"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 8v5M12 16h.01" />
+        </svg>
+        <div>
+          <strong>Linux:</strong> the AppImage runs on any distribution; mark it
+          executable first. The .deb is for Debian and Ubuntu.
+        </div>
+      </div>
+      <div class="note hidden" id="note-android">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke-width="2"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 8v5M12 16h.01" />
+        </svg>
+        <div>
+          <strong>Android</strong> can join a table as a player or a shared
+          screen. Open the arm64 APK on a compatible phone, tablet or Android TV
+          and allow installation from this source when Android asks. Play
+          Protect may ask you to confirm because the app is distributed outside
+          the Play Store. Hosting requires a computer.
+        </div>
+      </div>
+    </div>
+    <p class="facts">
+      Free to download. Windows, macOS and Linux, with an Android app for
+      players.
+    </p>
+  </div>
+
+  <div class="hero-side">
+    <div class="platforms" id="platforms">
+      <h2 class="label">All platforms</h2>
+      <ul class="rows" id="platform-list">
+        <li>
+          <a href="{{repoUrl}}/releases/latest"
+            ><span class="name"
+              ><span>Windows</span><small>64-bit installer</small></span
+            ></a
+          >
+        </li>
+        <li>
+          <a href="{{repoUrl}}/releases/latest"
+            ><span class="name"
+              ><span>macOS</span><small>Apple Silicon</small></span
+            ></a
+          >
+        </li>
+        <li>
+          <a href="{{repoUrl}}/releases/latest"
+            ><span class="name"
+              ><span>Linux</span><small>AppImage or .deb</small></span
+            ></a
+          >
+        </li>
+        <li>
+          <a href="{{repoUrl}}/releases/latest"
+            ><span class="name"
+              ><span>Android</span
+              ><small>Players and screens · arm64 APK</small></span
+            ></a
+          >
+        </li>
+      </ul>
+    </div>
+
+    <h2 class="label">A campaign is just a folder</h2>
+    <div class="window">
+      <div class="window-bar">my-campaign</div>
+      <pre
+        tabindex="0"
+        aria-label="An example campaign folder"
+      >campaign.json        <span class="c">name, system, calendar</span>
+elements/
+  character/
+    harbourmaster-ivel.md
+  location/
+    the-rusty-tankard.md
+  map/
+    ashen-reach.md
+assets/
+  maps/ashen-reach.png</pre>
+    </div>
+    <ul class="minis">
+      <li>
+        <b>Plain Markdown</b>Open, edit or back up any file with the tools you
+        already use.
+      </li>
+      <li>
+        <b>Works offline</b>No account and no server. Your world stays on your
+        disk.
+      </li>
+      <li>
+        <b>Safe to rename</b>Links follow each page's id, so renames never break
+        them.
+      </li>
+    </ul>
+  </div>
+</div>
+
+<section id="who" aria-labelledby="who-title">
+  <div class="section-head">
+    <h2 id="who-title">Made for the person behind the screen</h2>
+    <p>
+      {{name}} is for game masters who prepare their own world, or adapt a
+      published one, and play with people in the same room.
+    </p>
+  </div>
+  <ul class="cards">
+    <li class="card">
+      <h3>If you write a lot of notes</h3>
+      <p>
+        Characters, places, factions and plots link to each other, so the thing
+        you need mid-session is one click from the thing you are reading.
+      </p>
+    </li>
+    <li class="card">
+      <h3>If you play around one table</h3>
+      <p>
+        Host over your own Wi-Fi. Players follow along on a laptop or phone, and
+        a TV or projector can show the map. The table runs on your local
+        network.
+      </p>
+    </li>
+    <li class="card">
+      <h3>If you want to keep your work</h3>
+      <p>
+        Your campaign is a folder of Markdown files and images. Back it up, sync
+        it or open it in another editor. Nothing is locked inside the app.
+      </p>
+    </li>
+  </ul>
+  <p class="also">
+    The character sheets, character builder and creature stat blocks are built
+    for D&amp;D 5e. Other games use plain templates.
+  </p>
+</section>
+
+<section id="features" aria-labelledby="features-title">
+  <div class="section-head">
+    <h2 id="features-title">Prepare it, then run it</h2>
+    <p>
+      One app covers the writing between sessions and the evening at the table.
+    </p>
+  </div>
+
+  <div class="split">
+    <div>
+      <h3>A world bible that links itself together</h3>
+      <p>
+        Characters, factions, creatures, places, items, quests, events and lore,
+        each with a picture and a template to start from.
+      </p>
+      <ul class="ticks">
+        <li>Type <kbd>@</kbd> to link any page and see what links back</li>
+        <li>Search names, tags and the text of your notes, offline</li>
+        <li>Open pages side by side, or explore the graph of connections</li>
+      </ul>
+    </div>
+    {{shot:world-bible|The world bible with a character page open beside the
+    list of elements}}
+  </div>
+
+  <div class="split flip">
+    <div>
+      <h3>Maps you can measure, scenes you can show</h3>
+      <p>
+        Drop in a map image, then pin places and draw routes and territories on
+        it. Set a scale and the app works out distance and travel time.
+      </p>
+      <ul class="ticks">
+        <li>Nest a city map inside a region map</li>
+        <li>Cover a map with fog of war and reveal it as the party explores</li>
+        <li>
+          Prepare scenes of maps, pictures and handouts, then send them to a TV
+          or projector
+        </li>
+      </ul>
+    </div>
+    {{shot:map|A map with pins, a route and a territory, and the travel time
+    between two places}}
+  </div>
+
+  <div class="split">
+    <div>
+      <h3>A table your players can join in seconds</h3>
+      <p>
+        Press <strong>Start hosting</strong> and read out a six-digit code or
+        hold up the QR code. Players see what you share and nothing else.
+      </p>
+      <ul class="ticks">
+        <li>Join from the desktop app, the Android app or any browser</li>
+        <li>
+          Share a whole page, or only its <kbd>## Players know</kbd> section
+        </li>
+        <li>Preview the campaign as any player before the session</li>
+      </ul>
+    </div>
+    {{shot:table|The hosting panel with the join code and QR code, next to a
+    phone showing the player view}}
+  </div>
+
+  <ul class="cards" style="margin-top: 64px">
+    <li>
+      <a class="card" href="features.html#sessions">
+        <h3>Sessions and arcs</h3>
+        <p>
+          Plan each evening as an ordered list of beats and group sessions into
+          arcs.
+        </p>
+      </a>
+    </li>
+    <li>
+      <a class="card" href="features.html#encounters">
+        <h3>Encounters</h3>
+        <p>
+          Build a turn order from your characters and creatures and track hit
+          points and conditions.
+        </p>
+      </a>
+    </li>
+    <li>
+      <a class="card" href="features.html#timeline">
+        <h3>Timeline and calendar</h3>
+        <p>
+          Define your own months, weekdays and eras, and see events and sessions
+          in order.
+        </p>
+      </a>
+    </li>
+    <li>
+      <a class="card" href="features.html#journals">
+        <h3>Journals</h3>
+        <p>
+          Write up what happened, attached to the campaign, an arc or a single
+          session.
+        </p>
+      </a>
+    </li>
+    <li>
+      <a class="card" href="features.html#android">
+        <h3>Android player app</h3>
+        <p>
+          Players open their character, maps and shared pages on a phone or
+          tablet.
+        </p>
+      </a>
+    </li>
+    <li>
+      <a class="card" href="features.html#assistant">
+        <h3>Assistant, if you want one</h3>
+        <p>
+          An optional AI helper that runs on your own API key. It is off until
+          you set it up.
+        </p>
+      </a>
+    </li>
+  </ul>
+  <p class="more"><a href="features.html">See every feature</a></p>
+</section>
+
+<section id="local" aria-labelledby="local-title">
+  <div class="section-head">
+    <h2 id="local-title">Local first, and no account</h2>
+    <p>
+      The app has no sign-up and no server of ours behind it. What you write
+      stays in the folder you chose.
+    </p>
+  </div>
+  <div class="panel">
+    <dl class="promise">
+      <div>
+        <dt>Your files are the campaign</dt>
+        <dd>
+          Every page is a Markdown file with a short header. Pictures, maps and
+          PDFs sit in a folder beside them. The app keeps no hidden copy.
+        </dd>
+      </div>
+      <div>
+        <dt>No account, ever needed</dt>
+        <dd>
+          There is nothing to sign up for. Players need no account either: they
+          join with a name and the code you read out.
+        </dd>
+      </div>
+      <div>
+        <dt>Works without the internet</dt>
+        <dd>
+          Preparing and running a game needs no connection. Hosting a table
+          needs only your own Wi-Fi or wired network.
+        </dd>
+      </div>
+      <div>
+        <dt>It goes online for very little</dt>
+        <dd>
+          The app checks GitHub for a newer version. The table serves your
+          players on the local network while you host. The assistant contacts
+          Anthropic with your own key, and the media importer fetches a video
+          you name, only if you use them.
+        </dd>
+      </div>
+    </dl>
+  </div>
+
+  <div class="two">
+    <div>
+      <h3>Just files</h3>
+      <p>
+        Links point at a stable <b>id</b>, never a title, so renaming a page is
+        safe. If you stop using {{name}}, your notes still open in any text
+        editor.
+      </p>
+      <p>
+        Players never receive the file. The table serves only the parts you
+        shared, and only to the people you chose.
+      </p>
+    </div>
+    <div class="window">
+      <div class="window-bar">elements/location/the-rusty-tankard.md</div>
+      <pre tabindex="0" aria-label="An example element file">---
+<span class="k">id:</span> 7f0c6a2e-…
+<span class="k">type:</span> location
+<span class="k">name:</span> The Rusty Tankard
+<span class="k">tags:</span> [tavern, saltmere]
+<span class="k">shared:</span> true
+---
+
+# The Rusty Tankard
+
+A dockside tavern run by
+[Mirela](cf://element/2b91…)…</pre>
+    </div>
+  </div>
+</section>
+
+<section id="price" aria-labelledby="price-title">
+  <div class="section-head">
+    <h2 id="price-title">What it costs</h2>
+    <p>
+      {{name}} is free to download and use, and the
+      <a href="{{repoUrl}}">source is on GitHub</a>. Anything that works on your
+      own machine and your own network stays free, with no subscription.
+    </p>
+    <p style="margin-top: 10px">
+      Optional online extras, such as cloud saves, may come later. None exist
+      today, and none will be needed for anything the app already does locally.
+    </p>
+  </div>
+</section>
+
+<section class="cta" aria-labelledby="cta-title">
+  <div class="panel">
+    <div>
+      <h2 id="cta-title">Start your campaign folder</h2>
+      <p>
+        Download the app, choose a folder and write your first page. The guide
+        walks through the rest.
+      </p>
+    </div>
+    <div class="cta-buttons">
+      <a class="btn" href="#download">Download {{name}}</a>
+      <a class="btn quiet" href="guide/">Read the guide</a>
+    </div>
+  </div>
+</section>
+
+<script src="download.js" defer></script>

@@ -28,6 +28,10 @@ static SCREEN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
             include_str!("../../../../web/screen-cues.js"),
         )
         .replace(
+            "import { openPieces, piecesIn, supportsPieces } from \"./screen-pieces.js\";",
+            include_str!("../../../../web/screen-pieces.js"),
+        )
+        .replace(
             "import { screenEffects } from \"./screen-effects.js\";",
             include_str!("../../../../web/screen-effects.js"),
         )
@@ -88,12 +92,7 @@ pub(in crate::table::server) fn routes<R: tauri::Runtime>() -> Router<Served<R>>
     // Version every receiver route, including the reads that bypass polling.
     // A previous host cannot accidentally accept a code sent to the new URL.
     let receiver = Router::new()
-        .route(
-            "/preflight",
-            post(|| async {
-                private(json!({"playbackRevision": crate::table::PLAYBACK_REVISION}))
-            }),
-        )
+        .route("/preflight", post(preflight::<R>))
         .route("/pair", post(pair::<R>))
         .route("/poll", post(poll::<R>))
         .route("/frame", post(frame::<R>))
@@ -174,9 +173,49 @@ fn check_origin<R: tauri::Runtime>(
     Ok(())
 }
 
+/// Whether the page was opened at an address only this table can have. A
+/// website could point a name of its own at the table and ask from there.
+fn known_address(secure: bool, uri: &Uri, headers: &HeaderMap) -> bool {
+    let host = match uri.authority() {
+        Some(authority) => Some(authority.as_str()),
+        None => headers.get(header::HOST).and_then(|v| v.to_str().ok()),
+    };
+    let Some(url) = host.and_then(|h| reqwest::Url::parse(&format!("http://{h}")).ok()) else {
+        return false;
+    };
+    // A certificate already ties the name to this host.
+    secure
+        || url.host_str().is_some_and(|name| {
+            // Only devices on this network answer for a .local name.
+            name.ends_with(".local")
+                || name == "localhost"
+                || name.trim_matches(['[', ']']).parse::<IpAddr>().is_ok()
+        })
+}
+
+/// Confirms the protocol before a display sends a room code, and says
+/// whether it can ask to join without one.
+async fn preflight<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
+    uri: Uri,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let joinable = check_origin(&s, &uri, &headers).is_ok()
+        && known_address(s.secure, &uri, &headers)
+        && s.screen
+            .change(|displays, _| Ok(displays.joinable(peer.ip())))
+            .unwrap_or(false);
+    private(json!({
+        "playbackRevision": crate::table::PLAYBACK_REVISION,
+        "joinable": joinable
+    }))
+}
+
 #[derive(Deserialize)]
 struct Pair {
-    code: String,
+    /// Absent when somebody pressed Join on the display.
+    code: Option<String>,
 }
 
 async fn pair<R: tauri::Runtime>(
@@ -193,20 +232,40 @@ async fn pair<R: tauri::Runtime>(
     let response = s
         .screen
         .change(|displays, now| {
-            let (index, screen) = displays
+            let Some(index) = displays
                 .slots
-                .iter_mut()
-                .enumerate()
-                .find(|(_, s)| s.phase == Phase::Pairing)
-                .ok_or("Pairing is closed. Ask the GM to connect a screen.")?;
-            let mut failures = s.failures.lock().map_err(|_| ENDED)?;
-            match code_attempt(&mut failures, peer.ip(), req.code == s.code, now) {
-                Attempt::Wrong => return Err("Incorrect room code. Check the six digits.".into()),
-                Attempt::Locked(_) => {
-                    return Err("Too many attempts. Try again in a minute.".into());
+                .iter()
+                .position(|s| s.phase == Phase::Pairing)
+            else {
+                let busy = displays.slots.iter().any(|s| s.phase == Phase::Pending);
+                return Err(if busy {
+                    "The GM is connecting another screen. Try again in a moment."
+                } else {
+                    "Pairing is closed. Ask the GM to connect a screen."
                 }
-                Attempt::Allowed => {}
-            }
+                .into());
+            };
+            let asked_by = match &req.code {
+                Some(code) => {
+                    let mut failures = s.failures.lock().map_err(|_| ENDED)?;
+                    match code_attempt(&mut failures, peer.ip(), *code == s.code, now) {
+                        Attempt::Wrong => {
+                            return Err("Incorrect room code. Check the six digits.".into());
+                        }
+                        Attempt::Locked(_) => {
+                            return Err("Too many attempts. Try again in a minute.".into());
+                        }
+                        Attempt::Allowed => {}
+                    }
+                    displays.trust(peer.ip());
+                    None
+                }
+                None if known_address(s.secure, &uri, &headers) && displays.may_ask(peer.ip()) => {
+                    Some(peer.ip())
+                }
+                None => return Err("Use the room code to connect this screen.".into()),
+            };
+            let screen = &mut displays.slots[index];
             let token = Uuid::new_v4().to_string();
             let nonce = Uuid::new_v4();
             let phrase = format!(
@@ -218,6 +277,7 @@ async fn pair<R: tauri::Runtime>(
             );
             screen.token = Some(token.clone());
             screen.phrase = Some(phrase.clone());
+            screen.asked_by = asked_by;
             screen.phase = Phase::Pending;
             screen.advance();
             Ok(json!({"token": token, "phrase": phrase, "target": index + 1}))
@@ -249,6 +309,11 @@ pub(super) struct Poll {
     pub(super) table_marks: bool,
     #[serde(default)]
     pub(super) fades: bool,
+    /// Presence says that this TV draws tokens itself. Names the pieces it
+    /// shows on the picture it acknowledges.
+    pub(super) pieces: Option<String>,
+    /// The number of the still picture under them, as a change named it.
+    pub(super) still: Option<u64>,
     pub(super) pointer_seq: Option<u64>,
     pub(super) countdown_seq: Option<u64>,
     pub(super) failed: Option<u64>,
@@ -280,6 +345,7 @@ impl Session {
         if !self.acknowledge(token, req, now)?
             || self.countdowns.changed(req)
             || self.visual_changed(req)
+            || self.pieces_for(req).is_some()
             || self
                 .playback
                 .needs_update(req.playback.as_ref(), req.background)
@@ -289,6 +355,7 @@ impl Session {
         Ok(self
             .poll_wait(now)
             .min(self.pointer_wait(req, now))
+            .min(self.still_wait(req, now))
             .min(self.visual.receipt_wait()))
     }
 
@@ -321,6 +388,7 @@ impl Session {
             .observe(req.playback.as_ref(), req.ack.is_some());
         self.observe_sound(req);
         self.observe_visual(req);
+        self.observe_pieces(req, now);
         self.can_scale = req.motion && req.inline_frame;
         self.countdowns.supported = req.countdown_seq.is_some();
         if !self.countdowns.supported && !self.countdowns.clocks.is_empty() {
@@ -461,6 +529,16 @@ impl Session {
 }
 
 impl Presentation {
+    /// Whether a check of one covers the other.
+    fn same_sources(&self, other: &Self) -> bool {
+        self.fingerprint == other.fingerprint
+            || self
+                .picture
+                .as_ref()
+                .zip(other.picture.as_ref())
+                .is_some_and(|(a, b)| a.same_sources(b))
+    }
+
     pub(super) fn verify_sources(&self, state: &AppState) -> Result<(), String> {
         if let Some(picture) = &self.picture
             && !picture.valid(state, &self.fingerprint)
@@ -537,7 +615,7 @@ impl ScreenHub {
     // A conflict can mean Blank, lost access, or a newer redraw. Only a
     // continuing picture can name the last paint the TV may briefly keep.
     // This reply never grants a lease or confirms the abandoned frame.
-    async fn stale_picture(
+    pub(super) async fn stale_picture(
         &self,
         token: &str,
         deadline: Instant,
@@ -545,6 +623,11 @@ impl ScreenHub {
     ) -> Result<Response, ApiError> {
         if let Some(clear) = self.wait_for_redraw(token, deadline, poll).await {
             return Ok(private(clear));
+        }
+        if let Some(req) = poll
+            && let Ok(Some(kept)) = self.with_tv(token, |s, now| Ok(s.kept_reply(token, req, now)))
+        {
+            return Ok(private(kept));
         }
         let revision = self.with_tv(token, |s, _| {
             if s.token.as_deref() != Some(token)
@@ -616,11 +699,27 @@ impl ScreenHub {
             let verified = candidate.as_ref().map(|(rev, _)| *rev);
             // Inline delivery combines this source check with the download.
             // As in fetch, recheck the campaign after disk access.
+            let mut inline = None;
             if req.inline_frame && verified != req.ack {
                 self.check_campaign(state)?;
+                inline = candidate
+                    .as_ref()
+                    .and_then(|(_, item)| item.picture.as_ref())
+                    .map(|picture| (picture, picture.image_for(req.pieces.is_some())));
             }
             let result = self.with_tv(token, |s, now| {
                 if verified == Some(s.revision) {
+                    // A turn or a move replaces the picture under the same
+                    // revision. This check was for its predecessor.
+                    // A map that moved was drawn from the very same sources.
+                    let same = s
+                        .item
+                        .as_ref()
+                        .zip(candidate.as_ref())
+                        .is_some_and(|(now, (_, then))| now.same_sources(then));
+                    if !same {
+                        return Err(STALE.into());
+                    }
                     if s.revealing {
                         return Err(STALE.into());
                     }
@@ -656,15 +755,15 @@ impl ScreenHub {
                 if frame.get("frame").is_some() {
                     // Capture the exact bytes under the same revision, lease
                     // and seat checks. A renewal never resends the image.
-                    if req.inline_frame
-                        && frame.get("playback").is_none()
+                    if frame.get("playback").is_none()
                         && req.ack != Some(s.revision)
+                        && let Some((picture, (bytes, with_pieces))) = &inline
                     {
-                        png = s
-                            .item
-                            .as_ref()
-                            .and_then(|item| item.picture.as_ref())
-                            .map(|picture| picture.png.clone());
+                        s.sent_picture(picture, *with_pieces);
+                        png = Some(bytes.clone());
+                    }
+                    if let Some(pieces) = s.pieces_for(req) {
+                        frame["pieces"] = pieces;
                     }
                     s.attach_overlays(&mut frame, Some(req));
                 }
@@ -726,23 +825,47 @@ async fn poll<R: tauri::Runtime>(
     if let Some(visual) = visual {
         return Ok(private(visual));
     }
+    let change = s
+        .screen
+        .with_tv(&token, |screen, now| {
+            Ok(screen.still_change(&token, &req, now))
+        })
+        .map_err(unauthorized)?;
+    let changed = match change {
+        Some(change) => {
+            let revision = req.ack.unwrap_or_default();
+            let changed = tokio::task::spawn_blocking(|| change.work_out())
+                .await
+                .map_err(|_| poisoned())?;
+            s.screen
+                .with_tv(&token, |screen, now| {
+                    let Some(changed) = changed else {
+                        screen.send_whole(revision, now);
+                        return Ok(None);
+                    };
+                    Ok(screen.send_change(&req, changed, now))
+                })
+                .map_err(unauthorized)?
+        }
+        None => None,
+    };
     if (req.pointer_seq.is_some() || req.visual_seq.is_some())
         && let Some(overlay) = s
             .screen
             .with_tv(&token, |screen, now| {
-                if screen.countdowns.changed(&req) {
-                    return Ok(None);
-                }
-                if let Some(visual) = screen.visual_reply(&token, &req, now) {
-                    return Ok(Some(visual));
-                }
-                if screen.visual_changed(&req) {
-                    return Ok(None);
-                }
-                if !screen.playback.can_send_pointer(req.playback.as_ref()) {
-                    return Ok(None);
-                }
-                Ok(screen.pointer_reply(&token, &req, now))
+                let overlay = if screen.countdowns.changed(&req) {
+                    None
+                } else if let Some(visual) = screen.visual_reply(&token, &req, now) {
+                    Some(visual)
+                } else if screen.visual_changed(&req)
+                    || !screen.playback.can_send_pointer(req.playback.as_ref())
+                {
+                    None
+                } else {
+                    screen.pointer_reply(&token, &req, now)
+                };
+                // A turn never waits for the sound or the cue it starts.
+                Ok(screen.quick_reply(&token, &req, overlay, changed, now))
             })
             .map_err(unauthorized)?
     {
@@ -809,6 +932,12 @@ impl ScreenHub {
                 .as_ref()
                 .is_none_or(|(seq, check)| check.valid(state, &item, *seq));
             self.check_campaign(state)?;
+            // Drawn before taking the lock. A confirmation needs no pixels.
+            let (image, with_pieces) = if req.confirm || req.visual_seq.is_some() {
+                (Bytes::new(), false)
+            } else {
+                picture.image_for(req.pieces)
+            };
             let bytes = self.with_tv(token, |s, now| {
                 if !matches(s, now) {
                     return Err(STALE.into());
@@ -835,7 +964,10 @@ impl ScreenHub {
                     return Err(STALE.into());
                 }
                 // Neither download nor the final, post-decode check grants a lease.
-                Ok(Some(picture.png.clone()))
+                if !req.confirm {
+                    s.sent_picture(picture, with_pieces);
+                }
+                Ok(Some(image))
             })?;
             if let Some(bytes) = bytes {
                 return Ok(bytes);
@@ -853,6 +985,8 @@ struct Frame {
     visual_seq: Option<u64>,
     #[serde(default)]
     confirm: bool,
+    #[serde(default)]
+    pieces: bool,
 }
 
 async fn frame<R: tauri::Runtime>(

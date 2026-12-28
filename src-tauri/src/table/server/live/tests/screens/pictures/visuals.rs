@@ -11,14 +11,7 @@ async fn a_revoked_card_clears_without_dropping_the_playing_picture() {
         ).await).await
     };
     poll(Value::Null, 0).await;
-    let gm = |input| {
-        screen::library(
-            host.app.clone(),
-            Some(host.screen.clone()),
-            None,
-            playback_input(input),
-        )
-    };
+    let gm = |input| library(&table, input);
     let mut bytes = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgb8(32, 32)
         .write_to(&mut bytes, image::ImageFormat::Png)
@@ -149,14 +142,7 @@ async fn installed_display_reads_twelve_large_cards_outside_the_control_poll() {
     let token = pair_display(host, &table.http, &table.origin).await;
     let tv = Receiver::default();
     let post = |action, body| tv.request(&table.origin, &[], action, body, Some(&token));
-    let gm = |input| {
-        screen::library(
-            host.app.clone(),
-            Some(host.screen.clone()),
-            None,
-            playback_input(input),
-        )
-    };
+    let gm = |input| library(&table, input);
     // A deterministic, incompressible source makes the inline equivalent
     // exceed the installed bridge's 4 MiB control response limit.
     let mut seed = 37_u32;
@@ -524,14 +510,7 @@ async fn artwork_is_fetched_for_one_approved_occurrence_and_revoked_independentl
             json!({"ack":ack,"dimensions":[1280,720],"pages":1,"visualSeq":seq,"visualLayers":[],"pointerSeq":999})).await).await
     };
     poll(Value::Null, 0).await;
-    let gm = |input| {
-        screen::library(
-            host.app.clone(),
-            Some(host.screen.clone()),
-            None,
-            playback_input(input),
-        )
-    };
+    let gm = |input| library(&table, input);
     let mut png = std::io::Cursor::new(Vec::new());
     image::RgbaImage::from_pixel(700, 280, image::Rgba([255, 150, 60, 105]))
         .write_to(&mut png, image::ImageFormat::Png)

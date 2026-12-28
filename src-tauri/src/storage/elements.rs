@@ -1,5 +1,6 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use walkdir::WalkDir;
@@ -9,41 +10,211 @@ use super::error::StorageError;
 use super::frontmatter;
 use super::links::extract_links;
 use super::model::{Element, ElementMeta, Extra, SaveElementInput, new_id, now_rfc3339};
-use super::slug::slugify;
+use super::side_by_side::side_by_side;
+use super::slug::{file_stem, slugify};
+use crate::table::share::last_public_change;
+
+#[cfg(test)]
+thread_local! {
+    /// How often this thread has read every page.
+    pub(super) static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many pages are held at once. A campaign can have thousands.
+const PAGES_AT_ONCE: usize = 256;
+
+/// A file a scan left out because it could not be read or understood. It
+/// stays on disk untouched and is listed for the GM, never for players.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkippedFile {
+    /// Relative to the campaign folder, with forward slashes.
+    pub path: String,
+    pub reason: String,
+}
+
+impl SkippedFile {
+    pub(super) fn at(root: &Path, path: &Path, reason: impl Into<String>) -> Self {
+        Self {
+            path: relative(root, path),
+            reason: reason.into(),
+        }
+    }
+}
+
+const NO_FRONTMATTER: &str = "missing frontmatter block";
+
+fn unreadable(error: &std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::InvalidData {
+        "The text is not valid UTF-8.".into()
+    } else {
+        format!("The file could not be read: {error}")
+    }
+}
+
+/// What a walk had to leave out.
+pub(super) struct Left {
+    pub files: Vec<SkippedFile>,
+    /// Pages that may be a second copy of a skipped one, by lower-case ID.
+    /// A sync tool can leave an old copy beside a file it damaged or holds,
+    /// from when the page was still shared. Nobody can tell which is right,
+    /// so players get neither, as with any two files of one ID.
+    pub copies: HashSet<String>,
+}
+
+/// Stands for a skipped file where copies of a page are counted: its ID, and
+/// nothing anybody may see.
+pub(super) fn unreadable_copy(id: String) -> Element {
+    Element {
+        meta: ElementMeta {
+            id,
+            kind: String::new(),
+            name: String::new(),
+            tags: Vec::new(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            player_updated_at: None,
+            path: String::new(),
+            extra: Extra::new(),
+        },
+        links: Vec::new(),
+        body: String::new(),
+        version: String::new(),
+    }
+}
+
+/// The ID a skipped file names in its header, when that much can be read.
+fn claimed_id(path: &Path) -> Option<String> {
+    let mut head = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(64 * 1024)
+        .read_to_end(&mut head)
+        .ok()?;
+    let head = String::from_utf8_lossy(&head);
+    let mut lines = head.lines();
+    if lines.next()?.trim_end() != "---" {
+        return None;
+    }
+    let id = lines
+        .take_while(|line| line.trim_end() != "---")
+        .find_map(|line| line.strip_prefix("id:"))?
+        .trim()
+        .trim_matches(['"', '\'']);
+    (!id.is_empty()).then(|| id.to_ascii_lowercase())
+}
+
+/// Whether one file name is the other with something added, as in
+/// "mayor (conflicted copy).md" or "mayor.sync-conflict-20261227.md".
+fn named_alike(a: &Path, b: &Path) -> bool {
+    let stem = |path: &Path| Some(path.file_stem()?.to_str()?.to_lowercase());
+    let (Some(a_stem), Some(b_stem)) = (stem(a), stem(b)) else {
+        return false;
+    };
+    let extends = |long: &str, short: &str| {
+        long.strip_prefix(short)
+            .is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
+    };
+    a.parent() == b.parent() && (extends(&a_stem, &b_stem) || extends(&b_stem, &a_stem))
+}
 
 /// Visit the same set of live Markdown files for indexing and duplicate checks.
 pub(super) fn visit(
     root: &Path,
-    mut inspect: impl FnMut(&Path, Element) -> Result<(), StorageError>,
+    inspect: impl FnMut(&Path, Element) -> Result<(), StorageError>,
 ) -> Result<(), StorageError> {
+    visit_reporting(root, inspect).map(|_| ())
+}
+
+/// As [`visit`], and returns the files it had to leave out. One bad file must
+/// not hide every other page, so only `inspect` itself can stop the walk.
+pub(super) fn visit_reporting(
+    root: &Path,
+    mut inspect: impl FnMut(&Path, Element) -> Result<(), StorageError>,
+) -> Result<Left, StorageError> {
+    #[cfg(test)]
+    VISITS.set(VISITS.get() + 1);
+    let mut skipped = Vec::new();
+    let mut copies = HashSet::new();
     let dir = root.join(ELEMENTS_DIR);
     if !dir.is_dir() {
-        return Ok(());
+        return Ok(Left {
+            files: skipped,
+            copies,
+        });
     }
+    let mut seen = Vec::new();
 
+    let mut inspect_all = |paths: &mut Vec<PathBuf>, skipped: &mut Vec<SkippedFile>| {
+        let pages = side_by_side(paths, 8, |path| read(root, path));
+        for (path, page) in paths.iter().zip(pages) {
+            match page {
+                Ok(element) => {
+                    seen.push((path.clone(), element.meta.id.to_ascii_lowercase()));
+                    inspect(path, element)?;
+                }
+                // The user may keep a stray Markdown file in the folder. It
+                // was never a page, so it is not worth a notice.
+                Err(StorageError::InvalidFrontmatter { reason, .. })
+                    if reason == NO_FRONTMATTER => {}
+                Err(StorageError::InvalidFrontmatter { reason, .. }) => {
+                    skipped.push(SkippedFile::at(
+                        root,
+                        path,
+                        format!("The page header could not be read: {reason}"),
+                    ));
+                }
+                // Deleted between the walk and the read: gone, not skipped.
+                Err(StorageError::Io { source, .. })
+                    if source.kind() == std::io::ErrorKind::NotFound => {}
+                Err(StorageError::Io { source, .. }) => {
+                    skipped.push(SkippedFile::at(root, path, unreadable(&source)));
+                }
+                Err(other) => return Err(other),
+            }
+        }
+        paths.clear();
+        Ok(())
+    };
+    let mut paths = Vec::new();
     for entry in WalkDir::new(&dir)
         .min_depth(2)
         .max_depth(2)
         .sort_by_file_name()
     {
-        let entry = entry.map_err(|e| StorageError::io(dir.clone(), std::io::Error::other(e)))?;
-        let path = entry.path();
-        let is_markdown = path.extension().and_then(|e| e.to_str()) == Some("md");
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                let reason = e
+                    .io_error()
+                    .map_or_else(|| format!("The file could not be read: {e}"), unreadable);
+                skipped.push(SkippedFile::at(root, e.path().unwrap_or(&dir), reason));
+                continue;
+            }
+        };
+        let is_markdown = entry.path().extension().and_then(|e| e.to_str()) == Some("md");
         if !entry.file_type().is_file() || !is_markdown {
             continue;
         }
-        match read(root, path) {
-            Ok(element) => inspect(path, element)?,
-            Err(StorageError::InvalidFrontmatter { .. }) => {
-                // Skip files we cannot parse rather than failing the whole scan.
-                // The user may have a stray Markdown file in the folder.
-                continue;
-            }
-            Err(other) => return Err(other),
+        paths.push(entry.into_path());
+        if paths.len() == PAGES_AT_ONCE {
+            inspect_all(&mut paths, &mut skipped)?;
         }
     }
-
-    Ok(())
+    inspect_all(&mut paths, &mut skipped)?;
+    for file in &skipped {
+        let path = root.join(&file.path);
+        let claimed = claimed_id(&path);
+        let twins = seen.iter().filter(|(other, id)| match &claimed {
+            Some(claimed) => id == claimed,
+            None => named_alike(&path, other),
+        });
+        copies.extend(twins.map(|(_, id)| id.clone()));
+    }
+    Ok(Left {
+        files: skipped,
+        copies,
+    })
 }
 
 /// The index only shows one path per ID. Before moving a file to or from
@@ -63,15 +234,21 @@ pub fn check_unique(root: &Path, id: &str, current: Option<&Path>) -> Result<(),
     })
 }
 
-/// Walks `elements/` and returns every element's metadata plus an id -> path index.
-pub fn scan(
-    root: &Path,
-) -> Result<(Vec<super::TableEntry>, HashMap<String, PathBuf>), StorageError> {
+pub struct Scan {
+    pub entries: Vec<super::TableEntry>,
+    /// element id -> absolute path of its Markdown file
+    pub index: HashMap<String, PathBuf>,
+    pub skipped: Vec<SkippedFile>,
+}
+
+/// Walks `elements/` and returns every element's metadata, an id -> path
+/// index and the files that could not be read.
+pub fn scan(root: &Path) -> Result<Scan, StorageError> {
     let mut summaries = Vec::new();
     let mut index = HashMap::<String, PathBuf>::new();
     let mut ids = std::collections::HashSet::new();
     let mut duplicates = std::collections::HashSet::new();
-    visit(root, |path, element| {
+    let left = visit_reporting(root, |path, element| {
         let key = element.meta.id.to_ascii_lowercase();
         if !ids.insert(key.clone()) {
             duplicates.insert(key);
@@ -89,7 +266,8 @@ pub fn scan(
     })?;
 
     for entry in &mut summaries {
-        entry.duplicate = duplicates.contains(&entry.summary.meta.id.to_ascii_lowercase());
+        let id = entry.summary.meta.id.to_ascii_lowercase();
+        entry.duplicate = duplicates.contains(&id) || left.copies.contains(&id);
     }
     summaries.sort_by(|a, b| {
         a.summary
@@ -98,7 +276,11 @@ pub fn scan(
             .cmp(&b.summary.meta.kind)
             .then_with(|| a.summary.meta.name.cmp(&b.summary.meta.name))
     });
-    Ok((summaries, index))
+    Ok(Scan {
+        entries: summaries,
+        index,
+        skipped: left.files,
+    })
 }
 
 fn file_name_len(path: &Path) -> usize {
@@ -114,7 +296,7 @@ pub(super) fn parse(root: &Path, path: &Path, text: &str) -> Result<Element, Sto
     let (yaml, body) =
         frontmatter::split(text).ok_or_else(|| StorageError::InvalidFrontmatter {
             path: path.to_path_buf(),
-            reason: "missing frontmatter block".into(),
+            reason: NO_FRONTMATTER.into(),
         })?;
     let mut meta: ElementMeta =
         serde_yaml_ng::from_str(yaml).map_err(|e| StorageError::InvalidFrontmatter {
@@ -142,13 +324,14 @@ pub fn version_of(text: &str) -> String {
 
 /// Frontmatter keys owned by `ElementMeta` or derived at runtime. They are
 /// stripped from `extra` so a caller can never produce duplicate YAML keys.
-const RESERVED_KEYS: [&str; 10] = [
+const RESERVED_KEYS: [&str; 11] = [
     "id",
     "type",
     "name",
     "tags",
     "createdAt",
     "updatedAt",
+    "playerUpdatedAt",
     "path",
     "links",
     "body",
@@ -168,6 +351,20 @@ pub fn create(
     name: &str,
     extra: Option<Extra>,
 ) -> Result<Element, StorageError> {
+    let body = format!("# {}\n", name.trim());
+    create_as(root, &new_id(), kind, name, &body, extra)
+}
+
+/// Creates a page with an id and body chosen beforehand, for a write that
+/// must be repeatable. The caller has checked that the id is free.
+pub(super) fn create_as(
+    root: &Path,
+    id: &str,
+    kind: &str,
+    name: &str,
+    body: &str,
+    extra: Option<Extra>,
+) -> Result<Element, StorageError> {
     let name = name.trim();
     if name.is_empty() {
         return Err(StorageError::InvalidInput("element name is empty".into()));
@@ -176,33 +373,35 @@ pub fn create(
     let dir = root.join(ELEMENTS_DIR).join(&kind_slug);
     fs::create_dir_all(&dir).map_err(|e| StorageError::io(&dir, e))?;
 
-    let path = unique_path(&dir, &slugify(name));
+    let path = unique_path(&dir, &file_stem(name));
     let now = now_rfc3339();
     let meta = ElementMeta {
-        id: new_id(),
+        id: id.to_owned(),
         kind: kind_slug,
         name: name.to_owned(),
         tags: Vec::new(),
         created_at: now.clone(),
         updated_at: now,
+        player_updated_at: None,
         path: relative(root, &path),
         extra: sanitize_extra(extra.unwrap_or_default()),
     };
-    let body = format!("# {name}\n");
-    let version = write(&path, &meta, &body)?;
+    let version = write(&path, &meta, body)?;
     Ok(Element {
         meta,
-        links: Vec::new(),
-        body,
+        links: extract_links(body),
+        body: body.to_owned(),
         version,
     })
 }
 
+/// `public` holds the ids every player can see; see [`last_public_change`].
 pub fn save(
     root: &Path,
     path: &Path,
     mut input: SaveElementInput,
     editing: bool,
+    public: &HashSet<String>,
 ) -> Result<Element, StorageError> {
     let existing = read(root, path)?;
     // The caller edited the version it loaded. If the file has changed since
@@ -217,11 +416,12 @@ pub fn save(
         return Err(StorageError::Conflict(input.id));
     }
     super::fog::guard(&existing, input.extra.as_mut(), editing)?;
+    super::secrets::guard(&existing, input.extra.as_mut());
     let name = input.name.trim();
     if name.is_empty() {
         return Err(StorageError::InvalidInput("element name is empty".into()));
     }
-    let meta = ElementMeta {
+    let mut meta = ElementMeta {
         name: name.to_owned(),
         tags: input
             .tags
@@ -232,10 +432,11 @@ pub fn save(
         updated_at: now_rfc3339(),
         extra: match input.extra {
             Some(extra) => sanitize_extra(extra),
-            None => existing.meta.extra,
+            None => existing.meta.extra.clone(),
         },
-        ..existing.meta
+        ..existing.meta.clone()
     };
+    meta.player_updated_at = last_public_change(&existing, &meta, &input.body, public);
     let version = write(path, &meta, &input.body)?;
     Ok(Element {
         meta,
@@ -252,24 +453,84 @@ pub(super) fn write_fields(
     path: &Path,
     page: &Element,
     extra: Extra,
+    public: &HashSet<String>,
 ) -> Result<String, StorageError> {
-    use std::io::Write;
+    let (doc, version) = prepare_fields(page, extra, public)?;
+    commit_fields(root, path, page, &doc, false).map_err(|failed| failed.error)?;
+    Ok(version)
+}
+
+/// The whole file a field edit would write, and the version it would have.
+pub(super) fn prepare_fields(
+    page: &Element,
+    extra: Extra,
+    public: &HashSet<String>,
+) -> Result<(String, String), StorageError> {
     let mut meta = page.meta.clone();
-    meta.path.clear();
     meta.updated_at = now_rfc3339();
     meta.extra = extra;
-    let yaml = serde_yaml_ng::to_string(&meta)?;
-    let doc = format!("---\n{}\n---\n{}", yaml.trim_end_matches('\n'), page.body);
-    let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(root))
-        .map_err(|e| StorageError::io(path, e))?;
+    meta.player_updated_at = last_public_change(page, &meta, &page.body, public);
+    let doc = exact_document(&meta, &page.body)?;
+    let version = version_of(&doc);
+    Ok((doc, version))
+}
+
+/// A field edit that was not saved.
+pub(super) struct NotSaved {
+    pub error: StorageError,
+    /// It failed while replacing the file. On a network drive that can also
+    /// mean the file was replaced and only the answer got lost.
+    pub replacing: bool,
+}
+
+/// Replaces the file `page` was read from with `doc`, unless it changed
+/// since. With `flush`, the new file is on disk before this returns.
+pub(super) fn commit_fields(
+    root: &Path,
+    path: &Path,
+    page: &Element,
+    doc: &str,
+    flush: bool,
+) -> Result<(), NotSaved> {
+    use std::io::Write;
+    let refused = |error| NotSaved {
+        error,
+        replacing: false,
+    };
+    let dir = path.parent().unwrap_or(root);
+    let mut temp =
+        tempfile::NamedTempFile::new_in(dir).map_err(|e| refused(StorageError::io(path, e)))?;
     temp.write_all(doc.as_bytes())
-        .map_err(|e| StorageError::io(path, e))?;
-    if read(root, path)?.version != page.version {
-        return Err(StorageError::Conflict(meta.id));
+        .and_then(|()| {
+            if flush {
+                temp.as_file().sync_all()
+            } else {
+                Ok(())
+            }
+        })
+        .map_err(|e| refused(StorageError::io(path, e)))?;
+    if read(root, path).map_err(refused)?.version != page.version {
+        return Err(refused(StorageError::Conflict(page.meta.id.clone())));
     }
-    temp.persist(path)
-        .map_err(|e| StorageError::io(path, e.error))?;
-    Ok(version_of(&doc))
+    temp.persist(path).map_err(|e| NotSaved {
+        error: StorageError::io(path, e.error),
+        replacing: true,
+    })?;
+    if flush {
+        sync_dir(dir);
+    }
+    Ok(())
+}
+
+/// Puts a rename in `dir` on disk where the system needs telling. Not every
+/// file system can, and the file's own contents are safe either way.
+pub(super) fn sync_dir(dir: &Path) {
+    #[cfg(unix)]
+    if let Ok(dir) = fs::File::open(dir) {
+        let _ = dir.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
 }
 
 /// Makes the element at `path` a `kind`: rewrites `type` and moves the file
@@ -281,6 +542,7 @@ pub fn change_kind(
     path: &Path,
     kind: &str,
     base_version: &str,
+    public: &HashSet<String>,
 ) -> Result<Element, StorageError> {
     let kind_slug = slugify(kind);
     if kind_slug.is_empty() {
@@ -307,7 +569,7 @@ pub fn change_kind(
             .and_then(|s| s.to_str())
             .map(slugify)
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| slugify(&existing.meta.name));
+            .unwrap_or_else(|| file_stem(&existing.meta.name));
         unique_path(&dir, &stem)
     };
 
@@ -315,7 +577,7 @@ pub fn change_kind(
         kind: kind_slug,
         updated_at: now_rfc3339(),
         path: relative(root, &target),
-        ..existing.meta
+        ..existing.meta.clone()
     };
     if meta.extra.contains_key("fog") {
         meta.extra
@@ -329,6 +591,8 @@ pub fn change_kind(
             mask.insert("published".into(), serde_json::Value::Bool(false));
         }
     }
+    super::secrets::change_kind(&existing.meta.kind, &meta.kind, &mut meta.extra);
+    meta.player_updated_at = last_public_change(&existing, &meta, &existing.body, public);
     let version = write(&target, &meta, &existing.body)?;
     // The new file is complete before the old one goes, so a crash in
     // between leaves a duplicate id (which the scan tolerates), never a loss.
@@ -361,6 +625,14 @@ pub(super) fn document(meta: &ElementMeta, body: &str) -> Result<String, Storage
     persisted.path = String::new();
     let yaml = serde_yaml_ng::to_string(&persisted)?;
     Ok(frontmatter::join(&yaml, body))
+}
+
+/// Like [`document`], but keeps the body byte for byte.
+pub(super) fn exact_document(meta: &ElementMeta, body: &str) -> Result<String, StorageError> {
+    let mut persisted = meta.clone();
+    persisted.path = String::new();
+    let yaml = serde_yaml_ng::to_string(&persisted)?;
+    Ok(format!("---\n{}\n---\n{body}", yaml.trim_end_matches('\n')))
 }
 
 pub(super) fn unique_path(dir: &Path, slug: &str) -> PathBuf {

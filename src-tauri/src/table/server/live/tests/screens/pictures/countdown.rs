@@ -33,11 +33,7 @@ fn control(status: &Value, id: &str, op: &str) -> Value {
 async fn saved_countdown_is_one_confirmed_show_with_a_shared_deadline() {
     let table = plain_table().await;
     let host = &table.served;
-    let first = pair_display(host, &table.http, &table.origin).await;
-    let second = pending_display(&table, 2).await;
-    command(host, json!({"action":"allow","target":2}))
-        .await
-        .unwrap();
+    let (first, second) = two_displays(&table).await;
     let mut scene = sample();
     let id = scene["items"][0]["id"].as_str().unwrap().to_string();
     scene["items"][0]["kind"] = json!("countdown");

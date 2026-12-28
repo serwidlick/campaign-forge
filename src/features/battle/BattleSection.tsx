@@ -1,7 +1,9 @@
 import { Grid3x3, Map as MapIcon, X } from "lucide-react";
-import { lazy, Suspense, useMemo } from "react";
+import { lazy, Suspense, useMemo, useRef } from "react";
 
 import { Button } from "@/components/Button";
+import { DragPreview } from "@/components/DragPreview";
+import { useDragOnto } from "@/components/use-drag-onto";
 import {
   actingNow,
   type Cell,
@@ -12,12 +14,8 @@ import { readMap } from "@/features/map/map-model";
 import { storage } from "@/lib/tauri";
 import type { ElementSummary } from "@/lib/types";
 
-import {
-  cellAt,
-  freeCellNear,
-  TOKEN_DRAG_TYPE,
-  type Token,
-} from "./battle-model";
+import { cellAt, freeCellNear, type Token } from "./battle-model";
+import type { BoardHandle } from "./BattleMap";
 
 // The board brings Leaflet with it; an encounter with no map never loads it.
 const BattleMap = lazy(() =>
@@ -99,6 +97,13 @@ export function BattleSection({
   }
 
   const canPlace = !!board?.image && !!grid;
+  const tray = canPlace && data.combatants.length > 0;
+  const shown = useRef<BoardHandle>(null);
+  const chips = useRef<HTMLUListElement>(null);
+  const preview = useDragOnto(chips, !tray, (id, x, y) => {
+    const cell = shown.current?.cellAt(x, y);
+    if (cell) onPlace(id, cell);
+  });
 
   return (
     <div className="mt-4">
@@ -170,20 +175,21 @@ export function BattleSection({
                 readAsset={storage.readAsset}
                 scope="local"
                 onMove={onPlace}
-                onDropToken={onPlace}
+                ref={shown}
               />
             </Suspense>
           </div>
           {canPlace && !("fog" in map) && data.combatants.length > 0 && (
             <p className="mt-2 text-xs text-ink-400">
               Placed tokens can appear on a TV even when their pages are
-              private. Tick <strong>Show on screen</strong> to add an initial.
+              private. Tick <strong>Show on screen</strong> to add the name and
+              portrait.
               {data.combatants.some((c) => c.pos && c.element) &&
                 " Check older encounters before presenting. Use × to remove any tokens you want to hide."}
             </p>
           )}
-          {canPlace && data.combatants.length > 0 && (
-            <ul className="mt-2 flex flex-wrap gap-1.5">
+          {tray && (
+            <ul ref={chips} className="mt-2 flex flex-wrap gap-1.5">
               {data.combatants.map((c) =>
                 c.pos ? (
                   <li
@@ -205,11 +211,7 @@ export function BattleSection({
                   <li key={c.id}>
                     <button
                       type="button"
-                      draggable
-                      onDragStart={(e) => {
-                        e.dataTransfer.effectAllowed = "move";
-                        e.dataTransfer.setData(TOKEN_DRAG_TYPE, c.id);
-                      }}
+                      data-drag-source={c.id}
                       onClick={() => placeNearCentre(c.id)}
                       title="Drag onto the map, or click to place near the middle"
                       className="cursor-grab rounded-full border border-dashed border-ink-600 px-2.5 py-0.5 text-xs text-ink-400 hover:border-ember-500 hover:text-ember-200"
@@ -221,6 +223,7 @@ export function BattleSection({
               )}
             </ul>
           )}
+          <DragPreview box={preview} />
         </>
       )}
     </div>

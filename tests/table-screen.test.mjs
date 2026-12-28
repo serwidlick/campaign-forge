@@ -7,6 +7,7 @@ import { startScreen } from "../src-tauri/web/screen.js";
 import { renderVisualCue } from "../src-tauri/web/screen-cues.js";
 import { screenEffects } from "../src-tauri/web/screen-effects.js";
 import { loadModule } from "./load-module.mjs";
+import { picture as pictureOfPieces } from "./piece-picture.mjs";
 
 const html = readFileSync(
   new URL("../src-tauri/web/screen.html", import.meta.url),
@@ -15,7 +16,7 @@ const html = readFileSync(
 
 // Run the actual TV script. The browser supplies column measurements and
 // paint frames independently of network responses and timer callbacks.
-function television(media = false, reduced = false, send, audio) {
+function television(media = false, reduced = false, send, audio, ask) {
   const elements = {};
   for (const [tag, id] of html.matchAll(/<[^>]*\bid="([^"]+)"[^>]*>/g)) {
     const classes = new Set();
@@ -94,6 +95,7 @@ function television(media = false, reduced = false, send, audio) {
           drawImage: (...args) => draws.push(args),
           rect: (...args) => draws.push(["clip", ...args]),
           fillRect: (...args) => draws.push(["matte", ...args]),
+          clearRect() {},
           save() {},
           restore() {},
           beginPath() {},
@@ -114,6 +116,11 @@ function television(media = false, reduced = false, send, audio) {
   elements.visual.ownerDocument = document;
   const navigator = { onLine: true };
   const calls = [];
+  // While the code form shows, the TV asks whether the GM is ready. Keep
+  // these apart from the requests of a pairing.
+  const lookups = [];
+  const looking = (action) =>
+    action.endsWith("preflight") && !elements.join.hidden;
   const frames = new Map();
   let frameId = 0;
   const timers = new Set();
@@ -163,7 +170,7 @@ function television(media = false, reduced = false, send, audio) {
     clearTimeout: (timer) => timers.delete(timer),
     fetch: (url, options) =>
       new Promise((resolve, reject) => {
-        calls.push({
+        (looking(url) ? lookups : calls).push({
           url,
           ...options,
           body: JSON.parse(options.body),
@@ -196,9 +203,19 @@ function television(media = false, reduced = false, send, audio) {
   });
   const views = [];
   Object.assign(window, audio);
-  const stop = startScreen(window, send, (view) => views.push(view));
+  const stop = startScreen(
+    window,
+    send &&
+      ((action, body, signal, token) =>
+        looking(action)
+          ? new Promise((resolve) => lookups.push({ signal, resolve }))
+          : send(action, body, signal, token)),
+    (view) => views.push(view),
+    ask,
+  );
   return {
     views,
+    lookups,
     stop,
     frames,
     ...elements,
@@ -1012,6 +1029,413 @@ test("older WebViews can still present pictures when canvas-relative cues are un
   }
 });
 
+// The host moves the pieces of the picture that this TV confirmed.
+async function piecesTelevision() {
+  const tv = television(true, false, undefined, { Blob, atob });
+  await tv.pair();
+  assert.equal(tv.calls.at(-1).body.pieces, "");
+  const settled = async () => {
+    for (let i = 0; i < 20; i++) await setImmediate();
+  };
+  const show = async (bytes) => {
+    await tv.calls.at(-1).respond(picture);
+    assert.equal(tv.calls.at(-1).body.pieces, true);
+    await tv.calls.at(-1).respond(bytes);
+    await settled();
+    if (tv.calls.at(-1).body.confirm)
+      await tv.calls.at(-1).respond({ valid: true });
+    tv.paint();
+  };
+  return { tv, settled, show };
+}
+const pieceLayout = {
+  tag: "0123456789abcdef",
+  sprites: [[7, 0, 0, 4, 4]],
+  items: [[7, 10, 10, 1]],
+};
+
+test("turns and moves keep the confirmed picture, its receipt and its lease", async () => {
+  const { tv, settled, show } = await piecesTelevision();
+  await show(pictureOfPieces(pieceLayout));
+  const image = tv.picture.children[0];
+  assert.equal(image.naturalWidth, 1600);
+  const body = tv.calls.at(-1).body;
+  assert.equal(body.ack, picture.revision);
+  assert.equal(body.pieces, pieceLayout.tag);
+  assert.equal(body.still, 0);
+
+  for (const [turn, tag] of [
+    "fedcba9876543210",
+    "1111111111111111",
+  ].entries()) {
+    const sent = tv.calls.length;
+    tv.advance(6000, false);
+    await tv.calls.at(-1).respond({
+      state: "pieces",
+      revision: picture.revision,
+      pieces: { tag, items: [[7, 90 + turn, 10, 1]] },
+    });
+    await settled();
+    // One poll follows at once. There is no picture and no other receipt.
+    assert.equal(tv.calls.length, sent + 1);
+    assert.equal(tv.calls.at(-1).body.pieces, tag);
+    assert.equal(tv.calls.at(-1).body.ack, picture.revision);
+    assert.equal(tv.picture.children[0], image);
+    assert.equal(tv.picture.hidden, false);
+  }
+  // A dragged map changes the picture under them in the same way.
+  await tv.calls.at(-1).respond({
+    state: "pieces",
+    revision: picture.revision,
+    pieces: {
+      tag: "2222222222222222",
+      items: [[7, 80, 10, 1]],
+      still: { from: 0, to: 9, shift: [[0, 0, 800, 900, -10, 0]], patches: [] },
+    },
+  });
+  await settled();
+  assert.equal(tv.calls.at(-1).body.still, 9);
+  assert.equal(tv.calls.at(-1).body.ack, picture.revision);
+  assert.equal(tv.picture.children[0], image);
+  // Turns and drags alone cannot keep a picture on the TV.
+  tv.advance(3001);
+  assert.equal(tv.picture.hidden, true);
+});
+
+test("a TV without the right pieces asks for its whole picture again", async () => {
+  const { tv, settled, show } = await piecesTelevision();
+  await show(pictureOfPieces(pieceLayout));
+  await tv.calls.at(-1).respond({
+    state: "pieces",
+    revision: picture.revision,
+    pieces: { tag: "fedcba9876543210", items: [[8, 90, 10, 1]] },
+  });
+  await settled();
+  assert.equal(tv.calls.at(-1).body.ack, null);
+  assert.equal(tv.calls.at(-1).body.pieces, pieceLayout.tag);
+  assert.equal(tv.picture.hidden, false);
+  await show(pictureOfPieces({ ...pieceLayout, tag: "aaaaaaaaaaaaaaaa" }));
+  assert.equal(tv.calls.at(-1).body.ack, picture.revision);
+  assert.equal(tv.calls.at(-1).body.pieces, "aaaaaaaaaaaaaaaa");
+});
+
+test("a TV that fails to draw pieces goes back to ordinary pictures", async () => {
+  const { tv, settled } = await piecesTelevision();
+  await tv.calls.at(-1).respond(picture);
+  await tv.calls.at(-1).respond(pictureOfPieces("not a layout"));
+  await settled();
+  for (let i = 0; i < 5 && !tv.calls.at(-1).url.endsWith("/poll"); i++) {
+    tv.advance(1000);
+    await settled();
+  }
+  tv.advance(1000);
+  await settled();
+  const poll = tv.calls.at(-1);
+  assert.ok(poll.url.endsWith("/poll"));
+  assert.equal(poll.body.pieces, undefined);
+  assert.notEqual(poll.body.failed, picture.revision);
+  await poll.respond(picture);
+  assert.equal(tv.calls.at(-1).body.pieces, undefined);
+  await tv.calls.at(-1).respond(png);
+  await tv.calls.at(-1).respond({ valid: true });
+  tv.paint();
+  assert.equal(tv.calls.at(-1).body.ack, picture.revision);
+});
+
+// What the GM's app hands its monitor. Each turn is a new revision there.
+function piecesMonitor({ supported = true, read, localCamera } = {}) {
+  const tv = television(
+    true,
+    false,
+    undefined,
+    supported ? { Blob, atob } : undefined,
+  );
+  tv.stop();
+  const reads = [];
+  let state;
+  const monitor = observeDisplay(tv.window, {
+    now: () => 5000 + tv.window.performance.now(),
+    localCamera,
+    async read(asset, _signal, revision) {
+      reads.push({ ...asset, revision });
+      const layout = await read(revision, reads.length, asset);
+      if (layout?.still)
+        return new TextEncoder().encode(JSON.stringify(layout));
+      const bytes = await pictureOfPieces(layout).arrayBuffer();
+      return new Uint8Array(bytes);
+    },
+    status(next) {
+      state = next;
+    },
+  });
+  const settled = async () => {
+    for (let i = 0; i < 30; i++) await setImmediate();
+  };
+  return {
+    tv,
+    reads,
+    monitor,
+    settled,
+    state: () => state,
+    // The status can name a new turn before the watch delivers it.
+    async turn(revision, tag, items, known = revision, drag = {}) {
+      const { base, ...rest } = drag;
+      const pieces = { tag, items, base };
+      const data = { ...picture, revision, pieces, ...rest };
+      monitor.update(data, undefined, {
+        presentation: "show",
+        revision: known,
+      });
+      await settled();
+    },
+  };
+}
+const nextTag = "fedcba9876543210";
+
+test("a monitor moves pieces for each turn and reads the picture once", async () => {
+  const view = piecesMonitor({ read: async () => pieceLayout });
+  await view.turn(4, pieceLayout.tag, pieceLayout.items);
+  const image = view.tv.picture.children[0];
+  assert.deepEqual(view.reads, [
+    { frame: picture.frame, pieces: true, revision: 4 },
+  ]);
+  // A film keeps playing under a turn, and an effect keeps its place.
+  await view.turn(5, nextTag, [[7, 90, 10, 1]]);
+  await view.turn(6, "1111111111111111", [[7, 95, 10, 1]]);
+  // The redraw deadline belongs to a picture that never arrives.
+  view.tv.advance(5000);
+  await view.settled();
+  assert.equal(view.reads.length, 1);
+  assert.equal(view.tv.picture.children[0], image);
+  assert.equal(view.tv.picture.hidden, false);
+  assert.equal(view.state(), "ready");
+  // The status is ahead of the watch. The picture waits for its pieces.
+  const items = [[7, 20, 10, 1]];
+  await view.turn(6, "1111111111111111", [[7, 95, 10, 1]], 7);
+  await view.turn(7, nextTag, items);
+  view.tv.advance(5000);
+  assert.equal(view.tv.picture.hidden, false);
+  view.monitor.dispose();
+});
+
+test("a turn that overtakes the monitor's first read shows the newer picture", async () => {
+  const first = Promise.withResolvers();
+  const view = piecesMonitor({
+    read: (revision) =>
+      revision === 4 ? first.promise : { ...pieceLayout, tag: nextTag },
+  });
+  await view.turn(4, pieceLayout.tag, pieceLayout.items);
+  await view.turn(5, nextTag, pieceLayout.items);
+  first.reject(Error("The picture changed"));
+  await view.settled();
+  assert.deepEqual(
+    view.reads.map((asset) => asset.revision),
+    [4, 5],
+  );
+  assert.equal(view.tv.picture.hidden, false);
+  assert.equal(view.state(), "ready");
+  view.monitor.dispose();
+});
+
+test("a monitor waits for a save before reading a piece it does not have", async () => {
+  let saving = true;
+  const view = piecesMonitor({
+    async read(_revision, count) {
+      if (count > 1 && saving) throw Error("The picture is being checked");
+      return count === 1 ? pieceLayout : { ...pieceLayout, tag: nextTag };
+    },
+  });
+  await view.turn(4, pieceLayout.tag, pieceLayout.items);
+  await view.turn(5, nextTag, [[8, 90, 10, 1]]);
+  for (let i = 0; i < 3; i++) {
+    view.tv.advance(200);
+    await view.settled();
+    assert.equal(view.tv.picture.hidden, false);
+  }
+  assert.equal(view.state(), "ready");
+  saving = false;
+  view.tv.advance(200);
+  await view.settled();
+  const count = view.reads.length;
+  assert.equal(view.reads.at(-1).revision, 5);
+  view.tv.advance(5000);
+  await view.settled();
+  assert.equal(view.reads.length, count);
+  assert.equal(view.tv.picture.hidden, false);
+  view.monitor.dispose();
+});
+
+test("a monitor reads a dragged map once it rests, or now and then", async () => {
+  let count = 0;
+  const view = piecesMonitor({
+    read: async (revision) => ({
+      ...pieceLayout,
+      tag: "tag-" + revision,
+      base: "map-" + revision,
+    }),
+  });
+  const step = async (revision) => {
+    const drag = { base: "map-" + revision, cameraOnly: true };
+    await view.turn(
+      revision,
+      "tag-" + revision,
+      pieceLayout.items,
+      revision,
+      drag,
+    );
+  };
+  await step(4);
+  view.tv.advance(1000);
+  // One move of the map is read at once.
+  await step(5);
+  assert.equal(view.reads.length, 2);
+  view.tv.advance(1000);
+  for (let revision = 6; revision < 40; revision++) {
+    await step(revision);
+    view.tv.advance(50);
+    await view.settled();
+    assert.equal(view.tv.picture.hidden, false);
+  }
+  // Far fewer than one for each step, but the picture never gets old.
+  count = view.reads.length;
+  assert.ok(count > 3 && count < 10, String(count));
+  for (let i = 0; i < 4; i++) {
+    view.tv.advance(200);
+    await view.settled();
+  }
+  assert.equal(view.reads.at(-1).revision, 39);
+  assert.ok(view.reads.length <= count + 2);
+  assert.equal(view.state(), "ready");
+  view.monitor.dispose();
+});
+
+test("a monitor keeps the GM's own map until it has the picture of a drag", async () => {
+  const camera = {
+    revision: 4,
+    updating: false,
+    moving: true,
+    projected: true,
+  };
+  let arrives;
+  const view = piecesMonitor({
+    localCamera: () => camera,
+    async read(revision, count) {
+      if (count > 1) await new Promise((resolve) => (arrives = resolve));
+      return {
+        ...pieceLayout,
+        tag: "tag-" + revision,
+        base: "map-" + revision,
+      };
+    },
+  });
+  const step = (revision) =>
+    view.turn(revision, "tag-" + revision, pieceLayout.items, revision, {
+      base: "map-" + revision,
+      cameraOnly: true,
+    });
+  await step(4);
+  assert.equal(view.state(), "ready");
+  for (let revision = 5; revision < 9; revision++) {
+    view.tv.advance(40);
+    await step(revision);
+    assert.equal(view.state(), "loading");
+  }
+  assert.equal(view.reads.length, 1);
+  // The GM lets go. The picture of the last step is read without a pause.
+  camera.moving = false;
+  view.tv.advance(200);
+  await view.settled();
+  assert.equal(view.reads.at(-1).revision, 8);
+  assert.equal(view.state(), "loading");
+  assert.equal(view.tv.picture.hidden, false);
+  arrives();
+  await view.settled();
+  assert.equal(view.state(), "ready");
+  // A turn on the same map is drawn at once, so nothing has to wait.
+  await view.turn(9, nextTag, [[7, 90, 10, 1]], 9, { base: "map-8" });
+  assert.equal(view.state(), "ready");
+  assert.equal(view.reads.length, 2);
+  view.monitor.dispose();
+});
+
+test("a monitor gets only what changed in the picture it shows", async () => {
+  let refuse = false;
+  const view = piecesMonitor({
+    async read(revision, _count, { from }) {
+      const next = {
+        tag: "tag-" + revision,
+        base: "map-" + revision,
+        items: [[7, 80 + revision, 10, 1]],
+      };
+      if (!from) return { ...pieceLayout, ...next };
+      // A piece that this monitor does not have.
+      if (refuse) next.items = [[8, 0, 0, 1]];
+      return { ...next, still: { shift: [], patches: [] } };
+    },
+  });
+  const step = (revision) =>
+    view.turn(
+      revision,
+      "tag-" + revision,
+      [[7, 80 + revision, 10, 1]],
+      revision,
+      {
+        base: "map-" + revision,
+      },
+    );
+  await step(4);
+  const image = view.tv.picture.children[0];
+  await step(5);
+  await step(6);
+  assert.deepEqual(
+    view.reads.map((asset) => asset.from),
+    [undefined, "map-4", "map-5"],
+  );
+  assert.equal(view.tv.picture.children[0], image);
+  assert.equal(view.state(), "ready");
+  // Without a piece it needs, it reads the whole picture instead.
+  refuse = true;
+  await step(7);
+  assert.deepEqual(
+    view.reads.slice(3).map((asset) => asset.from),
+    ["map-6", undefined],
+  );
+  assert.equal(view.state(), "ready");
+  assert.equal(view.tv.picture.hidden, false);
+  refuse = false;
+  await step(8);
+  assert.equal(view.reads.at(-1).from, "map-7");
+  assert.equal(view.state(), "ready");
+  view.monitor.dispose();
+});
+
+test("the next turn brings back a monitor that lost its picture", async () => {
+  const view = piecesMonitor({
+    async read(revision) {
+      if (revision === 4) throw Error("Unavailable");
+      return { ...pieceLayout, tag: nextTag };
+    },
+  });
+  await view.turn(4, pieceLayout.tag, pieceLayout.items);
+  assert.equal(view.state(), "unavailable");
+  await view.turn(5, nextTag, pieceLayout.items);
+  assert.equal(view.state(), "ready");
+  assert.equal(view.tv.picture.hidden, false);
+  view.monitor.dispose();
+});
+
+test("a monitor that cannot draw pieces reads a new picture for each turn", async () => {
+  const view = piecesMonitor({ supported: false, read: async () => undefined });
+  await view.turn(4, pieceLayout.tag, pieceLayout.items);
+  await view.turn(5, nextTag, [[7, 90, 10, 1]]);
+  assert.deepEqual(view.reads, [
+    { frame: picture.frame, revision: 4 },
+    { frame: picture.frame, revision: 5 },
+  ]);
+  assert.equal(view.state(), "ready");
+  view.monitor.dispose();
+});
+
 test("visual sequence and paint receipts fit the installed and browser 1 KiB poll limit alongside media", async () => {
   const tv = television(true, false, undefined, {
     Audio: class {},
@@ -1043,6 +1467,7 @@ test("visual sequence and paint receipts fit the installed and browser 1 KiB pol
     visualFailed: [seq],
     ack: seq,
     pointerSeq: seq,
+    pieces: pieceLayout.tag,
     dimensions: [32768, 32768],
     soundTest: { ...body.soundTest, revision: seq, status: "interrupted" },
     playback: {
@@ -2576,6 +3001,94 @@ test("each TV keeps its assigned number through pairing and blanking, never over
   assert.equal(tv.screenName.textContent, "");
   await tv.pair(2);
   assert.equal(tv.heading.textContent, "Screen 2");
+});
+
+test("a TV offers Join while the GM is ready, and joins without the code", async () => {
+  const tv = television();
+  assert.equal(tv.ask.hidden, true);
+  let focused;
+  tv.ask.focus = () => (focused = "join");
+  tv.code.focus = () => (focused = "code");
+  // Nothing is offered until the GM opens the connection, or by a host
+  // that speaks another version.
+  for (const reply of [
+    { playbackRevision: 3 },
+    { playbackRevision: 3, joinable: false },
+    { playbackRevision: 2, joinable: true },
+  ]) {
+    await tv.lookups.at(-1).respond(reply);
+    assert.equal(tv.ask.hidden, true);
+    tv.advance(2000);
+  }
+  assert.equal(focused, undefined);
+  await tv.lookups.at(-1).respond({ playbackRevision: 3, joinable: true });
+  assert.equal(tv.ask.hidden, false);
+  assert.equal(focused, "join");
+  assert.match(tv.joinHint.textContent, /Press Join, or enter the room code/);
+
+  // The GM can close it again, and the TV can lose the network.
+  tv.advance(2000);
+  await tv.lookups.at(-1).fail();
+  assert.equal(tv.ask.hidden, true);
+  assert.equal(tv.error.hidden, true);
+  tv.advance(2000);
+  await tv.lookups.at(-1).respond({ playbackRevision: 3, joinable: true });
+
+  const looked = tv.lookups.length;
+  tv.ask.dispatchEvent(new Event("click"));
+  assert.equal(tv.ask.hidden, true);
+  await tv.calls.at(-1).respond({ playbackRevision: 3, joinable: true });
+  const pair = tv.calls.at(-1);
+  assert.equal(pair.url, "/api/screen/v3/pair");
+  assert.deepEqual(pair.body, {});
+  await pair.respond({ token: "tv-only", phrase: "Golden oak", target: 1 });
+  assert.equal(tv.phrase.textContent, "Golden oak");
+  await tv.receive({ state: "blank", revision: 1 });
+  tv.advance(6000);
+  assert.equal(tv.lookups.length, looked, "a connected TV keeps looking");
+
+  // Back at the form, it looks again.
+  await tv.receive({ state: "closed", revision: 2, reason: "Bye." });
+  assert.equal(tv.error.textContent, "Bye.");
+  assert.equal(tv.lookups.length, looked + 1);
+  tv.stop();
+  assert.equal(tv.lookups.at(-1).signal.aborted, true);
+  tv.advance(20000);
+  assert.equal(tv.lookups.length, looked + 1);
+});
+
+test("Join appearing leaves a code that is being typed alone", async () => {
+  const tv = television();
+  let focused = false;
+  tv.ask.focus = () => (focused = true);
+  tv.code.value = "00";
+  await tv.lookups.at(-1).respond({ playbackRevision: 3, joinable: true });
+  assert.equal(tv.ask.hidden, false);
+  assert.equal(focused, false);
+  assert.equal(tv.code.value, "00");
+});
+
+test("a table chosen in the app is asked at once, or waits for the GM", async () => {
+  const ready = television(false, false, undefined, undefined, true);
+  assert.equal(ready.lookups.length, 0);
+  await ready.calls.at(-1).respond({ playbackRevision: 3, joinable: true });
+  assert.deepEqual(ready.calls.at(-1).body, {});
+  assert.equal(ready.calls.at(-1).url, "/api/screen/v3/pair");
+  ready.stop();
+
+  const early = television(false, false, undefined, undefined, true);
+  await early.calls.at(-1).respond({ playbackRevision: 3, joinable: false });
+  assert.equal(early.calls.length, 1, "no request before the GM is ready");
+  assert.equal(early.join.hidden, false);
+  assert.equal(early.error.hidden, true);
+  await early.lookups.at(-1).respond({ playbackRevision: 3, joinable: true });
+  assert.equal(early.ask.hidden, false);
+
+  // Pressing it a moment too late does say why.
+  early.ask.dispatchEvent(new Event("click"));
+  await early.calls.at(-1).respond({ playbackRevision: 3, joinable: false });
+  assert.match(early.error.textContent, /isn’t connecting a screen/);
+  early.stop();
 });
 
 test("a TV cannot be paired as the All screens target", async () => {

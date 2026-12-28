@@ -7,6 +7,9 @@ import { act, Children, createElement, StrictMode } from "react";
 import { loadModule } from "./load-module.mjs";
 import { find, mount } from "./react-probe.mjs";
 
+globalThis.HTMLElement ??= class {};
+globalThis.customElements ??= { define() {}, get() {} };
+
 // Mirror the current host's two list responses in editing tests.
 function mockSceneHost(reply, options) {
   mockIPC(async (name, args) => {

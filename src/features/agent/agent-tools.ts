@@ -11,15 +11,27 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 
+import { addGmText, gmTextRefusal } from "@/features/bible/gm-text";
+import {
+  heldBack,
+  incomingRelations,
+  inverseSentence,
+  readRelations,
+  relationTarget,
+  sentence,
+} from "@/features/bible/relation-model";
 import { rulesOf } from "@/features/templates/rulesets";
+import { holdsSecret, readSecret } from "@/features/secrets/secret-model";
 import { sheetPatch } from "@/lib/sheet-edits.js";
 import { storage } from "@/lib/tauri";
 import {
+  CREATABLE_KINDS,
   ELEMENT_KINDS,
   RESERVED_ELEMENT_KEYS,
   characterRoleOf,
   elementHref,
   extraOf,
+  type Element,
   type ElementSummary,
 } from "@/lib/types";
 import { flushOpenEditors, useCampaignStore } from "@/stores/campaign-store";
@@ -34,6 +46,8 @@ export interface AgentTool {
 
 const KIND_IDS = ELEMENT_KINDS.map((k) => k.id);
 const KIND_ENUM = z.enum(KIND_IDS as [string, ...string[]]);
+const NEW_KIND_IDS = CREATABLE_KINDS.map((k) => k.id);
+const NEW_KIND_ENUM = z.enum(NEW_KIND_IDS as [string, ...string[]]);
 
 function invalid(error: z.ZodError): string {
   return `INVALID_INPUT: ${error.issues
@@ -64,6 +78,39 @@ function summaryLine(e: ElementSummary): string {
   if (e.tags.length) extras.push(`tags: ${e.tags.join(", ")}`);
   const tail = extras.length ? ` (${extras.join(" · ")})` : "";
   return `- ${e.type} · ${e.name} · id ${e.id}${tail}`;
+}
+
+/** The key only the GM's Relations section writes. */
+const RELATIONS = "relations";
+const GM_RELATIONS =
+  "INVALID_INPUT: Only the GM can add, change or share relations. Suggest them in your reply and point to the Relations section under the page's text.";
+
+/** One page's relations in both directions, each marked private or shared. */
+function relationLines(page: Element, all: ElementSummary[]): string[] {
+  const { trash } = useCampaignStore.getState();
+  const byId = new Map(all.map((e) => [e.id, e]));
+  const access = (shared: boolean, held: string | null) =>
+    shared ? (held ?? "shared with players") : "private, GM only";
+  const { rows, unreadable } = readRelations(page);
+  const lines = rows.map((relation) => {
+    const target = relationTarget(relation, page.id, byId, trash);
+    const name =
+      target.state === "open"
+        ? `${target.page.name} (${elementHref(target.page.id)})`
+        : target.state === "deleted"
+          ? `${target.name} (recently deleted)`
+          : "a missing page";
+    return `- ${sentence(page.name, relation.label, name)} [${access(relation.shared, heldBack(relation, page, target))}]`;
+  });
+  for (const { source, relation } of incomingRelations(all, page.id)) {
+    const name = `${source.name} (${elementHref(source.id)})`;
+    const held = heldBack(relation, source, { state: "open", page }, "target");
+    lines.push(
+      `- ${inverseSentence(relation, name, page.name)} [${access(relation.shared, held)}]`,
+    );
+  }
+  if (unreadable) lines.push(`- ${unreadable} could not be read`);
+  return lines;
 }
 
 function nameOf(id: string): string {
@@ -166,7 +213,7 @@ const readElement: AgentTool = {
   definition: {
     name: "read_element",
     description:
-      "Read one element in full: its kind, name, tags, kind-specific fields (a session's beats, a map's pins, a session's arc...) and its Markdown body. Links inside the body look like [Name](cf://element/<id>).",
+      "Read one element in full: its kind, name, tags, kind-specific fields (a session's beats, a map's pins, a session's arc...), its relations to other pages, each marked private or shared, and its Markdown body. Links inside the body look like [Name](cf://element/<id>).",
     input_schema: {
       type: "object",
       properties: {
@@ -181,7 +228,9 @@ const readElement: AgentTool = {
     if (!parsed.success) return invalid(parsed.error);
     const e = await storage.readElement(parsed.data.id);
     const fields = kindFields(e);
+    delete fields[RELATIONS];
     const all = useCampaignStore.getState().elements;
+    const relations = relationLines(e, all);
     const linksTo = e.links
       .map((id) => all.find((x) => x.id === id))
       .filter((x): x is ElementSummary => Boolean(x))
@@ -201,6 +250,7 @@ const readElement: AgentTool = {
         : null,
       linksTo.length ? `links to: ${linksTo.join("; ")}` : null,
       linkedFrom.length ? `linked from: ${linkedFrom.join("; ")}` : null,
+      relations.length ? `relations:\n${relations.join("\n")}` : null,
       `updated: ${e.updatedAt}`,
     ]
       .filter(Boolean)
@@ -294,8 +344,23 @@ function changesCharacterControls(fields: z.infer<typeof FieldsSchema>) {
 const GM_ONLY =
   "INVALID_INPUT: Use the character editor for assignment, role and sharing.";
 
+/** A field the model writes here could show a secret to players. */
+const SECRET_FIELDS = new Set(["secret", "shared", "audience", "type"]);
+function changesSecret(
+  secret: boolean,
+  fields: z.infer<typeof FieldsSchema>,
+): boolean {
+  return Object.keys(fields ?? {}).some(
+    (key) => key === "secret" || (secret && SECRET_FIELDS.has(key)),
+  );
+}
+const SECRET_GM_ONLY =
+  "INVALID_INPUT: Only the GM changes who knows a secret, how it can be found and its title for players. Use the secret's own page. You can write its text.";
+const THEORY_BOARD =
+  "INVALID_INPUT: The theory board belongs to the players. Read it, but do not write to it.";
+
 const CreateInput = z.object({
-  kind: KIND_ENUM,
+  kind: NEW_KIND_ENUM,
   name: z.string().min(1).max(200),
   body: z.string().optional(),
   tags: z.array(z.string()).optional(),
@@ -311,7 +376,7 @@ const createElement: AgentTool = {
     input_schema: {
       type: "object",
       properties: {
-        kind: { type: "string", enum: KIND_IDS },
+        kind: { type: "string", enum: NEW_KIND_IDS },
         name: { type: "string" },
         body: { type: "string", description: "Markdown body." },
         tags: { type: "array", items: { type: "string" } },
@@ -329,9 +394,12 @@ const createElement: AgentTool = {
     const parsed = CreateInput.safeParse(raw);
     if (!parsed.success) return invalid(parsed.error);
     const { kind, name, body, tags, fields } = parsed.data;
+    if (fields && Object.hasOwn(fields, "theory")) return THEORY_BOARD;
+    if (fields && Object.hasOwn(fields, RELATIONS)) return GM_RELATIONS;
     if (fields && Object.hasOwn(fields, "sheet")) return REVIEW_SHEET;
     if (kind === "character" && changesCharacterControls(fields))
       return GM_ONLY;
+    if (changesSecret(kind === "secret", fields)) return SECRET_GM_ONLY;
     const created = await storage.createElement(kind, name, fields);
     let final = created;
     if (body !== undefined || tags !== undefined) {
@@ -478,7 +546,7 @@ const updateElement: AgentTool = {
   definition: {
     name: "update_element",
     description:
-      "Change an existing element. Any of: name, tags (replaces the list), body (replaces the whole Markdown body), append (adds Markdown at the end, preferred for notes), fields (merged into the kind-specific fields; set a field to null to remove it). Read the element first so you do not overwrite what the GM wrote. For every character edit, include the version from read_element as baseVersion and leave role, ownership and sharing to the GM. To change a 5e character sheet, supply only id, baseVersion from read_element, and fields.sheet with the individual values to change. Use the sheet editor for lists.",
+      "Change an existing element. Any of: name, tags (replaces the list), body (replaces the whole Markdown body), append (adds Markdown to the GM's own part of the page, outside any Players know section; preferred for notes), fields (merged into the kind-specific fields; set a field to null to remove it). Read the element first so you do not overwrite what the GM wrote. For every character edit, include the version from read_element as baseVersion and leave role, ownership and sharing to the GM. To change a 5e character sheet, supply only id, baseVersion from read_element, and fields.sheet with the individual values to change. Use the sheet editor for lists.",
     input_schema: {
       type: "object",
       properties: {
@@ -493,7 +561,8 @@ const updateElement: AgentTool = {
         body: { type: "string", description: "New Markdown body (replaces)." },
         append: {
           type: "string",
-          description: "Markdown to add at the end of the body.",
+          description:
+            "Markdown to add to the GM's notes. It goes above a Players know section that ends the page, else at the end. A shared page without that section is refused.",
         },
         fields: {
           type: "object",
@@ -509,44 +578,61 @@ const updateElement: AgentTool = {
     const parsed = UpdateInput.safeParse(raw);
     if (!parsed.success) return invalid(parsed.error);
     const { id, name, tags, body, append, fields } = parsed.data;
+    if (fields && Object.hasOwn(fields, "theory")) return THEORY_BOARD;
+    if (fields && Object.hasOwn(fields, RELATIONS)) return GM_RELATIONS;
     if (fields && Object.hasOwn(fields, "sheet"))
       return updateSheet(parsed.data);
-    const existing = await storage.readElement(id);
-    if (existing.type === "character") {
-      if (changesCharacterControls(fields)) return GM_ONLY;
-      if (!parsed.data.baseVersion)
-        return "INVALID_INPUT: Read the character first and send its version as baseVersion.";
-    }
-    if (
-      parsed.data.baseVersion !== undefined &&
-      parsed.data.baseVersion !== existing.version
-    )
-      return "CONFLICT: Read the latest element and review changed values with the GM.";
-
-    const nextBody =
-      body !== undefined
-        ? body
-        : append !== undefined
-          ? `${existing.body.trimEnd()}\n\n${append.trim()}\n`
-          : existing.body;
-    const extra: Record<string, unknown> = { ...extraOf(existing) };
-    for (const [k, v] of Object.entries(fields ?? {})) {
-      if (v === null || v === undefined) delete extra[k];
-      else extra[k] = v;
-    }
-
-    const saved = await storage.saveElement({
-      id,
-      baseVersion: existing.version,
-      name: name ?? existing.name,
-      tags: tags ?? existing.tags,
-      body: nextBody,
-      extra,
-    });
-
     const store = useCampaignStore.getState();
+    // The open editor saves what the GM typed before the page is read, so
+    // this change starts from it and neither text replaces the other.
+    const saved = await store.writeOutsideEditor(id, async () => {
+      const existing = await storage.readElement(id);
+      if (existing.type === "theory" || Object.hasOwn(existing, "theory"))
+        return THEORY_BOARD;
+      if (changesSecret(holdsSecret(existing), fields)) return SECRET_GM_ONLY;
+      // Text players already have goes to them as soon as it is saved.
+      if (
+        (body !== undefined || append !== undefined) &&
+        readSecret(existing).learned.some((entry) => entry.sent)
+      )
+        return "INVALID_INPUT: Players already have this secret's page, so a change to its text could reach them at once. Suggest the wording and let the GM make the change.";
+      if (existing.type === "character") {
+        if (changesCharacterControls(fields)) return GM_ONLY;
+        if (!parsed.data.baseVersion)
+          return "INVALID_INPUT: Read the character first and send its version as baseVersion.";
+      }
+      if (
+        parsed.data.baseVersion !== undefined &&
+        parsed.data.baseVersion !== existing.version
+      )
+        return "CONFLICT: Read the latest element and review changed values with the GM.";
+
+      let nextBody = body ?? existing.body;
+      if (append !== undefined) {
+        // A note is the GM's own: it goes above the players' section, and
+        // never onto a page players read in full.
+        const placed = addGmText(existing, append);
+        if ("refused" in placed)
+          return `INVALID_INPUT: ${gmTextRefusal(existing.name, placed.refused)} An appended note would reach players at once, so nothing was changed. Suggest the wording and let the GM place it.`;
+        nextBody = placed.body;
+      }
+      const extra: Record<string, unknown> = { ...extraOf(existing) };
+      for (const [k, v] of Object.entries(fields ?? {})) {
+        if (v === null || v === undefined) delete extra[k];
+        else extra[k] = v;
+      }
+
+      return storage.saveElement({
+        id,
+        baseVersion: existing.version,
+        name: name ?? existing.name,
+        tags: tags ?? existing.tags,
+        body: nextBody,
+        extra,
+      });
+    });
+    if (typeof saved === "string") return saved;
     await store.refreshElements();
-    await store.reloadElement(id);
 
     const changed = [
       name !== undefined ? "name" : null,

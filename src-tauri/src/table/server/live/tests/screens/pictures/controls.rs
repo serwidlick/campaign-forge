@@ -12,8 +12,7 @@ async fn controls_continue_a_confirmed_show_and_bind_its_private_review() {
     scene["items"][0]["progress"] = json!({"value":2, "total":6});
     scene["items"][1]["kind"] = json!("text");
     scene["items"][1]["text"] = json!("The beacon is lit");
-    let (show, _) = review(&table, &scene, 1).await;
-    command(host, show).await.unwrap();
+    present(&table, &scene, 1).await;
     let original = paint(&table, 1, &tv).await;
     let edit = command(host, json!({"action":"editLive","sceneControls":true}))
         .await
@@ -69,11 +68,7 @@ async fn controls_continue_a_confirmed_show_and_bind_its_private_review() {
 async fn date_layers_follow_checked_local_and_joined_edits_without_replacing_the_show() {
     let table = plain_table().await;
     let host = &table.served;
-    let tv = pair_display(host, &table.http, &table.origin).await;
-    let other = pending_display(&table, 2).await;
-    command(host, json!({"action":"allow","target":2}))
-        .await
-        .unwrap();
+    let (tv, other) = two_displays(&table).await;
     poll_media(&table, &tv, None).await;
     poll_media(&table, &other, None).await;
     let gm = table.seat("Calendar editor").await;
@@ -116,8 +111,7 @@ async fn date_layers_follow_checked_local_and_joined_edits_without_replacing_the
         preview["preview"]["reviewRequired"], true,
         "a formerly private event needs review"
     );
-    let (show, _) = review(&table, &scene, 1).await;
-    command(host, show).await.unwrap();
+    present(&table, &scene, 1).await;
     paint(&table, 1, &tv).await;
     let (other_show, _) = review(&table, &sample(), 2).await;
     command(host, other_show).await.unwrap();
@@ -218,8 +212,7 @@ async fn renaming_a_displayed_event_never_approves_a_new_countdown_label() {
     layer["kind"] = json!("date");
     layer["text"] = Value::Null;
     layer["sourceId"] = json!(event.meta.id);
-    let (show, _) = review(&table, &scene, 1).await;
-    command(host, show).await.unwrap();
+    present(&table, &scene, 1).await;
     let before = paint(&table, 1, &tv).await;
     event.meta.name = "Ferry ambush".into();
     let saved = encounter_save::save(&table, &gm.token, event).await;
@@ -372,8 +365,7 @@ async fn running_turn_board_can_lose_all_labels_but_new_presentations_still_requ
     let mut encounter = encounter_save::save(&table, &gm.token, encounter).await;
     let id = encounter.meta.id.clone();
     scene["items"][0]["kind"] = json!("initiative");
-    let (show, _) = review(&table, &scene, 1).await;
-    command(host, show).await.unwrap();
+    present(&table, &scene, 1).await;
     paint(&table, 1, &tv).await;
     let status = || command(host, json!({"action":"status"}));
     let shown = status().await.unwrap();
@@ -413,11 +405,7 @@ fn step(edit: &Value, scene: &Value, index: usize, kind: &str) -> Value {
 async fn steps_follow_only_the_confirmed_show_and_leave_authored_sources_untouched() {
     let table = plain_table().await;
     let host = &table.served;
-    let first = pair_display(host, &table.http, &table.origin).await;
-    let second = pending_display(&table, 2).await;
-    command(host, json!({"action":"allow","target":2}))
-        .await
-        .unwrap();
+    let (first, second) = two_displays(&table).await;
     poll_media(&table, &first, None).await;
     poll_media(&table, &second, None).await;
     let gm = table.seat("Author").await;
@@ -462,8 +450,7 @@ async fn steps_follow_only_the_confirmed_show_and_leave_authored_sources_untouch
     });
     let date = layout["items"][2]["id"].as_str().unwrap();
     for target in [1, 2] {
-        let (show, _) = review(&table, &layout, target).await;
-        command(host, show).await.unwrap();
+        present(&table, &layout, target).await;
     }
     let (_, untouched) = tokio::join!(paint(&table, 1, &first), paint(&table, 2, &second));
     let edit = || command(host, json!({"action":"editLive","sceneControls":true}));
@@ -561,8 +548,7 @@ async fn steps_follow_only_the_confirmed_show_and_leave_authored_sources_untouch
             .await
             .is_err()
     );
-    let (show, _) = review(&table, &layout, 1).await;
-    command(host, show).await.unwrap();
+    present(&table, &layout, 1).await;
     paint(&table, 1, &first).await;
     let restarted = edit().await.unwrap();
     assert_eq!(restarted["dateLabels"][date], "2 Frost 2");
@@ -605,8 +591,7 @@ async fn temporary_turn_checks_the_exact_source_and_only_announces_a_new_public_
         "id":Uuid::new_v4().to_string(),"name":"Turn","cueEvent":"turn",
         "kind":"edge","icon":"star","durationMs":4000,"color":"#aa5500"
     }]);
-    let (show, _) = review(&table, &layout, 1).await;
-    command(host, show).await.unwrap();
+    present(&table, &layout, 1).await;
     let first = poll(Value::Null, 0).await;
     poll(first["revision"].clone(), 0).await;
     let edit = || command(host, json!({"action":"editLive","sceneControls":true}));

@@ -14,6 +14,12 @@ export const SIDES = Object.freeze(["left", "top", "right", "bottom"]);
 /** On the left edge, a third of the way down, clear of most top bars. */
 export const DEFAULT_SPOT = Object.freeze({ side: "left", t: 0.3 });
 
+/** On a phone a column would take a fifth of the width: a row at the bottom. */
+export const DEFAULT_SPOT_NARROW = Object.freeze({ side: "bottom", t: 0.5 });
+
+/** Windows as narrow as a phone held upright. */
+export const NARROW = "(max-width: 480px)";
+
 export function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }

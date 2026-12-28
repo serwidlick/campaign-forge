@@ -28,6 +28,19 @@ export const isMobile: boolean =
   import.meta.env.TAURI_ENV_PLATFORM === "android" ||
   import.meta.env.TAURI_ENV_PLATFORM === "ios";
 
+/**
+ * The mobile build running on an Android TV or Google TV: no touch, a D-pad
+ * remote, and a screen read from across the room. Unlike `isMobile` this is
+ * only known on the device, so `MainActivity.kt` marks the WebView's user
+ * agent before the first page load. A dev server also takes `?tv` in the
+ * address, to try the TV layout in a desktop browser.
+ */
+export const isTv: boolean =
+  isMobile &&
+  typeof navigator !== "undefined" &&
+  (/\bCampaignForgeTV\b/.test(navigator.userAgent) ||
+    (import.meta.env.DEV && new URLSearchParams(location.search).has("tv")));
+
 /** Opens a link in the user's browser (or a new tab, when we are one). */
 export function openExternal(url: string): void {
   if (inTauri) {

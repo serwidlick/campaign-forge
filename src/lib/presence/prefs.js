@@ -4,7 +4,7 @@
  * tolerates storage being missing, blocked or full.
  */
 
-import { DEFAULT_SPOT, SIDES } from "./dock.js";
+import { DEFAULT_SPOT, DEFAULT_SPOT_NARROW, NARROW, SIDES } from "./dock.js";
 
 const DOCK_KEY = "cf.presence.dock";
 const HIDDEN_KEY = "cf.presence.hidden";
@@ -17,7 +17,7 @@ function storage() {
   }
 }
 
-/** The saved edge and place along it, or the default. */
+/** The saved edge and place along it, or the default for this window. */
 export function readDock() {
   try {
     const spot = JSON.parse(storage()?.getItem(DOCK_KEY) ?? "null");
@@ -33,7 +33,8 @@ export function readDock() {
   } catch {
     /* unreadable, or something else wrote there */
   }
-  return { ...DEFAULT_SPOT };
+  const narrow = globalThis.matchMedia?.(NARROW).matches;
+  return { ...(narrow ? DEFAULT_SPOT_NARROW : DEFAULT_SPOT) };
 }
 
 export function writeDock(spot) {

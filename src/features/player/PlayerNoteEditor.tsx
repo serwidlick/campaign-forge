@@ -205,7 +205,11 @@ export function PlayerNoteEditor({
               size="sm"
               autoFocus
               onClick={() => void handleDelete()}
-              onKeyDown={(e) => e.key === "Escape" && setConfirming(false)}
+              onKeyDown={(e) => {
+                if (e.key !== "Escape") return;
+                e.preventDefault();
+                setConfirming(false);
+              }}
             >
               Delete
             </Button>

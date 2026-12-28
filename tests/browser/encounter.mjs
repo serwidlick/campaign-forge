@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { mount } from "./harness.mjs";
 
 export async function checkEncounter(page, modules) {
-  await mount(page, "tests/browser/encounter-fixture.jsx", modules);
+  // The panel lists the secrets its combatants can reveal, and their pages
+  // can link out. The scene mocks open nothing.
+  await mount(page, "tests/browser/encounter-fixture.jsx", {
+    ...modules,
+    "@/lib/platform": `${modules["@/lib/platform"]};
+      export const openExternal=()=>{};`,
+  });
   await page.setViewportSize({ width: 920, height: 800 });
   await page.goto("http://127.0.0.1/");
   const show = (name) =>
@@ -48,6 +54,29 @@ export async function checkEncounter(page, modules) {
   await label("Sailor").fill("Harbour master");
   assert.equal(await show("Sailor").isChecked(), false);
   assert.deepEqual(await readSaved(), beforeAlias);
+  // One button ticks everyone. The alias typed above goes out with it, and a
+  // restricted combatant stays as it was.
+  const all = page.getByRole("button", { name: "Show all on screen" });
+  await all.click();
+  const everyone = await readSaved();
+  assert.deepEqual(
+    everyone.combatants.map((c) => [c.name, c.showOnScreen, c.screenName]),
+    [
+      ["Count", true, "Masked rider"],
+      ["Guard", true, "Gatekeeper"],
+      ["Scout", false, ""],
+      ["Sailor", true, "Harbour master"],
+    ],
+  );
+  assert.ok(await all.isDisabled());
+  // A disguise keeps the portrait of the page behind it off the TV.
+  const masked = page.getByText(/The portrait stays off the TV/);
+  await masked.waitFor();
+  await label("Count").fill("Count 2");
+  assert.equal(await masked.count(), 0);
+  await show("Count").uncheck();
+  await show("Sailor").uncheck();
+  assert.equal(await label("Sailor").inputValue(), "Harbour master");
   await label("Sailor").press("Tab");
   assert.ok(
     await show("Sailor").evaluate((box) => box === document.activeElement),

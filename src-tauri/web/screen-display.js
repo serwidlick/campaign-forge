@@ -1,4 +1,5 @@
 import { createVisualCues } from "./screen-cues.js";
+import { openPieces, piecesIn, supportsPieces } from "./screen-pieces.js";
 import { createPlayback, fitViewport } from "./screen-playback.js";
 
 // The TV, GM monitor and draft all paint in CSS pixels of a display viewport.
@@ -440,6 +441,9 @@ export function createDisplay(window, post, allowed, observer, readImage) {
   let interval = 0,
     jitter = 0;
   let visibleImage = null;
+  // Pictures drawn from pieces, by the canvas that shows each of them.
+  const stages = new WeakMap();
+  let usesPieces = supportsPieces(window);
 
   // A queued tick retains both decoded images and the drawing surface,
   // even if a hidden display won't run another animation frame for hours.
@@ -639,6 +643,7 @@ export function createDisplay(window, post, allowed, observer, readImage) {
   }
 
   function present(image, hint, previousRevision) {
+    stages.get(visibleImage)?.settle();
     const now = performance.now();
     const gap = now - lastFrame;
     lastFrame = now;
@@ -693,11 +698,24 @@ export function createDisplay(window, post, allowed, observer, readImage) {
     if (blob.type !== "image/png" || !blob.size || blob.size > 10 * 1024 * 1024)
       throw new Error("Invalid picture");
     image.alt = "";
-    pendingUrl = URL.createObjectURL(blob);
-    image.src = pendingUrl;
+    const url = (pendingUrl = URL.createObjectURL(blob));
+    image.src = url;
     await image.decode();
-
-    return image;
+    if (!usesPieces) return image;
+    try {
+      const layout = await piecesIn(blob);
+      if (!layout) return image;
+      const stage = await openPieces(window, image, layout, canAnimate);
+      stages.set(stage.canvas, stage);
+      if (pendingUrl === url) cancel();
+      return stage.canvas;
+    } catch {
+      // Ask for ordinary pictures from now on. This one is not at fault.
+      usesPieces = false;
+      throw Object.assign(new Error("Cannot draw this picture in pieces"), {
+        retry: true,
+      });
+    }
   }
 
   // A still video fallback replaces only the backdrop. Keep the public
@@ -723,6 +741,7 @@ export function createDisplay(window, post, allowed, observer, readImage) {
     picture.hidden = view !== "picture";
     if (picture.hidden) countdowns.clear();
     if (picture.hidden && visibleImage) {
+      stages.get(visibleImage)?.settle();
       visuals.clear();
       clearBackdrop();
       stopTween();
@@ -808,6 +827,26 @@ export function createDisplay(window, post, allowed, observer, readImage) {
     supportsFade,
     get image() {
       return visibleImage;
+    },
+    /** Which pieces are on the screen. Undefined if it cannot draw them. */
+    get pieces() {
+      if (usesPieces) return stages.get(visibleImage)?.tag ?? "";
+    },
+    /** The name of the still picture under them, as the host gave it. */
+    get base() {
+      return stages.get(visibleImage)?.base;
+    },
+    /** The number of the still picture under them. */
+    get still() {
+      if (usesPieces) return stages.get(visibleImage)?.still ?? 0;
+    },
+    /** False when the whole picture is needed again. */
+    async receivePieces(next) {
+      try {
+        return !!(await stages.get(visibleImage)?.receive(next));
+      } catch {
+        return false;
+      }
     },
     get painted() {
       return !tween || tween.painted;

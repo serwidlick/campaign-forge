@@ -114,7 +114,19 @@ async fn sheet_patch_requires_current_version_and_visible_owner() {
         .await
         .unwrap();
     let saved = campaign.read_element(id).unwrap();
-    assert_eq!(updated.version, saved.version);
+    // Players get a version of their own copy, never the file's.
+    assert_ne!(updated.version, saved.version);
+    let read: Element = table
+        .http
+        .get(format!("{}/api/elements/{id}", table.origin))
+        .bearer_auth(&owner.token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(updated.version, read.version);
     assert!(updated.body.contains("A guide"));
     assert!(!updated.body.contains("Private notes"));
     assert_eq!(saved.body, page.body);

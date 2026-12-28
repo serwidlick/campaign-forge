@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { deferredPanel } from "@/components/deferred-panel";
+import { CaptureBar } from "@/features/capture/CaptureBar";
 import { WelcomeScreen } from "@/features/campaign/WelcomeScreen";
 import { InstalledScreen } from "@/features/table/InstalledScreen";
 import {
@@ -8,13 +9,17 @@ import {
   PlayerWelcomeScreen,
 } from "@/features/table/PlayerWelcomeScreen";
 import { PresenceBar } from "@/features/table/PresenceBar";
+import type { ScreenTable } from "@/features/table/ScreenLobby";
+import { PauseNotice } from "@/features/safety/PauseNotice";
+import { TvWelcomeScreen } from "@/features/table/TvWelcomeScreen";
 import { WebJoinScreen } from "@/features/table/WebJoinScreen";
 import { UpdateBanner } from "@/features/updates/UpdateBanner";
-import { inTauri, isMobile } from "@/lib/platform";
+import { inTauri, isMobile, isTv } from "@/lib/platform";
 import { storage } from "@/lib/tauri";
 import { handleWindowClose } from "@/lib/window-close";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCampaignStore } from "@/stores/campaign-store";
+import { useCaptureStore } from "@/stores/capture-store";
 import { useTableStore } from "@/stores/table-store";
 
 const BibleScreen = deferredPanel(() =>
@@ -32,7 +37,8 @@ export default function App() {
   const restore = useCampaignStore((s) => s.restore);
   const session = useTableStore((s) => s.session);
   const restoreTable = useTableStore((s) => s.restore);
-  const [asScreen, setAsScreen] = useState(false);
+  // True for the screen lobby; a table when one was already chosen (on a TV).
+  const [asScreen, setAsScreen] = useState<ScreenTable | boolean>(false);
 
   // On a hot reload the Rust side may still have a campaign open or a table
   // joined; pick them up. The table first: a GM's device shows the hosted
@@ -54,16 +60,22 @@ export default function App() {
   // Google Drive...), another program, a player at the table, or, for a GM
   // at someone's table, anything that changed on the hosting machine.
   useEffect(() => {
-    const unlisten = storage.onFilesChanged(
-      (changes) => void useCampaignStore.getState().applyDiskChanges(changes),
-    );
+    const unlisten = storage.onFilesChanged((changes) => {
+      useCaptureStore.getState().filesChanged(changes);
+      void useCampaignStore.getState().applyDiskChanges(changes);
+    });
     return () => void unlisten.then((stop) => stop());
   }, []);
 
   // A display has no seat, presence indicators or update banners.
   if (asScreen) {
     if (!session && !campaign)
-      return <InstalledScreen onExit={() => setAsScreen(false)} />;
+      return (
+        <InstalledScreen
+          table={asScreen === true ? undefined : asScreen}
+          onExit={() => setAsScreen(false)}
+        />
+      );
     // A slow restore took over. Don't reopen the TV when that campaign closes.
     setAsScreen(false);
   }
@@ -74,6 +86,10 @@ export default function App() {
     screen = isMobile ? <GmOnPhoneScreen /> : <RemoteGmScreen />;
   } else if (session) {
     screen = <TableScreen />;
+  } else if (isTv) {
+    screen = (
+      <TvWelcomeScreen onShowTable={setAsScreen} onEnterAddress={joinScreen} />
+    );
   } else if (isMobile) {
     screen = <PlayerWelcomeScreen onJoinScreen={joinScreen} />;
   } else if (campaign) {
@@ -92,7 +108,9 @@ export default function App() {
       >
         {!isMobile && <UpdateBanner />}
         <div className="min-h-0 flex-1">{screen}</div>
+        <CaptureBar />
       </div>
+      <PauseNotice />
     </PresenceBar>
   );
 }

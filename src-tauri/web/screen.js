@@ -2,9 +2,13 @@ import { createDisplay } from "./screen-display.js";
 import { playbackRevision } from "./playback-revision.js";
 import { createSoundTest } from "./screen-sound.js";
 
+const notOpen =
+  "The GM isn’t connecting a screen right now. Ask them to choose Connect a screen.";
+
 // The browser and installed app share pairing, screen leases and paint receipts.
 // In the app, use only the local display document and the native screen transport.
-export function startScreen(window, send, onView) {
+// `ask` is for a table already chosen in the app: ask to join it at once.
+export function startScreen(window, send, onView, ask = false) {
   const { document, navigator, performance, Image, URL, AbortController } =
     window;
   const lifetime = new AbortController();
@@ -13,6 +17,7 @@ export function startScreen(window, send, onView) {
   }
   const byId = (id) => document.getElementById(id);
   const code = byId("code");
+  const joinButton = byId("ask");
   let leaseUntil = 0;
   const display = createDisplay(
     window,
@@ -30,6 +35,8 @@ export function startScreen(window, send, onView) {
   let request = null;
   let timeout, lease, receiptFrame;
   let currentView;
+  let lookup = null;
+  let nextLookup;
 
   function show(view) {
     // Live frames only change the pixels. Leave the surrounding UI alone.
@@ -46,6 +53,55 @@ export function startScreen(window, send, onView) {
     }
     byId("screenName").textContent =
       view === "idle" ? session.label + " connected" : "";
+    lookForGm();
+  }
+
+  function offerJoin(open) {
+    if (joinButton.hidden === !open) return;
+    const active = document.activeElement;
+    byId("joinHint").textContent = open
+      ? "The GM is ready to connect a screen. Press Join, or enter the room code."
+      : "Ask the GM to open screen pairing at the table.";
+    joinButton.hidden = !open;
+    if (currentView !== undefined && currentView !== "join") return;
+    // One press of select should be enough on a TV. Leave a code that
+    // somebody has started typing alone.
+    if (!open && active === joinButton) code.focus();
+    else if (
+      open &&
+      !code.value &&
+      (!active || active === code || active === document.body)
+    )
+      joinButton.focus();
+  }
+
+  // While the GM has the connection open, this screen can join without the
+  // code. The GM still compares its phrase before anything is shown here.
+  async function lookForGm() {
+    window.clearTimeout(nextLookup);
+    lookup?.abort();
+    lookup = null;
+    if (currentView !== undefined && currentView !== "join") {
+      offerJoin(false);
+      return;
+    }
+    if (lifetime.signal.aborted || document.hidden) return;
+    const check = (lookup = new AbortController());
+    nextLookup = window.setTimeout(() => check.abort(), requestLimit);
+    let open = false;
+    try {
+      const response = await post("preflight", {}, check.signal);
+      const data = response.ok ? await response.json() : {};
+      open =
+        data.joinable === true && data.playbackRevision === playbackRevision;
+    } catch {
+      // Out of reach for now. The code form says so when it is used.
+    }
+    if (lookup !== check) return;
+    window.clearTimeout(nextLookup);
+    lookup = null;
+    offerJoin(open);
+    nextLookup = window.setTimeout(lookForGm, 2000);
   }
 
   function showStatus(heading, hint, phrase = "", retry = false) {
@@ -219,24 +275,32 @@ export function startScreen(window, send, onView) {
     return request;
   }
 
-  listen(document.querySelector("form"), "submit", async (event) => {
+  listen(document.querySelector("form"), "submit", (event) => {
     event.preventDefault();
-    if (request || session || !/^[0-9]{6}$/.test(code.value)) return;
+    if (/^[0-9]{6}$/.test(code.value)) void connect({ code: code.value });
+  });
+  listen(joinButton, "click", () => void connect({}));
+
+  async function connect(body, closedHint = notOpen) {
+    if (request || session) return;
     playback.unlock();
     const attempt = begin();
     const started = performance.now();
-    const value = code.value;
     code.value = "";
-    showStatus("Connecting…", "Checking the room code.");
+    showStatus(
+      "Connecting…",
+      body.code ? "Checking the room code." : "Asking the GM.",
+    );
     try {
       // Never put a code in a request until the host confirms this protocol.
       const check = await post("preflight", {}, attempt.signal);
-      const revision = check.ok ? (await check.json()).playbackRevision : null;
+      const host = check.ok ? await check.json() : {};
       if (request !== attempt) return;
       if (expired(started)) return interrupted();
-      if (revision !== playbackRevision)
+      if (host.playbackRevision !== playbackRevision)
         return reset("Update the host and display, then reload this screen.");
-      const response = await post("pair", { code: value }, attempt.signal);
+      if (!body.code && host.joinable !== true) return reset(closedHint);
+      const response = await post("pair", body, attempt.signal);
       const data = await response.json();
       if (request !== attempt || expired(started)) {
         // A native pair can complete after the user has already left.
@@ -272,7 +336,7 @@ export function startScreen(window, send, onView) {
     } catch {
       if (request === attempt) interrupted();
     }
-  });
+  }
 
   function waiting() {
     showStatus(
@@ -295,7 +359,12 @@ export function startScreen(window, send, onView) {
     const { token } = session;
     const response =
       inline ??
-      (await post("frame", { frame, revision }, attempt.signal, token));
+      (await post(
+        "frame",
+        { frame, revision, pieces: display.pieces !== undefined || undefined },
+        attempt.signal,
+        token,
+      ));
     if (request !== attempt) return;
     if (response.status === 409) return superseded(response, attempt, started);
     if (!response.ok) throw new Error("Picture unavailable");
@@ -308,7 +377,8 @@ export function startScreen(window, send, onView) {
     try {
       image = await display.decode(blob);
     } catch (error) {
-      if (request === attempt && !expired(started)) session.failed = revision;
+      if (request === attempt && !expired(started) && !error.retry)
+        session.failed = revision;
       throw error;
     }
     if (request !== attempt) return;
@@ -412,6 +482,8 @@ export function startScreen(window, send, onView) {
           inlineFrame: size && !background ? true : undefined,
           motion: size && canAnimate() ? true : undefined,
           pointerSeq: size && !background ? marks.seq : undefined,
+          pieces: size && !background ? display.pieces : undefined,
+          still: size && !background ? display.still : undefined,
           countdownSeq: size ? display.countdowns.seq : undefined,
           ...(size ? visuals.report() : {}),
           tableMarks: size ? true : undefined,
@@ -458,6 +530,23 @@ export function startScreen(window, send, onView) {
       // Sending a paint receipt is insufficient. Wait for a successful poll
       // on that same frame before fetching any of its overlay images.
       if (visible) visuals.approveFrame(session.frame);
+      // A turn or a move on the picture this screen already shows. It never
+      // extends the lease or acknowledges a paint either.
+      if (visible && data.pieces) {
+        const drawn = await display.receivePieces(data.pieces);
+        if (request !== attempt) return;
+        if (expired(started)) return interrupted();
+        if (!drawn) {
+          session.ack = null;
+          poll();
+          return;
+        }
+      }
+      if (data.state === "pieces") {
+        if (!visible) return interrupted();
+        poll();
+        return;
+      }
       if (data.state === "visual") {
         // A visual-only poll has no playback manifest and grants no lease.
         if (visible) visuals.receive(data.visual, receivedAt, true);
@@ -601,7 +690,7 @@ export function startScreen(window, send, onView) {
     if (session || request) interrupted();
   });
   listen(document, "visibilitychange", () => {
-    if (!session && !request) return;
+    if (!session && !request) return void lookForGm();
     if (document.hidden) {
       if (!session || currentView === "status") return interrupted();
       cancel();
@@ -618,9 +707,14 @@ export function startScreen(window, send, onView) {
     poll();
   });
   code.focus();
+  // The app's list also takes a table that is not connecting a screen yet.
+  // Its page then waits for the GM, and nothing has gone wrong.
+  if (ask) void connect({}, "");
+  else void lookForGm();
   return () => {
     if (lifetime.signal.aborted) return;
     lifetime.abort();
+    void lookForGm();
     leave();
     display.dispose();
   };

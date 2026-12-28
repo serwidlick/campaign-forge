@@ -1,6 +1,15 @@
 use super::*;
+mod captures;
+mod chat_plugin;
+mod clocks;
+mod limits;
+mod loose_ends;
+mod safety;
 mod screens;
+mod search;
 mod sheets;
+mod stash;
+mod theories;
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::{Message as Frame, client::IntoClientRequest};
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
@@ -191,18 +200,17 @@ async fn exercise_table(secure: bool) {
         roster: Arc::new(RosterHub::new(Duration::from_secs(60))),
         messages: Arc::new(MessageHub::default()),
         games: Arc::default(),
+        theories: Default::default(),
+        safety: Arc::default(),
+        safety_rounds: Arc::default(),
         rooms: None,
         easy: Arc::default(),
         easy_joins: Arc::default(),
+        searches: Arc::default(),
+        claims: crate::table::server::stash::rate(),
     });
     tokio::spawn(roster::run(served.clone()));
-    let router = Router::new()
-        .merge(screen::routes())
-        .route("/api/join", post(join))
-        .route("/api/live/ticket", post(issue_ticket))
-        .route("/api/live", get(upgrade))
-        .route("/api/elements/{id}/sheet", put(update_sheet))
-        .with_state(served.clone());
+    let router = routes().with_state(served.clone());
     let service = router.into_make_service_with_connect_info::<SocketAddr>();
     let task = match tls {
         Some(config) => tokio::spawn(
@@ -424,30 +432,24 @@ async fn plain_table() -> Table {
     plain_table_with_code("123456").await
 }
 
-// The mock runtime uses the same remote GM authorisation and screen
-// handler as the desktop host, without registering unrelated GM commands.
-async fn scene_call(
-    State(s): State<Served<tauri::test::MockRuntime>>,
-    headers: HeaderMap,
-    Json(call): Json<GmCall>,
-) -> Result<Json<Value>, ApiError> {
-    let who = authed(&s, &headers)?;
-    who.require_gm()?;
-    match call.command.as_str() {
-        "table_screen" => screen::remote(s, &headers, who, call.args).await,
-        "table_watch_screen" => screen::remote_watch(s, &headers, who, call.args).await,
-        "scene_command" => screen::remote_library(s, &headers, who, call.args).await,
-        // The joined GM builds the Now playing map controls from this catalogue.
-        "list_elements" => Ok(Json(json!(
-            s.app.state::<AppState>().list_elements().unwrap()
-        ))),
-        "patch_campaign" => screen::remote_patch(s, &headers, who, call.args).await,
-        "save_element" => screen::remote_save(s, &headers, who, call.args).await,
-        _ => Err(ApiError(
-            StatusCode::BAD_REQUEST,
-            "Unknown test command.".into(),
-        )),
-    }
+#[tokio::test]
+async fn players_never_receive_the_improvise_setting() {
+    let table = plain_table().await;
+    let campaign = table.app.state::<AppState>();
+    let extra = serde_json::from_value(json!({
+        "improvise": { "npc": { "name": "11111111-2222-3333-4444-555555555555" } },
+        "calendar": { "months": [{ "name": "Thaw", "days": 30 }] },
+    }))
+    .unwrap();
+    campaign.update_campaign(None, None, Some(extra)).unwrap();
+    let meta = campaign.current_campaign().unwrap();
+    assert!(meta.extra.contains_key("improvise"));
+    let raw = json!(info_of(&table.served).ok().unwrap()).to_string();
+    assert!(raw.contains("Thaw"), "{raw}");
+    assert!(
+        !raw.contains("improvise") && !raw.contains("11111111"),
+        "{raw}"
+    );
 }
 
 async fn plain_table_with_code(code: &str) -> Table {
@@ -457,12 +459,23 @@ async fn plain_table_with_code(code: &str) -> Table {
     let origin = format!("http://127.0.0.1:{port}");
     let app = tauri::test::mock_app();
     app.manage(AppState::default());
+    app.manage(crate::table::TableState::default());
     let folder = tempfile::tempdir().unwrap();
     app.state::<AppState>()
         .create_campaign(
             folder.path().to_str().unwrap().to_owned(),
             "test".into(),
             None,
+        )
+        .unwrap();
+    // Chat is a plugin, off in a new campaign. The tests of messages and
+    // of game invitations are about a table whose GM has switched it on.
+    let campaign = app.state::<AppState>().current_campaign().unwrap().id;
+    app.state::<AppState>()
+        .set_plugin_audience(
+            &campaign,
+            "chat",
+            crate::storage::plugins::Audience::Everyone,
         )
         .unwrap();
     let (stop, closing) = watch::channel(false);
@@ -485,24 +498,17 @@ async fn plain_table_with_code(code: &str) -> Table {
             enabled: true,
             ..games::GameRules::default()
         })),
+        theories: Default::default(),
+        safety: Arc::default(),
+        safety_rounds: Arc::default(),
         rooms: None,
         easy: Arc::default(),
         easy_joins: Arc::default(),
+        searches: Arc::default(),
+        claims: crate::table::server::stash::rate(),
     });
     tokio::spawn(roster::run(served.clone()));
-    let router = Router::new()
-        .merge(screen::routes())
-        .merge(player_routes())
-        .route("/api/gm/call", post(scene_call))
-        .route("/api/elements", get(elements))
-        .route("/api/elements/{id}", get(element))
-        .route("/api/encounters/{id}/tokens/{combatant}", put(move_token))
-        .route("/api/assets/{*path}", get(asset))
-        .route("/api/join", post(join))
-        .route("/api/live/ticket", post(issue_ticket))
-        .route("/api/live", get(upgrade))
-        .route("/api/presence", post(report_presence))
-        .with_state(served.clone());
+    let router = routes().with_state(served.clone());
     let service = router.into_make_service_with_connect_info::<SocketAddr>();
     let task = tokio::spawn(axum_server::from_tcp(listener).unwrap().serve(service));
     Table {
@@ -596,6 +602,37 @@ impl Table {
         self.served.roster.wake();
         self.served.messages.wake();
         record.id
+    }
+
+    /// Makes this the table the app is hosting, as `table_start_hosting`
+    /// does, for whatever reads or changes the host's own state.
+    fn host(&self) {
+        let host = crate::table::Host {
+            screen: self.served.screen.clone(),
+            port: 0,
+            code: self.served.code.clone(),
+            addresses: Vec::new(),
+            host_name: None,
+            players: self.served.players.clone(),
+            stop: self.stop.clone(),
+            spotlight: self._spotlight.clone(),
+            roster: self.served.roster.clone(),
+            messages: self.served.messages.clone(),
+            games: self.served.games.clone(),
+            safety: self.served.safety.clone(),
+            safety_rounds: self.served.safety_rounds.clone(),
+            host_seen: Mutex::default(),
+            registration: None,
+            announce_error: None,
+            broadcast: false,
+            easy: self.served.easy.clone(),
+        };
+        *self
+            .app
+            .state::<crate::table::TableState>()
+            .host
+            .lock()
+            .unwrap() = Some(host);
     }
 
     async fn close(self) {
@@ -730,6 +767,8 @@ async fn a_paired_device_can_rejoin_a_full_table_without_taking_another_seat() {
             Json(JoinRequest {
                 playback_revision: Some(crate::table::PLAYBACK_REVISION),
                 map_fog_v1: false,
+                theories_v1: false,
+                safety_v1: false,
                 live_protocol: Some(LIVE_PROTOCOL.into()),
                 name: String::new(),
                 code: None,
@@ -951,6 +990,142 @@ async fn a_seat_removed_after_its_ticket_gets_no_presence() {
         .unwrap();
     assert!(!matches!(end, Some(Ok(Frame::Text(_)))));
     assert!(table.served.players.lock().unwrap().is_empty());
+    table.close().await;
+}
+
+/// Review finding H1: a guest who joined under a paired player's id was
+/// taken for the author of that player's notes.
+#[tokio::test]
+async fn a_guest_cannot_sit_down_as_a_player_id_or_reach_that_players_notes() {
+    let table = plain_table().await;
+    let mira = table.seat("Mira").await;
+    let id = table.pair(&mira.token, "Mira", false);
+    let note = table
+        .http
+        .post(format!("{}/api/notes", table.origin))
+        .bearer_auth(&mira.token)
+        .json(&json!({"name": "Mine", "body": "for my eyes"}))
+        .send()
+        .await
+        .unwrap();
+    assert!(note.status().is_success(), "{}", note.status());
+    let note: Value = note.json().await.unwrap();
+    let note = note["id"].as_str().unwrap().to_owned();
+
+    // Nobody who has not sat down is told who the players are.
+    let anonymous = table
+        .http
+        .get(format!("{}/api/table", table.origin))
+        .send()
+        .await
+        .unwrap();
+    assert!(anonymous.status().is_success());
+    let anonymous = anonymous.text().await.unwrap();
+    assert!(!anonymous.contains(&id), "{anonymous}");
+    assert!(!anonymous.contains("Mira"), "{anonymous}");
+    let info: Value = serde_json::from_str(&anonymous).unwrap();
+    assert_eq!(info["players"], json!([]));
+    assert_eq!(info["liveProtocol"], json!(LIVE_PROTOCOL));
+    assert_eq!(
+        info["playbackRevision"],
+        json!(crate::table::PLAYBACK_REVISION)
+    );
+    assert!(info["name"].is_string());
+    // A made-up or stale token is nobody too.
+    let stale = table
+        .http
+        .get(format!("{}/api/table", table.origin))
+        .bearer_auth("not-a-seat")
+        .send()
+        .await
+        .unwrap();
+    assert!(stale.status().is_success());
+    assert!(!stale.text().await.unwrap().contains(&id));
+
+    // Knowing the id anyway buys no seat under it.
+    let before = table.served.players.lock().unwrap().len();
+    for name in [id.clone(), id.to_uppercase(), format!("  {id} ")] {
+        let refused = table.join(&name).await;
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST, "{name}");
+    }
+    let unused = table.join("9b2f7c1e-0d3a-4e5f-8a6b-7c8d9e0f1a2b").await;
+    assert_eq!(unused.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(table.served.players.lock().unwrap().len(), before);
+
+    // A seat that holds the id as its name all the same (an older host's,
+    // say) reads, changes and deletes nothing of hers.
+    let guest = table.seat("Guest").await;
+    table
+        .served
+        .players
+        .lock()
+        .unwrap()
+        .get_mut(&guest.token)
+        .unwrap()
+        .name
+        .clone_from(&id);
+    let page = format!("{}/api/elements/{note}", table.origin);
+    let read = table
+        .http
+        .get(&page)
+        .bearer_auth(&guest.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(read.status(), StatusCode::NOT_FOUND);
+    let list = table
+        .http
+        .get(format!("{}/api/elements", table.origin))
+        .bearer_auth(&guest.token)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(!list.contains(&note), "{list}");
+    let address = format!("{}/api/notes/{note}", table.origin);
+    let change = table
+        .http
+        .put(&address)
+        .bearer_auth(&guest.token)
+        .json(&json!({"name": "Theirs", "body": "taken"}))
+        .send()
+        .await
+        .unwrap();
+    assert!(!change.status().is_success(), "{}", change.status());
+    let delete = table
+        .http
+        .delete(&address)
+        .bearer_auth(&guest.token)
+        .send()
+        .await
+        .unwrap();
+    assert!(!delete.status().is_success(), "{}", delete.status());
+    let kept = table.app.state::<AppState>().read_element(&note).unwrap();
+    assert_eq!(kept.meta.name, "Mine");
+    assert!(kept.body.contains("for my eyes"));
+
+    // Mira herself, and anyone seated, still get the players' names.
+    let hers = table
+        .http
+        .get(format!("{}/api/table", table.origin))
+        .bearer_auth(&mira.token)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(hers.contains(&id) && hers.contains("Mira"), "{hers}");
+    let own = table
+        .http
+        .get(&page)
+        .bearer_auth(&mira.token)
+        .send()
+        .await
+        .unwrap();
+    assert!(own.status().is_success());
     table.close().await;
 }
 
@@ -1490,6 +1665,8 @@ async fn a_broadcast_table_seats_a_new_device_without_the_code() {
             Json(JoinRequest {
                 playback_revision: Some(crate::table::PLAYBACK_REVISION),
                 map_fog_v1: false,
+                theories_v1: false,
+                safety_v1: false,
                 live_protocol: Some(LIVE_PROTOCOL.into()),
                 name: name.into(),
                 code: code.map(Into::into),
@@ -1641,4 +1818,177 @@ async fn game_commands_change_every_players_picture_and_answer_the_sender() {
         Some("identity changed")
     );
     table.close().await;
+}
+
+#[tokio::test]
+async fn players_are_told_which_plugins_are_on_for_them() {
+    use crate::storage::plugins::Audience;
+    let ids = |f: &TableChange| {
+        f.plugins
+            .as_ref()
+            .map(|p| p.iter().map(|p| p.id.clone()).collect::<Vec<_>>())
+    };
+    let table = plain_table().await;
+    let state = table.app.state::<AppState>();
+    let campaign = state.current_campaign().unwrap().id;
+    // The test table has chat switched on; this test is about a plugin
+    // that is off, so chat is put back to how a new campaign has it.
+    state
+        .set_plugin_audience(&campaign, "chat", Audience::Off)
+        .unwrap();
+    let set = |audience| {
+        state
+            .set_plugin_audience(&campaign, "dice-tray", audience)
+            .unwrap();
+    };
+
+    // Nothing is on: the first frame says so, rather than saying nothing.
+    let mira = table.seat("Mira").await;
+    let mut socket = connect(&table.origin, &table.http, None, &mira.token, true).await;
+    let first = receive(&mut socket).await;
+    assert_eq!(ids(&first), Some(Vec::new()));
+    drain(&mut socket).await;
+
+    set(Audience::Everyone);
+    let on = frame_until(&mut socket, |f| f.plugins.is_some()).await;
+    assert_eq!(ids(&on), Some(vec!["dice-tray".to_owned()]));
+    assert_eq!(on.plugins.unwrap()[0].name, "Dice tray");
+
+    // Players only is the same set for a player: nothing to say.
+    set(Audience::Players);
+    silent(&mut socket).await;
+
+    // GM only takes it away from the players at the table.
+    set(Audience::Gm);
+    let off = frame_until(&mut socket, |f| f.plugins.is_some()).await;
+    assert_eq!(ids(&off), Some(Vec::new()));
+    set(Audience::Off);
+    silent(&mut socket).await;
+
+    // A player who sits down later starts with what is on now.
+    set(Audience::Players);
+    let bo = table.seat("Bo").await;
+    let mut late = connect(&table.origin, &table.http, None, &bo.token, true).await;
+    assert_eq!(
+        ids(&receive(&mut late).await),
+        Some(vec!["dice-tray".to_owned()])
+    );
+
+    // A GM's device reads the settings themselves and is sent no list.
+    let gm = table.seat("Ava").await;
+    table.pair(&gm.token, "Ava", true);
+    let mut gm_socket = connect(&table.origin, &table.http, None, &gm.token, false).await;
+    assert!(receive(&mut gm_socket).await.plugins.is_none());
+
+    // The same GM device looking at the player view is a player there.
+    let mut as_player = connect(&table.origin, &table.http, None, &gm.token, true).await;
+    assert_eq!(
+        ids(&receive(&mut as_player).await),
+        Some(vec!["dice-tray".to_owned()])
+    );
+    table.close().await;
+}
+
+#[tokio::test]
+async fn a_device_paired_mid_socket_is_told_its_plugins_again() {
+    use crate::storage::plugins::Audience;
+    let ids = |f: &TableChange| {
+        f.plugins
+            .as_ref()
+            .map(|p| p.iter().map(|p| p.id.clone()).collect::<Vec<_>>())
+    };
+    let table = plain_table().await;
+    let state = table.app.state::<AppState>();
+    let campaign = state.current_campaign().unwrap().id;
+    // The test table has chat switched on; this test is about one plugin,
+    // so chat is put back to how a new campaign has it.
+    state
+        .set_plugin_audience(&campaign, "chat", Audience::Off)
+        .unwrap();
+    state
+        .set_plugin_audience(&campaign, "dice-tray", Audience::Players)
+        .unwrap();
+
+    let cy = table.seat("Cy").await;
+    let mut socket = connect(&table.origin, &table.http, None, &cy.token, false).await;
+    let first = receive(&mut socket).await;
+    assert_eq!(ids(&first), Some(vec!["dice-tray".to_owned()]));
+    drain(&mut socket).await;
+
+    // Paired as a player: a new identity starts over with the full list,
+    // though the set itself has not changed.
+    table.pair(&cy.token, "Cy", false);
+    let renewed = frame_until(&mut socket, |f| f.player_name.is_some()).await;
+    assert_eq!(ids(&renewed), Some(vec!["dice-tray".to_owned()]));
+    drain(&mut socket).await;
+
+    // Paired as a GM: the device reads the settings itself from here on,
+    // and a change to the set sends it no list.
+    table.pair(&cy.token, "Cy", true);
+    let promoted = frame_until(&mut socket, |f| f.player_name.is_some()).await;
+    assert!(promoted.gm);
+    assert!(promoted.plugins.is_none());
+    drain(&mut socket).await;
+    state
+        .set_plugin_audience(&campaign, "dice-tray", Audience::Gm)
+        .unwrap();
+    let after = frame_until(&mut socket, |f| f.changes.is_some()).await;
+    assert!(after.plugins.is_none());
+    table.close().await;
+}
+
+#[test]
+fn a_private_edit_sends_players_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let state = AppState::default();
+    let root = folder.path().to_str().unwrap().to_owned();
+    state.create_campaign(root, "Table".into(), None).unwrap();
+    let extra = serde_json::from_value(json!({"shared": true})).unwrap();
+    let page = state
+        .create_element("location", "Harbor", Some(extra))
+        .unwrap();
+    let save = |body: &str| {
+        let page = state.read_element(&page.meta.id).unwrap();
+        state
+            .save_element(crate::storage::SaveElementInput {
+                id: page.meta.id,
+                name: page.meta.name,
+                tags: page.meta.tags,
+                body: body.into(),
+                extra: Some(page.meta.extra),
+                base_version: Some(page.version),
+            })
+            .unwrap();
+    };
+    let mut view = PlayerView::default();
+    let mut frame = |reset| {
+        let update = view.update(share::shared_versions(&state, None, true).unwrap(), reset);
+        (update.upserts.len(), update.removed.len())
+    };
+    save("Smugglers\n\n## Players know\n\nDocks");
+    assert_eq!(frame(true), (1, 0));
+    save("Pirates\n\n## Players know\n\nDocks");
+    assert_eq!(frame(false), (0, 0));
+    // A quest's status is the GM's, and stays so on a page of another kind.
+    let held = state.read_element(&page.meta.id).unwrap();
+    let mut extra = held.meta.extra.clone();
+    extra.insert("status".into(), json!("dropped"));
+    state
+        .save_element(crate::storage::SaveElementInput {
+            id: held.meta.id,
+            name: held.meta.name,
+            tags: held.meta.tags,
+            body: held.body,
+            extra: Some(extra),
+            base_version: Some(held.version),
+        })
+        .unwrap();
+    assert_eq!(frame(false), (0, 0));
+    // Only the text differs, which the page list does not carry.
+    save("Pirates\n\n## Players know\n\nOld docks");
+    assert_eq!(frame(false), (1, 0));
+    assert_eq!(frame(false), (0, 0));
+    assert_eq!(frame(true), (1, 0));
+    state.delete_element(&page.meta.id).unwrap();
+    assert_eq!(frame(false), (0, 1));
 }

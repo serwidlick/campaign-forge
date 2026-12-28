@@ -1,6 +1,6 @@
 # Importing a PDF
 
-Choose **Import a PDF** above the element list in the desktop app. In a 5e campaign, choose **5e character sheet** for a playable character or **Book** for campaign notes. Other rulesets open the book importer.
+In the desktop app, open the **Import** menu above the element list and choose **PDF or text**. In a 5e campaign, choose **5e character sheet** for a playable character or **Book** for campaign notes. Other rulesets open the book importer.
 
 ## 5e character sheet
 

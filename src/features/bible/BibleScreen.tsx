@@ -3,11 +3,15 @@ import {
   BookOpen,
   CalendarDays,
   ChevronLeft,
+  Dices,
   Eye,
   FileArchive,
-  FileUp,
+  Inbox,
+  KeyRound,
+  Lightbulb,
   Library,
   PanelsTopLeft,
+  Puzzle,
   MonitorPlay,
   Map as MapIcon,
   Radio,
@@ -17,13 +21,16 @@ import {
   Sparkles,
   Swords,
   Trash2,
+  UserPlus,
   X,
 } from "lucide-react";
 import {
   Fragment,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
@@ -35,11 +42,22 @@ import { ErrorBanner } from "@/components/ErrorBanner";
 import { Rail, RailButton, RailDivider, RailSpacer } from "@/components/Rail";
 import { ThemePicker } from "@/components/ThemePicker";
 import { deferredPanel } from "@/components/deferred-panel";
+import { ImportMenu } from "@/features/import/ImportMenu";
+import { ImproviseNpc } from "@/features/improvise/ImproviseNpc";
 import { JournalList } from "@/features/journal/JournalList";
 import { isShared, localPreviewSource } from "@/features/player/player-model";
-import { Portrait } from "@/features/images/Portrait";
+import { PluginsScreen } from "@/features/plugins/PluginsScreen";
+import { audienceIn, onForGm } from "@/features/plugins/plugin-model";
+import { GmTheories } from "@/features/theories/GmTheories";
+import { THEORIES, THEORY_KIND } from "@/features/theories/theory-model";
+import { StashLinks } from "@/features/stash/stash-links";
+import { useStashPreview } from "@/features/stash/use-stash-preview";
+import { StashSync } from "@/features/stash/StashSync";
 import { portraitOf } from "@/features/images/portrait-model";
+import { OpenPrep } from "@/features/prep/open-prep";
+import { AUTO_PREP, type PrepChoice } from "@/features/prep/prep-model";
 import { SceneDialog } from "@/features/scenes/SceneDialog";
+import { useSecretsSupported } from "@/features/secrets/use-secrets";
 import { HostPanel, StartHosting } from "@/features/table/HostPanel";
 import { ScreenControls } from "@/features/table/ScreenControls";
 import { newItem, newScene, type Scene } from "@/features/scenes/model";
@@ -62,14 +80,18 @@ import { playersOf } from "@/features/table/players-model";
 import { calendarOf } from "@/features/timeline/calendar-model";
 import { CalendarSettings } from "@/features/timeline/CalendarSettings";
 import { TimelineList } from "@/features/timeline/TimelineList";
-import { displayName, sortForList } from "@/features/sessions/session-model";
+import { WorldReview } from "@/features/timeline/WorldReview";
+import { sortForList } from "@/features/sessions/session-model";
+import { OraclePanel } from "@/features/solo/OraclePanel";
+import { readSolo } from "@/features/solo/solo-setting";
+import { useSoloStore } from "@/features/solo/solo-store";
 import { inTauri, isMobile } from "@/lib/platform";
 import { storage } from "@/lib/tauri";
 import {
   DEFAULT_CHARACTER_ROLE,
   ELEMENT_FAMILIES,
+  CREATABLE_KINDS,
   ELEMENT_KINDS,
-  elementLabel,
   filterNames,
   filtersForKind,
   kindById,
@@ -80,8 +102,15 @@ import {
   type SearchHit,
 } from "@/lib/types";
 import { flushCampaignSaves, useCampaignStore } from "@/stores/campaign-store";
+import {
+  leaveCaptures,
+  useCaptureStore,
+  useWaitingCaptures,
+} from "@/stores/capture-store";
+import { usePackStore } from "@/stores/pack-store";
 import { useTableStore } from "@/stores/table-store";
 
+import { ElementList, type NoteHit } from "./ElementList";
 import { OverviewPanel } from "./OverviewPanel";
 import { TrashList } from "./TrashList";
 
@@ -101,6 +130,27 @@ const PlayerScreen = deferredPanel(
 );
 const ImportPdfPanel = deferredPanel(() =>
   import("@/features/import/ImportPdfPanel").then((m) => m.ImportPdfPanel),
+);
+const CapturesPanel = deferredPanel(() =>
+  import("@/features/capture/CapturesPanel").then((m) => m.CapturesPanel),
+);
+const LooseEndsPanel = deferredPanel(() =>
+  import("@/features/loose-ends/LooseEndsPanel").then((m) => m.LooseEndsPanel),
+);
+const VaultImportPanel = deferredPanel(() =>
+  import("@/features/import/VaultImportPanel").then((m) => m.VaultImportPanel),
+);
+const PackImportPanel = deferredPanel(() =>
+  import("@/features/packs/PackImportPanel").then((m) => m.PackImportPanel),
+);
+const PackExportPanel = deferredPanel(() =>
+  import("@/features/packs/PackExportPanel").then((m) => m.PackExportPanel),
+);
+const PrepPanel = deferredPanel(() =>
+  import("@/features/prep/PrepPanel").then((m) => m.PrepPanel),
+);
+const SecretsView = deferredPanel(() =>
+  import("@/features/secrets/SecretsView").then((m) => m.SecretsView),
 );
 const ScenesPanel = deferredPanel(() =>
   import("@/features/scenes/ScenesPanel").then((m) => m.ScenesPanel),
@@ -143,13 +193,33 @@ export function BibleScreen() {
   const rules = rulesOf(campaign);
   // Opens on the table panel when the welcome screen asked for it
   // ("Continue and host"); the request is consumed here so a later campaign
-  // opens on its elements as usual.
+  // opens on its elements as usual, or on its journal for solo play.
   const [view, updateView] = useState<
-    "elements" | "timeline" | "graph" | "journal" | "table" | "import" | "trash"
-  >(() => useCampaignStore.getState().landing ?? "elements");
+    | "elements"
+    | "timeline"
+    | "graph"
+    | "journal"
+    | "table"
+    | "plugins"
+    | "theories"
+    | "import"
+    | "vault"
+    | "pack"
+    | "export"
+    | "prep"
+    | "secrets"
+    | "captures"
+    | "loose-ends"
+    | "trash"
+  >(
+    () =>
+      useCampaignStore.getState().landing ??
+      (readSolo(campaign).enabled ? "journal" : "elements"),
+  );
   const setLanding = useCampaignStore((s) => s.setLanding);
   useEffect(() => setLanding(null), [setLanding]);
   const hosting = useTableStore((s) => s.hosting);
+  const secretsSupported = useSecretsSupported();
   const [connecting, setConnecting] = useState(false);
   const [screenOpen, setScreenOpen] = useState<string | null>(null);
   const [workspace, setWorkspace] = useState<{
@@ -174,6 +244,7 @@ export function BibleScreen() {
   );
   const leaveTable = useTableStore((s) => s.leave);
   const [calendarOpen, updateCalendarOpen] = useState(false);
+  const [reviewOpen, updateReviewOpen] = useState(false);
   const cancelNavigation = useCampaignStore((s) => s.cancelNavigation);
   // Entering a panel is itself a navigation choice. A delayed page read
   // must not dismiss the panel and discard its local work.
@@ -183,8 +254,27 @@ export function BibleScreen() {
   }
   function setCalendarOpen(next: Parameters<typeof updateCalendarOpen>[0]) {
     cancelNavigation();
+    updateReviewOpen(false);
     updateCalendarOpen(next);
   }
+  function setReviewOpen(next: boolean) {
+    cancelNavigation();
+    updateCalendarOpen(false);
+    updateReviewOpen(next);
+  }
+
+  // An arc's Export button opens the panel from inside the page.
+  useEffect(
+    () =>
+      usePackStore.subscribe((next, previous) => {
+        if (next.begun === previous.begun) return;
+        cancelNavigation();
+        updateView("export");
+        updateCalendarOpen(false);
+        updateReviewOpen(false);
+      }),
+    [cancelNavigation],
+  );
   // A retry from the error banner has the same destination as the original
   // click. Keep the current panel in place until the page is actually open.
   useEffect(
@@ -192,13 +282,65 @@ export function BibleScreen() {
       useCampaignStore.subscribe((next, previous) => {
         if (next.mainVisit === previous.mainVisit) return;
         updateView((v) =>
-          v === "graph" || v === "table" || v === "import" ? "elements" : v,
+          v === "graph" ||
+          v === "table" ||
+          v === "plugins" ||
+          v === "theories" ||
+          v === "import" ||
+          v === "vault" ||
+          v === "pack" ||
+          v === "export" ||
+          v === "prep" ||
+          v === "loose-ends" ||
+          v === "captures" ||
+          v === "secrets"
+            ? "elements"
+            : v,
         );
         updateCalendarOpen(false);
+        updateReviewOpen(false);
       }),
     [],
   );
+  const [improvising, setImprovising] = useState(false);
+  const improviseButton = useRef<HTMLButtonElement>(null);
+  /** Where the keyboard returns to when the NPC panel closes. */
+  const improviseOpener = useRef<HTMLElement | null>(null);
+  const oracleButton = useRef<HTMLButtonElement>(null);
+  const oracleOpen = useSoloStore((s) => s.open);
+  const setOracleOpen = useSoloStore((s) => s.setOpen);
+  const withOracle = view === "journal" && readSolo(campaign).enabled;
+  const oracleShown = withOracle && oracleOpen;
+  const improvisePanel = improvising && (
+    <ImproviseNpc
+      docked={oracleShown}
+      onClose={() => {
+        setImprovising(false);
+        const opener = improviseOpener.current;
+        (opener?.isConnected ? opener : improviseButton.current)?.focus();
+      }}
+    />
+  );
+  /** Prep's sessions, kept here so a look at the player preview does not
+   *  forget them. Each opening is a fresh page. */
+  const [prepChoice, setPrepChoice] = useState<PrepChoice>(AUTO_PREP);
+  const [prepVisit, setPrepVisit] = useState(0);
+  const openPrep = useCallback(
+    (next?: string) => {
+      cancelNavigation();
+      setPrepChoice({ ...AUTO_PREP, next: next ?? null });
+      setPrepVisit((n) => n + 1);
+      updateView("prep");
+    },
+    [cancelNavigation],
+  );
   const [playerPreview, setPlayerPreview] = useState(false);
+  const capturesWaiting = useWaitingCaptures().length;
+  // The preview may be facing the players.
+  useLayoutEffect(() => {
+    useCaptureStore.getState().setHidden(playerPreview);
+    return () => useCaptureStore.getState().setHidden(false);
+  }, [playerPreview]);
   const [previewAs, setPreviewAs] = useState<string | null>(null);
   const openCharacter = useCallback(
     (id: string) => {
@@ -248,6 +390,10 @@ export function BibleScreen() {
       clearInterval(interval);
     };
   }, [playerPreview, elements, previewPlayer?.id, offline]);
+  // At another machine's table, its app answers the preview's searches.
+  const canSearch = useTableStore(
+    (s) => !s.session || s.session.info.searchV1 === true,
+  );
   // Never hold the previous audience's image while its replacement loads.
   const previewSource = useMemo(
     () =>
@@ -259,8 +405,14 @@ export function BibleScreen() {
           : [],
         previewPlayer,
         registry,
+        canSearch,
       ),
-    [publicPages, offline, elements, previewPlayer, registry],
+    [publicPages, offline, elements, previewPlayer, registry, canSearch],
+  );
+  const stashPreview = useStashPreview(
+    playerPreview,
+    previewPlayer,
+    previewSource.elements,
   );
   // While hosting, the preview follows Show to players as a seated player
   // would: the spotlight meant for everyone, or for the player previewed
@@ -396,7 +548,7 @@ export function BibleScreen() {
     if (!needle) return [];
     const listed = new Set(visible.map((e) => e.id));
     const byId = new Map(elements.map((e) => [e.id, e]));
-    const out: { element: ElementSummary; snippet: string }[] = [];
+    const out: NoteHit[] = [];
     for (const hit of bodyHits) {
       if (listed.has(hit.id)) continue;
       if (!hit.snippet.toLowerCase().includes(needle)) continue;
@@ -407,6 +559,9 @@ export function BibleScreen() {
     return out;
   }, [bodyHits, visible, elements, filter, query]);
 
+  // Players make the theory board, at the table.
+  const noNew = filter?.kind === THEORY_KIND;
+  const theoriesForGm = onForGm(audienceIn(campaign, THEORIES));
   const creatingKind = filter?.kind ?? newKind;
   // Inside the player characters or NPCs list the role is implied; on
   // "Everything" or "Characters" a new character is an NPC unless chosen.
@@ -422,6 +577,14 @@ export function BibleScreen() {
     if (!newName?.trim()) return;
     if (creatingKind === "character") {
       await createCharacter(creatingRole);
+      return;
+    }
+    if (creatingKind === "secret" && !secretsSupported) {
+      useCampaignStore
+        .getState()
+        .setError(
+          "The computer hosting this campaign runs an older version. Update it before you add secrets.",
+        );
       return;
     }
     await createElement(creatingKind, newName.trim());
@@ -551,36 +714,46 @@ export function BibleScreen() {
       <div className="flex h-full flex-col">
         <ErrorBanner />
         {screenControls}
-        <PlayerScreen
-          source={previewSource}
-          calendar={calendar}
-          title={campaign.name}
-          subtitle={campaign.system ?? undefined}
-          banner="Previewing as a player: only shared elements, and only what is shared on them."
-          exitLabel="Back to GM view"
-          onExit={() => {
-            setPlayerPreview(false);
-            setPublicPages(undefined);
-          }}
-          focus={previewFocus}
-          bannerExtra={
-            <label className="flex items-center gap-1.5 text-xs">
-              Previewing as
-              <select
-                value={previewAs ?? ""}
-                onChange={(e) => setPreviewAs(e.target.value || null)}
-                className="rounded-md border border-ink-700 bg-ink-900 px-1.5 py-0.5 text-xs text-ink-100 outline-none"
-              >
-                <option value="">anyone</option>
-                {registry.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          }
-        />
+        <StashSync />
+        <StashLinks.Provider value={stashPreview.links}>
+          <div className="relative min-h-0 flex-1">
+            <PlayerScreen
+              page={stashPreview.page}
+              source={previewSource}
+              calendar={calendar}
+              title={campaign.name}
+              subtitle={campaign.system ?? undefined}
+              banner="Previewing as a player: only shared elements, and only what is shared on them."
+              exitLabel="Back to GM view"
+              onExit={() => {
+                setPlayerPreview(false);
+                setPublicPages(undefined);
+              }}
+              focus={previewFocus}
+              bannerExtra={
+                <>
+                  {stashPreview.button}
+                  <label className="flex items-center gap-1.5 text-xs">
+                    Previewing as
+                    <select
+                      value={previewAs ?? ""}
+                      onChange={(e) => setPreviewAs(e.target.value || null)}
+                      className="rounded-md border border-ink-700 bg-ink-900 px-1.5 py-0.5 text-xs text-ink-100 outline-none"
+                    >
+                      <option value="">anyone</option>
+                      {registry.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              }
+            />
+            {stashPreview.panel}
+          </div>
+        </StashLinks.Provider>
       </div>
     );
   }
@@ -590,11 +763,17 @@ export function BibleScreen() {
   const listKind = view === "elements" ? filter?.kind : undefined;
   const bibleActive =
     view === "import" ||
+    view === "vault" ||
+    view === "pack" ||
+    view === "export" ||
+    view === "prep" ||
+    view === "loose-ends" ||
     (view === "elements" && listKind !== "map" && listKind !== "encounter");
   const seated = hosting?.players.length ?? 0;
 
   const workspaceView = (
     <div className="flex h-full flex-col">
+      <StashSync />
       <ErrorBanner />
       {screenControls}
       <div className="flex min-h-0 flex-1">
@@ -626,6 +805,13 @@ export function BibleScreen() {
             onClick={() => setView("graph")}
           />
           <RailButton
+            label="Secrets"
+            icon={<KeyRound size={18} />}
+            title="What the players do not know yet"
+            active={view === "secrets"}
+            onClick={() => setView("secrets")}
+          />
+          <RailButton
             label="Journal"
             icon={<BookOpen size={18} />}
             active={view === "journal"}
@@ -636,6 +822,14 @@ export function BibleScreen() {
             icon={<Swords size={18} />}
             active={listKind === "encounter"}
             onClick={() => showList({ kind: "encounter" })}
+          />
+          <RailButton
+            label="Captures"
+            icon={<Inbox size={18} />}
+            title={`Captures · ${capturesWaiting} waiting to be sorted`}
+            active={view === "captures"}
+            badge={capturesWaiting || undefined}
+            onClick={() => setView("captures")}
           />
           <RailDivider />
           <RailButton
@@ -669,6 +863,25 @@ export function BibleScreen() {
             tone={agentOpen ? "accent" : "default"}
             onClick={toggleAgent}
           />
+          {theoriesForGm && (
+            <RailButton
+              label="Theories"
+              icon={<Lightbulb size={18} />}
+              title="The players’ theory board"
+              active={view === "theories"}
+              onClick={() =>
+                setView((v) => (v === "theories" ? "elements" : "theories"))
+              }
+            />
+          )}
+          <RailButton
+            label="Plugins"
+            icon={<Puzzle size={18} />}
+            active={view === "plugins"}
+            onClick={() =>
+              setView((v) => (v === "plugins" ? "elements" : "plugins"))
+            }
+          />
           <RailSpacer />
           <RailButton
             label="Preview"
@@ -699,7 +912,8 @@ export function BibleScreen() {
                   if (!(await stopMediaWorkForExit())) return;
                   if (
                     !(await leaveSceneEditor()) ||
-                    !(await flushCampaignSaves())
+                    !(await flushCampaignSaves()) ||
+                    !(await leaveCaptures())
                   )
                     return;
                   if (
@@ -739,7 +953,11 @@ export function BibleScreen() {
                   <div className="px-2 text-[10px] font-semibold uppercase tracking-wider text-ink-600">
                     {family.label}
                   </div>
-                  {ELEMENT_KINDS.filter((k) => k.family === family.id)
+                  {ELEMENT_KINDS.filter(
+                    (k) =>
+                      k.family === family.id &&
+                      (!k.builtIn || (counts.get(k.id) ?? 0) > 0),
+                  )
                     .flatMap((k) => filtersForKind(k.id))
                     .map((f) => (
                       <KindRow
@@ -809,6 +1027,8 @@ export function BibleScreen() {
                 selectedId={selectedId}
                 calendarOpen={calendarOpen}
                 onOpenCalendar={() => setCalendarOpen((v) => !v)}
+                reviewing={reviewOpen}
+                onReview={setReviewOpen}
               />
             ) : (
               <>
@@ -828,30 +1048,27 @@ export function BibleScreen() {
                   </div>
                   <Button
                     size="sm"
+                    disabled={noNew}
                     onClick={openNewForm}
                     aria-label="New element"
                   >
                     <Plus size={14} /> New
                   </Button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setView((v) => (v === "import" ? "elements" : "import"))
+                  <ImportMenu
+                    active={
+                      view === "import" ||
+                      view === "vault" ||
+                      view === "pack" ||
+                      view === "export"
+                        ? view
+                        : null
                     }
-                    title="Import a PDF and build elements from it"
-                    aria-label="Import a PDF"
-                    aria-pressed={view === "import"}
-                    className={`rounded-md p-1.5 transition-colors ${
-                      view === "import"
-                        ? "bg-ember-500/25 text-ember-200"
-                        : "text-ink-400 hover:bg-ink-800 hover:text-ink-200"
-                    }`}
-                  >
-                    <FileUp size={14} />
-                  </button>
+                    onOpen={(next) => setView(next)}
+                    onClose={() => setView("elements")}
+                  />
                 </div>
 
-                {newName !== null && (
+                {newName !== null && !noNew && (
                   <form
                     onSubmit={handleCreate}
                     className="border-b border-ink-800 px-3 py-2"
@@ -874,8 +1091,10 @@ export function BibleScreen() {
                         >
                           {ELEMENT_FAMILIES.map((family) => (
                             <optgroup key={family.id} label={family.label}>
-                              {ELEMENT_KINDS.filter(
-                                (k) => k.family === family.id,
+                              {CREATABLE_KINDS.filter(
+                                (k) =>
+                                  k.family === family.id &&
+                                  (k.id !== "secret" || secretsSupported),
                               ).map((k) => (
                                 <option key={k.id} value={k.id}>
                                   {k.label}
@@ -944,113 +1163,14 @@ export function BibleScreen() {
                   </form>
                 )}
 
-                <ul className="flex-1 overflow-y-auto py-1">
-                  {visible.length === 0 && noteHits.length === 0 && (
-                    <li className="px-4 py-6 text-center text-sm text-ink-500">
-                      {elements.length === 0
-                        ? "Nothing here yet. Create your first element."
-                        : "No matches."}
-                    </li>
-                  )}
-                  {visible.map((e) => (
-                    <li key={e.id}>
-                      <button
-                        type="button"
-                        onClick={(ev) =>
-                          void navigate(e.id, {
-                            pane: ev.ctrlKey || ev.metaKey,
-                          })
-                        }
-                        title="Click to open · Ctrl+click to open beside the current element"
-                        className={`flex w-full items-center gap-3 px-4 py-2 text-left transition-colors ${
-                          e.id === selectedId
-                            ? "bg-ink-700/60"
-                            : "hover:bg-ink-800"
-                        }`}
-                      >
-                        <Portrait
-                          path={portraitOf(e)}
-                          name={e.name}
-                          kind={e.type}
-                          size={30}
-                          scope="local"
-                          load={storage.readAsset}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 text-sm text-ink-100">
-                            <span className="truncate">{displayName(e)}</span>
-                            {isShared(e) && (
-                              <span
-                                title="Shared with players"
-                                className="shrink-0 text-ember-400/80"
-                              >
-                                <Eye size={12} />
-                              </span>
-                            )}
-                          </div>
-                          <div className="truncate text-[11px] text-ink-500">
-                            {elementLabel(e)}
-                            {e.tags.length > 0 && <> · {e.tags.join(", ")}</>}
-                          </div>
-                        </div>
-                      </button>
-                    </li>
-                  ))}
-                  {noteHits.length > 0 && (
-                    <li
-                      className="mt-2 border-t border-ink-800 px-4 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wider text-ink-600"
-                      aria-label="Matches in notes"
-                    >
-                      In notes
-                    </li>
-                  )}
-                  {noteHits.map(({ element: e, snippet }) => (
-                    <li key={e.id}>
-                      <button
-                        type="button"
-                        onClick={(ev) =>
-                          void navigate(e.id, {
-                            pane: ev.ctrlKey || ev.metaKey,
-                          })
-                        }
-                        title="Click to open · Ctrl+click to open beside the current element"
-                        className={`flex w-full items-start gap-3 px-4 py-2 text-left transition-colors ${
-                          e.id === selectedId
-                            ? "bg-ink-700/60"
-                            : "hover:bg-ink-800"
-                        }`}
-                      >
-                        <Portrait
-                          path={portraitOf(e)}
-                          name={e.name}
-                          kind={e.type}
-                          size={30}
-                          scope="local"
-                          load={storage.readAsset}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 text-sm text-ink-100">
-                            <span className="truncate">{displayName(e)}</span>
-                            <span className="shrink-0 text-[11px] text-ink-500">
-                              {elementLabel(e)}
-                            </span>
-                            {isShared(e) && (
-                              <span
-                                title="Shared with players"
-                                className="shrink-0 text-ember-400/80"
-                              >
-                                <Eye size={12} />
-                              </span>
-                            )}
-                          </div>
-                          <p className="line-clamp-2 text-[11px] leading-snug text-ink-400">
-                            {highlight(snippet, query)}
-                          </p>
-                        </div>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+                <ElementList
+                  rows={visible}
+                  noteHits={noteHits}
+                  selectedId={selectedId}
+                  query={query}
+                  campaignEmpty={elements.length === 0}
+                  onOpen={navigate}
+                />
               </>
             )}
           </Panel>
@@ -1061,23 +1181,41 @@ export function BibleScreen() {
           <Panel minSize={420} className="flex flex-col bg-ink-950">
             {/* The table bar: where the table stands, and the player preview,
               always in reach while running a session. */}
-            <div className="flex items-center gap-2 border-b border-ink-800 bg-ink-900/60 px-3 py-1 text-xs">
+            <div className="flex flex-wrap items-center gap-2 border-b border-ink-800 bg-ink-900/60 px-3 py-1 text-xs">
               <span className="truncate text-ink-400">
                 {view === "table"
                   ? "Table"
-                  : view === "graph"
-                    ? "Graph"
-                    : view === "timeline"
-                      ? "Timeline"
-                      : view === "journal"
-                        ? "Journal"
-                        : view === "import"
-                          ? "Import a PDF"
-                          : view === "trash"
-                            ? "Recently deleted"
-                            : filter
-                              ? filterNames(filter).plural
-                              : "Everything"}
+                  : view === "plugins"
+                    ? "Plugins"
+                    : view === "theories"
+                      ? "Theories"
+                      : view === "graph"
+                        ? "Graph"
+                        : view === "timeline"
+                          ? "Timeline"
+                          : view === "journal"
+                            ? "Journal"
+                            : view === "import"
+                              ? "Import a PDF"
+                              : view === "vault"
+                                ? "Import a vault"
+                                : view === "pack"
+                                  ? "Import an adventure pack"
+                                  : view === "export"
+                                    ? "Make an adventure pack"
+                                    : view === "prep"
+                                      ? "Prep next session"
+                                      : view === "loose-ends"
+                                        ? "Loose ends"
+                                        : view === "captures"
+                                          ? "Captures"
+                                          : view === "secrets"
+                                            ? "Secrets"
+                                            : view === "trash"
+                                              ? "Recently deleted"
+                                              : filter
+                                                ? filterNames(filter).plural
+                                                : "Everything"}
               </span>
               <span className="flex-1" />
               {view === "elements" &&
@@ -1126,6 +1264,31 @@ export function BibleScreen() {
                   Host a table
                 </button>
               )}
+              {withOracle && (
+                <button
+                  ref={oracleButton}
+                  type="button"
+                  aria-expanded={oracleOpen}
+                  onClick={() => setOracleOpen(!oracleOpen)}
+                  title="Ask a question, take a prompt or roll a table"
+                  className="flex items-center gap-1 whitespace-nowrap rounded-md border border-ink-700 px-2 py-0.5 text-[11px] text-ink-200 transition-colors hover:bg-ink-800"
+                >
+                  <Dices size={12} /> Oracle
+                </button>
+              )}
+              <button
+                ref={improviseButton}
+                type="button"
+                aria-expanded={improvising}
+                onClick={(e) => {
+                  improviseOpener.current = e.currentTarget;
+                  setImprovising((open) => !open);
+                }}
+                title="Roll a name, a want and a quirk"
+                className="flex items-center gap-1 whitespace-nowrap rounded-md border border-ink-700 px-2 py-0.5 text-[11px] text-ink-200 transition-colors hover:bg-ink-800"
+              >
+                <UserPlus size={12} /> Improvise NPC
+              </button>
               <button
                 type="button"
                 onClick={() => setPlayerPreview(true)}
@@ -1152,14 +1315,46 @@ export function BibleScreen() {
                     qrChoice={qrChoice}
                     setQrChoice={setQrChoice}
                   />
+                ) : view === "plugins" ? (
+                  <PluginsScreen onClose={() => setView("elements")} />
+                ) : view === "theories" && theoriesForGm ? (
+                  <GmTheories onOpen={(id) => void navigate(id)} />
                 ) : view === "graph" ? (
                   <GraphPanel />
                 ) : view === "import" ? (
                   <ImportPdfPanel onClose={() => setView("elements")} />
+                ) : view === "vault" ? (
+                  <VaultImportPanel onClose={() => setView("elements")} />
+                ) : view === "pack" ? (
+                  <PackImportPanel onClose={() => setView("elements")} />
+                ) : view === "export" ? (
+                  <PackExportPanel onClose={() => setView("elements")} />
+                ) : view === "prep" ? (
+                  <PrepPanel
+                    key={`${campaign.id}:${campaign.path}:${prepVisit}`}
+                    choice={prepChoice}
+                    onChoose={setPrepChoice}
+                    onClose={() => setView("elements")}
+                    onCaptures={() => setView("captures")}
+                  />
+                ) : view === "captures" ? (
+                  <CapturesPanel onClose={() => setView("elements")} />
+                ) : view === "loose-ends" ? (
+                  <LooseEndsPanel
+                    key={`${campaign.id}:${campaign.path}`}
+                    onClose={() => setView("elements")}
+                  />
+                ) : view === "secrets" ? (
+                  <SecretsView onClose={() => setView("elements")} />
                 ) : calendarOpen && view === "timeline" ? (
                   <CalendarSettings onClose={() => setCalendarOpen(false)} />
+                ) : reviewOpen && view === "timeline" ? (
+                  <WorldReview onClose={() => setReviewOpen(false)} />
                 ) : view === "elements" && filter === null && !selected ? (
-                  <OverviewPanel onNew={startNew} />
+                  <OverviewPanel
+                    onNew={startNew}
+                    onLooseEnds={() => setView("loose-ends")}
+                  />
                 ) : selected ? (
                   <ElementEditorFor
                     key={`${selected.id}:${revisions[selected.id] ?? 0}`}
@@ -1233,6 +1428,36 @@ export function BibleScreen() {
             </Group>
           </Panel>
 
+          {/* ---- Oracle, for solo play --------------------------------- */}
+          {oracleShown && (
+            <>
+              <Separator className={SEPARATOR_CLASS} />
+              <Panel defaultSize={300} minSize={250} maxSize={480}>
+                {/* An improvised NPC shares this column, so it covers
+                    neither the Oracle nor the entry. */}
+                <div className="flex h-full flex-col">
+                  <div className="min-h-0 flex-1">
+                    <OraclePanel
+                      onClose={() => {
+                        setOracleOpen(false);
+                        oracleButton.current?.focus();
+                      }}
+                      onImprovise={(opener) => {
+                        improviseOpener.current = opener;
+                        setImprovising(true);
+                      }}
+                    />
+                  </div>
+                  {improvisePanel && (
+                    <div className="h-1/2 border-t border-ink-700">
+                      {improvisePanel}
+                    </div>
+                  )}
+                </div>
+              </Panel>
+            </>
+          )}
+
           {/* ---- Assistant --------------------------------------------- */}
           {agentOpen && (
             <>
@@ -1244,6 +1469,7 @@ export function BibleScreen() {
           )}
         </Group>
       </div>
+      {!oracleShown && improvisePanel}
       {mancerName !== null && (
         <Charactermancer5e
           initialName={mancerName}
@@ -1255,35 +1481,13 @@ export function BibleScreen() {
   );
   return (
     <SceneScreens.Provider value={screens}>
-      {workspaceView}
+      <OpenPrep.Provider value={openPrep}>{workspaceView}</OpenPrep.Provider>
     </SceneScreens.Provider>
   );
 }
 
 /** How long the GM pauses typing before the notes are searched. */
 const BODY_SEARCH_DELAY_MS = 180;
-
-/** The excerpt with every occurrence of the search phrase marked. */
-function highlight(text: string, query: string): ReactNode {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return text;
-  const lower = text.toLowerCase();
-  const parts: ReactNode[] = [];
-  let from = 0;
-  for (;;) {
-    const at = lower.indexOf(needle, from);
-    if (at === -1) break;
-    if (at > from) parts.push(text.slice(from, at));
-    parts.push(
-      <mark key={at} className="rounded-sm bg-ember-500/25 px-0.5 text-ink-100">
-        {text.slice(at, at + needle.length)}
-      </mark>,
-    );
-    from = at + needle.length;
-  }
-  if (from < text.length) parts.push(text.slice(from));
-  return parts;
-}
 
 /** A stable key for a sidebar row: the kind, plus the role for characters. */
 function filterKey(f: ListFilter): string {

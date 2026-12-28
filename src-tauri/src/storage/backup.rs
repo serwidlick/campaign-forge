@@ -69,7 +69,10 @@ fn contents(root: &Path, include_imports: bool) -> io::Result<BTreeMap<PathBuf, 
         // pass. Only its published original and record belong in the archive.
         // Offline upgrades also preserve interrupted batches for recovery.
         .filter_entry(|e| {
-            e.file_name() != ".git" && (include_imports || !scenes::is_import_temp(root, e.path()))
+            e.file_name() != ".git"
+                && (include_imports
+                    || !(scenes::is_import_temp(root, e.path())
+                        || super::import::is_staging(root, e.path())))
         })
     {
         let item = item?;

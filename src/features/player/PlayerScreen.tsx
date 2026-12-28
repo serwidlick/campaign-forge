@@ -1,5 +1,12 @@
-import { ArrowLeft, Eye, Plus, Search, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { ArrowLeft, Eye, Lightbulb, Plus, Search, X } from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -29,7 +36,6 @@ import {
   ELEMENT_KINDS,
   characterRoleOf,
   elementIdFromHref,
-  kindById,
   roleById,
   type Element,
   type ElementSummary,
@@ -38,7 +44,10 @@ import {
 
 import { Portrait } from "@/features/images/Portrait";
 import { portraitOf } from "@/features/images/portrait-model";
-import { openExternal } from "@/lib/platform";
+import { imageAsText } from "@/lib/markdown-image";
+import { pageUrlTransform } from "@/lib/markdown-urls";
+import { hiddenTurn } from "@/lib/turn-alert.js";
+import { isMobile, openExternal } from "@/lib/platform";
 import { useNarrow } from "@/lib/use-media-query";
 
 import { documentFileOf } from "@/features/documents/document-model";
@@ -56,11 +65,19 @@ import { CharacterSheet5e } from "@/features/templates/CharacterSheet5e";
 import { readStatBlock5e } from "@/features/templates/dnd5e-statblock";
 import { StatBlockView } from "@/features/templates/StatBlockView";
 import { useTableCharacterShortcuts } from "@/features/table/table-character-shortcuts";
+import { useRemoteBack } from "@/features/table/use-remote-back";
+
+import {
+  PinToTheories,
+  PlayerTheories,
+} from "@/features/theories/PlayerTheories";
+import { useTheories } from "@/features/theories/use-theories";
 
 import { PlayerHome } from "./PlayerHome";
 import { PlayerMap } from "./PlayerMap";
-import { PlayerRail, PlayerTabs } from "./PlayerNav";
+import { NewDot, PlayerRail, PlayerTabs, UpdatedMark } from "./PlayerNav";
 import { PlayerNoteEditor } from "./PlayerNoteEditor";
+import { PlayerRelations } from "./PlayerRelations";
 import {
   noteAuthorLabel,
   ownerLabel,
@@ -69,16 +86,28 @@ import {
 } from "./player-model";
 import type { PlayerSource } from "./player-model";
 import { afterPlayerSaves, flushPlayerEditors } from "./player-saves";
+import { TextMatches } from "./TextMatches";
+import { useReadMarks } from "./use-read-marks";
+import { useTextSearch } from "./use-text-search";
 import {
   PLAYER_VIEWS,
+  changedPages,
+  clueGroups,
   defaultSelection,
   hitPoints,
   inView,
+  kindForPlayers,
   kindsOfView,
   ownCharacter,
+  unreadPages,
   viewForElement,
   type PlayerView,
 } from "./player-views";
+
+/** Picked in place of a kind: only the pages this device has not opened. */
+const NEW = "new";
+/** The same, for pages that changed since it opened them. */
+const UPDATED = "updated";
 
 interface Props {
   source: PlayerSource;
@@ -91,8 +120,13 @@ interface Props {
   onExit: () => void;
   /** Something the GM wants on screen now; a new nonce opens it again. */
   focus?: { id: string; nonce: number };
+  /** A page the player asked for from outside this screen; a new nonce asks
+   *  again. */
+  page?: { id: string; nonce: number };
   /** Extra controls in the banner, e.g. a preview-as selector. */
   bannerExtra?: React.ReactNode;
+  /** A strip above every page, under what the GM is showing. */
+  alert?: React.ReactNode;
   /** Only a joined player may open a sheet from the table roster. */
   tableCharacterShortcuts?: boolean;
 }
@@ -103,7 +137,8 @@ interface Props {
  *
  * Home comes first: what the GM is showing, your character, the map, the
  * party and last session. The other areas each list part of what is
- * shared beside a reader; Lore is all of it, with the kinds down the side.
+ * shared beside a reader; "What do we know?" (`lore`) is all of it, with the
+ * kinds down the side.
  * Wide screens show the areas as a labelled rail with list and reader
  * beside it. A phone shows one pane at a time over a tab bar: the list
  * with the kinds as a strip of chips above it, and the reader in its place
@@ -118,14 +153,17 @@ export function PlayerScreen({
   exitLabel,
   onExit,
   focus,
+  page,
   bannerExtra,
+  alert,
   tableCharacterShortcuts = false,
 }: Props) {
   const [view, setView] = useState<PlayerView>("home");
-  const [kindFilter, setKindFilter] = useState<string | null>(null);
+  // A kind, NEW, UPDATED, or everything.
+  const [filter, setFilter] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  // Typing on Home carries the words into Lore's search box, which then
-  // takes the focus so the next keystroke lands there.
+  // Typing on Home carries the words into the search box of everything
+  // shared, which then takes the focus so the next keystroke lands there.
   const [searchFocus, setSearchFocus] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // The GM's spotlight: adopt it once per nonce, during render, so it does
@@ -165,6 +203,10 @@ export function PlayerScreen({
   const [creatingNote, setCreatingNote] = useState(false);
   const [noteError, setNoteError] = useState<string | null>(null);
 
+  const theories = useTheories(source.theories) !== null;
+  // The GM switched the board off while it was open.
+  if (view === "theories" && !theories) setView("home");
+
   const elements = source.elements;
   const me = useMemo(
     () => ({ playerName: source.playerName, playerId: source.playerId }),
@@ -177,22 +219,71 @@ export function PlayerScreen({
     return map;
   }, [elements]);
 
+  const readMarks = source.readMarks;
+  const { read, updated } = useReadMarks(readMarks);
+  const unread = useMemo(
+    () => unreadPages(elements, read, me),
+    [elements, read, me],
+  );
+  const unreadIds = useMemo(() => new Set(unread.map((e) => e.id)), [unread]);
+  const changed = useMemo(
+    () => changedPages(elements, updated, me),
+    [elements, updated, me],
+  );
+  const changedIds = useMemo(
+    () => new Set(changed.map((e) => e.id)),
+    [changed],
+  );
+  // Reading a page takes its mark away. Under these filters its row stays
+  // until the player moves on, or it would vanish from under their focus.
+  const [pickedNew, setPickedNew] = useState<string | null>(null);
+  const kindFilter = filter === NEW || filter === UPDATED ? null : filter;
+  const onlyNew = filter === NEW && read !== null;
+  const onlyUpdated = filter === UPDATED && read !== null;
+  const onlyMarked = onlyNew ? unreadIds : onlyUpdated ? changedIds : null;
+  const newFilterRef = useRef<HTMLButtonElement>(null);
+  const updatedFilterRef = useRef<HTMLButtonElement>(null);
+
   const inScope = useMemo(
     () => elements.filter((e) => inView(view, e)),
     [elements, view],
   );
 
+  const filtered = useMemo(
+    () =>
+      inScope.filter(
+        (e) =>
+          (!kindFilter || e.type === kindFilter) &&
+          (!onlyMarked ||
+            onlyMarked.has(e.id) ||
+            (e.id === pickedNew && e.id === selectedId)),
+      ),
+    [inScope, kindFilter, onlyMarked, pickedNew, selectedId],
+  );
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const filtered = inScope.filter(
+    const named = filtered.filter(
       (e) =>
-        (!kindFilter || e.type === kindFilter) &&
-        (!q ||
-          e.name.toLowerCase().includes(q) ||
-          e.tags.some((t) => t.toLowerCase().includes(q))),
+        !q ||
+        e.name.toLowerCase().includes(q) ||
+        e.tags.some((t) => t.toLowerCase().includes(q)),
     );
-    return sortForList(filtered, kindFilter);
-  }, [inScope, kindFilter, query]);
+    return sortForList(named, kindFilter);
+  }, [filtered, kindFilter, query]);
+
+  // Below the names: pages with the words in their text, as the host finds
+  // them, held to the same filters and to what is listed right now.
+  const inText = useTextSearch(source, query);
+  const textHits = useMemo(
+    () =>
+      inText.matches.flatMap(({ id, excerpt }) => {
+        const element = filtered.find((e) => e.id === id);
+        return element && !visible.includes(element)
+          ? [{ element, excerpt }]
+          : [];
+      }),
+    [inText, filtered, visible],
+  );
 
   // Re-read whenever the source changes too, so a GM un-sharing something
   // while previewing sees it vanish.
@@ -218,7 +309,7 @@ export function PlayerScreen({
     (next: PlayerView) =>
       afterPlayerSaves(() => {
         setView(next);
-        setKindFilter(null);
+        setFilter(null);
         setQuery("");
         setSearchFocus(false);
         setSelectedId(defaultSelection(next, elements, me));
@@ -231,22 +322,37 @@ export function PlayerScreen({
     (id: string) =>
       afterPlayerSaves(() => {
         const e = elements.find((item) => item.id === id);
-        const target = e ? viewForElement(e) : view;
+        // Working through what is new stays in the list of what is new.
+        const stay = !e || (onlyMarked !== null && inView(view, e));
+        const target = stay ? view : viewForElement(e);
+        if (onlyMarked?.has(id)) setPickedNew(id);
         if (target !== view) {
           setView(target);
-          setKindFilter(null);
+          setFilter(null);
           setQuery("");
         }
         setSelectedId(id);
       }),
-    [elements, view],
+    [elements, view, onlyMarked],
+  );
+
+  const showMarked = useCallback(
+    (filter: typeof NEW | typeof UPDATED) =>
+      afterPlayerSaves(() => {
+        setView("lore");
+        setFilter(filter);
+        setSelectedId(null);
+        setQuery("");
+        setSearchFocus(false);
+      }),
+    [],
   );
 
   const search = useCallback(
     (q: string) =>
       afterPlayerSaves(() => {
         setView("lore");
-        setKindFilter(null);
+        setFilter(null);
         setSelectedId(null);
         setQuery(q);
         setSearchFocus(true);
@@ -268,7 +374,32 @@ export function PlayerScreen({
       ? opened?.element
       : undefined
     : null;
+  const openRef = useRef(open);
+  useEffect(() => {
+    openRef.current = open;
+  });
+  useEffect(() => {
+    if (page) void openRef.current(page.id);
+  }, [page]);
+  // Read once its body is on screen, however the player got there: not when
+  // it is picked, nor when a load ends after they have gone elsewhere.
+  const shownId = element?.id;
+  const shownVersion = element?.version;
+  useEffect(() => {
+    if (shownId && read) readMarks?.open([shownId], shownVersion);
+  }, [shownId, shownVersion, read, updated, readMarks]);
   const narrow = useNarrow();
+  // Android's Back goes the way the buttons do, one step at a time: from a
+  // page to its list, then Home. Only there does it leave the app.
+  useRemoteBack(
+    () => {
+      if (noteTitle !== null) setNoteTitle(null);
+      else if (narrow && selectedId)
+        void afterPlayerSaves(() => setSelectedId(null));
+      else void go("home");
+    },
+    isMobile && view !== "home",
+  );
   const kinds = kindsOfView(view);
 
   const createNote = source.createNote;
@@ -288,7 +419,7 @@ export function PlayerScreen({
       // Open it at once; the list catches up with the next refresh.
       setOpened({ id: created.id, element: created });
       setSelectedId(created.id);
-      if (kindFilter !== null && kindFilter !== "note") setKindFilter("note");
+      if (filter !== null && filter !== "note") setFilter("note");
     } catch (err) {
       setNoteError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -322,7 +453,12 @@ export function PlayerScreen({
             value={query}
             autoFocus={searchFocus}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search"
+            placeholder={
+              source.search ? "Search names and text" : "Search names and tags"
+            }
+            aria-label={
+              source.search ? "Search names and text" : "Search names and tags"
+            }
             className="w-full bg-transparent text-sm outline-none placeholder:text-ink-600"
           />
           {query && (
@@ -359,7 +495,11 @@ export function PlayerScreen({
             autoFocus
             value={noteTitle}
             onChange={(e) => setNoteTitle(e.target.value)}
-            onKeyDown={(e) => e.key === "Escape" && setNoteTitle(null)}
+            onKeyDown={(e) => {
+              if (e.key !== "Escape") return;
+              e.preventDefault();
+              setNoteTitle(null);
+            }}
             placeholder="Title of your note"
             aria-label="Title of your note"
             className="w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1 text-sm outline-none placeholder:text-ink-600 focus:border-ember-500"
@@ -395,7 +535,74 @@ export function PlayerScreen({
             : view === "map"
               ? "No map has been shared."
               : "Nothing here yet."
-        : "No matches.";
+        : onlyNew && unread.length === 0
+          ? "Nothing new. You have opened everything here."
+          : onlyUpdated && changed.length === 0
+            ? "Nothing has changed since you read it."
+            : inText.status === "idle"
+              ? "No matches."
+              : "No names or tags match.";
+
+  function markAllRead() {
+    readMarks?.open([...unread, ...changed].map((e) => e.id));
+    // The button goes with the marks; keep a keyboard or remote in place.
+    (onlyUpdated ? updatedFilterRef : newFilterRef).current?.focus();
+  }
+
+  const marks = [
+    unread.length > 0 && `${unread.length} new`,
+    changed.length > 0 && `${changed.length} updated`,
+  ].filter(Boolean);
+  // The Updated filter is only there while it lists something, or is on.
+  const canFilterUpdated = changed.length > 0 || onlyUpdated;
+  const newBar = view === "lore" && marks.length > 0 && (
+    <div className="flex items-center justify-between gap-2 border-b border-ink-800 px-3 py-1">
+      <span className="text-xs text-ink-400">{marks.join(" · ")}</span>
+      <Button size="sm" variant="ghost" onClick={markAllRead}>
+        Mark all as read
+      </Button>
+    </div>
+  );
+
+  const row = (e: ElementSummary) => (
+    <li key={e.id}>
+      <button
+        type="button"
+        onClick={() => open(e.id)}
+        className={`flex w-full items-center gap-3 px-4 py-2 text-left transition-colors ${
+          e.id === selectedId ? "bg-ink-700/60" : "hover:bg-ink-800"
+        }`}
+      >
+        <Portrait
+          path={portraitOf(e)}
+          name={e.name}
+          kind={e.type}
+          size={30}
+          scope="player"
+          load={source.readAsset}
+        />
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm text-ink-100">{displayName(e)}</div>
+          <div className="truncate text-[11px] text-ink-500">
+            {rowSubtitle(e, source)}
+          </div>
+        </div>
+        {unreadIds.has(e.id) ? (
+          <NewDot />
+        ) : (
+          changedIds.has(e.id) && <UpdatedMark />
+        )}
+      </button>
+    </li>
+  );
+  const groups = kindFilter === "secret" ? clueGroups(visible, elements) : [];
+  const theoryArea = view === "theories" && (
+    <PlayerTheories
+      source={source}
+      onOpen={(id) => void open(id)}
+      onBack={() => void go("home")}
+    />
+  );
 
   const list = (
     <ul className="flex-1 overflow-y-auto py-1">
@@ -404,34 +611,27 @@ export function PlayerScreen({
           {emptyList}
         </li>
       )}
-      {visible.map((e) => (
-        <li key={e.id}>
-          <button
-            type="button"
-            onClick={() => open(e.id)}
-            className={`flex w-full items-center gap-3 px-4 py-2 text-left transition-colors ${
-              e.id === selectedId ? "bg-ink-700/60" : "hover:bg-ink-800"
-            }`}
-          >
-            <Portrait
-              path={portraitOf(e)}
-              name={e.name}
-              kind={e.type}
-              size={30}
-              scope="player"
-              load={source.readAsset}
-            />
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-sm text-ink-100">
-                {displayName(e)}
-              </div>
-              <div className="truncate text-[11px] text-ink-500">
-                {rowSubtitle(e, source)}
-              </div>
-            </div>
-          </button>
-        </li>
-      ))}
+      {/* One unnamed group would only say that nothing is known of it. */}
+      {groups.some((g) => g.session)
+        ? groups.map(({ session, clues }) => (
+            <li key={session?.id ?? ""}>
+              <h2 className="px-4 pt-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-ink-500">
+                {session ? displayName(session) : "No session"}
+              </h2>
+              <ul>{clues.map(row)}</ul>
+            </li>
+          ))
+        : visible.map(row)}
+      {inText.status !== "idle" && (
+        <TextMatches
+          hits={textHits}
+          status={inText.status}
+          query={query}
+          selectedId={selectedId}
+          load={source.readAsset}
+          onOpen={open}
+        />
+      )}
     </ul>
   );
 
@@ -471,9 +671,9 @@ export function PlayerScreen({
         k.family === family.id &&
         (kinds === null || kinds.includes(k.id)) &&
         (counts.get(k.id) ?? 0) > 0,
-    ),
+    ).map((k) => kindForPlayers(k.id)),
   })).filter(({ kinds }) => kinds.length > 0);
-  // One kind needs no filter strip; Lore's kinds live in their own column.
+  // One kind needs no filter strip; "What do we know?" has its own column.
   const chips = view !== "lore" && families.flatMap((f) => f.kinds).length > 1;
 
   const home = (
@@ -482,9 +682,14 @@ export function PlayerScreen({
       title={title}
       subtitle={subtitle}
       showing={showing}
+      unread={unread}
+      updated={changed}
+      theories={theories}
       narrow={narrow}
       onOpen={open}
       onView={go}
+      onNew={() => showMarked(NEW)}
+      onUpdated={() => showMarked(UPDATED)}
       onSearch={search}
     />
   );
@@ -510,7 +715,7 @@ export function PlayerScreen({
         The GM is showing <strong>{offered.name}</strong>
         <span className="text-amber-200/70">
           {" "}
-          · {kindById(offered.type).label}
+          · {kindForPlayers(offered.type).label}
         </span>
       </span>
       <Button
@@ -535,9 +740,27 @@ export function PlayerScreen({
       <KindChip
         label="Everything"
         count={inScope.length}
-        active={kindFilter === null}
-        onClick={() => setKindFilter(null)}
+        active={!onlyMarked && kindFilter === null}
+        onClick={() => setFilter(null)}
       />
+      {view === "lore" && read && (
+        <KindChip
+          label="New"
+          count={unread.length}
+          active={onlyNew}
+          onClick={() => setFilter(NEW)}
+          buttonRef={newFilterRef}
+        />
+      )}
+      {view === "lore" && canFilterUpdated && (
+        <KindChip
+          label="Updated"
+          count={changed.length}
+          active={onlyUpdated}
+          onClick={() => setFilter(UPDATED)}
+          buttonRef={updatedFilterRef}
+        />
+      )}
       {families.flatMap(({ kinds }) =>
         kinds.map((k) => (
           <KindChip
@@ -545,7 +768,7 @@ export function PlayerScreen({
             label={k.plural}
             count={counts.get(k.id) ?? 0}
             active={kindFilter === k.id}
-            onClick={() => setKindFilter(k.id)}
+            onClick={() => setFilter(k.id)}
           />
         )),
       )}
@@ -563,6 +786,7 @@ export function PlayerScreen({
         </div>
       )}
       {offerBar}
+      {alert}
       {narrow ? (
         <>
           {view === "home" ? (
@@ -574,6 +798,8 @@ export function PlayerScreen({
               )}
               {home}
             </div>
+          ) : theoryArea ? (
+            theoryArea
           ) : selectedId ? (
             /* Phone, reading: the reader fills the screen, with a way back. */
             <main
@@ -610,20 +836,32 @@ export function PlayerScreen({
                     {viewLabel}
                   </h1>
                 </div>
+                {theories && view === "lore" && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => void go("theories")}
+                  >
+                    <Lightbulb size={13} /> Theories
+                  </Button>
+                )}
                 {!banner && exitControls}
               </header>
               {(chips || view === "lore") && kindChips}
+              {newBar}
               {searchBox}
               {list}
             </div>
           )}
-          <PlayerTabs view={view} onView={go} />
+          <PlayerTabs view={view} unread={unread.length} onView={go} />
         </>
       ) : (
         <div className="flex min-h-0 flex-1">
           <PlayerRail
             view={view}
             counts={railCounts}
+            unread={unread.length}
+            theories={theories}
             title={title}
             subtitle={subtitle}
             status={
@@ -652,6 +890,8 @@ export function PlayerScreen({
             >
               {home}
             </main>
+          ) : theoryArea ? (
+            theoryArea
           ) : (
             <>
               {view === "lore" && (
@@ -663,9 +903,27 @@ export function PlayerScreen({
                     <KindRow
                       label="Everything"
                       count={inScope.length}
-                      active={kindFilter === null}
-                      onClick={() => setKindFilter(null)}
+                      active={!onlyMarked && kindFilter === null}
+                      onClick={() => setFilter(null)}
                     />
+                    {read && (
+                      <KindRow
+                        label="New"
+                        count={unread.length}
+                        active={onlyNew}
+                        onClick={() => setFilter(NEW)}
+                        buttonRef={newFilterRef}
+                      />
+                    )}
+                    {canFilterUpdated && (
+                      <KindRow
+                        label="Updated"
+                        count={changed.length}
+                        active={onlyUpdated}
+                        onClick={() => setFilter(UPDATED)}
+                        buttonRef={updatedFilterRef}
+                      />
+                    )}
                     {families.map(({ family, kinds }) => (
                       <div key={family.id} className="mt-3">
                         <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-ink-600">
@@ -677,7 +935,7 @@ export function PlayerScreen({
                             label={k.plural}
                             count={counts.get(k.id) ?? 0}
                             active={kindFilter === k.id}
-                            onClick={() => setKindFilter(k.id)}
+                            onClick={() => setFilter(k.id)}
                           />
                         ))}
                       </div>
@@ -689,6 +947,7 @@ export function PlayerScreen({
               {/* List */}
               <section className="flex w-[300px] shrink-0 flex-col border-r border-ink-800 bg-ink-850">
                 {chips && kindChips}
+                {newBar}
                 {searchBox}
                 {list}
               </section>
@@ -721,7 +980,7 @@ function rowSubtitle(e: ElementSummary, source: PlayerSource): string {
   const what =
     sheet && (sheet.class || sheet.species)
       ? sheetSummary(sheet)
-      : kindById(e.type).label;
+      : kindForPlayers(e.type).label;
   const parts = [what];
   if (sheet?.owner && characterRoleOf(e) === "pc") {
     parts.push(
@@ -740,15 +999,19 @@ function KindChip({
   count,
   active,
   onClick,
+  buttonRef,
 }: {
   label: string;
   count: number;
   active: boolean;
   onClick: () => void;
+  buttonRef?: Ref<HTMLButtonElement>;
 }) {
   return (
     <button
+      ref={buttonRef}
       type="button"
+      aria-pressed={active}
       onClick={onClick}
       className={`flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs whitespace-nowrap transition-colors ${
         active
@@ -769,15 +1032,19 @@ function KindRow({
   count,
   active,
   onClick,
+  buttonRef,
 }: {
   label: string;
   count: number;
   active: boolean;
   onClick: () => void;
+  buttonRef?: Ref<HTMLButtonElement>;
 }) {
   return (
     <button
+      ref={buttonRef}
       type="button"
+      aria-pressed={active}
       onClick={onClick}
       className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-sm transition-colors ${
         active ? "bg-ink-700/60 text-ink-100" : "text-ink-300 hover:bg-ink-800"
@@ -833,10 +1100,8 @@ function PlayerElementView({
   // The table sends no turn when it is a hidden combatant's.
   const encounterShown = useMemo(
     () =>
-      encounter && element.turn === null
-        ? { ...encounter, turn: -1 }
-        : encounter,
-    [encounter, element.turn],
+      encounter && hiddenTurn(element) ? { ...encounter, turn: -1 } : encounter,
+    [encounter, element],
   );
   const saveSheet = source.updateSheet;
   const myNote =
@@ -859,7 +1124,7 @@ function PlayerElementView({
         />
         <div className="min-w-0 flex-1">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-500">
-            {kindById(element.type).label}
+            {kindForPlayers(element.type).label}
           </div>
           <h2 className="mt-0.5 font-serif text-2xl font-semibold text-ink-100">
             {typedName ?? element.name}
@@ -892,6 +1157,7 @@ function PlayerElementView({
             </dl>
           )}
         </div>
+        <PinToTheories source={source} pageId={element.id} />
       </header>
 
       <div className="flex-1 overflow-y-auto px-4 py-5 md:px-8 md:py-6">
@@ -1002,7 +1268,9 @@ function PlayerElementView({
             <div className="chat-md text-[15px] text-ink-200">
               <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
+                urlTransform={pageUrlTransform}
                 components={{
+                  img: imageAsText,
                   a: ({ href, children }) => {
                     const id = elementIdFromHref(href);
                     if (id) {
@@ -1040,6 +1308,12 @@ function PlayerElementView({
               <p className="text-sm text-ink-600">Nothing written here yet.</p>
             )
           )}
+
+          <PlayerRelations
+            id={element.id}
+            elements={elements}
+            onOpen={onOpen}
+          />
 
           {mentionedIn.length > 0 && (
             <section>
@@ -1103,6 +1377,16 @@ function detailsFor(
     case "arc":
       out.push({ label: "Status", value: readArc(element).status });
       break;
+    case "secret": {
+      const session = byId.get(String(element.learnedIn));
+      if (session?.type === "session")
+        out.push({
+          label: "Learned in",
+          value: displayName(session),
+          link: session.id,
+        });
+      break;
+    }
     case "note": {
       const by = noteAuthorLabel(element, players);
       if (by) out.push({ label: "By", value: by });

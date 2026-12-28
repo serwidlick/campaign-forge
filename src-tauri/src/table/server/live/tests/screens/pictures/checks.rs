@@ -5,16 +5,11 @@ use crate::storage::{Element, SaveElementInput};
 async fn rejected_text_keeps_both_receipts_and_the_original_edit_proof() {
     let table = plain_table().await;
     let host = &table.served;
-    let first = pair_display(host, &table.http, &table.origin).await;
-    let second = pending_display(&table, 2).await;
-    command(host, json!({"action":"allow","target":2}))
-        .await
-        .unwrap();
+    let (first, second) = two_displays(&table).await;
     poll_media(&table, &first, None).await;
     poll_media(&table, &second, None).await;
     let mut scene = sample();
-    let (show, _) = review(&table, &scene, 0).await;
-    command(host, show).await.unwrap();
+    present(&table, &scene, 0).await;
     let (a, b) = tokio::join!(paint(&table, 1, &first), paint(&table, 2, &second));
     let edit = command(host, json!({"action":"editLive","target":0}))
         .await
@@ -31,14 +26,7 @@ async fn rejected_text_keeps_both_receipts_and_the_original_edit_proof() {
         )
     };
     scene["items"][0]["text"] = json!("1/");
-    let gm = |input| {
-        screen::library(
-            host.app.clone(),
-            Some(host.screen.clone()),
-            None,
-            playback_input(input),
-        )
-    };
+    let gm = |input| library(&table, input);
     let campaign = table.app.state::<AppState>().current_campaign().unwrap();
     let checks = gm(json!({"action":"checkScene","campaignId":campaign.id,"scene":scene}))
         .await
@@ -82,17 +70,12 @@ async fn rejected_text_keeps_both_receipts_and_the_original_edit_proof() {
 async fn rejected_battle_resize_keeps_both_receipts_until_zoom_corrects_the_grid() {
     let table = plain_table().await;
     let host = &table.served;
-    let first = pair_display(host, &table.http, &table.origin).await;
-    let second = pending_display(&table, 2).await;
-    command(host, json!({"action":"allow","target":2}))
-        .await
-        .unwrap();
+    let (first, second) = two_displays(&table).await;
     poll_media(&table, &first, None).await;
     poll_media(&table, &second, None).await;
 
     let (_, mut scene) = battle_scene(&table);
-    let (show, _) = review(&table, &scene, 0).await;
-    command(host, show).await.unwrap();
+    present(&table, &scene, 0).await;
     let (a, b) = tokio::join!(paint(&table, 1, &first), paint(&table, 2, &second));
     let edit = command(host, json!({"action":"editLive","target":0}))
         .await
@@ -209,8 +192,7 @@ async fn revoking_a_remote_gm_during_a_rejected_edit_never_returns_a_continuatio
     // The host owns the confirmed picture. A second GM may edit that
     // picture only for as long as the requesting seat remains authorised.
     let mut scene = sample();
-    let (show, _) = review(&table, &scene, 1).await;
-    command(host, show).await.unwrap();
+    present(&table, &scene, 1).await;
     let original = paint(&table, 1, &tv).await;
     let status = command(host, json!({"action":"status"})).await.unwrap();
     let edit = remote(json!({
@@ -277,8 +259,7 @@ async fn withdrawing_a_battle_source_while_resizing_invalidates_the_pending_rece
     let tv = pair_display(host, &table.http, &table.origin).await;
     poll_media(&table, &tv, None).await;
     let (mut encounter, mut scene) = battle_scene(&table);
-    let (show, _) = review(&table, &scene, 1).await;
-    command(host, show).await.unwrap();
+    present(&table, &scene, 1).await;
     let original = paint(&table, 1, &tv).await;
     let edit = command(host, json!({"action":"editLive"})).await.unwrap();
     scene["items"][0]["rect"][2] = json!(0.6);
@@ -331,8 +312,7 @@ async fn battle_pans_preserve_the_linked_turn_highlight_and_never_replay_its_cue
         "id":Uuid::new_v4().to_string(),"name":"Private turn","cueEvent":"turn",
         "kind":"edge","icon":"star","durationMs":30000,"color":"#aa5500"
     }]);
-    let (show, _) = review(&table, &scene, 1).await;
-    command(host, show).await.unwrap();
+    present(&table, &scene, 1).await;
     let first = poll(Value::Null).await;
     poll(first["revision"].clone()).await;
 

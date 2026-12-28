@@ -8,6 +8,14 @@ Create a Map under Places, then either press **Import image** and pick a file, o
 
 **Replace image** swaps the picture and keeps everything placed on it. Pins keep their pixel positions, so a replacement should be the same size.
 
+### Draw a map from scratch
+
+A map with no image yet has a **Blank map** button. Use it to make a battle map without any artwork.
+
+1. Press **Blank map** and enter **Squares across**, **Squares down** and **Square size (px)**. A new sheet starts at 30 by 20 squares of 70 pixels. The longest side can be 8,192 pixels, and the whole sheet about 16.7 million.
+2. Pick a **Paper** colour and press **Create blank map**. The sheet is saved in `assets/maps/` with a grid to match.
+3. Draw on it with the [drawing tools](#drawing).
+
 ## Moving around
 
 - Scroll to zoom, drag to pan.
@@ -27,6 +35,7 @@ The toolbar on the left of the map header holds the tools. One is active at a ti
 | Measure        | Click two points for the straight-line distance. Switch to **Along a route** and click two points near a route for the distance travelled along it. |
 | Set scale      | Click two points a known distance apart and type the distance and unit. Everything else uses this.                                                  |
 | Grid           | Draw a square grid over the image for a battle map. See [Grid](#grid).                                                                              |
+| Draw           | Walls, rooms and terrain. See [Drawing](#drawing).                                                                                                  |
 
 ## Pins
 
@@ -50,6 +59,8 @@ A territory is a filled area with a name, a colour and an owner, usually a facti
 
 Double-clicking a territory linked to an element opens that element.
 
+On a map with a scale, **Add arrival event** puts a journey along the selected route on the timeline. Enter who is travelling, a pace and the day they leave. The app counts whole days from the route's length and creates a private event on the day they arrive. It comes up in the [world review](timeline-and-calendar.md#moving-the-date) when the campaign reaches that date. Changing the route or the pace later does not move the event.
+
 ## Scale, distance and travel time
 
 Set the scale once with the Set scale tool. From then on routes show their length and measurements show distance in your unit, and both show how long the journey takes at each **travel pace**.
@@ -66,6 +77,24 @@ A battle map needs squares. Press **Grid** in the toolbar and set:
 
 The map redraws as you type, so you can line the grid up by eye. Nothing is written until you press **Save grid**. **Remove grid** takes it off again. The grid lives in the map's frontmatter as `grid`. Players using the Campaign Forge app see it on a shared map. To show the grid and tokens on a TV, use an encounter’s [Battle map](encounters.md#battle-map-on-a-tv) layer.
 
+On a map with a grid, **Measure** also counts squares in a straight line. A diagonal step counts as one square.
+
+## Drawing
+
+**Draw** in the toolbar opens a second bar with the drawing tools. They work on a blank sheet and on imported artwork.
+
+- **Wall** and **Area** go corner by corner. Double-click or press Enter to finish. Backspace takes back the last corner.
+- **Freehand**, **Rectangle** and **Ellipse** are dragged, with a mouse, a pen or a finger.
+- **Erase** removes the drawing you click. **Clear** removes every drawing on the map.
+- Choose a colour and **Thin**, **Medium** or **Thick**. **Fill** colours in closed shapes. **Snap to grid** puts corners on the grid's corners, edges and square centres.
+- **Undo** takes back what you drew, erased or cleared since opening the map. To change a drawing, erase it and draw it again.
+
+**Players see drawings unless you say otherwise.** A drawing counts as part of the map's picture, so anyone who can see the map, or an encounter fought on it, gets each shape as soon as you finish it. Tick **GM only** before drawing something for yourself. The app remembers that choice for the map, and the bar says who gets the next shape.
+
+On a map with [fog](#fog-of-war), players see a drawing only as far as the map is revealed. TVs show drawings too, on a map in a scene and on an encounter's [battle map](encounters.md#battle-map-on-a-tv). The table sends players at most 2,000 drawings or 40,000 points for one map, and the bar tells you when a map has more.
+
+Drawings are saved in the map's frontmatter as `drawings`.
+
 ## Nested maps
 
 Link a pin or a territory to another Map element and that map becomes a sub-map: a city on a continent, a dungeon under a city. Double-click the pin to open it. A strip above the toolbar shows **Within** (the maps this one is pinned on) and **Maps inside** (the maps reachable from here), each a click away.
@@ -80,7 +109,7 @@ New pins, routes and territories start private. Select a detail and tick **Share
 
 [Scenes](playing-at-the-table.md#explore-a-map-in-a-scene) can show a map without fog even if the map is private or shared with selected players. Only details shared with everyone appear. The TV hides the whole detail if its link is private, restricted or missing. Select the scene’s map layer and check **Pins**, **Routes** and **Territories** under **Shared map details**. Expand **hidden map details** in the Inspector to find out why a detail in an enabled category is missing.
 
-**When a TV is showing this map**, saving a pin, route or territory in Maps updates every confirmed view of the map. Each screen keeps its own zoom, position, selected categories and saved fog. If you edit again while a TV is drawing the map, it catches up to the latest saved view. A new private pin stays hidden. Ticking **Shared** can put it on the TV immediately. To prepare a change privately, blank the affected screens first. Preview again after replacing artwork or editing the source file outside the app.
+**When a TV is showing this map**, saving a pin, route, territory or drawing in Maps updates every confirmed view of the map. Each screen keeps its own zoom, position, selected categories and saved fog. If you edit again while a TV is drawing the map, it catches up to the latest saved view. A new private pin stays hidden. Ticking **Shared** can put it on the TV immediately. To prepare a change privately, blank the affected screens first. Preview again after replacing artwork or editing the source file outside the app.
 
 On a map without fog, a route or territory can extend beyond the image. Scenes show the part on the artwork. A road that leaves the image and returns keeps both sections separate. Editing the scene leaves the original points and distance measurements intact.
 

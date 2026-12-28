@@ -335,7 +335,7 @@ export class TableGames extends HTMLElement {
     // Who can be asked to this room, while it waits for players.
     if (this.#inviteRoom !== room.id) this.#resetInvites(room.id);
     if (!can.invite) this.#inviteOpen = false;
-    const people = can.invite ? invitable(room, s.roster, s.you) : [];
+    const people = can.invite ? invitable(room, s.roster, s.you, s.chat) : [];
 
     const head = el(
       "div",

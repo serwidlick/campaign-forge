@@ -141,7 +141,7 @@ export function ClipPreview({
           <Detail term="Source">
             {clip.name}
             <code className="block select-text font-[inherit] text-ink-400">
-              assets/screen/{clip.id}.{clip.extension}
+              assets/screen/{clip.id}.{clip.standalone ? "mp4" : clip.extension}
             </code>
           </Detail>
           <Detail term="Used in">{usedIn}</Detail>

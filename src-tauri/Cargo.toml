@@ -1,6 +1,6 @@
 [package]
 name = "campaign-forge"
-version = "0.7.4"
+version = "0.8.0"
 description = "A local-first desktop campaign manager for tabletop game masters"
 authors = ["David Levey"]
 edition = "2024"
@@ -20,6 +20,7 @@ rcgen = "0.14"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+campaign-forge-pixels = { path = "pixels" }
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 tauri-plugin-store = "2"
@@ -45,7 +46,7 @@ tokio-tungstenite = { version = "0.29", features = ["rustls-tls-native-roots", "
 futures-util = "0.3"
 tokio = { version = "1", features = ["sync", "net", "time", "macros"] }
 mdns-sd = "0.21"
-local-ip-address = "0.6"
+if-addrs = "0.15"
 # 3.x: curve25519-dalek 5 (RUSTSEC-2026-0620 is fixed there). Keys come from
 # a seed drawn with rand_core below, so its own rand_core feature is unused.
 ed25519-dalek = "3"
@@ -62,6 +63,8 @@ notify-debouncer-mini = "0.7.0"
 # Inspect private scene imports locally. Only enable the supported readers.
 symphonia = { version = "0.6.1", default-features = false, features = ["id3v2", "mp3", "wav", "isomp4"] }
 zip = { version = "9", default-features = false }
+# Match file names whose accents are stored in another Unicode form.
+unicode-normalization = "0.1"
 tauri-plugin-dialog = "2"
 tauri-plugin-http = "2.8.3"
 tauri-plugin-updater = "2.14.1"
@@ -82,6 +85,7 @@ windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 # Live editing draws and encodes full HD frames on the host. Keep the
 # renderer and PNG checksums fast in tauri:dev without optimizing the app.
 [profile.dev.package]
+campaign-forge-pixels = { opt-level = 2 }
 tiny-skia = { opt-level = 2 }
 tiny-skia-path = { opt-level = 2 }
 image = { opt-level = 2 }
@@ -94,6 +98,8 @@ crc32fast = { opt-level = 2 }
 simd-adler32 = { opt-level = 2 }
 adler2 = { opt-level = 2 }
 sha2 = { opt-level = 2 }
+serde_yaml_ng = { opt-level = 2 }
+unsafe-libyaml = { opt-level = 2 }
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

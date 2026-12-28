@@ -1,5 +1,6 @@
 mod checks;
 mod counters;
+mod stage;
 mod visuals;
 use std::fs;
 
@@ -162,14 +163,15 @@ fn first_frames_and_thumbnails_show_only_visible_video_layers_in_order() {
     let width = |bytes: &[u8]| image::load_from_memory(bytes).unwrap().width();
     assert_eq!(width(&large), width(&small) * 4);
     let live = render(&state, &scene).unwrap();
-    assert_colors(&live.thumbnail, 2);
-    let overlay = image::load_from_memory(&live.png).unwrap().to_rgba8();
+    let stage = live.stage.as_ref().unwrap();
+    assert_colors(&stage.thumbnail(&stage.ops(&live.show)), 2);
+    let overlay = image::load_from_memory(&live.png()).unwrap().to_rgba8();
     assert!(overlay.pixels().all(|p| p[3] == 0));
     scene.still = true;
-    assert_colors(&render(&state, &scene).unwrap().png, 2);
+    assert_colors(&render(&state, &scene).unwrap().png(), 2);
     scene.tracks.swap(1, 2);
     let reversed = render(&state, &scene).unwrap();
-    assert_colors(&reversed.png, 0);
+    assert_colors(&reversed.png(), 0);
     let mut framed = json!(scene.tracks[2]);
     framed["video"]["border"] = json!("gold");
     framed["video"]["crop"] = json!({"x": 1., "y": 0., "zoom": 1.5});
@@ -177,7 +179,7 @@ fn first_frames_and_thumbnails_show_only_visible_video_layers_in_order() {
     styled.tracks[2] = serde_json::from_value(framed).unwrap();
     let proof = render(&state, &styled).unwrap();
     assert_ne!(proof.fingerprint, reversed.fingerprint);
-    let pixels = image::load_from_memory(&proof.png).unwrap().to_rgb8();
+    let pixels = image::load_from_memory(&proof.png()).unwrap().to_rgb8();
     assert_eq!(pixels.get_pixel(1, 1).0, [232, 183, 93]);
     assert!(pixels.get_pixel(9, 9)[0] > 240);
     let campaign = state.current_campaign().unwrap().id;
@@ -291,7 +293,7 @@ fn only_removing_or_hiding_the_last_live_layer_replaces_the_picture_with_matte()
         assert!(render(&state, &scene).is_err());
         let frame = render_live(&state, &scene).unwrap();
         assert_eq!(frame.fingerprint, fingerprint(&state, &scene).unwrap());
-        let rgb = scenes::decode(&frame.png).unwrap().into_rgb8();
+        let rgb = scenes::decode(&frame.png()).unwrap().into_rgb8();
         assert!(rgb.pixels().all(|p| p.0 == [16, 18, 24]));
     }
 }
@@ -589,7 +591,7 @@ fn scene_pins_use_only_bundled_glyphs_and_public_map_links() {
     assert!(!editor.to_string().contains("private"));
 
     let mut canvas = tiny_skia::Pixmap::new(400, 200).unwrap();
-    resolve(&state, &scene, Some(&mut canvas)).unwrap();
+    resolve(&state, &scene, &mut canvas).unwrap();
     let green = |x, y| canvas.pixel(x, y).unwrap().green();
     // Dark strokes inside the coloured disc, with a wider corner on a map link.
     assert!((90..110).any(|y| (70..90).any(|x| green(x, y) < 40)));
@@ -642,7 +644,7 @@ fn only_permitted_annotations_are_projected_and_link_revocation_changes_the_proo
     assert_eq!(overlay["routes"].as_array().unwrap().len(), 1);
     assert_eq!(overlay["territories"].as_array().unwrap().len(), 1);
     let mut canvas = tiny_skia::Pixmap::new(400, 200).unwrap();
-    let (on, _, _) = resolve(&state, &scene, Some(&mut canvas)).unwrap();
+    let (on, _, _) = resolve(&state, &scene, &mut canvas).unwrap();
     assert_ne!(off, on);
     for x in [40, 80, 120] {
         assert_eq!(canvas.pixel(x, 100).unwrap().green(), 0);
@@ -844,7 +846,7 @@ fn map_detail_choices_match_editor_pixels_and_live_dependencies() {
         }
         assert_eq!(editor.get("navigation").is_some(), pins);
         let mut canvas = tiny_skia::Pixmap::new(400, 200).unwrap();
-        let (next, _, _) = resolve(&state, &scene, Some(&mut canvas)).unwrap();
+        let (next, _, _) = resolve(&state, &scene, &mut canvas).unwrap();
         assert_eq!(canvas.pixel(80, 100).unwrap().green() > 0, pins);
         assert_eq!(canvas.pixel(280, 40).unwrap().green() > 0, routes);
         assert_eq!(canvas.pixel(280, 140).unwrap().red() > 0, territories);
@@ -952,7 +954,7 @@ fn scene_paths_crossing_the_map_border_keep_their_visible_sections() {
     // connection between the two road sections or new border on the left.
     let mut canvas = tiny_skia::Pixmap::new(400, 400).unwrap();
     let scene = layout(vec![frame]);
-    resolve(&state, &scene, Some(&mut canvas)).unwrap();
+    resolve(&state, &scene, &mut canvas).unwrap();
     let green = |x, y| canvas.pixel(x, y).unwrap().green();
     assert_eq!(green(200, 120), 204);
     assert_eq!(green(200, 260), 204);
@@ -1124,7 +1126,7 @@ fn map_captions_use_public_link_names_and_keep_explicit_labels() {
     assert!(!projected.to_string().contains("secret"));
 
     let mut canvas = tiny_skia::Pixmap::new(400, 200).unwrap();
-    let proof = resolve(&state, &scene, Some(&mut canvas)).unwrap().0;
+    let proof = resolve(&state, &scene, &mut canvas).unwrap().0;
     assert_eq!(proof, fingerprint(&state, &scene).unwrap());
     // These pins are too close to the top, so both captions fall below.
     // Territory names stay centred on their areas.
@@ -1254,15 +1256,15 @@ fn excessive_annotations_only_block_a_map_when_the_overlay_is_enabled() {
     assert_eq!(projected["data"], BASE64_STANDARD.encode(bytes()));
     assert!(fingerprint(&state, &scene).is_err());
     let mut tile = tiny_skia::Pixmap::new(200, 100).unwrap();
-    assert!(resolve(&state, &scene, Some(&mut tile)).is_err());
+    assert!(resolve(&state, &scene, &mut tile).is_err());
     scene.items[0].annotations = MapAnnotations {
         pins: false,
         routes: true,
         territories: true,
     };
-    assert!(resolve(&state, &scene, Some(&mut tile)).is_ok());
+    assert!(resolve(&state, &scene, &mut tile).is_ok());
     scene.items[0].annotations = MapAnnotations::all(false);
-    let (proof, _, _) = resolve(&state, &scene, Some(&mut tile)).unwrap();
+    let (proof, _, _) = resolve(&state, &scene, &mut tile).unwrap();
     assert_eq!(proof, fingerprint(&state, &scene).unwrap());
 }
 
@@ -1289,7 +1291,7 @@ fn host_png_is_opaque_with_no_private_layers_or_original_metadata() {
                 .any(|s| s == secret.as_bytes())
         );
     }
-    let output = scenes::decode(&result.png).unwrap();
+    let output = scenes::decode(&result.png()).unwrap();
     assert!(!output.color().has_alpha());
     assert_eq!((output.width(), output.height()), (240, 1920));
     assert_eq!(output.to_rgb8().get_pixel(40, 960).0, [255, 0, 0]);
@@ -1327,12 +1329,12 @@ fn scene_handout_reuses_public_projection_and_warns_on_overflow_and_whole_body()
         json!({"text":"Inn\n\n(hidden)","wholeBody":false})
     );
     let mut tile = tiny_skia::Pixmap::new(640, 360).unwrap();
-    let (proof, whole_body, _) = resolve(&state, &scene, Some(&mut tile)).unwrap();
+    let (proof, whole_body, _) = resolve(&state, &scene, &mut tile).unwrap();
     assert!(!whole_body);
     let mut literal = item("text", "");
     literal.text = Some("Inn\n\n(hidden)".into());
     let mut expected = tiny_skia::Pixmap::new(640, 360).unwrap();
-    resolve(&state, &layout(vec![literal]), Some(&mut expected)).unwrap();
+    resolve(&state, &layout(vec![literal]), &mut expected).unwrap();
     // Preserve the exact public body below the title. Only the heading
     // gains the board's accent and stronger weight.
     let body = (640 * 180 * 4) as usize;
@@ -1343,12 +1345,12 @@ fn scene_handout_reuses_public_projection_and_warns_on_overflow_and_whole_body()
         layer(&state, &scene.items[0]).unwrap(),
         json!({"text":"Inn\n\nShort clue","wholeBody":true})
     );
-    let (changed, whole_body, _) = resolve(&state, &scene, Some(&mut tile)).unwrap();
+    let (changed, whole_body, _) = resolve(&state, &scene, &mut tile).unwrap();
     assert_ne!(proof, changed);
     assert!(whole_body);
     update(clue, "Long clue. ".repeat(1000));
     assert!(
-        resolve(&state, &scene, Some(&mut tile))
+        resolve(&state, &scene, &mut tile)
             .unwrap_err()
             .contains("does not fit")
     );
@@ -1366,16 +1368,16 @@ fn transparent_text_preserves_only_visible_layers_and_invalidates_the_proof() {
     label.text = Some("Inn".into());
     let mut scene = layout(vec![item("map", &map.meta.id), hidden, label]);
     let mut canvas = tiny_skia::Pixmap::new(400, 200).unwrap();
-    let (solid, _, _) = resolve(&state, &scene, Some(&mut canvas)).unwrap();
+    let (solid, _, _) = resolve(&state, &scene, &mut canvas).unwrap();
     assert_eq!(canvas.pixel(10, 10).unwrap().red(), 16);
     scene.items[2].transparent = true;
-    let (clear, _, _) = resolve(&state, &scene, Some(&mut canvas)).unwrap();
+    let (clear, _, _) = resolve(&state, &scene, &mut canvas).unwrap();
     assert_ne!(clear, solid);
     assert_eq!(clear, fingerprint(&state, &scene).unwrap());
     assert_eq!(canvas.pixel(10, 10).unwrap().red(), 255);
     assert!(canvas.pixels().iter().any(|p| p.green() > 200));
     scene.items[1].hidden = false;
-    assert!(resolve(&state, &scene, Some(&mut canvas)).is_err());
+    assert!(resolve(&state, &scene, &mut canvas).is_err());
 }
 
 #[test]
@@ -1391,7 +1393,7 @@ fn motion_only_identifies_one_unobscured_public_tile_over_a_stationary_backgroun
     let mut scene = layout(vec![background, label]);
     let render = |scene: &Scene| {
         let mut canvas = tiny_skia::Pixmap::new(640, 360).unwrap();
-        resolve(&state, scene, Some(&mut canvas)).unwrap().2
+        resolve(&state, scene, &mut canvas).unwrap().2
     };
     let before = render(&scene);
     assert!(movement(&before, &before).is_none());
@@ -1470,7 +1472,7 @@ fn text_drags_tolerate_rounded_edges_but_never_resize_or_reflow() {
     text.text = Some("Inn".into());
     let render = |scene: &Scene| {
         let mut canvas = tiny_skia::Pixmap::new(640, 360).unwrap();
-        resolve(&state, scene, Some(&mut canvas)).unwrap().2
+        resolve(&state, scene, &mut canvas).unwrap().2
     };
     for label in [text.clone(), item("handout", &clue.meta.id)] {
         let mut scene = layout(vec![label]);
@@ -1509,7 +1511,7 @@ fn motion_uses_tile_local_map_offsets_and_absolute_pixel_bounds() {
     frame.rect = [0.25, 0.5, 0.5, 0.5];
     let draw = |frame: &SceneItem| {
         let mut canvas = tiny_skia::Pixmap::new(400, 200).unwrap();
-        resolve(&state, &layout(vec![frame.clone()]), Some(&mut canvas))
+        resolve(&state, &layout(vec![frame.clone()]), &mut canvas)
             .unwrap()
             .2
     };
@@ -1565,21 +1567,21 @@ fn map_pan_interpolates_when_no_annotations_are_public() {
         hidden.hidden = true;
         let mut scene = layout(vec![hidden, frame]);
         let mut canvas = tiny_skia::Pixmap::new(400, 200).unwrap();
-        let start = resolve(&state, &scene, Some(&mut canvas)).unwrap().2;
+        let start = resolve(&state, &scene, &mut canvas).unwrap().2;
         scene.items[1].view = Some(View {
             center: [0.625, 0.5],
             zoom: 1.0,
         });
-        let end = resolve(&state, &scene, Some(&mut canvas)).unwrap().2;
+        let end = resolve(&state, &scene, &mut canvas).unwrap().2;
         assert_eq!(
             movement(&start, &end).unwrap()["pan"],
             json!([-50., 0., 1.])
         );
         // A visible layer behind this map must stay still during a pan.
         scene.items[0].hidden = false;
-        let end = resolve(&state, &scene, Some(&mut canvas)).unwrap().2;
+        let end = resolve(&state, &scene, &mut canvas).unwrap().2;
         scene.items[1].view = None;
-        let start = resolve(&state, &scene, Some(&mut canvas)).unwrap().2;
+        let start = resolve(&state, &scene, &mut canvas).unwrap().2;
         assert!(movement(&start, &end).is_none());
     }
 }
@@ -1629,8 +1631,8 @@ fn full_hd_map_and_caption_do_not_include_a_private_marker_or_its_label() {
         "Full HD caption edit with reused map pixels: render {pixels:?}, including recheck {:?}",
         started.elapsed()
     );
-    assert!(rendered.png != update.png);
-    let output = scenes::decode(&rendered.png).unwrap().into_rgb8();
+    assert!(rendered.png() != update.png());
+    let output = scenes::decode(&rendered.png()).unwrap().into_rgb8();
     assert_eq!(output.dimensions(), (1920, 1080));
     for y in 0..200 {
         for x in 0..330 {
@@ -1772,7 +1774,7 @@ fn turn_board_tracks_public_positions_without_parsing_aliases_or_clipping_large_
     assert_eq!(data["board"]["current"], 1);
     let mut scene = layout(vec![board]);
     let mut tile = tiny_skia::Pixmap::new(480, 720).unwrap();
-    resolve(&state, &scene, Some(&mut tile)).unwrap();
+    resolve(&state, &scene, &mut tile).unwrap();
     let gold = |y| tile.pixel(48, y).unwrap().red() > 240;
     // The fine gold rule in the title also crosses this column.
     assert!((0..360).filter(|&y| gold(y)).count() < 5);
@@ -1787,7 +1789,16 @@ fn turn_board_tracks_public_positions_without_parsing_aliases_or_clipping_large_
     );
     scene.items[0].source_id = Some(crowded.meta.id);
     // Even a sudden expansion during a live edit must not drop the scene.
-    resolve_sources(&state, &scene, Some(&mut tile), None, TurnOrder::OnScreen).unwrap();
+    render_show(
+        &state,
+        &scene,
+        false,
+        TurnOrder::OnScreen,
+        ShowState::default(),
+        None,
+        None,
+    )
+    .unwrap();
 }
 
 #[test]
@@ -1805,7 +1816,8 @@ fn portrait_focus_stays_in_bounds_after_a_resize_while_maps_pan_freely() {
         let [_, y, _] = tile
             .picture(&frame, &source, Annotations::default())
             .unwrap();
-        let expected = if kind == "map" { 57.6 } else { 0. };
+        // 57.6, on a whole pixel. A TV can then slide the map.
+        let expected = if kind == "map" { 58. } else { 0. };
         assert!((y - expected).abs() < 1e-6);
     }
 }
@@ -1855,7 +1867,7 @@ fn styled_frames_keep_borders_and_align_text_on_public_pixels() {
     });
     let mut scene = layout(vec![caption]);
     let mut canvas = tiny_skia::Pixmap::new(800, 450).unwrap();
-    let (old, _, geometry) = resolve(&state, &scene, Some(&mut canvas)).unwrap();
+    let (old, _, geometry) = resolve(&state, &scene, &mut canvas).unwrap();
     assert_eq!(canvas.pixel(1, 1).unwrap().red(), 232);
     let print =
         |image: &tiny_skia::Pixmap| image.pixels().iter().position(|p| p.green() > 200).unwrap();
@@ -1865,7 +1877,7 @@ fn styled_frames_keep_borders_and_align_text_on_public_pixels() {
     style.align = "left".into();
     style.placement = "top".into();
     style.border = "none".into();
-    let (new, _, moved) = resolve(&state, &scene, Some(&mut canvas)).unwrap();
+    let (new, _, moved) = resolve(&state, &scene, &mut canvas).unwrap();
     assert_ne!(new, old);
     assert!(print(&canvas) / 800 < 150 && print(&canvas) % 800 < 200);
     assert!(movement(&geometry, &moved).is_none());
@@ -1943,7 +1955,7 @@ fn a_battle_layer_draws_eligible_tokens_independently_of_page_sharing_and_follow
     let scene = layout(vec![board.clone()]);
 
     let rendered = render(&state, &scene).unwrap();
-    let picture = image::load_from_memory(&rendered.png).unwrap().to_rgba8();
+    let picture = image::load_from_memory(&rendered.png()).unwrap().to_rgba8();
     let (w, h) = (picture.width() as f64, picture.height() as f64);
     let scale = (w / 100.).min(h / 50.);
     let (left, top) = ((w - 100. * scale) / 2., (h - 50. * scale) / 2.);
@@ -2006,7 +2018,7 @@ fn a_battle_layer_draws_eligible_tokens_independently_of_page_sharing_and_follow
         &saved.version,
         &before
     ));
-    let moved = image::load_from_memory(&render(&state, &scene).unwrap().png)
+    let moved = image::load_from_memory(&render(&state, &scene).unwrap().into_png())
         .unwrap()
         .to_rgba8();
     let centre = moved.get_pixel(
@@ -2034,4 +2046,350 @@ fn a_battle_layer_draws_eligible_tokens_independently_of_page_sharing_and_follow
     state.delete_element(&map.meta.id).unwrap();
     assert!(render(&state, &scene).is_err());
     assert!(fingerprint(&state, &scene).is_err());
+}
+
+/// A one-colour picture, told apart from the map and the token's own colours.
+fn flat(dir: &tempfile::TempDir, path: &str, color: [u8; 3]) {
+    let file = dir.path().join(path);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    image::RgbImage::from_pixel(40, 60, image::Rgb(color))
+        .save(file)
+        .unwrap();
+}
+
+#[test]
+fn a_token_shows_a_portrait_and_a_name_only_for_a_ticked_combatant_under_its_own_name() {
+    let (dir, state) = campaign();
+    let path = "assets/maps/hall.png";
+    let file = dir.path().join(path);
+    image::RgbImage::from_pixel(400, 200, image::Rgb([90, 90, 90]))
+        .save(&file)
+        .unwrap();
+    let face = "assets/images/face.png";
+    let green = [0, 200, 0];
+    flat(&dir, face, green);
+    let map = page(
+        &state,
+        "map",
+        json!({"image":path,"width":400,"height":200,"grid":{"size":50}}),
+    );
+    let named = |name: &str, extra: Value| {
+        state
+            .create_element(
+                "creature",
+                name,
+                Some(serde_json::from_value(extra).unwrap()),
+            )
+            .unwrap()
+    };
+    // Every page is private. The GM's tick is what puts them on the screen.
+    let kit = named("Kit Vale", json!({"shared":false,"portrait":face}));
+    let bare = named("Nell Pike", json!({"shared":false}));
+    let link = |id: &str, name: &str, col: i64, row: i64, extra: Value| {
+        let mut out = json!({"id":format!("{col}-{row}"),"name":name,"element":id,"pos":[col,row]});
+        for (key, value) in extra.as_object().unwrap() {
+            out[key] = value.clone();
+        }
+        out
+    };
+    let shown = json!({"showOnScreen":true});
+    let id = &kit.meta.id;
+    let encounter = page(
+        &state,
+        "encounter",
+        json!({"battle":{"map":map.meta.id},"combatants":[
+            link(id, "Kit Vale", 0, 0, shown.clone()),
+            link(id, "Kit Vale 2", 2, 0, json!({"showOnScreen":true,"screenName":"Kit"})),
+            link(id, "Kit Vale 3", 4, 0, json!({"showOnScreen":true,"screenName":"Hooded figure"})),
+            link(id, "Kit Vale 4", 6, 0, json!({})),
+            link(&bare.meta.id, "Nell Pike", 0, 2, shown.clone()),
+            link(id, "Kit Vale 5", 2, 2, json!({"showOnScreen":true,"hidden":true})),
+            link(id, "Kit Vale 6", 4, 2, json!({"showOnScreen":true,"down":true})),
+        ]}),
+    );
+    let board = item("battle", &encounter.meta.id);
+    let editor = || {
+        let preview = layer(&state, &board).unwrap();
+        let png = BASE64_STANDARD
+            .decode(preview["data"].as_str().unwrap())
+            .unwrap();
+        image::load_from_memory(&png).unwrap().to_rgb8()
+    };
+    let picture = editor();
+    // Above the middle, clear of the tag and of a letter.
+    let at = |picture: &image::RgbImage, col: u32, row: u32| {
+        picture.get_pixel(col * 50 + 25, row * 50 + 13).0
+    };
+    let white = |picture: &image::RgbImage, col: u32, row: u32| {
+        (0..100).any(|dx| {
+            (40..54).any(|dy| {
+                let (x, y) = ((col * 50 + dx).saturating_sub(25), row * 50 + dy);
+                x < 400 && y < 200 && picture.get_pixel(x, y).0.iter().all(|c| *c > 200)
+            })
+        })
+    };
+    let ink = [14, 15, 19];
+    assert_eq!(at(&picture, 0, 0), green, "a private page's portrait");
+    assert_eq!(at(&picture, 2, 0), green, "a shortened name keeps it");
+    assert_eq!(at(&picture, 4, 0), ink, "a disguise does not");
+    assert_eq!(at(&picture, 6, 0), ink, "nor a combatant without a tick");
+    assert_eq!(at(&picture, 0, 2), ink, "a page without a portrait");
+    assert_eq!(
+        at(&picture, 2, 2),
+        [90, 90, 90],
+        "a hidden one has no token"
+    );
+    let faded = at(&picture, 4, 2);
+    assert!(
+        faded != green && faded[1] > faded[0] + 40,
+        "a downed one is faded: {faded:?}"
+    );
+    for (col, row, tagged) in [(0, 0, true), (4, 0, true), (6, 0, false), (0, 2, true)] {
+        assert_eq!(
+            white(&picture, col, row),
+            tagged,
+            "a name under {col},{row}"
+        );
+    }
+
+    // The screen and its thumbnail come from the same drawing.
+    let scene = layout(vec![board.clone()]);
+    let rendered = render(&state, &scene).unwrap();
+    let screen = image::load_from_memory(&rendered.png()).unwrap().to_rgb8();
+    let scale = f64::from(screen.width()) / 400.0;
+    let top = (f64::from(screen.height()) - 200.0 * scale) / 2.0;
+    let pixel = screen.get_pixel((25.0 * scale) as u32, (top + 13.0 * scale) as u32);
+    assert_eq!(pixel.0, green);
+    assert_eq!(rendered.fingerprint, fingerprint(&state, &scene).unwrap());
+
+    // A changed file changes the proof. A file that cannot be shown puts the
+    // letter back and leaves the board up.
+    flat(&dir, face, [0, 0, 200]);
+    assert_ne!(fingerprint(&state, &scene).unwrap(), rendered.fingerprint);
+    assert_eq!(at(&editor(), 0, 0), [0, 0, 200]);
+    fs::write(dir.path().join(face), b"not a picture").unwrap();
+    assert_eq!(at(&editor(), 0, 0), ink);
+    fs::remove_file(dir.path().join(face)).unwrap();
+    assert_eq!(at(&editor(), 0, 0), ink);
+    render(&state, &scene).unwrap();
+}
+
+#[test]
+fn a_token_never_shows_a_picture_that_belongs_to_something_protected() {
+    let (dir, state) = campaign();
+    let path = "assets/maps/hall.png";
+    let file = dir.path().join(path);
+    image::RgbImage::from_pixel(100, 100, image::Rgb([90, 90, 90]))
+        .save(&file)
+        .unwrap();
+    let green = [0, 200, 0];
+    flat(&dir, "assets/images/face.png", green);
+    let map = page(
+        &state,
+        "map",
+        json!({"image":path,"width":100,"height":100,"grid":{"size":100}}),
+    );
+    let hero = page(
+        &state,
+        "character",
+        json!({"portrait":"assets/images/face.png"}),
+    );
+    let encounter = page(
+        &state,
+        "encounter",
+        json!({"battle":{"map":map.meta.id},"combatants":[
+            {"id":"a","name":hero.meta.name,"element":hero.meta.id,"pos":[0,0],"showOnScreen":true}
+        ]}),
+    );
+    let board = item("battle", &encounter.meta.id);
+    let portrait = || {
+        let preview = layer(&state, &board).unwrap();
+        let png = BASE64_STANDARD
+            .decode(preview["data"].as_str().unwrap())
+            .unwrap();
+        let picture = image::load_from_memory(&png).unwrap().to_rgb8();
+        picture.get_pixel(50, 26).0 == green
+    };
+    assert!(portrait());
+
+    // Another page can use the very same portrait, private or not.
+    let twin = page(
+        &state,
+        "creature",
+        json!({"shared":false,"portrait":"assets/images/face.png"}),
+    );
+    assert!(portrait());
+    state.delete_element(&twin.meta.id).unwrap();
+
+    // The same picture as a private page's own copy, as a private map, or as
+    // artwork waiting for approval belongs to something not chosen here.
+    let copy = dir.path().join("assets/images/copy.png");
+    fs::copy(dir.path().join("assets/images/face.png"), &copy).unwrap();
+    for (kind, key) in [("creature", "portrait"), ("map", "image")] {
+        let other = page(
+            &state,
+            kind,
+            json!({"shared":false,key:"assets/images/copy.png"}),
+        );
+        assert!(!portrait(), "{kind} {key}");
+        state.delete_element(&other.meta.id).unwrap();
+        assert!(portrait());
+    }
+    let same = page(
+        &state,
+        "map",
+        json!({"shared":false,"image":"assets/images/face.png"}),
+    );
+    assert!(!portrait(), "a map is not a portrait, even in one file");
+    state.delete_element(&same.meta.id).unwrap();
+    let imports = dir.path().join("assets/screen");
+    fs::create_dir_all(imports.join("older")).unwrap();
+    fs::write(imports.join("other.png"), b"another picture").unwrap();
+    assert!(portrait(), "an import with other bytes");
+    for name in ["waiting.png", "older/waiting.png"] {
+        let media = imports.join(name);
+        fs::copy(&copy, &media).unwrap();
+        assert!(!portrait(), "an import that is not approved: {name}");
+        fs::remove_file(&media).unwrap();
+        assert!(portrait());
+    }
+}
+
+#[test]
+fn a_battle_layer_draws_the_public_shapes_on_its_map_and_never_a_hidden_one() {
+    let (dir, state) = campaign();
+    let path = "assets/maps/cellar.png";
+    fs::write(dir.path().join(path), bytes()).unwrap();
+    let map = page(
+        &state,
+        "map",
+        json!({
+            "image":path,"width":100,"height":50,"grid":{"size":25},
+            "drawings":[
+                {"id":"w","kind":"wall","points":"5,37 45,37","color":"#00ff00","width":6},
+                {"id":"s","kind":"wall","points":"55,12 95,12","color":"#00ff00","width":6,"hidden":true},
+                {"id":"r","kind":"rect","points":"55,30 95,45","color":"#00ff00","width":2,"fill":true}
+            ]
+        }),
+    );
+    let encounter = page(
+        &state,
+        "encounter",
+        json!({"battle":{"map":map.meta.id},"combatants":[]}),
+    );
+    let board = item("battle", &encounter.meta.id);
+    let preview = layer(&state, &board).unwrap();
+    let png = BASE64_STANDARD
+        .decode(preview["data"].as_str().unwrap())
+        .unwrap();
+    let picture = image::load_from_memory(&png).unwrap().to_rgba8();
+    let at = |x, y| {
+        let pixel = picture.get_pixel(x, y);
+        [pixel[0], pixel[1], pixel[2]]
+    };
+    let green = [0, 255, 0];
+    assert_eq!(at(20, 37), green, "a wall is drawn at its full width");
+    assert_eq!(at(20, 35), green);
+    assert_ne!(at(20, 31), green, "and no wider");
+    assert_ne!(at(70, 12), green, "a hidden wall is not drawn");
+    assert_eq!(at(55, 37), green, "a room has its outline");
+    let inside = at(70, 37);
+    assert!(
+        inside != green && inside[1] > at(70, 20)[1],
+        "and a see-through fill: {inside:?}"
+    );
+
+    // Drawing on the map changes the proof, so a screen never keeps an old one.
+    let scene = layout(vec![board]);
+    let before = fingerprint(&state, &scene).unwrap();
+    let mut saved = state.read_element(&map.meta.id).unwrap();
+    saved.meta.extra["drawings"][0]["points"] = json!("5,37 45,40");
+    state
+        .save_element(crate::storage::SaveElementInput {
+            id: saved.meta.id,
+            name: saved.meta.name,
+            tags: saved.meta.tags,
+            body: saved.body,
+            extra: Some(saved.meta.extra),
+            base_version: Some(saved.version),
+        })
+        .unwrap();
+    assert_ne!(fingerprint(&state, &scene).unwrap(), before);
+}
+
+#[test]
+fn a_plain_map_layer_draws_the_public_shapes_under_its_details_and_its_fog() {
+    let (dir, state) = campaign();
+    let path = "assets/maps/cellar.png";
+    let art = bytes();
+    fs::write(dir.path().join(path), &art).unwrap();
+    let map = page(
+        &state,
+        "map",
+        json!({
+            "shared":true,"image":path,"width":100,"height":50,
+            "pins":[{"shared":true,"x":20,"y":37,"color":"#ffffff"}],
+            "drawings":[
+                {"id":"w","kind":"wall","points":"5,37 95,37","color":"#00ff00","width":6},
+                {"id":"s","kind":"wall","points":"5,12 95,12","color":"#00ff00","width":6,"hidden":true}
+            ]
+        }),
+    );
+    let mut plain = item("map", &map.meta.id);
+    plain.annotations = MapAnnotations::all(false);
+    let green = [0, 255, 0];
+    let shown = |item: &SceneItem| {
+        let png = render(&state, &layout(vec![item.clone()]))
+            .unwrap()
+            .into_png();
+        let screen = scenes::decode(&png).unwrap().into_rgb8();
+        let preview = layer(&state, item).unwrap();
+        let data = BASE64_STANDARD.decode(preview["data"].as_str().unwrap());
+        let editor = image::load_from_memory(&data.unwrap()).unwrap().to_rgb8();
+        assert_eq!(editor.dimensions(), (100, 50));
+        let (w, h) = screen.dimensions();
+        let scale = w as f32 / 100.0;
+        let top = (h as f32 - 50.0 * scale) / 2.0;
+        move |x: u32, y: u32| {
+            let at = |v: u32| (v as f32 + 0.5) * scale;
+            let on_screen = screen.get_pixel(at(x) as u32, (top + at(y)) as u32).0;
+            (on_screen, editor.get_pixel(x, y).0)
+        }
+    };
+    let at = shown(&plain);
+    assert_eq!(at(60, 37), (green, green), "a wall is part of the picture");
+    assert_eq!(
+        at(60, 12),
+        ([0, 0, 255], [0, 0, 255]),
+        "a hidden one is not"
+    );
+    let mut pinned = plain.clone();
+    pinned.annotations = MapAnnotations::all(true);
+    assert_ne!(shown(&pinned)(20, 37).0, green, "a pin lies over a wall");
+
+    // A layer that shows a part of the map shows that part of the wall.
+    let mut close = plain.clone();
+    close.view = Some(serde_json::from_value(json!({"center":[0.6, 0.74],"zoom":4.0})).unwrap());
+    let png = render(&state, &layout(vec![close])).unwrap().into_png();
+    let screen = scenes::decode(&png).unwrap().into_rgb8();
+    let (w, h) = screen.dimensions();
+    assert_eq!(screen.get_pixel(w / 2, h / 2).0, green);
+
+    // Fog covers a wall like the artwork below it.
+    let doc = dir.path().join(map.meta.path);
+    let original = fs::read_to_string(&doc).unwrap();
+    let mask = json!({
+        "version":1,"published":true,"imageDigest":format!("{:x}", Sha256::digest(&art)),
+        "revealed":[{"outer":[[50, 0], [100, 0], [100, 50], [50, 50]],"holes":[]}]
+    });
+    let fogged = original.replacen(
+        "\nshared: true",
+        &format!("\nshared: false\nfog: {mask}"),
+        1,
+    );
+    fs::write(&doc, fogged).unwrap();
+    assert!(fs::read_to_string(&doc).unwrap().contains("fog:"));
+    let at = shown(&plain);
+    assert_eq!(at(80, 37), (green, green));
+    assert_eq!(at(20, 37), ([16, 18, 24], [16, 18, 24]));
 }

@@ -62,10 +62,19 @@ const GENERIC: Record<string, ElementTemplate> = {
     extra: {},
   },
   lore: { body: body("Summary", "Details", PLAYERS), extra: {} },
+  secret: { body: body("The truth", "Consequences", PLAYERS), extra: {} },
   event: { body: body("What happened", "Consequences", PLAYERS), extra: {} },
   session: { body: body("Recap", "Notes", "Loot and rewards"), extra: {} },
   arc: {
     body: body("Premise", "Stakes", "Key players", "How it could end"),
+    extra: {},
+  },
+  "random-table": {
+    body:
+      "| d6  | Result |\n| --- | ------ |\n" +
+      [1, 2, 3, 4, 5, 6].map((n) => `| ${n}   |        |\n`).join("") +
+      "\n" +
+      body("Notes", PLAYERS),
     extra: {},
   },
   encounter: {

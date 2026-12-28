@@ -46,6 +46,7 @@ import {
   clampToArea,
   isVertical,
   placeOnEdge,
+  NARROW,
   snapToEdge,
 } from "./dock.js";
 import { readDock, readHidden, writeDock, writeHidden } from "./prefs.js";
@@ -64,7 +65,6 @@ const ARROWS = {
 /** Bubbles shown before the rest fold into "+N" (which counts as one). */
 const BUBBLES = 6;
 const BUBBLES_NARROW = 4;
-const NARROW = "(max-width: 480px)";
 /** How often "away for 7 min" is brought up to date. */
 const TICK_MS = 30_000;
 
@@ -645,6 +645,8 @@ export class TablePresence extends HTMLElement {
     return { width: this.#group.offsetWidth, height: this.#group.offsetHeight };
   }
 
+  /** Docks the group over the page. The page keeps its layout: the bubbles
+   *  are moved or hidden when they are in the way. */
   #place() {
     const area = this.#area();
     const size = this.#layoutFor(this.#spot.side, area);

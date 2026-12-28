@@ -4,6 +4,7 @@ import {
   Monitor,
   Presentation,
   Radio,
+  ShieldCheck,
   Square,
   Users,
   X,
@@ -11,6 +12,7 @@ import {
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/Button";
+import { SafetyPanel } from "@/features/safety/SafetyPanel";
 import { isShared } from "@/features/player/player-model";
 import { inTauri } from "@/lib/platform";
 import { errorMessage, table } from "@/lib/tauri";
@@ -28,6 +30,7 @@ import {
   withGm,
   withoutDevice,
 } from "./players-model";
+import { audienceIn, onForPlayers } from "@/features/plugins/plugin-model";
 import { useCampaignStore } from "@/stores/campaign-store";
 import { useTableStore } from "@/stores/table-store";
 import { tableAddresses } from "./table-address";
@@ -79,6 +82,7 @@ export function HostPanel({
   const remote = useTableStore((s) => s.session?.gm === true);
   const hostAddress = useTableStore((s) => s.session?.address ?? "");
 
+  const [safetyOpen, setSafetyOpen] = useState(false);
   const sharedCount = elements.filter(isShared).length;
 
   const { nameUrl, browserUrls, browserUrl } = tableAddresses(
@@ -101,6 +105,8 @@ export function HostPanel({
     return () => clearInterval(id);
   }, [hosting, refreshHost]);
 
+  if (safetyOpen) return <SafetyPanel onClose={() => setSafetyOpen(false)} />;
+
   return (
     <div className="flex h-full flex-col">
       <header className="flex items-center gap-3 border-b border-ink-800 px-6 py-4">
@@ -121,6 +127,9 @@ export function HostPanel({
               : "Players on the same network join from their own Campaign Forge and see what you have shared, live."}
           </p>
         </div>
+        <Button variant="ghost" size="sm" onClick={() => setSafetyOpen(true)}>
+          <ShieldCheck size={14} /> Safety
+        </Button>
         {hosting && (
           <Button variant="ghost" size="sm" onClick={onScreen}>
             <Monitor size={14} /> Manage screens
@@ -683,7 +692,20 @@ function PlayerMessagesToggle() {
   );
   const refreshHost = useTableStore((s) => s.refreshHost);
   const [pending, setPending] = useState<boolean | null>(null);
+  // Chat is a plugin, off until switched on. Say so here, where the GM
+  // looks for it, rather than show a switch that would do nothing.
+  const chat = useCampaignStore((s) => audienceIn(s.campaign, "chat"));
   if (!hostingHere || fromHost === undefined) return null;
+  if (!onForPlayers(chat)) {
+    return (
+      <p className="text-xs text-ink-400">
+        {chat === "off"
+          ? "Chat is switched off, so nobody at the table can send messages."
+          : "Chat is on for GMs only, so players cannot send messages."}{" "}
+        Choose who has it under Plugins.
+      </p>
+    );
+  }
   const allowed = pending ?? fromHost;
   return (
     <label className="flex items-center gap-2 text-xs text-ink-400">
@@ -976,7 +998,7 @@ export function StartHosting({ onPreview }: { onPreview?: () => void }) {
           <p className="mt-1 text-xs text-ink-500">
             {broadcast
               ? "Anyone on this Wi-Fi can join as a player without a code."
-              : "The table stays unlisted. Players need the address and room code to join."}
+              : "The table stays unlisted. Players need the address and room code to join. TVs on this network see its name only while you connect one."}
           </p>
         </div>
       )}

@@ -187,7 +187,7 @@ pub(super) fn command<G>(
                 mask.revealed = req.revealed.ok_or(INVALID)?;
                 mask.validate(size)?;
                 if op == Preview {
-                    let png = share::fog::png(&mask, size, &bytes)?;
+                    let png = share::fog::png(&mask, size, &bytes, &fields)?;
                     let visible = share::shared_summaries(state, None)
                         .map_err(|e| e.to_string())?
                         .into_iter()

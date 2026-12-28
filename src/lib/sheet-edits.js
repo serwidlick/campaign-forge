@@ -67,3 +67,141 @@ export function sheetPatch(base, next) {
   }
   return { version: 1, changes };
 }
+
+const LISTS = [
+  ["inventory"],
+  ["attacks"],
+  ["actions"],
+  ["features"],
+  ["resources"],
+  ["spellcasting", "spells"],
+];
+const at = (sheet, path) => path.reduce((value, key) => value?.[key], sheet);
+const copy = (value) => JSON.parse(JSON.stringify(value));
+
+function put(sheet, path, value) {
+  let target = sheet;
+  for (const key of path.slice(0, -1)) {
+    if (!record(target[key])) target[key] = {};
+    target = target[key];
+  }
+  const key = path[path.length - 1];
+  if (value === undefined) delete target[key];
+  else target[key] = value;
+}
+
+// A row's cells, without what only says which row it is.
+function cells({ id: _id, _fromIndex, ...rest }) {
+  return rest;
+}
+
+// Rows from older files get a new temporary ID on every read. Give the host's
+// ones the IDs the draft knows them by, but only while the rows without an ID
+// are exactly the same ones in the same order.
+function alignRows(base, host) {
+  const known = new Set(host.map((row) => row?.id));
+  const before = base.filter(
+    (row) => row?._fromIndex !== undefined && !known.has(row.id),
+  );
+  const after = host.filter((row) => row?._fromIndex !== undefined);
+  if (
+    before.length === after.length &&
+    before.every((row, i) => same(cells(row), cells(after[i])))
+  )
+    after.forEach((row, i) => (row.id = before[i].id));
+}
+
+const rowsById = (rows) => new Map(rows.map((row) => [row.id, row]));
+
+/** Null when some row has no ID to go by. */
+function mergeRows(base, draft, host) {
+  if (
+    [base, draft, host].some(
+      (rows) => rowsById(rows).size !== rows.length || rows.some((r) => !r?.id),
+    )
+  )
+    return null;
+  const [was, mine, theirs] = [base, draft, host].map(rowsById);
+  const kept = new Map();
+  for (const [id, row] of theirs) {
+    const before = was.get(id);
+    const edited = mine.get(id);
+    if (!before) {
+      // Added by the host, unless the draft came up with the same row.
+      if (edited && !same(cells(edited), cells(row))) return null;
+      kept.set(id, row);
+    } else if (!edited) {
+      if (!same(cells(before), cells(row))) return null;
+    } else {
+      const next = { ...row };
+      for (const key of new Set([
+        ...Object.keys(cells(before)),
+        ...Object.keys(cells(edited)),
+      ])) {
+        if (same(edited[key], before[key]) || same(edited[key], row[key]))
+          continue;
+        if (!same(row[key], before[key])) return null;
+        if (edited[key] === undefined) delete next[key];
+        else next[key] = edited[key];
+      }
+      kept.set(id, next);
+    }
+  }
+  const order = [];
+  for (const [id, row] of mine) {
+    if (kept.has(id)) {
+      order.push(kept.get(id));
+      kept.delete(id);
+    } else if (!was.has(id)) order.push(row);
+    // The host removed a row this draft changed.
+    else if (!same(cells(row), cells(was.get(id)))) return null;
+  }
+  return [...order, ...kept.values()];
+}
+
+/**
+ * Puts the edits between `base` and `draft` on top of a newer host copy.
+ *
+ * Something the party stash put on a sheet must not cost its player an unsaved
+ * edit, nor be overwritten by one. Edits to anything the host left alone are
+ * kept, rows are matched by ID, and whatever both sides changed takes the
+ * host's value and is named in `conflicts`. All three are snapshots as the
+ * editor reads them; the inputs are left as they are.
+ */
+export function rebaseDraft(base, draft, host) {
+  const latest = copy(host);
+  for (const path of LISTS) {
+    const [before, after] = [at(base, path), at(latest, path)];
+    if (Array.isArray(before) && Array.isArray(after)) alignRows(before, after);
+  }
+  const sheet = copy(latest);
+  const conflicts = [];
+  for (const change of sheetPatch(base, draft).changes) {
+    const { path } = change;
+    const mine = "value" in change ? change.value : undefined;
+    const before = at(base, path);
+    const theirs = at(latest, path);
+    if (
+      LISTS.some((list) => list.join() === path.join()) &&
+      [before ?? [], mine, theirs ?? []].every(Array.isArray)
+    ) {
+      const rows = mergeRows(before ?? [], mine, theirs ?? []);
+      if (rows) put(sheet, path, copy(rows));
+      else conflicts.push(path);
+    } else if (same(theirs, before) || same(theirs, mine)) {
+      put(sheet, path, mine === undefined ? undefined : copy(mine));
+    } else conflicts.push(path);
+  }
+  // An attack may point at an item that the host has taken off the sheet.
+  const carried = new Set((sheet.inventory ?? []).map((row) => row?.id));
+  for (const list of ["attacks", "actions"]) {
+    for (const row of sheet[list] ?? []) {
+      if (!row?.itemId || carried.has(row.itemId)) continue;
+      if ((draft.inventory ?? []).some((item) => item?.id === row.itemId)) {
+        row.itemId = "";
+        conflicts.push([list]);
+      }
+    }
+  }
+  return { base: latest, sheet, conflicts };
+}

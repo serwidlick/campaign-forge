@@ -1,8 +1,10 @@
 package dev.campaignforge.app
 
 import android.Manifest
+import android.app.UiModeManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -32,6 +34,10 @@ class MainActivity : TauriActivity() {
   // WebView video fullscreen cannot put an HTML scene into immersive mode.
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
+    // Tell the page it is on a TV before it first paints: the ten-foot
+    // layout and D-pad navigation key off this marker (src/lib/platform.ts).
+    // The first page load comes after this call, so nothing reloads.
+    if (isTelevision()) webView.settings.userAgentString += " CampaignForgeTV"
     if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
 
     var receiver: JavaScriptReplyProxy? = null
@@ -83,6 +89,13 @@ class MainActivity : TauriActivity() {
         }
       }
     }
+  }
+
+  /** Android TV and Google TV: the television UI mode, or a leanback launcher. */
+  private fun isTelevision(): Boolean {
+    val uiMode = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+    return uiMode?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+      packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
   }
 
   override fun onStart() {

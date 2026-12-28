@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Editor } from "@tiptap/core";
-import { Markdown } from "@tiptap/markdown";
-import StarterKit from "@tiptap/starter-kit";
+import { EditorState } from "@tiptap/pm/state";
 import { loadModule } from "./load-module.mjs";
 test("element links validate UUIDs and preserve the exact ID for navigation", async () => {
   const { elementHref, elementIdFromHref } =
@@ -16,9 +15,26 @@ test("element links validate UUIDs and preserve the exact ID for navigation", as
     assert.equal(elementIdFromHref(elementHref(bad)), null);
   }
 });
-const { applySourceEdit, needsMarkdownSource } = await loadModule(
-  "/src/features/bible/markdown-source.ts",
-);
+const [{ applySourceEdit, needsMarkdownSource }, { editorExtensions }] =
+  await loadModule([
+    "/src/features/bible/markdown-source.ts",
+    "/src/features/bible/editor-extensions.ts",
+  ]);
+// The editor as it ships, without the mention popup.
+const open = (content) =>
+  new Editor({
+    element: null,
+    extensions: editorExtensions(),
+    contentType: "markdown",
+    content,
+  });
+/** What a page holds once it is opened and written back with no edit. */
+function reopen(body) {
+  const editor = open(body);
+  const saved = editor.getMarkdown();
+  editor.destroy();
+  return saved;
+}
 test("bypass lossy editor conversion for unsupported Markdown, including nested tokens", () => {
   for (const body of [
     "| HP | AC |\n|---|---|\n| 5 | 10 |",
@@ -26,6 +42,14 @@ test("bypass lossy editor conversion for unsupported Markdown, including nested 
     "> - [x] Found",
     "before\n\n<!-- GM only -->\n\nafter",
     "[map][link]\n\n[link]: scene.png",
+    "Ask [[Ivel]]",
+    "- **see** [[Places/*Inn*|the inn]]",
+    "![[map.canvas]]",
+    "> [!warning] Traps\n> Two of them",
+    "A claim[^1]",
+    "%%\n\nThe butler_did it\n\n%%",
+    "so ==very_loud==",
+    "$a_b$ and\n\n$\nx\n$",
   ]) {
     assert.equal(needsMarkdownSource(body), true, body);
   }
@@ -38,6 +62,9 @@ test("ordinary prose, element links and literal code stay rich text", () => {
     "## Players know\r\n\r\nThe gate is open.",
     "Dungeons &amp; Dragons, 1 &lt; 2 &gt; 0",
     "\\[note\\] and \\*literal stars\\*",
+    "`[[Ivel]]` costs $5, or $6 for two",
+    "```md\n[[Ivel]] %%x%%\n```",
+    "if a == b == c",
     "`\\## Players know`",
     "```md\n\\- Example\n&#35;# Players know\n```",
     "\`![example](example.png)\`",
@@ -85,13 +112,6 @@ test("source edits preserve lone carriage returns before and after the edit", ()
 });
 
 test("editing another paragraph preserves Markdown on reopen", () => {
-  const open = (content) =>
-    new Editor({
-      element: null,
-      extensions: [StarterKit, Markdown],
-      contentType: "markdown",
-      content,
-    });
   for (const [block, source] of [
     ["\\## Players know", true],
     ["\\- combat", true],
@@ -117,6 +137,11 @@ test("editing another paragraph preserves Markdown on reopen", () => {
     ["[map](<assets/(keep).pdf> 'Castle map')", false],
     ["[map](assets/(keep(2)).pdf)", false],
     ["[Inn](cf://element/123)", false],
+    ["Ask [[Ivel|her]] and ![[ivel.png]]", true],
+    ["> [!warning]- Traps\n> Two of them", true],
+    ["A claim[^1] and ^[inline]", true],
+    ["%%the butler_did it%%", true],
+    ["$a_b$", true],
     ["```md\nUse ``` for code.\n```", false],
   ]) {
     const body = block + "\n\nLater";
@@ -141,4 +166,124 @@ test("editing another paragraph preserves Markdown on reopen", () => {
     original.destroy();
     reopened.destroy();
   }
+});
+
+test("a paragraph that starts with an abbreviation is not a numbered list", () => {
+  for (const body of [
+    "Mr. Jones arrived at dusk.",
+    "Dr. Vale keeps the ledger.",
+    "St. Mary's bell rang twice.",
+    "No. 5 is the haunted room.",
+    "Ms. Okoro pays in silver.",
+    "ab. two letters and a full stop",
+    "a. one letter",
+    "iv. a roman numeral",
+    "I) said the captain",
+    "Intro\n\nMr. Jones arrived at dusk.\n\nOutro",
+    "1. First\nMr. Jones objects",
+    "- Clue\n\n  Dr. Vale lied",
+    "> No. 5 is locked",
+  ]) {
+    assert.equal(needsMarkdownSource(body), false, body);
+    assert.equal(reopen(body), body);
+  }
+  for (const body of [
+    "1. First\n2. Second",
+    "5. Fifth\n6. Sixth",
+    "1. First\n   - nested\n2. Second",
+    "1. First\n   1. nested\n   2. more\n2. Second",
+    "- Clue\n  1. nested\n  2. more",
+    "1. First\n\n   Still first\n2. Second",
+  ]) {
+    const editor = open(body);
+    assert.equal(
+      editor.state.doc.firstChild.type.name,
+      body[0] === "-" ? "bulletList" : "orderedList",
+      body,
+    );
+    assert.equal(editor.getMarkdown(), body);
+    editor.destroy();
+  }
+});
+
+test("opening a page that ends in a list, heading, quote or code block changes nothing", () => {
+  for (const body of [
+    "Text\n\n- one\n- two",
+    "Text\n\n1. one\n2. two",
+    "Text\n\n## Heading",
+    "Text\n\n> quote",
+    "Text\n\n```js\ncode\n```",
+    "Text\n\n---",
+    "Tom & Jerry\n\n- 1 < 2",
+  ]) {
+    const editor = open(body);
+    assert.equal(editor.getMarkdown(), body);
+    // A headless editor has no plugins. Give the document the ones the
+    // window would, then place the caret as a click does.
+    const state = EditorState.create({
+      doc: editor.state.doc,
+      plugins: editor.extensionManager.plugins,
+    });
+    const clicked = state.applyTransaction(
+      state.tr.setMeta("pointer", true),
+    ).state;
+    assert.ok(clicked.doc.eq(editor.state.doc), body);
+    assert.equal(editor.markdown.serialize(clicked.doc.toJSON()), body);
+    editor.destroy();
+  }
+});
+
+test("ampersands and angle brackets in prose are saved as typed", () => {
+  for (const body of [
+    "Tom & Jerry",
+    "AT&T, R&D and Q&A",
+    "1 < 2 > 0",
+    "HP <= 0 or AC >= 18",
+    "I <3 this -> that => other",
+    "a < constructor > b & toString > valueOf",
+    "**Bold** > plain & *more*",
+    "- cost & weight\n- 2 > 1",
+    "## Fire & Ice",
+    "> Smith & Sons",
+    "`a<b>&amp;` stays code",
+    "```html\n<b>&amp;</b>\n```",
+  ]) {
+    assert.equal(needsMarkdownSource(body), false, body);
+    assert.equal(reopen(body), body);
+  }
+});
+
+test("characters that would become Markdown or HTML are still written as entities", () => {
+  // Typed into the rich editor as plain text, they must come back as text.
+  for (const [text, saved] of [
+    ["a <b>bold</b> c", "a &lt;b>bold&lt;/b> c"],
+    ["<!-- hidden -->", "&lt;!-- hidden -->"],
+    ["> not a quote", "&gt; not a quote"],
+    ["&amp; &lt; &#35; &copy;", "&amp;amp; &amp;lt; &amp;#35; &amp;copy;"],
+    ["x<y", "x&lt;y"],
+    ["<constructor>", "&lt;constructor>"],
+  ]) {
+    const editor = open("placeholder");
+    editor.commands.setContent({
+      type: "doc",
+      content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+    });
+    assert.equal(editor.getMarkdown(), saved);
+    assert.equal(needsMarkdownSource(saved), false, saved);
+    const reopened = open(saved);
+    assert.deepEqual(reopened.getJSON(), editor.getJSON(), text);
+    editor.destroy();
+    reopened.destroy();
+  }
+  // After a line break inside a paragraph a ">" would start a quote too.
+  const broken = open("one  \n&gt; two");
+  assert.equal(broken.getMarkdown(), "one  \n&gt; two");
+  assert.equal(broken.state.doc.childCount, 1);
+  broken.destroy();
+  // Entities already in a file read as the same characters afterwards.
+  const encoded = "Dungeons &amp; Dragons, 1 &lt; 2 &gt; 0";
+  const editor = open(encoded);
+  assert.equal(editor.getText(), "Dungeons & Dragons, 1 < 2 > 0");
+  assert.equal(reopen(editor.getMarkdown()), editor.getMarkdown());
+  editor.destroy();
 });

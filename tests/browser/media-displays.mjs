@@ -106,18 +106,37 @@ async function checkWatch(monitor, [speaker, silent]) {
 }
 
 // Exercise both a drag and a settled zoom through the joined GM's controls.
-// The final updateLive reply includes both TVs' paint receipts.
+// The TVs slide their own maps, a moment after the reply to the GM.
 async function moveMap(page, frame, pages) {
   const zoom = page.getByRole("button", { name: "Zoom in" });
   async function move(gesture) {
-    const [response] = await Promise.all([
-      page.waitForResponse((res) => {
-        if (!res.url().endsWith("/api/gm/call")) return false;
-        const command = res.request().postDataJSON().args.input;
-        return command?.action === "updateLive" && !command.moving;
-      }),
-      gesture(),
-    ]);
+    // The last sample of a drag is also its final frame when the TVs got
+    // every pixel of it. Wait for the updates to stop, not for one of them.
+    let waiting = 0;
+    let response;
+    let last = performance.now();
+    const updates = (request) =>
+      request.url().endsWith("/api/gm/call") &&
+      request.postDataJSON().args.input?.action === "updateLive";
+    const asked = (request) => {
+      if (updates(request)) waiting++;
+    };
+    const answered = (reply) => {
+      if (!updates(reply.request())) return;
+      waiting--;
+      response = reply;
+      last = performance.now();
+    };
+    page.on("request", asked);
+    page.on("response", answered);
+    await gesture();
+    const until = performance.now() + 8000;
+    while (!response || waiting || performance.now() - last < 300) {
+      assert.ok(performance.now() < until, "The map did not settle");
+      await delay(20);
+    }
+    page.off("request", asked);
+    page.off("response", answered);
     if (!response.ok()) assert.fail(await response.text());
     const { screens } = await response.json();
     await page
@@ -133,10 +152,41 @@ async function moveMap(page, frame, pages) {
     await page.mouse.move(x + width * 0.9, y + height / 2);
     await page.mouse.down();
     await page.mouse.move(x + width * 0.1, y + height / 2, { steps: 6 });
+    // From now on every frame shows where the map was let go.
+    await page.evaluate(() => {
+      const { contentDocument: view } = document.querySelector(
+        "[data-screen-monitor] iframe",
+      );
+      const context = document
+        .createElement("canvas")
+        .getContext("2d", { willReadFrequently: true });
+      window.jumps = [];
+      window.watched = 0;
+      const look = () => {
+        window.watching = requestAnimationFrame(look);
+        if (view.querySelector("[data-local-map]")) return;
+        const image = view.querySelector("#picture > *");
+        const { naturalWidth, naturalHeight } = image;
+        context.drawImage(image, -naturalWidth / 2, -naturalHeight / 2);
+        const [red, , blue] = context.getImageData(0, 0, 1, 1).data;
+        window.watched++;
+        if (red > blue) window.jumps.push(Math.round(performance.now()));
+      };
+      look();
+    });
     await page.mouse.up();
   });
-  for (const display of [...pages, frame])
-    assert.deepEqual(await colour(display), [0, 0, 255]);
+  const { jumps, watched } = await page.evaluate(() => {
+    cancelAnimationFrame(window.watching);
+    return { jumps: window.jumps, watched: window.watched };
+  });
+  assert.deepEqual(jumps, [], "The map jumped back after the drag");
+  assert.ok(watched > 0, "The finished picture never took over");
+  for (const display of [...pages, frame]) {
+    const until = performance.now() + 5000;
+    while (String(await colour(display)) !== "0,0,255")
+      assert.ok(performance.now() < until, String(await colour(display)));
+  }
   return move(() => zoom.click());
 }
 
@@ -273,7 +323,7 @@ async function control(op, value) {
   });
 }
 async function colour(page) {
-  return page.locator("#picture img").evaluate((image) => {
+  return page.locator("#picture > *").evaluate((image) => {
     const ctx = document.createElement("canvas").getContext("2d");
     ctx.drawImage(image, -image.naturalWidth / 2, -image.naturalHeight / 2);
     return Array.from(ctx.getImageData(0, 0, 1, 1).data).slice(0, 3);
@@ -346,8 +396,118 @@ async function checkBuiltInSounds(pages, show) {
   );
 }
 
+// Screen 1 becomes a TV from before pieces. It paints and confirms a new
+// picture for every turn, while Screen 2 only gets the change.
+function withoutPieces(page) {
+  return page.route(origin + screenPath + "{poll,frame}", (route) => {
+    const postData = route.request().postDataJSON();
+    delete postData.pieces;
+    return route.continue({ postData });
+  });
+}
+
+// Count whole pictures, not the checks that follow a decode.
+function countPictures(page) {
+  const seen = { pictures: 0 };
+  page.on("response", async (response) => {
+    if (!response.url().startsWith(origin + screenPath)) return;
+    if ((await response.headerValue("content-type")) === "image/png")
+      seen.pictures++;
+  });
+  return seen;
+}
+
+// The most any colour of one display differs from the other picture. A
+// browser rounds a transparent edge differently from the host.
+function difference(page, png) {
+  return page.locator("#picture > *").evaluate(async (shown, data) => {
+    const expected = new Image();
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    expected.src = URL.createObjectURL(
+      new Blob([bytes], { type: "image/png" }),
+    );
+    await expected.decode();
+    URL.revokeObjectURL(expected.src);
+    const pixels = (image) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const context = canvas.getContext("2d");
+      // Clear pixels over a film have no colour of their own.
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0);
+      return context.getImageData(0, 0, canvas.width, canvas.height).data;
+    };
+    const [a, b] = [pixels(shown), pixels(expected)];
+    if (a.length !== b.length) return 255;
+    return a.reduce((most, n, at) => Math.max(most, Math.abs(n - b[at])), 0);
+  }, png);
+}
+
+const snapshot = (page) =>
+  page.locator("#picture > *").evaluate((image) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    canvas.getContext("2d").drawImage(image, 0, 0);
+    return canvas.toDataURL().split(",")[1];
+  });
+
+// Press the real button of a joined GM. Its app follows the revision of
+// every turn, and neither its monitor nor Screen 2 reads another picture.
+async function pressTurns([older, newer]) {
+  const { page, frame, assets, open } = await prepareMonitor();
+  await open();
+  await Promise.all([
+    page.waitForResponse((res) => {
+      const read = res.url().endsWith(assetEndpoint) && res.ok();
+      const asset = read && res.request().postDataJSON();
+      return asset && asset.target === 2 && asset.frame;
+    }),
+    page
+      .getByLabel("Viewing screen")
+      .selectOption({ label: "Watching Screen 2" }),
+  ]);
+  const showing = ({ revision }) =>
+    page.locator(`[data-paint="ready"][data-revision="${revision}"]`).waitFor();
+  await showing(await status(2));
+  const tv = countPictures(newer);
+  const reads = assets.length;
+  const before = await snapshot(older);
+  const next = page.getByRole("button", { name: "Next turn", exact: true });
+  for (let press = 0; press < 4; press++) {
+    const [response] = await Promise.all([
+      page.waitForResponse((res) => {
+        if (!res.url().endsWith("/api/gm/call")) return false;
+        return res.request().postDataJSON().args.input?.sceneStep;
+      }),
+      next.click(),
+    ]);
+    if (!response.ok()) assert.fail(await response.text());
+    const { screens } = await response.json();
+    await showing(screens[1]);
+    assert.equal(await page.getByText("unconfirmed").count(), 0);
+  }
+  // Three in the fight, so the fourth press shows the second turn.
+  const after = await snapshot(older);
+  assert.notEqual(after, before);
+  assert.ok((await difference(newer, before)) > 60);
+  for (const display of [newer, frame])
+    assert.ok((await difference(display, after)) <= 2, "Another turn is shown");
+  assert.equal(tv.pictures, 0);
+  assert.deepEqual(
+    assets.slice(reads).filter((asset) => asset.frame),
+    [],
+  );
+  await page.close();
+  console.log(
+    "Four presses of Next turn moved an older TV, a TV with pieces and the GM's monitor together.",
+  );
+}
+
 async function rapidTurns(pages, show, routing) {
   const { encounter } = input;
+  await withoutPieces(pages[0]);
   const battle = await gm("scene_command", {
     action: "save",
     scene: {
@@ -411,9 +571,10 @@ async function rapidTurns(pages, show, routing) {
       delayed++;
       await delay(confirmationMs);
     }
-    await route.continue();
+    await route.fallback();
   };
   await pages[0].route(frameUrl, slowPaint);
+  const moved = countPictures(pages[1]);
   const burst = [...Array(20).fill(1), ...Array(6).fill(-1)];
   const turns = [...burst, 1, 1, -1, -1];
   let position = 0;
@@ -437,30 +598,17 @@ async function rapidTurns(pages, show, routing) {
     );
     assert.equal(playback.id, initial[index].id);
     assert.equal(playback.seq, initial[index].seq);
-    await page.locator("#picture img").evaluate(async (image, data) => {
+    await page.evaluate(() => {
       window.observer.disconnect();
       if (window.gap) throw Error("Screen dropped during rapid turns");
       for (const { el, start } of window.turnPlayers) {
         if (!el.src || el.paused || el.currentTime <= start + 1)
           throw Error(el.tagName + " stopped advancing during rapid turns");
       }
-      // Check the actual painted pixels against the final saved turn.
-      const expected = new Image();
-      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
-      expected.src = URL.createObjectURL(
-        new Blob([bytes], { type: "image/png" }),
-      );
-      await expected.decode();
-      URL.revokeObjectURL(expected.src);
-      const canvas = document.createElement("canvas");
-      const pixels = (img) => {
-        canvas.width = img.naturalWidth;
-        canvas.height = img.naturalHeight;
-        canvas.getContext("2d").drawImage(img, 0, 0);
-        return canvas.toDataURL();
-      };
-      if (pixels(image) !== pixels(expected)) throw Error("Stale turn order");
-    }, preview.data);
+    });
+    // Check the actual painted pixels against the final saved turn.
+    const most = await difference(page, preview.data);
+    assert.ok(most <= 2 * index, `Stale turn order on Screen ${index + 1}`);
   }
   await pages[0].unroute(frameUrl, slowPaint);
   pages[0].off("response", record);
@@ -469,6 +617,8 @@ async function rapidTurns(pages, show, routing) {
   );
   assert.equal(delayed, turns.length);
   assert.equal(conflicts, 0);
+  assert.equal(moved.pictures, 0);
+  await pressTurns(pages);
 }
 
 async function slowRedraw(page) {
@@ -478,7 +628,7 @@ async function slowRedraw(page) {
   const url = origin + screenPath + "frame";
   let confirmations = 0;
   const race = async (route) => {
-    if (!route.request().postDataJSON().confirm) return route.continue();
+    if (!route.request().postDataJSON().confirm) return route.fallback();
     if (++confirmations === 1) {
       return route.fulfill({ status: 409, json: { retryPicture: revision } });
     }

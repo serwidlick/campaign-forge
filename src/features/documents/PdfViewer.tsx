@@ -73,7 +73,8 @@ export function PdfViewer({
       <div
         className={
           fullscreen
-            ? "fixed inset-0 z-50 flex flex-col bg-ink-950"
+            ? // Below a player's Pause button, which has to stay in reach.
+              "fixed inset-x-0 bottom-0 top-[var(--table-safety-bottom,0px)] z-50 flex flex-col bg-ink-950"
             : "relative flex h-full flex-col overflow-hidden rounded-lg border border-ink-800 bg-ink-900"
         }
       >

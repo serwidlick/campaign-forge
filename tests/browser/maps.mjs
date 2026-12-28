@@ -4,7 +4,7 @@ import { mount } from "./harness.mjs";
 const stubs = {
   "@/stores/table-store":
     "import {create} from 'zustand';export const useTableStore=create(()=>({}));",
-  "@/lib/tauri": `export const table={},sceneCommand=input=>window.project(input),errorMessage=e=>e.message||String(e);
+  "@/lib/tauri": `export const table={},captures={},isRemoteGm=()=>false,sceneCommand=input=>window.project(input),errorMessage=e=>e.message||String(e);
     export const storage={
       async readAsset(){return window.picture();},
       async readElement(){return structuredClone(window.current());},

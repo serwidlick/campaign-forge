@@ -9,10 +9,12 @@ pub(crate) use effects::file_dialog as effect_pack_dialog;
 mod media;
 mod mix;
 pub(crate) use mix::{AudioGroup, CueEvent, GroupMode, Track};
+#[cfg(desktop)]
+pub(super) mod pack;
 mod pixels;
 #[cfg(desktop)]
 mod probe;
-pub(crate) use pixels::DecodedCache;
+pub(crate) use pixels::{DecodedCache, FaceCache};
 mod records;
 pub(crate) use records::save_beat_ids;
 mod references;
@@ -44,6 +46,7 @@ use super::{AppState, DiskChanges, OpenCampaign, frontmatter, slug::slugify};
 pub(super) use media::source_digest;
 pub use media::{
     asset_digest, decode, matches_screen_media, read_media, read_player_asset, read_source,
+    screen_media_digests,
 };
 
 const SCENES: &str = "scenes";
@@ -209,6 +212,8 @@ enum Action {
         #[serde(default, rename = "layoutsOnly")]
         layouts_only: bool,
     },
+    /// Which campaign pages saved scenes use, for the GM's own reports.
+    PageReferences,
     Save {
         scene: Scene,
     },
@@ -273,6 +278,22 @@ fn check_name(name: &str) -> Result<(), String> {
 
 /// Validate the layout independently of source availability. A GM can
 /// always save a draft with missing or private items for later repair.
+/// Everything a scene can show. A test changes each of them on a running TV,
+/// so a new one has to work there without a whole new picture as well.
+pub(crate) const LAYER_KINDS: [&str; 11] = [
+    "map",
+    "portrait",
+    "image",
+    "text",
+    "handout",
+    "initiative",
+    "battle",
+    "progress",
+    "countdown",
+    "dice",
+    "date",
+];
+
 pub fn validate(scene: &Scene) -> Result<(), String> {
     validate_layout(scene)?;
     visual::validate_cues(scene)
@@ -309,20 +330,8 @@ pub(crate) fn validate_layout(scene: &Scene) -> Result<(), String> {
         if !ids.insert(&item.id) {
             return Err("Two layers have the same ID.".into());
         }
-        if !matches!(
-            item.kind.as_str(),
-            "map"
-                | "portrait"
-                | "image"
-                | "text"
-                | "handout"
-                | "initiative"
-                | "battle"
-                | "progress"
-                | "countdown"
-                | "dice"
-                | "date"
-        ) || !matches!(item.fit.as_str(), "contain" | "cover")
+        if !LAYER_KINDS.contains(&item.kind.as_str())
+            || !matches!(item.fit.as_str(), "contain" | "cover")
         {
             return Err("Unknown layer type or fit mode.".into());
         }
@@ -554,6 +563,34 @@ pub(super) fn files(root: &Path, dir: &str) -> Result<Vec<PathBuf>, String> {
         }
     }
     Ok(paths)
+}
+
+/// Media records the library leaves out, such as a sync tool's conflicted
+/// copy. `media::original` refuses each of them, so nothing can show or play
+/// one. They are listed for the GM and stay on disk untouched.
+pub(super) fn skipped_records(root: &Path) -> Vec<super::SkippedFile> {
+    let mut skipped: Vec<_> = files(root, RECORDS)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|path| {
+            let name = path.file_name()?.to_string_lossy().into_owned();
+            let id = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default();
+            let reason = if check_id(id).is_err() {
+                "The file name is not a media ID. A sync tool may have made this copy.".to_owned()
+            } else {
+                media::original(root, id).err()?
+            };
+            Some(super::SkippedFile {
+                path: format!("{RECORDS}/{name}"),
+                reason,
+            })
+        })
+        .collect();
+    skipped.sort_by(|a, b| a.path.cmp(&b.path));
+    skipped
 }
 
 /// Include a sentinel byte so an oversized document's header can still
@@ -999,6 +1036,9 @@ pub fn command_with_guard<G>(
                 DiskChanges::default(),
             ));
         }
+        Action::PageReferences => {
+            return Ok((references::pages(root)?, DiskChanges::default()));
+        }
         Action::Inspect { id } => return Ok((media::inspect(root, id)?, DiskChanges::default())),
         Action::Import { name, data } => Some(media::prepare(name, data)?),
         Action::Approve {
@@ -1068,7 +1108,10 @@ pub fn command_with_guard<G>(
             references::check_picture_references(root, &id, references, trash_references)?;
             media::remove(root, &id, &revision)?
         }
-        Action::List { .. } | Action::Inspect { .. } | Action::Effects { .. } => unreachable!(),
+        Action::List { .. }
+        | Action::PageReferences
+        | Action::Inspect { .. }
+        | Action::Effects { .. } => unreachable!(),
     };
     drop(guard);
     state.bump_with(changes.clone());

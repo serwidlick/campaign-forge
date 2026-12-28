@@ -8,7 +8,9 @@
  *
  * The controller hands the card what it knows with
  * `el.setSectionState(GAME_INVITES, { room })`: the room you can invite
- * to (`{ id, game, seats }`), or null.
+ * to (`{ id, game, seats }`), or null, and `rules`, the message rules
+ * this device was told: an invitation is a message, so the action is not
+ * offered for someone you may not message.
  */
 
 import { defineCardAction } from "../presence/card-sections.js";
@@ -39,7 +41,13 @@ export function registerGameCardActions() {
   defineCardAction(INVITE_ACTION, {
     label: (entry) => `Invite ${entry.name} to your game`,
     icon: "dices",
-    when: (entry, ctx) => canInvite(entry, ctx.state(GAME_INVITES)?.room),
+    when: (entry, ctx) => {
+      const known = ctx.state(GAME_INVITES);
+      return canInvite(entry, known?.room, {
+        me: ctx.me,
+        rules: known?.rules,
+      });
+    },
     run: (entry, api) =>
       api.emit("game-invite", { key: entry.key, name: entry.name }),
   });

@@ -1,4 +1,5 @@
 import { X } from "lucide-react";
+import { isTv } from "@/lib/platform";
 import { EmergencyBlank } from "./EmergencyBlank";
 import {
   useLayoutEffect,
@@ -70,7 +71,8 @@ export function SceneDialog({
       aria-label={title}
       onKeyDown={(event) => {
         onKeyDown?.(event);
-        event.stopPropagation();
+        // On a TV the arrows of the remote are handled on the window.
+        if (!isTv) event.stopPropagation();
       }}
       onCancel={(event) => {
         // Dismissing a nested preview must leave the underlying dialog open.

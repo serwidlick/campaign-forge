@@ -2,6 +2,18 @@
 //! approved screen in the preview or to none of them. Each TV still has
 //! independent credentials, acknowledgements, paging and display deadlines.
 use super::*;
+use std::collections::HashSet;
+
+/// After this many refusals, every device has to use the room code.
+const REFUSED_LIMIT: usize = 32;
+
+/// A device in the same home or venue. Anything else needs the room code.
+fn is_local(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => ip.is_private() || ip.is_link_local() || ip.is_loopback(),
+        IpAddr::V6(ip) => ip.is_unique_local() || ip.is_unicast_link_local() || ip.is_loopback(),
+    }
+}
 
 pub(super) struct Displays {
     pub(super) visual_requests: visual::Recent,
@@ -11,6 +23,9 @@ pub(super) struct Displays {
     last_approval: u64,
     pub(super) removing: Option<String>,
     pub(super) removals: u64,
+    /// Devices the GM denied after they asked without the room code. Asking
+    /// takes the only open place, so they could keep a TV out by asking again.
+    refused: HashSet<IpAddr>,
 }
 
 impl Displays {
@@ -23,7 +38,29 @@ impl Displays {
             last_approval: 0,
             removing: None,
             removals: 0,
+            refused: HashSet::new(),
         }
+    }
+
+    /// Whether a device may take the open place without the room code. The GM
+    /// still has to compare its phrase and allow it.
+    pub(super) fn may_ask(&self, ip: IpAddr) -> bool {
+        is_local(ip) && self.refused.len() < REFUSED_LIMIT && !self.refused.contains(&ip)
+    }
+
+    /// Whether a screen can press Join now.
+    pub(super) fn joinable(&self, ip: IpAddr) -> bool {
+        self.may_ask(ip) && self.connecting()
+    }
+
+    /// Whether the GM is waiting for a screen to connect.
+    pub(super) fn connecting(&self) -> bool {
+        self.slots.iter().any(|s| s.phase == Phase::Pairing)
+    }
+
+    /// The GM shared the room code with this device after all.
+    pub(super) fn trust(&mut self, ip: IpAddr) {
+        self.refused.remove(&ip);
     }
 
     // Only the bearer credential selects the TV. A retired credential may
@@ -40,7 +77,7 @@ impl Displays {
 
     // Slot revisions never reset, including across a disconnect and reuse.
     pub(super) fn group_revision(&self) -> u64 {
-        self.slots.iter().map(|s| s.revision).sum()
+        self.slots.iter().map(Session::edition).sum()
     }
 
     // Mirror LiveCopies: a spare TV only protects this layout after paint.
@@ -313,7 +350,11 @@ impl Displays {
                                 .into(),
                         );
                     }
+                    let asked_by = self.slots[i].asked_by;
                     self.slots[i].apply(cmd.action, cmd.page, now)?;
+                    if matches!(cmd.action, Action::Deny) {
+                        self.refused.extend(asked_by);
+                    }
                 }
                 if matches!(cmd.action, Action::Allow) {
                     self.last_approval = self.group_revision();
@@ -321,5 +362,38 @@ impl Displays {
             }
         }
         Ok(self.status(epoch, target))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::Ipv4Addr;
+
+    #[test]
+    fn only_a_few_devices_on_this_network_can_ask_without_the_code() {
+        let mut displays = Displays::new(Instant::now());
+        let may_ask = |displays: &Displays, ip: &str| displays.may_ask(ip.parse().unwrap());
+        for ip in [
+            "192.168.1.20",
+            "10.0.0.4",
+            "169.254.3.3",
+            "::ffff:172.16.0.9",
+            "fe80::1",
+            "fd00::2",
+        ] {
+            assert!(may_ask(&displays, ip), "{ip}");
+        }
+        for ip in ["203.0.113.7", "100.64.0.1", "::ffff:8.8.8.8", "2001:db8::1"] {
+            assert!(!may_ask(&displays, ip), "{ip}");
+        }
+        // Somebody who keeps changing address ends it for everybody.
+        for n in 0..REFUSED_LIMIT {
+            assert!(may_ask(&displays, "192.168.1.20"));
+            displays
+                .refused
+                .insert(Ipv4Addr::new(10, 1, 0, n as u8).into());
+        }
+        assert!(!may_ask(&displays, "192.168.1.20"));
     }
 }

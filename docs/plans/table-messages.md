@@ -1,6 +1,6 @@
 # Table messages: the person card
 
-Status: implemented on `feat/table-messages`; the notes at the end say where the build differs from the plan. It builds on the presence bubbles (`docs/plans/table-roster.md`, `src/lib/presence/`). Messages are live chat for the session only: they are carried over the WebSocket and kept in the host's memory. Codex has reviewed three drafts; the history is at the end.
+Status: implemented on `feat/table-messages`; since then messages are the Chat plugin, off until the GM switches it on (see the last section); the notes at the end say where the build differs from the plan. It builds on the presence bubbles (`docs/plans/table-roster.md`, `src/lib/presence/`). Messages are live chat for the session only: they are carried over the WebSocket and kept in the host's memory. Codex has reviewed three drafts; the history is at the end.
 
 Pressing someone's bubble opens a card next to it. The card shows who they are and how they are, and holds a conversation with them. Players can message each other, and the GM can message any player.
 
@@ -375,3 +375,24 @@ Steps 1 and 2 are independent and could land as separate PRs. Steps 3 to 5 depen
 - **Arrivals and departures.** Someone arriving has their seen mark set to the latest seq, so nothing said before counts as unread; someone leaving takes their seen mark, evicted count and mutes with them. Dropped general messages add to the evicted-unread count of everyone present who had not read them.
 - **Muting** is a `{"t":"mute","epoch":n,"cid":"…","on":bool}` command (and `table_mute_chat` for the hosting window), kept by the host per person and per conversation, so a person's devices agree. The host only records it: every conversation goes out with `muted` (always sent, so an unmute reads as one), and the devices decide what it silences: no buzz, no envelope, no announcement, no count on the bubble or in the total, a crossed bell on the bubble instead. A mute ends with its conversation, or when the person leaves. Mute and Unmute are header actions (`defineCardAction`) registered by `messages.js`.
 - **The Table bubble** is synthesised by the element (`element.js`) from the message section's state, ahead of the people and never folded into "+N"; its card uses the same message section, with the writer's name above each message from someone else and the typers named.
+
+## Added later: the Chat plugin decides who has messages
+
+Messages are the **Chat** plugin (`chat` in `src-tauri/src/storage/plugins.rs`). The GM picks who it is on for in the Plugins screen, and the choice is saved in `campaign.json` under `plugins`. Like every plugin it is **off until the GM switches it on**: a campaign that has never chosen, and one with a damaged entry, has no chat. Tables from before plugins had chat for everyone, so after upgrading a GM who wants it back chooses Everyone once per campaign.
+
+While chat is off for someone nothing looks broken: there is no **Table** bubble, a person's card keeps its message box closed with "Chat is switched off at this table." (a GM's adds that it is chosen under Plugins), the host panel says so in place of the players' switch, and the Plugins screen says what off means.
+
+- **Two sides.** The hosting GM and anyone seated as a GM are the GM side; players and guests are the player side. The rule is in `src-tauri/src/table/share/chat.rs`.
+
+  | Chat is on for | GM side    | Player side |
+  | -------------- | ---------- | ----------- |
+  | Everyone       | anyone     | anyone      |
+  | GM only        | each other | nothing     |
+  | Players only   | nothing    | each other  |
+  | Off            | nothing    | nothing     |
+
+- **Checked on the host, every time.** The hub holds the audience as last read from the campaign, and it is read again before every command and every frame (`MessageHub::set_audience`). Someone chat is not on for has every send refused with `not allowed`, has typing, seen reports and mutes ignored, and is sent no conversation, not even the general one. Their first frame is an empty snapshot, so their device shows no **Table** bubble. A game invitation is a message, so it is refused the same way.
+- **What the games do meanwhile.** The games themselves do not need chat: rooms open, fill and play as before. Only invitations go through it, so a device offers none the host would refuse. The "Invite to your game" action on a person's card and the board's Invite list leave out anyone the device's `messageRules` say you may not message (everyone while chat is off for you; `mayMessage` in `presence/messages.js` is the one rule for both). **Play again** still opens the fresh room and invites only those it may, saying nothing about the rest; people join from the games list instead. An invitation refused anyway, because the setting changed after it was offered, answers on the card in the chat's own words ("Chat is switched off at this table.") rather than `not allowed`.
+- **A change mid-session.** Private conversations the new audience does not allow end at once (`ended` updates), and typing leases with them. The general conversation is kept while chat is off or narrowed. When a change lets in a side that was shut out, the general conversation starts again, empty, under a new `cid`, so nobody reads what was said without them. This is the one case where its `cid` changes during a hosting run.
+- **What a device is told.** `messageRules` gains `chat`: `"all"`, `"side"` (your own side only) or `"off"`. It says only what that person can do, so a player cannot tell "GM only" from "off". A host older than the plugin sends none, which means all. The shared message section (`src/lib/presence/messages.js`) closes the message box with the reason; this is a courtesy, since the host refuses the send either way. The phone page uses the same files, so it follows without changes.
+- **Still nothing kept.** The plugin does not change the session-only decision above: no message is written to disk.

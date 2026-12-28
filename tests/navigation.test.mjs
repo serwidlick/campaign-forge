@@ -451,3 +451,45 @@ test("delete waits for the last draft before moving the saved file to trash", as
   assert.equal(store.getState().selected.body, "last edit");
   assert.deepEqual(store.getState().selected.tags, ["new"]);
 });
+
+for (const [opened, main, panes] of [
+  ["c", "a", ["b", "c"]],
+  ["b", "a", ["b"]],
+  ["a", null, ["b", "a"]],
+]) {
+  test(`a column (${opened}) opened beside a held view during startup survives restoration`, async (t) => {
+    const persisted = campaign(t, { selectedId: "a", paneIds: ["b"] });
+    const gate = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    let first = true;
+    storage.readElement = async (id) => {
+      if (id === "a" && first) {
+        first = false;
+        started.resolve();
+        await gate.promise;
+      }
+      return make(id);
+    };
+    const saved = [];
+    storage.saveElement = async (input) => {
+      saved.push(input.body);
+      return { ...make(input.id), ...input, version: "v2" };
+    };
+    const a = store.getState();
+    const restoring = a.restore();
+    await started.promise;
+    t.after(a.holdMain());
+    assert.equal(await a.navigate(opened, { pane: true }), "pane");
+    await a.saveElement(opened, { body: "typed" });
+    gate.resolve();
+    await restoring;
+    const { selectedId, paneIds, loaded } = store.getState();
+    assert.equal(selectedId, main);
+    assert.deepEqual(paneIds, panes);
+    assert.deepEqual(Object.keys(loaded).sort(), [...panes].sort());
+    assert.equal(loaded[opened].body, "typed");
+    await a.saveElement(opened, { body: "and more" });
+    assert.deepEqual(saved, ["typed", "and more"]);
+    assert.deepEqual(persisted(), { selectedId: main, paneIds: panes });
+  });
+}

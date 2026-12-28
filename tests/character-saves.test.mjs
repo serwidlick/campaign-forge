@@ -546,3 +546,47 @@ test("a tag conflict keeps fresh sheet data and does not replay a previously ack
   assert.equal(last.extra.sheet.hp.current, 5);
   assert.equal(io.sheetWrites.length, 0);
 });
+
+test("keep mine never pays coins or amounts over what landed meanwhile", async () => {
+  for (const [name, edit, landed, path] of [
+    [
+      "coins",
+      (sheet) => ({ ...sheet, currency: { ...sheet.currency, gp: 3 } }),
+      (sheet) => ({ ...sheet, currency: { ...sheet.currency, gp: 45 } }),
+      "currency.gp",
+    ],
+    [
+      "amount",
+      (sheet) => ({
+        ...sheet,
+        inventory: sheet.inventory.map((r, i) => (i ? r : { ...r, qty: 90 })),
+      }),
+      (sheet) => ({
+        ...sheet,
+        inventory: sheet.inventory.map((r, i) => (i ? r : { ...r, qty: 80 })),
+      }),
+      "inventory",
+    ],
+  ]) {
+    const { id, io } = fixture("both-" + name);
+    io.reply = async () => {
+      throw Error("conflict: another editor saved");
+    };
+    // Rows with IDs: older ones can't be matched at all.
+    io.saved.sheet.inventory.forEach((row, i) => (row.id = "0000000" + i));
+    const { saveElement } = store.getState();
+    const base = readSheet5e(io.saved.sheet);
+    await saveElement(id, { sheet: edit(base) });
+    assert.equal(store.getState().conflicts[id], true);
+    io.saved = { ...io.saved, version: "v2", sheet: landed(io.saved.sheet) };
+    const writes = io.sheetWrites.length;
+    await store.getState().resolveConflict(id, "mine");
+    assert.equal(io.sheetWrites.length, writes, name + " was not written");
+    assert.match(
+      store.getState().error,
+      new RegExp("Both copies changed " + path.replace(".", "\\.")),
+    );
+    await store.getState().resolveConflict(id, "theirs");
+    store.setState({ error: null });
+  }
+});

@@ -179,6 +179,10 @@ export async function checkSceneItems({ page, open, button, canvas }) {
   await inspector.getByText(/^2\.12 px per cell/).waitFor();
   assert.equal(await slider.inputValue(), "1.3");
   assert.equal(await inspector.getByText("Small grid").count(), 0);
+  // The host counts the tokens nobody ticked. Say why they are plain discs.
+  await inspector.getByText(/^3 tokens have no name or portrait/).waitFor();
+  await summary(/^Battle map controls/).click();
+  await inspector.getByText("3 blank tokens").waitFor();
 
   await open(1280, "items&camera&privateSources");
   await select("Portrait", "Guide");

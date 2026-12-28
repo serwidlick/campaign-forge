@@ -7,6 +7,20 @@ use std::io::{Seek, SeekFrom};
 mod timing;
 use timing::Timing;
 use timing::child;
+#[cfg(desktop)]
+pub(super) fn timescale(init: &[u8]) -> Option<u32> {
+    timing::timescale(init)
+}
+
+/// Calls `check` with the size of every sample in one fragment.
+#[cfg(desktop)]
+pub(super) fn each_sample(
+    traf: &[u8],
+    scale: u32,
+    mut check: impl FnMut(u32) -> Option<()>,
+) -> Option<()> {
+    timing::samples(traf, scale, |_, _, _, size| check(size?)).map(|_| ())
+}
 
 const MAX_FRAGMENT: u64 = 2 * 1024 * 1024;
 const MAX_PARTS: usize = 4 * 3600 + 4;
@@ -301,7 +315,7 @@ mod build {
 
     // Read only the narrow structure produced by our own FFmpeg command.
     // Source files are separately probed and never parsed as fragments.
-    fn read_box(file: &mut File, data: &mut Vec<u8>, kind: &[u8; 4]) -> Result<(), String> {
+    fn read_box(file: &mut impl Read, data: &mut Vec<u8>, kind: &[u8; 4]) -> Result<(), String> {
         let mut header = [0_u8; 8];
         file.read_exact(&mut header).map_err(|_| INVALID)?;
         let size = u32::from_be_bytes(header[..4].try_into().unwrap()) as usize;
@@ -336,6 +350,15 @@ mod build {
             Self::scan(path, video, Input::Encoded, progress)
         }
 
+        /// The same index for a file inside an adventure pack.
+        pub(in super::super) fn read_from(
+            input: &mut impl Read,
+            size: u64,
+            video: bool,
+        ) -> Result<(String, Vec<u8>), String> {
+            Self::scan_from(input, size, video, Input::Encoded, |_| Ok(()))
+        }
+
         pub(in super::super) fn build_remux(
             path: &Path,
             video: bool,
@@ -361,10 +384,20 @@ mod build {
             path: &Path,
             video: bool,
             input: Input<'_>,
-            mut progress: impl FnMut(u8) -> Result<(), String>,
+            progress: impl FnMut(u8) -> Result<(), String>,
         ) -> Result<(String, Vec<u8>), String> {
             let mut file = File::open(path).map_err(error)?;
             let size = file.metadata().map_err(error)?.len();
+            Self::scan_from(&mut file, size, video, input, progress)
+        }
+
+        fn scan_from(
+            file: &mut impl Read,
+            size: u64,
+            video: bool,
+            input: Input<'_>,
+            mut progress: impl FnMut(u8) -> Result<(), String>,
+        ) -> Result<(String, Vec<u8>), String> {
             let mut sha = Sha256::new();
             let mut parts: Vec<Fragment> = Vec::new();
             let mut data = Vec::new();
@@ -378,8 +411,8 @@ mod build {
                 data.clear();
                 let mut independent = true;
                 let ticks = if offset == 0 {
-                    read_box(&mut file, &mut data, b"ftyp")?;
-                    read_box(&mut file, &mut data, b"moov")?;
+                    read_box(file, &mut data, b"ftyp")?;
+                    read_box(file, &mut data, b"moov")?;
                     scale = timing::timescale(&data).ok_or(INVALID)?;
                     match input {
                         Input::Remux(expected) => expected.check_init(&data).ok_or(INVALID)?,
@@ -401,9 +434,9 @@ mod build {
                     }
                     0
                 } else {
-                    read_box(&mut file, &mut data, b"moof")?;
+                    read_box(file, &mut data, b"moof")?;
                     let header_end = data.len();
-                    read_box(&mut file, &mut data, b"mdat")?;
+                    read_box(file, &mut data, b"mdat")?;
                     let moof = &data[8..header_end];
                     let traf = child(moof, b"traf").ok_or(INVALID)?;
                     let ticks = timing::start(traf).ok_or(INVALID)?;

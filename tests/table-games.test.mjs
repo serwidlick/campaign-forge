@@ -360,6 +360,127 @@ test("who the board's Invite button lists", () => {
   assert.deepEqual(invitable(room(), undefined, ME), []);
 });
 
+test("nobody is offered an invitation the chat rules would refuse", async () => {
+  const { canInvite } = await import("../src/lib/games/card.js");
+  const me = ROSTER.find((e) => e.key === ME);
+  const bo = ROSTER.find((e) => e.key === BO);
+  const waiting = room({ seats: [ME] });
+  const names = (rules) =>
+    invitable(waiting, ROSTER, ME, { me, rules }).map((e) => e.name);
+  // Chat on for you and them, or a host from before the plugin.
+  for (const rules of [
+    null,
+    { playersMayMessage: true },
+    { playersMayMessage: true, chat: "all" },
+    // Players only: a player is told "side", and Bo is on their side.
+    { playersMayMessage: true, chat: "side" },
+  ]) {
+    assert.equal(canInvite(bo, waiting, { me, rules }), true);
+    assert.deepEqual(names(rules), ["Bo", "Cy"]);
+  }
+  // Chat off for you (off, or GM only): nobody can be asked.
+  const off = { playersMayMessage: true, chat: "off" };
+  assert.equal(canInvite(bo, waiting, { me, rules: off }), false);
+  assert.deepEqual(names(off), []);
+  // The players' own switch refuses the same message.
+  const quiet = { playersMayMessage: false, chat: "all" };
+  assert.equal(canInvite(bo, waiting, { me, rules: quiet }), false);
+  assert.deepEqual(names(quiet), []);
+});
+
+test("the controller hands the chat rules to the board and the cards", () => {
+  const games = new TableGames({ send: () => true });
+  const states = [];
+  games.bindPresence({
+    addEventListener() {},
+    removeEventListener() {},
+    setSectionState: (id, state) => states.push(state),
+  });
+  games.receive(frame([room({ game: "boxes", seats: [ME] })]));
+  assert.equal(games.view().chat.me.key, ME);
+  assert.equal(games.view().chat.rules, null);
+  assert.equal(states.at(-1).rules, null);
+  // The rules arrive on their own, and are kept through later frames.
+  games.receive({ messageRules: { playersMayMessage: true, chat: "off" } });
+  assert.equal(games.view().chat.rules.chat, "off");
+  assert.equal(states.at(-1).rules.chat, "off");
+  assert.equal(states.at(-1).room.id, "r1");
+  games.receive(frame([room({ game: "boxes", seats: [ME] })]));
+  assert.equal(games.view().chat.rules.chat, "off");
+  games.receive({ messageRules: { playersMayMessage: true, chat: "all" } });
+  assert.equal(states.at(-1).rules.chat, "all");
+});
+
+test("an invitation refused as a message says why on the card", () => {
+  const sent = [];
+  const games = new TableGames({ send: (c) => (sent.push(c), true) });
+  games.receive(frame([room({ game: "boxes", seats: [ME] })]));
+  const replies = [];
+  const reply = (text) => replies.push(text);
+  // Chat was switched off after the action was offered: the rules reach
+  // this device with the refusal.
+  let id = games.invite(BO, null, reply);
+  games.receive({
+    messageRules: { playersMayMessage: true, chat: "off" },
+    acks: [{ clientId: id, error: "not allowed" }],
+  });
+  assert.equal(replies.at(-1), "Chat is switched off at this table.");
+  assert.equal(games.view().error, null, "never on the lobby");
+  // The players' switch, likewise.
+  id = games.invite(BO, null, reply);
+  games.receive({
+    messageRules: { playersMayMessage: false, chat: "all" },
+    acks: [{ clientId: id, error: "not allowed" }],
+  });
+  assert.match(replies.at(-1), /between players/);
+  // Refused before this device has heard why: still words, not a code.
+  id = games.invite(BO, null, reply);
+  games.receive({
+    messageRules: { playersMayMessage: true, chat: "all" },
+    acks: [{ clientId: id, error: "not allowed" }],
+  });
+  assert.match(replies.at(-1), /invitation was not sent/);
+  // Other refusals are the host's own words, as before.
+  id = games.invite(BO, null, reply);
+  games.receive({ acks: [{ clientId: id, error: "that game is full" }] });
+  assert.equal(replies.at(-1), "that game is full");
+});
+
+test("play again with chat off opens the room and invites nobody", () => {
+  const sent = [];
+  const games = new TableGames({ send: (c) => (sent.push(c), true) });
+  const over = room({
+    game: "boxes",
+    seats: [ME, BO, CY],
+    phase: "over",
+    outcome: { kind: "win", seat: 1 },
+  });
+  games.receive({
+    ...frame([over]),
+    messageRules: { playersMayMessage: true, chat: "off" },
+  });
+  const id = games.again("r1");
+  games.receive({
+    games: {
+      rules: { enabled: true, games: ["boxes"] },
+      catalogue: CATALOGUE,
+      rooms: [room({ id: "r2", game: "boxes", seats: [ME] })],
+    },
+    gameAcks: [{ clientId: id, room: "r2" }],
+  });
+  assert.deepEqual(
+    sent.slice(0, 2).map((c) => c.t),
+    ["gameClose", "gameCreate"],
+  );
+  assert.equal(
+    sent.some((c) => c.t === "invite"),
+    false,
+    "no invitation is sent",
+  );
+  assert.equal(games.openRoom, "r2");
+  assert.equal(games.view().error, null);
+});
+
 test("invitations go out as message commands and answer on the card", () => {
   const sent = [];
   const games = new TableGames({ send: (c) => (sent.push(c), true) });

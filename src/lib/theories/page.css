@@ -1,0 +1,180 @@
+/* The theory board on the phone page, in the page's own colours. The host
+   serves it at /theories/page.css (src-tauri/web/player.html). */
+#theories-host {
+  padding: 10px 14px 80px;
+}
+#theories-host [hidden] {
+  display: none;
+}
+#theories-host button {
+  min-height: 34px;
+  padding: 5px 12px;
+  border: 1px solid var(--ink-700);
+  border-radius: 8px;
+  background: var(--ink-900);
+  color: var(--ink-200);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+#theories-host button:disabled {
+  opacity: 0.5;
+}
+#theories-host button.primary,
+#theories-host .theory-start,
+#theories-host .theory-tools button:first-child {
+  border-color: var(--ember-500);
+  color: var(--ember-300);
+}
+.theory-note {
+  margin: 0 0 10px;
+  color: var(--ink-400);
+  font-size: 13px;
+}
+.theory-note.strong {
+  color: var(--ink-100);
+}
+.theory-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  color: var(--ink-200);
+  font-size: 13px;
+}
+.theory-bar span {
+  flex: 1;
+}
+.theory-bar.error {
+  color: var(--red-text);
+}
+.theory-tools,
+.theory-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.theory-tools {
+  margin-bottom: 12px;
+}
+.theory-empty {
+  color: var(--ink-400);
+  font-size: 14px;
+}
+.theory-list,
+.theory-threads,
+.theory-choices {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.theory-card {
+  margin-bottom: 10px;
+  padding: 12px;
+  border: 1px solid var(--ink-800);
+  border-radius: 10px;
+  background: var(--ink-850);
+}
+.theory-text {
+  margin: 0;
+  color: var(--ink-100);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.theory-by {
+  margin: 4px 0 8px;
+  color: var(--ink-500);
+  font-size: 12px;
+}
+.theory-threads li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  padding-left: 10px;
+  border-left: 2px solid var(--ember-500);
+  font-size: 13px;
+}
+.theory-threads li > span {
+  flex: 1 1 140px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.theory-pin {
+  margin: 4px 0 8px;
+  padding: 5px 12px;
+  border: 1px solid var(--ink-700);
+  border-radius: 999px;
+  background: var(--ink-900);
+  color: var(--ink-200);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.theory-pin[hidden] {
+  display: none;
+}
+.theory-pin[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
+}
+.theory-dialog {
+  width: min(92vw, 420px);
+  max-height: 85dvh;
+  padding: 16px;
+  overflow: auto;
+  border: 1px solid var(--ink-700);
+  border-radius: 12px;
+  background: var(--ink-900);
+  color: var(--ink-200);
+}
+.theory-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.6);
+}
+.theory-dialog form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.theory-dialog h2 {
+  margin: 0;
+  color: var(--ink-100);
+  font-size: 17px;
+}
+.theory-dialog input,
+.theory-dialog textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--ink-700);
+  border-radius: 8px;
+  background: var(--ink-950);
+  color: var(--ink-100);
+  font: inherit;
+  font-size: 16px;
+  resize: none;
+}
+.theory-left {
+  color: var(--ink-500);
+  font-size: 12px;
+}
+.theory-left.over {
+  color: var(--red-text);
+}
+#theories-host .theory-choices button {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  margin-bottom: 6px;
+  text-align: left;
+}
+.theory-choices span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.theory-choices small {
+  flex: none;
+  color: var(--ink-500);
+}

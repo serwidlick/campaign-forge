@@ -13,7 +13,7 @@ A local-first desktop campaign manager for tabletop game masters (world bible, m
 
 ## Layout
 
-- `src-tauri/src/storage/` — Rust storage layer. Owns all file IO. Elements are `elements/<kind>/<slug>.md` with YAML frontmatter; campaign metadata is `campaign.json`; saved assistant conversations are `conversations/<id>.json` (GM-only, never served to players).
+- `src-tauri/src/storage/` — Rust storage layer. Owns all file IO. Elements are `elements/<kind>/<slug>.md` with YAML frontmatter; campaign metadata is `campaign.json`; saved assistant conversations are `conversations/<id>.json` (GM-only, never served to players); the party stash is `stash/party.md` (GM-only; `table/share/stash.rs` decides what players get of it).
 - `src-tauri/src/commands.rs` — Tauri commands exposed to the frontend. Thin wrappers over `storage`.
 - `src-tauri/src/table/` — hosting and joining a table over the LAN (axum server, mDNS discovery, reqwest client, sharing rules).
 - `src/lib/tauri.ts` — typed `invoke` wrappers. The only place the frontend calls Rust.
@@ -25,11 +25,16 @@ A local-first desktop campaign manager for tabletop game masters (world bible, m
 - **Files are the source of truth.** Never cache campaign content anywhere the user cannot see. Every write goes through the Rust storage layer, never `plugin-fs` from the frontend.
 - **Link by ID, never by title.** Every element has a stable `id` in its frontmatter. Renames must not break links.
 - **Markdown must round-trip.** If the editor cannot represent something, preserve it rather than drop it.
+- **A TV gets changes, not new pictures.** Whatever changes in a running scene goes through `Session::update_picture` (`src-tauri/src/table/server/screen/pieces.rs`). A new kind of layer follows the steps in `docs/architecture.md`, "Changing a picture that a TV shows".
 - **No network calls** except the opt-in AI agent (user's own API key) and the LAN table (`src-tauri/src/table/`: the GM hosts an HTTP API for players on the same network; what it serves is decided only by `table/share.rs`).
 
 ## Conventional Commits
 
 Commit subjects follow `type: subject` and are enforced by commitlint + husky. Types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert. Scopes are allowed by commitlint but not used here: write `feat: subject`, not `feat(map): subject`. Keep subjects imperative, lower-case, no trailing full stop. CI lints every PR's commits.
+
+## Changelog
+
+`CHANGELOG.md` serves users and developers. When either would notice a change, add a line under **Unreleased** in the same pull request, as described in README.md, "Changelog entries". Write the user sections in plain words from the user's side, and put technical changes under **For developers**. Release notes are taken from this file, and `pnpm test` fails when the current version has no section.
 
 ## Git
 
@@ -95,6 +100,8 @@ pnpm tauri:dev         # run the app
 ## Android (player app)
 
 The Android build is the player side only: it boots into the join screen (`src/features/table/PlayerWelcomeScreen.tsx`) and shows the player view once seated. No campaign folder, hosting, assistant or updater. The frontend knows it is the mobile build from `isMobile` in `src/lib/platform.ts`, set at build time from Tauri's `TAURI_ENV_PLATFORM`; Rust gates desktop-only plugins and the keyring with `#[cfg(desktop)]`, and the device key lives in the app's private data directory instead (`src-tauri/src/identity.rs`). Capabilities are split by platform: `capabilities/default.json` is desktop, `capabilities/mobile.json` is Android/iOS.
+
+The same APK runs on Android TV and Google TV. A TV is only known at runtime: `MainActivity.kt` marks the WebView's user agent when the device has the television UI mode or a leanback launcher, and `isTv` in `src/lib/platform.ts` reads it. On a TV the app boots into `src/features/table/TvWelcomeScreen.tsx` (pick a discovered table to use the TV as the table's screen), `<html>` carries `data-tv` for the ten-foot sizes and focus ring in `src/index.css`, and `src/lib/tv-navigation.ts` moves focus with the remote's D-pad. Every screen the mobile build shows must stay reachable with arrows, select and back. To try the TV layout in a desktop browser, run `TAURI_ENV_PLATFORM=android vite` and open the page with `?tv`.
 
 `src-tauri/gen/android/` is the generated Android Studio project and is committed; `MainActivity.kt` holds a Wi-Fi multicast lock so mDNS table discovery works, and the manifest declares the Wi-Fi permissions for it. Re-running `tauri android init` is never needed.
 

@@ -4,17 +4,20 @@
  * Everything here works on the summaries the player already holds, so the
  * Home screen costs no extra reads except the last session's recap.
  */
-import {
-  bySessionNumber,
-  readSession,
-} from "@/features/sessions/session-model";
 import { readSheet5e } from "@/features/templates/dnd5e-model";
-import { characterRoleOf, type ElementSummary } from "@/lib/types";
+import { newPages, updatedPages } from "@/lib/read-marks.js";
+import { bySessionNumber } from "@/features/sessions/session-model";
+import {
+  characterRoleOf,
+  kindById,
+  type ElementKind,
+  type ElementSummary,
+} from "@/lib/types";
 
-import { ownsCharacter } from "./player-model";
+import { ownsCharacter, ownsNote } from "./player-model";
 
 export type PlayerView =
-  "home" | "character" | "map" | "story" | "lore" | "notes";
+  "home" | "character" | "map" | "story" | "lore" | "notes" | "theories";
 
 /** Who the player is, for "yours first" ordering and ownership checks. */
 export interface Me {
@@ -25,17 +28,26 @@ export interface Me {
 export interface PlayerViewInfo {
   id: PlayerView;
   label: string;
+  /** The label under a phone's tab, where the full one does not fit. */
+  short?: string;
   /** Shown in the phone's tab bar; the rest are reached from Home. */
   tab: boolean;
 }
 
 export const PLAYER_VIEWS: readonly PlayerViewInfo[] = [
   { id: "home", label: "Home", tab: true },
-  { id: "character", label: "My character", tab: true },
+  {
+    id: "character",
+    label: "My character",
+    short: "Character",
+    tab: true,
+  },
   { id: "map", label: "Map", tab: true },
   { id: "story", label: "Story", tab: false },
-  { id: "lore", label: "Lore", tab: true },
+  { id: "lore", label: "What do we know?", short: "Known", tab: true },
   { id: "notes", label: "My notes", tab: true },
+  // Only while the GM has the plugin on for players.
+  { id: "theories", label: "Theories", tab: false },
 ];
 
 export const STORY_KINDS: readonly string[] = [
@@ -45,6 +57,44 @@ export const STORY_KINDS: readonly string[] = [
   "quest",
   "event",
 ];
+
+/** A kind as players read it: what the GM keeps as a secret is their clue. */
+export function kindForPlayers(id: string): ElementKind {
+  const kind = kindById(id);
+  return id === "secret" ? { ...kind, label: "Clue", plural: "Clues" } : kind;
+}
+
+export interface ClueGroup {
+  /** Null for clues without a session this player can see. */
+  session: ElementSummary | null;
+  clues: ElementSummary[];
+}
+
+/**
+ * Clues under the session they were learned in, the latest first. The host
+ * names the session only when it is shared too; the rest come last, without
+ * a guess about when they were found.
+ */
+export function clueGroups(
+  clues: ElementSummary[],
+  elements: ElementSummary[],
+): ClueGroup[] {
+  const groups = new Map<string, ClueGroup>();
+  for (const clue of clues) {
+    const session =
+      elements.find((e) => e.type === "session" && e.id === clue.learnedIn) ??
+      null;
+    const key = session?.id ?? "";
+    const group = groups.get(key) ?? { session, clues: [] };
+    group.clues.push(clue);
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) =>
+    a.session && b.session
+      ? bySessionNumber(b.session, a.session)
+      : Number(!a.session) - Number(!b.session),
+  );
+}
 
 /** The kinds a view's list may hold; null means every kind, with the kinds sidebar. */
 export function kindsOfView(view: PlayerView): readonly string[] | null {
@@ -58,6 +108,7 @@ export function kindsOfView(view: PlayerView): readonly string[] | null {
     case "notes":
       return ["note"];
     case "home":
+    case "theories":
       return [];
     case "lore":
       return null;
@@ -141,37 +192,43 @@ export function defaultSelection(
   return null;
 }
 
-/** The most recent played session: highest number, else latest date. */
-export function latestPlayedSession(
-  elements: ElementSummary[],
-): ElementSummary | null {
-  const played = elements.filter(
-    (e) => e.type === "session" && readSession(e).status === "played",
-  );
-  if (played.length === 0) return null;
-  const numbered = played.filter((e) => readSession(e).number !== null);
-  if (numbered.length > 0) {
-    return numbered.sort(bySessionNumber)[numbered.length - 1] ?? null;
-  }
-  return (
-    played.sort((a, b) =>
-      (readSession(b).date ?? "").localeCompare(readSession(a).date ?? ""),
-    )[0] ?? null
-  );
-}
-
 export function sharedQuests(elements: ElementSummary[]): ElementSummary[] {
   return elements
     .filter((e) => e.type === "quest")
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Whatever the GM shared or changed last. */
-export function recentlyShared(
+/**
+ * The pages this device has not opened yet, by name. The player's own notes
+ * and character are never among them; none at all while `read` is null.
+ */
+export function unreadPages(
   elements: ElementSummary[],
-  limit: number,
+  read: ReadonlySet<string> | null,
+  me: Me,
 ): ElementSummary[] {
-  return elements.slice().sort(byUpdatedDesc).slice(0, limit);
+  return byName(newPages(elements, read, (e) => isMine(e, me)));
+}
+
+/** The pages that changed since this device opened them, by name. Never the
+ *  player's own, whoever edited them. */
+export function changedPages(
+  elements: ElementSummary[],
+  updated: ReadonlySet<string> | null,
+  me: Me,
+): ElementSummary[] {
+  return byName(updatedPages(elements, updated, (e) => isMine(e, me)));
+}
+
+function isMine(e: ElementSummary, me: Me): boolean {
+  return (
+    ownsCharacter(e, me.playerName, me.playerId) ||
+    ownsNote(e, me.playerName, me.playerId)
+  );
+}
+
+export function byName(elements: ElementSummary[]): ElementSummary[] {
+  return elements.slice().sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function byUpdatedDesc(a: ElementSummary, b: ElementSummary): number {

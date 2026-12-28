@@ -10,11 +10,13 @@ use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 use serde::Serialize;
 
 use super::elements::relative;
 use super::error::StorageError;
-use super::slug::slugify;
+use super::slug::{file_stem, slugify};
 
 pub const ASSETS_DIR: &str = "assets";
 
@@ -113,7 +115,7 @@ pub fn import_document_bytes(
     };
     let dir = root.join(ASSETS_DIR).join(slugify(group));
     fs::create_dir_all(&dir).map_err(|e| StorageError::io(&dir, e))?;
-    let target = unique_path(&dir, &slugify(&name), "pdf");
+    let target = unique_path(&dir, &file_stem(&name), "pdf");
     fs::write(&target, bytes).map_err(|e| StorageError::io(&target, e))?;
     Ok(ImportedDocument {
         path: relative(root, &target),
@@ -142,17 +144,9 @@ pub fn import_image(
     import_image_bytes(root, group, stem, &bytes)
 }
 
-/// Stores image bytes under `assets/<group>/` and reports their pixel size.
-/// The format is sniffed from the bytes, so the caller does not need to know
-/// or trust a file extension. An existing file is never overwritten.
-pub fn import_image_bytes(
-    root: &Path,
-    group: &str,
-    stem: &str,
-    bytes: &[u8],
-) -> Result<ImportedImage, StorageError> {
-    ImportKind::Image.check_size(bytes.len() as u64)?;
-    let ext = match imagesize::image_type(bytes) {
+/// The extension for a supported picture, from its bytes.
+pub(super) fn image_extension(bytes: &[u8]) -> Result<&'static str, StorageError> {
+    Ok(match imagesize::image_type(bytes) {
         Ok(imagesize::ImageType::Png) => "png",
         Ok(imagesize::ImageType::Jpeg) => "jpg",
         Ok(imagesize::ImageType::Webp) => "webp",
@@ -167,13 +161,26 @@ pub fn import_image_bytes(
                 "that does not look like an image file".into(),
             ));
         }
-    };
+    })
+}
+
+/// Stores image bytes under `assets/<group>/` and reports their pixel size.
+/// The format is sniffed from the bytes, so the caller does not need to know
+/// or trust a file extension. An existing file is never overwritten.
+pub fn import_image_bytes(
+    root: &Path,
+    group: &str,
+    stem: &str,
+    bytes: &[u8],
+) -> Result<ImportedImage, StorageError> {
+    ImportKind::Image.check_size(bytes.len() as u64)?;
+    let ext = image_extension(bytes)?;
     let size = imagesize::blob_size(bytes)
         .map_err(|e| StorageError::InvalidInput(format!("cannot read image dimensions: {e}")))?;
 
     let dir = root.join(ASSETS_DIR).join(slugify(group));
     fs::create_dir_all(&dir).map_err(|e| StorageError::io(&dir, e))?;
-    let target = unique_path(&dir, &slugify(stem), ext);
+    let target = unique_path(&dir, &file_stem(stem), ext);
     fs::write(&target, bytes).map_err(|e| StorageError::io(&target, e))?;
 
     Ok(ImportedImage {
@@ -188,6 +195,53 @@ pub fn import_image_bytes(
 pub fn read(root: &Path, rel: &str) -> Result<Vec<u8>, StorageError> {
     let full = checked(root, rel)?;
     fs::read(&full).map_err(|e| StorageError::io(&full, e))
+}
+
+/// Longest edge of a list thumbnail, in pixels. Portrait tiles are at most
+/// 96 CSS pixels wide, so this stays sharp on a high-density display.
+pub const THUMBNAIL_EDGE: u32 = 192;
+
+/// A small PNG of the picture at `rel`, for the tiles in lists. A list of
+/// several hundred elements would otherwise pull every full-size original
+/// through the webview to draw it 30 pixels wide. Nothing is kept: the file
+/// is read and scaled on each call, and the window holds the result.
+///
+/// A picture already this small, or one in a format this build cannot
+/// decode, is returned as it is on disk, exactly as [`read`] would.
+pub fn thumbnail(root: &Path, rel: &str) -> Result<Vec<u8>, StorageError> {
+    let bytes = read(root, rel)?;
+    let Ok((picture, orientation)) = upright(&bytes) else {
+        return Ok(bytes);
+    };
+    if picture.width() <= THUMBNAIL_EDGE && picture.height() <= THUMBNAIL_EDGE {
+        return Ok(bytes);
+    }
+    let mut small = picture.thumbnail(THUMBNAIL_EDGE, THUMBNAIL_EDGE);
+    // The new file says nothing about how the camera was held.
+    small.apply_orientation(orientation);
+    let mut out = Vec::new();
+    let encoder = image::codecs::png::PngEncoder::new_with_quality(
+        &mut out,
+        image::codecs::png::CompressionType::Fast,
+        image::codecs::png::FilterType::Adaptive,
+    );
+    match small.write_with_encoder(encoder) {
+        Ok(()) => Ok(out),
+        Err(_) => Ok(bytes),
+    }
+}
+
+/// A picture as stored, and how it has to be turned to be seen upright.
+fn upright(bytes: &[u8]) -> image::ImageResult<(DynamicImage, Orientation)> {
+    let mut decoder = ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()?
+        .into_decoder()?;
+    // The memory limit `ImageReader::decode` sets, which a decoder leaves out.
+    let mut limits = Limits::default();
+    limits.reserve(decoder.total_bytes())?;
+    decoder.set_limits(limits)?;
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    Ok((DynamicImage::from_decoder(decoder)?, orientation))
 }
 
 /// Resolves a campaign-relative asset path, refusing anything that is not a
@@ -284,7 +338,7 @@ fn unique_path(dir: &Path, slug: &str, ext: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{ImportKind, StorageError, import_image_bytes, read};
+    use super::{ImportKind, StorageError, THUMBNAIL_EDGE, import_image_bytes, read, thumbnail};
 
     #[test]
     fn import_sources_share_inclusive_size_limits() {
@@ -322,6 +376,69 @@ mod tests {
                 "{bad} should be rejected"
             );
         }
+    }
+
+    #[test]
+    fn thumbnail_shrinks_large_pictures_and_passes_the_rest_through() {
+        let root = std::env::temp_dir().join(format!("cf-thumbs-{}", uuid::Uuid::new_v4()));
+        let dir = root.join("assets/images");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // A wide picture keeps its shape and fits the thumbnail edge.
+        let mut wide = Vec::new();
+        image::DynamicImage::new_rgba8(800, 400)
+            .write_to(
+                &mut std::io::Cursor::new(&mut wide),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        std::fs::write(dir.join("wide.png"), &wide).unwrap();
+        let small = thumbnail(&root, "assets/images/wide.png").unwrap();
+        let decoded = image::load_from_memory(&small).unwrap();
+        assert_eq!(
+            (decoded.width(), decoded.height()),
+            (THUMBNAIL_EDGE, THUMBNAIL_EDGE / 2)
+        );
+
+        // A photo taken with the camera on its side stands upright, as the
+        // full picture does.
+        let mut photo = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_fn(800, 400, |x, _| {
+            image::Rgb([if x < 400 { 250 } else { 5 }; 3])
+        })
+        .write_to(&mut photo, image::ImageFormat::Jpeg)
+        .unwrap();
+        let mut photo = photo.into_inner();
+        // APP1 with Orientation=6: a quarter turn clockwise.
+        let exif = b"\xff\xe1\0\x22Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+        photo.splice(2..2, exif.iter().copied());
+        std::fs::write(dir.join("photo.jpg"), &photo).unwrap();
+        let small = thumbnail(&root, "assets/images/photo.jpg").unwrap();
+        let turned = image::load_from_memory(&small).unwrap().to_luma8();
+        assert_eq!(turned.dimensions(), (THUMBNAIL_EDGE / 2, THUMBNAIL_EDGE));
+        assert!(turned.get_pixel(9, 9)[0] > 200, "the left side is on top");
+        assert!(turned.get_pixel(9, THUMBNAIL_EDGE - 9)[0] < 50);
+
+        // Already small, or not a picture this build decodes: the file itself.
+        std::fs::write(dir.join("dot.png"), PNG_1X1).unwrap();
+        assert_eq!(thumbnail(&root, "assets/images/dot.png").unwrap(), PNG_1X1);
+        std::fs::write(dir.join("drawing.svg"), b"<svg/>").unwrap();
+        assert_eq!(
+            thumbnail(&root, "assets/images/drawing.svg").unwrap(),
+            b"<svg/>"
+        );
+
+        // The same path rules as a full read.
+        assert!(matches!(
+            thumbnail(&root, "elements/x.md"),
+            Err(StorageError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            thumbnail(&root, "assets/images/missing.png"),
+            Err(StorageError::Io { .. })
+        ));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

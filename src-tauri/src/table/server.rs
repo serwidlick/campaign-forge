@@ -2,16 +2,20 @@
 //! players the shared parts of the open campaign.
 //!
 //! ```text
-//! GET  /api/table                       who is hosting what (no auth)
+//! GET  /api/table                       who is hosting what (no auth; the
+//!                                       players' names only with a session)
 //! POST /api/join   {name, liveProtocol, code or device proof} -> {token, info}
 //! GET  /api/elements                    shared summaries
 //! GET  /api/elements/{id}               one shared element
 //! GET  /api/assets/{*path}              a shared map image
+//! POST /api/search {query}              shared pages with these words in them
 //! PATCH /api/elements/{id}/sheet        the owner of a character edits its sheet
 //! PUT   /api/elements/{id}/sheet        legacy clients, merge unambiguous edits only
 //! POST /api/notes  {name, body}         a player writes a note into the campaign
 //! PUT  /api/notes/{id}                  the author changes or shares a note
 //! DELETE /api/notes/{id}                the author deletes a note
+//! POST /api/theories                    start the players' theory board
+//! POST /api/theories/{id}/edits {op}    a player edits it (see `theories`)
 //! POST /api/live/ticket                 mint a single-use WebSocket ticket
 //! POST /api/screen/v3/preflight         read the required playback revision
 //! POST /api/screen/v3/pair              request GM approval for one display
@@ -39,6 +43,7 @@
 //! additionally check the device's current role.
 
 mod live;
+mod rate;
 use live::{Tickets, issue_ticket, load_tls, upgrade};
 pub mod games;
 pub use games::GamesHub;
@@ -46,8 +51,15 @@ pub mod messages;
 pub use messages::MessageHub;
 mod roster;
 pub(super) mod screen;
+mod search;
+mod stash;
+pub(super) mod theories;
 use roster::ROSTER_GRACE;
 pub use roster::RosterHub;
+pub mod safety;
+pub use safety::SafetyHub;
+pub mod safety_rounds;
+pub use safety_rounds::RoundHub;
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -55,12 +67,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
-use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequest, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use base64::prelude::*;
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -88,6 +101,22 @@ pub struct TableInfo {
     pub playback_revision: Option<u32>,
     #[serde(default)]
     pub map_fog_v1: bool,
+    /// The host keeps secrets and shows them only to those who learned them.
+    #[serde(default)]
+    pub secrets_v1: bool,
+    /// This host keeps private relations from players. A joined GM may only
+    /// write them when it does.
+    #[serde(default)]
+    pub relations_v1: bool,
+    /// Players never receive a quest's `status`, so a GM may set one.
+    #[serde(default)]
+    pub quest_status_v1: bool,
+    /// This host answers the stash commands of a second GM.
+    #[serde(default)]
+    pub party_stash_v1: bool,
+    /// The host answers `POST /api/search`.
+    #[serde(default)]
+    pub search_v1: bool,
     #[serde(default)]
     pub live_protocol: Option<String>,
     pub name: String,
@@ -121,6 +150,14 @@ pub struct Player {
     pub(super) playback_revision: Option<u32>,
     #[serde(skip)]
     pub map_fog_v1: bool,
+    /// The device's app can show the theory board.
+    #[serde(skip)]
+    pub(super) theories_v1: bool,
+    /// Its app has the pause button and shows pauses.
+    pub safety_v1: bool,
+    /// Whoever joined on this device entered the join code.
+    #[serde(skip)]
+    pub(super) entered_code: bool,
     pub name: String,
     pub joined_at: String,
     pub last_seen: String,
@@ -329,7 +366,10 @@ fn name_taken(
     now: Instant,
     grace: Duration,
 ) -> Option<&'static str> {
-    if registry.iter().any(|p| same_name(&p.name, name)) {
+    if registry
+        .iter()
+        .any(|p| p.has_joined() && same_name(&p.name, name))
+    {
         return Some(
             "that is a paired player's name: use another, or have the GM pair this device as them",
         );
@@ -346,6 +386,15 @@ fn name_taken(
         );
     }
     None
+}
+
+/// Whether a typed guest name is, or could pass for, a player's id. Ids
+/// are what notes, sheets and the stash name their owners by, so nobody
+/// sits down under one: not anything shaped like an id, and not the id of
+/// anyone in the registry, whatever its shape.
+fn name_is_an_id(registry: &[players::PlayerRecord], name: &str) -> bool {
+    let name = name.trim();
+    crate::storage::looks_like_uuid(name) || registry.iter().any(|p| same_name(&p.id, name))
 }
 
 /// Names compare as notes authorize them: trimmed, ignoring ASCII case.
@@ -375,6 +424,8 @@ fn needs_new_seat(seats: &HashMap<String, Player>, joining: &Player) -> bool {
 fn keep_roster_place(player: &mut Player, old: &Player, now: Instant) {
     player.roster_key.clone_from(&old.roster_key);
     player.presence.first_connected = old.presence.first_connected;
+    // The same device: having entered the code once this session is enough.
+    player.entered_code |= old.entered_code;
     // Keep this person in the roster until the new socket connects or the
     // disconnected grace period expires, so conversations survive rejoining.
     player.presence.last_closed = if old.presence.sockets > 0 {
@@ -458,6 +509,21 @@ pub fn guest_names_of(seats: &HashMap<String, Player>, key: &str) -> Vec<String>
         .collect()
 }
 
+impl TableInfo {
+    /// What somebody who has not sat down may read: the table's name and
+    /// system for the join screen, and what the host can do, so a client
+    /// can tell whether it is able to join. The players and the campaign's
+    /// own settings come with a seat (`JoinResponse::info`, or this route
+    /// asked with a session token).
+    fn before_joining(self) -> Self {
+        Self {
+            players: Vec::new(),
+            calendar: None,
+            ..self
+        }
+    }
+}
+
 pub type Players = Arc<Mutex<HashMap<String, Player>>>;
 
 #[derive(Debug, Deserialize)]
@@ -467,6 +533,10 @@ pub struct JoinRequest {
     pub playback_revision: Option<u32>,
     #[serde(default)]
     pub map_fog_v1: bool,
+    #[serde(default)]
+    pub theories_v1: bool,
+    #[serde(default)]
+    pub safety_v1: bool,
     #[serde(default)]
     pub live_protocol: Option<String>,
     #[serde(default)]
@@ -591,9 +661,10 @@ pub struct TableChange {
     /// changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub general_typing: Option<Vec<String>>,
-    /// Whether players may message each other, whenever that changes.
+    /// Whether players may message each other, and what the Chat plugin
+    /// leaves this person able to do, whenever either changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub message_rules: Option<messages::MessageRules>,
+    pub message_rules: Option<messages::ChatRules>,
     /// The minigames: the GM's switches and every open room, whenever any
     /// of it changes (the whole picture each time, it is small).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -601,6 +672,30 @@ pub struct TableChange {
     /// Answers to this socket's game commands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game_acks: Option<Vec<games::GameAck>>,
+    /// The plugins switched on for this player, on a socket's first frame
+    /// and whenever the set changes. Never sent to a GM's device, which
+    /// reads the settings themselves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugins: Option<Vec<share::plugins::SharedPlugin>>,
+    /// The theory board as this player may see it, on a socket's first
+    /// frame and whenever that view changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theories: Option<theories::BoardFrame>,
+    /// The party stash as this player may see it, on a socket's first frame
+    /// and whenever it changes. Once more, closed and empty, when it is
+    /// switched off for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stash: Option<share::stash::SharedStash>,
+    /// The pause, whether the button is on and the agreed list: on a
+    /// socket's first frame and whenever it changes. Never who paused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safety: Option<share::safety::SafetyFrame>,
+    /// The round of Ask the table, on the first frame and when it changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safety_round: Option<safety_rounds::RoundFrame>,
+    /// Answers to this socket's `safetyAnswer` commands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safety_acks: Option<Vec<safety_rounds::AnswerAck>>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -608,6 +703,13 @@ pub struct PlayerDelta {
     pub reset: bool,
     pub upserts: Vec<ElementSummary>,
     pub removed: Vec<String>,
+    /// The `version` of each upserted page, as opening it would give, so a
+    /// device can tell which pages changed since it opened them.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub versions: HashMap<String, String>,
+    /// How the versions were made; only those of one scheme compare.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<u32>,
 }
 
 type Served<R = tauri::Wry> = Arc<ServerState<R>>;
@@ -633,6 +735,11 @@ struct ServerState<R: tauri::Runtime> {
     messages: Arc<MessageHub>,
     /// Minigames, in memory for the session.
     games: Arc<GamesHub>,
+    /// Each seat's view of the theory board, and its edits lately.
+    theories: theories::Desk,
+    /// The pause, in memory only, and Ask the table's rounds.
+    safety: Arc<SafetyHub>,
+    safety_rounds: Arc<RoundHub>,
     /// The tables broadcasting on the network, for the phone page's rooms
     /// list (a browser cannot listen for them itself). None when
     /// mDNS is unavailable here.
@@ -641,6 +748,9 @@ struct ServerState<R: tauri::Runtime> {
     easy: Arc<EasyJoin>,
     /// One-tap joins by address, to bound them.
     easy_joins: Arc<Mutex<HashMap<IpAddr, AddressCount>>>,
+    searches: Arc<search::SearchGate>,
+    /// Stash claims and returns by person, to bound them.
+    claims: rate::Rate,
 }
 
 /// Whether a broadcast table lets new devices sit down without the code.
@@ -714,6 +824,7 @@ fn rooms_of(
 ) -> Vec<Room> {
     let mut rooms: Vec<Room> = found
         .into_iter()
+        .filter(|t| !t.screens_only)
         .filter_map(|t| {
             let here = here(&t);
             let url = room_url(t.addresses.first()?);
@@ -741,6 +852,8 @@ pub struct Running {
     pub roster: Arc<RosterHub>,
     pub messages: Arc<MessageHub>,
     pub games: Arc<GamesHub>,
+    pub safety: Arc<SafetyHub>,
+    pub safety_rounds: Arc<RoundHub>,
     pub easy: Arc<EasyJoin>,
 }
 
@@ -753,9 +866,16 @@ pub struct Running {
 /// port is the last resort.
 const PREFERRED_PORTS: [u16; 2] = [80, 47530];
 
-/// Request bodies up to a whole document, plus room for a base64 image in
-/// a JSON call. Only GM uploads come anywhere near it.
-const BODY_LIMIT: usize = MAX_DOCUMENT_BYTES as usize + 16 * 1024 * 1024;
+/// The largest request body, for every route that does not set its own.
+/// Handlers for people at the table take theirs as [`FromSeat`] or [`FromGm`].
+const BODY_LIMIT: usize = 16 * 1024;
+/// A player's own page: a note or a character sheet.
+const PAGE_LIMIT: usize = 4 * 1024 * 1024;
+/// A whole document from a GM's other machine, plus room for a base64 image
+/// in a JSON call.
+const GM_LIMIT: usize = MAX_DOCUMENT_BYTES as usize + 16 * 1024 * 1024;
+/// How long to go on taking in a body that was refused.
+const REFUSED_BODY: Duration = Duration::from_secs(30);
 
 /// Binds the first free preferred port (or any free one) on every
 /// interface and serves until `stop` is sent. `game_rules` are the GM's
@@ -790,7 +910,11 @@ pub async fn start(
     let (spotlight, spotlight_rx) = watch::channel(Spotlight::default());
     let roster = Arc::new(RosterHub::new(ROSTER_GRACE));
     let messages = Arc::new(MessageHub::default());
+    // Before anyone can connect: who the campaign has chat on for.
+    messages.set_audience(share::chat::audience_now(&app.state::<AppState>()));
     let games = Arc::new(GamesHub::new(game_rules));
+    let safety = Arc::new(SafetyHub::default());
+    let safety_rounds = Arc::new(RoundHub::default());
     let easy = Arc::new(EasyJoin::default());
     let screen = Arc::new(screen::ScreenHub::new(&app.state::<AppState>())?);
 
@@ -816,9 +940,14 @@ pub async fn start(
         roster: roster.clone(),
         messages: messages.clone(),
         games: games.clone(),
+        theories: Default::default(),
+        safety: safety.clone(),
+        safety_rounds: safety_rounds.clone(),
         rooms: discovery::Browser::start().ok().map(Arc::new),
         easy: easy.clone(),
         easy_joins: Arc::default(),
+        searches: Arc::default(),
+        claims: stash::rate(),
     });
     tauri::async_runtime::spawn(roster::run(served.clone()));
     tauri::async_runtime::spawn(messages::run(
@@ -827,6 +956,12 @@ pub async fn start(
         stop_rx.clone(),
     ));
     tauri::async_runtime::spawn(games::run(games.clone(), stop_rx.clone()));
+    tauri::async_runtime::spawn(safety::run(
+        served.app.clone(),
+        safety.clone(),
+        safety_rounds.clone(),
+        stop_rx.clone(),
+    ));
     let mut reconcile_stop = stop.subscribe();
     let reconcile_app = served.app.clone();
     tauri::async_runtime::spawn(async move {
@@ -840,27 +975,10 @@ pub async fn start(
             }
         }
     });
-    let router = Router::new()
-        .merge(screen::routes())
-        .merge(player_routes())
-        .route("/api/join", post(join))
-        .route("/api/elements", get(elements))
-        .route("/api/elements/{id}", get(element))
-        .route("/api/encounters/{id}/tokens/{combatant}", put(move_token))
-        .route("/api/notes", post(create_note))
-        .route("/api/notes/{id}", put(update_note).delete(delete_note))
-        .route("/api/assets/{*path}", get(asset))
-        .route("/api/live/ticket", post(issue_ticket))
-        .route("/api/live", get(upgrade))
-        .route("/api/presence", post(report_presence))
-        .route("/api/gm/call", post(gm_call))
-        .route("/api/gm/assets/{*path}", get(gm_asset))
-        .route("/api/gm/preview-asset", post(gm_preview_asset))
-        .route("/api/gm/upload/{kind}", post(gm_upload))
+    let router = routes()
         .route("/gm", get(gm_page))
         .route("/gm/", get(gm_page))
         .fallback(get(app_asset))
-        .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .with_state(served);
 
     let listener = listener.into_std().map_err(|e| e.to_string())?;
@@ -889,6 +1007,8 @@ pub async fn start(
         roster,
         messages,
         games,
+        safety,
+        safety_rounds,
         easy,
     })
 }
@@ -1000,8 +1120,36 @@ fn socket_csp(policy: &str, secure: bool, headers: &HeaderMap) -> String {
     }
 }
 
+/// Everything the table serves besides the app's own files for a GM's
+/// browser. Tests and the loopback browser harness serve it unchanged.
+fn routes<R: tauri::Runtime>() -> Router<Served<R>> {
+    let page = DefaultBodyLimit::max(PAGE_LIMIT);
+    let gm = DefaultBodyLimit::max(GM_LIMIT);
+    Router::new()
+        .merge(screen::routes())
+        .merge(player_routes())
+        .merge(search::routes())
+        .route("/api/join", post(join))
+        .route("/api/elements", get(elements))
+        .route("/api/elements/{id}", get(element))
+        .route("/api/encounters/{id}/tokens/{combatant}", put(move_token))
+        .route("/api/notes", post(create_note).layer(page))
+        .route(
+            "/api/notes/{id}",
+            put(update_note).delete(delete_note).layer(page),
+        )
+        .route("/api/assets/{*path}", get(asset))
+        .route("/api/live/ticket", post(issue_ticket))
+        .route("/api/live", get(upgrade))
+        .route("/api/presence", post(report_presence))
+        .route("/api/gm/call", post(gm_call).layer(gm))
+        .route("/api/gm/assets/{*path}", get(gm_asset))
+        .route("/api/gm/preview-asset", post(gm_preview_asset))
+        .route("/api/gm/upload/{kind}", post(gm_upload).layer(gm))
+        .layer(DefaultBodyLimit::max(BODY_LIMIT))
+}
+
 /// The real phone client and the same sheet endpoint used by joined desktops.
-/// The loopback browser harness serves these routes unchanged.
 fn player_routes<R: tauri::Runtime>() -> Router<Served<R>> {
     Router::new()
         .route("/", get(player_page))
@@ -1015,18 +1163,30 @@ fn player_routes<R: tauri::Runtime>() -> Router<Served<R>> {
         .route("/api/rooms", get(rooms))
         .route("/api/challenge", get(challenge))
         .route("/table-live.js", get(live_script))
+        .route("/read-marks.js", get(read_marks))
+        .route("/text-search.js", get(search::script))
         .route("/table-presence.js", get(presence_script))
         .route("/table-presence.css", get(presence_style))
         .route("/presence/{file}", get(presence_module))
         .route("/table-games.js", get(games_script))
         .route("/table-games.css", get(games_style))
         .route("/games/{file}", get(games_module))
+        .route("/turn-alert.js", get(turn_alert_script))
+        .route("/turn-banner.js", get(turn_banner_script))
+        .route("/turn-alert.css", get(turn_alert_style))
+        .route("/table-safety.js", get(safety_script))
+        .route("/table-safety.css", get(safety_style))
+        .route("/safety/{file}", get(safety_module))
         .route("/sheet-5e.js", get(sheet_model))
         .route("/sheet-edits.js", get(sheet_edits))
         .route(
             "/api/elements/{id}/sheet",
-            put(update_sheet).patch(update_sheet),
+            put(update_sheet)
+                .patch(update_sheet)
+                .layer(DefaultBodyLimit::max(PAGE_LIMIT)),
         )
+        .merge(theories::routes())
+        .merge(stash::routes())
 }
 
 async fn sheet_model() -> Response {
@@ -1039,6 +1199,10 @@ async fn sheet_edits() -> Response {
 
 async fn live_script() -> Response {
     served(JS, include_str!("../../../src/lib/table-live.js"), None)
+}
+
+async fn read_marks() -> Response {
+    served(JS, include_str!("../../../src/lib/read-marks.js"), None)
 }
 
 async fn scrollbars_style() -> Response {
@@ -1146,6 +1310,53 @@ async fn games_script() -> Response {
 
 async fn games_style() -> Response {
     served(CSS, include_str!("../../../src/lib/table-games.css"), None)
+}
+
+/// "You're up" and "you're next", shared with the app the same way.
+async fn turn_alert_script() -> Response {
+    served(JS, include_str!("../../../src/lib/turn-alert.js"), None)
+}
+
+async fn turn_banner_script() -> Response {
+    served(JS, include_str!("../../../src/lib/turn-banner.js"), None)
+}
+
+async fn turn_alert_style() -> Response {
+    served(CSS, include_str!("../../../src/lib/turn-alert.css"), None)
+}
+
+/// The pause button, the agreed list and Ask the table, shared with the app
+/// the same way.
+async fn safety_script() -> Response {
+    served(JS, include_str!("../../../src/lib/table-safety.js"), None)
+}
+
+async fn safety_style() -> Response {
+    served(CSS, include_str!("../../../src/lib/table-safety.css"), None)
+}
+
+const SAFETY_MODULES: &[(&str, &str)] = &[
+    (
+        "element.js",
+        include_str!("../../../src/lib/safety/element.js"),
+    ),
+    ("pause.js", include_str!("../../../src/lib/safety/pause.js")),
+    (
+        "round-form.js",
+        include_str!("../../../src/lib/safety/round-form.js"),
+    ),
+    ("round.js", include_str!("../../../src/lib/safety/round.js")),
+    (
+        "wording.js",
+        include_str!("../../../src/lib/safety/wording.js"),
+    ),
+];
+
+async fn safety_module(Path(file): Path<String>) -> Response {
+    match SAFETY_MODULES.iter().find(|(name, _)| *name == file) {
+        Some((_, body)) => served(JS, *body, None),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 const GAMES_MODULES: &[(&str, &str)] = &[
@@ -1294,11 +1505,18 @@ fn info_of<R: tauri::Runtime>(s: &Served<R>) -> Result<TableInfo, ApiError> {
     Ok(TableInfo {
         playback_revision: Some(super::PLAYBACK_REVISION),
         map_fog_v1: true,
+        secrets_v1: true,
+        relations_v1: true,
+        quest_status_v1: true,
+        party_stash_v1: true,
+        search_v1: true,
         live_protocol: Some(LIVE_PROTOCOL.to_owned()),
         name: meta.name,
         system: meta.system,
         calendar: meta.extra.get("calendar").cloned(),
-        version: state.version(),
+        // Not the campaign's change counter: anyone may ask, and it moves
+        // with changes no player may know of.
+        version: 0,
         open: s.easy.is_on(),
         players: players::load(&state)
             .into_iter()
@@ -1365,6 +1583,8 @@ fn authorize<R: tauri::Runtime>(s: &Served<R>, token: &str, seen: bool) -> Resul
     }
     Ok(Who {
         map_fog_v1: p.map_fog_v1,
+        theories_v1: p.theories_v1,
+        agreed_list: p.player_id.is_some() || p.entered_code,
         name: p.name.clone(),
         player_id: p.player_id.clone(),
         gm: p.gm,
@@ -1376,6 +1596,9 @@ fn authorize<R: tauri::Runtime>(s: &Served<R>, token: &str, seen: bool) -> Resul
 /// A joined connection's identity, as the sharing rules see it.
 struct Who {
     map_fog_v1: bool,
+    theories_v1: bool,
+    /// Gets the agreed safety list: paired, or joined with the code.
+    agreed_list: bool,
     name: String,
     player_id: Option<String>,
     gm: bool,
@@ -1405,6 +1628,64 @@ impl Who {
     }
 }
 
+/// A request body, and the joined connection that sent it. For any other
+/// device nothing of it is kept.
+struct FromSeat<T>(Who, T);
+
+/// The same, for a GM's connection only.
+struct FromGm<T>(Who, T);
+
+impl<R: tauri::Runtime, T: FromRequest<Served<R>>> FromRequest<Served<R>> for FromSeat<T> {
+    type Rejection = ApiError;
+
+    async fn from_request(request: Request, s: &Served<R>) -> Result<Self, ApiError> {
+        let (who, body) = body_from(request, s, |headers| authed(s, headers)).await?;
+        Ok(Self(who, body))
+    }
+}
+
+impl<R: tauri::Runtime, T: FromRequest<Served<R>>> FromRequest<Served<R>> for FromGm<T> {
+    type Rejection = ApiError;
+
+    async fn from_request(request: Request, s: &Served<R>) -> Result<Self, ApiError> {
+        let gm = |headers: &HeaderMap| {
+            let who = authed(s, headers)?;
+            who.require_gm()?;
+            Ok(who)
+        };
+        let (who, body) = body_from(request, s, gm).await?;
+        Ok(Self(who, body))
+    }
+}
+
+/// Reads a body only for whom `check` lets in, before it and after: a large
+/// one takes a while, and the seat may be gone by then.
+async fn body_from<S, T: FromRequest<S>>(
+    request: Request,
+    state: &S,
+    check: impl Fn(&HeaderMap) -> Result<Who, ApiError>,
+) -> Result<(Who, T), ApiError> {
+    let headers = request.headers().clone();
+    if let Err(refused) = check(&headers) {
+        // Closing with data unread can cost the device its answer. Take in
+        // the rest while the answer goes out, and drop it.
+        let mut rest = request.into_body().into_data_stream();
+        tokio::spawn(tokio::time::timeout(REFUSED_BODY, async move {
+            while let Some(Ok(_)) = rest.next().await {}
+        }));
+        return Err(refused);
+    }
+    let body = T::from_request(request, state).await.map_err(|refused| {
+        let status = refused.into_response().status();
+        let why = match status {
+            StatusCode::PAYLOAD_TOO_LARGE => "this is too large to send to the table",
+            _ => "the table could not read this request",
+        };
+        ApiError(status, why.to_owned())
+    })?;
+    Ok((check(&headers)?, body))
+}
+
 fn poisoned() -> ApiError {
     ApiError(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -1427,10 +1708,18 @@ async fn challenge<R: tauri::Runtime>(
     Ok(Json(Challenge { nonce }))
 }
 
+/// Anyone on the network may ask, so a caller without a seat gets only
+/// what a join screen needs. A missing, stale or refused token is not an
+/// error here: a client asks before it has one.
 async fn table_info<R: tauri::Runtime>(
     State(s): State<Served<R>>,
+    headers: HeaderMap,
 ) -> Result<Json<TableInfo>, ApiError> {
-    Ok(Json(info_of(&s)?))
+    let info = info_of(&s)?;
+    Ok(Json(match authorize(&s, bearer(&headers), false) {
+        Ok(_) => info,
+        Err(_) => info.before_joining(),
+    }))
 }
 
 /// The tables broadcasting on this network, this one marked, for the phone
@@ -1524,6 +1813,15 @@ async fn join<R: tauri::Runtime>(
                 .to_owned(),
         ));
     }
+    // The join code also decides who gets the agreed safety list. On a
+    // broadcast table it isn't needed to sit down, so a wrong one there is
+    // counted like any other guess and costs only the list.
+    let mut entered_code = false;
+    if easy && !code.is_empty() {
+        let mut failures = s.failures.lock().map_err(|_| poisoned())?;
+        entered_code =
+            code_attempt(&mut failures, peer.ip(), code == s.code, at) == Attempt::Allowed;
+    }
     if !easy && known.is_none() {
         if code.is_empty() {
             return Err(ApiError(
@@ -1536,7 +1834,7 @@ async fn join<R: tauri::Runtime>(
             code_attempt(&mut failures, peer.ip(), code == s.code, at)
         };
         match attempt {
-            Attempt::Allowed => {}
+            Attempt::Allowed => entered_code = true,
             Attempt::Wrong => {
                 return Err(ApiError(
                     StatusCode::FORBIDDEN,
@@ -1566,6 +1864,14 @@ async fn join<R: tauri::Runtime>(
                 "give yourself a name first".to_owned(),
             ));
         }
+        // One answer whether or not the id is anybody's, so it tells a
+        // caller nothing about who plays here.
+        None if name_is_an_id(&registry, typed) => {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "that looks like an ID, not a name: give yourself another name".to_owned(),
+            ));
+        }
         None => typed.to_owned(),
     };
 
@@ -1577,6 +1883,9 @@ async fn join<R: tauri::Runtime>(
     let seat = Player {
         playback_revision: req.playback_revision,
         map_fog_v1: req.map_fog_v1,
+        theories_v1: req.theories_v1,
+        safety_v1: req.safety_v1,
+        entered_code,
         name: name.clone(),
         joined_at: stamp.clone(),
         last_seen: stamp,
@@ -1654,10 +1963,9 @@ pub struct PresenceReport {
 async fn report_presence<R: tauri::Runtime>(
     State(s): State<Served<R>>,
     headers: HeaderMap,
-    Json(report): Json<PresenceReport>,
+    FromSeat(_, Json(report)): FromSeat<Json<PresenceReport>>,
 ) -> Result<StatusCode, ApiError> {
     let token = bearer(&headers);
-    authed(&s, &headers)?;
     {
         let mut seats = s.players.lock().map_err(|_| poisoned())?;
         let seat = seats.get_mut(token).ok_or_else(|| {
@@ -1767,10 +2075,10 @@ struct AssetPreview {
     player_id: Option<String>,
 }
 
-async fn gm_preview_asset(
-    State(s): State<Served>,
+async fn gm_preview_asset<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
     headers: HeaderMap,
-    Json(input): Json<AssetPreview>,
+    FromGm(_, Json(input)): FromGm<Json<AssetPreview>>,
 ) -> Result<Response, ApiError> {
     serve_asset(s, headers, AssetRequest::Preview(input)).await
 }
@@ -1853,13 +2161,11 @@ pub struct UploadQuery {
 }
 
 /// Runs a storage or table command for a GM working from another machine.
-async fn gm_call(
-    State(s): State<Served>,
+async fn gm_call<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
     headers: HeaderMap,
-    Json(req): Json<GmCall>,
+    FromGm(who, Json(req)): FromGm<Json<GmCall>>,
 ) -> Result<Json<Value>, ApiError> {
-    let who = authed(&s, &headers)?;
-    who.require_gm()?;
     if req.command == "table_screen" {
         return screen::remote(s, &headers, who, req.args).await;
     }
@@ -1879,8 +2185,8 @@ async fn gm_call(
 }
 
 /// Any asset of the campaign, for a GM's device.
-async fn gm_asset(
-    State(s): State<Served>,
+async fn gm_asset<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
     headers: HeaderMap,
     Path(path): Path<String>,
 ) -> Result<Response, ApiError> {
@@ -1894,14 +2200,12 @@ async fn gm_asset(
 }
 
 /// A file from a GM's other machine, imported as if picked on this one.
-async fn gm_upload(
-    State(s): State<Served>,
-    headers: HeaderMap,
+async fn gm_upload<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
     Path(kind): Path<String>,
     Query(q): Query<UploadQuery>,
-    body: Bytes,
+    FromGm(_, body): FromGm<Bytes>,
 ) -> Result<Json<Value>, ApiError> {
-    authed(&s, &headers)?.require_gm()?;
     gm::upload(&s.app, &kind, q.id.as_deref(), q.name.as_deref(), &body).map(Json)
 }
 
@@ -1911,9 +2215,8 @@ async fn update_sheet<R: tauri::Runtime>(
     headers: HeaderMap,
     Path(id): Path<String>,
     method: axum::http::Method,
-    Json(sheet): Json<Value>,
+    FromSeat(who, Json(sheet)): FromSeat<Json<Value>>,
 ) -> Result<Json<Element>, ApiError> {
-    let who = authed(&s, &headers)?;
     let state = s.app.state::<AppState>();
     let base = headers
         .get("x-base-version")
@@ -1926,8 +2229,16 @@ async fn update_sheet<R: tauri::Runtime>(
             )
         })?;
     let patch = method == axum::http::Method::PATCH;
-    match share::update_sheet(&state, &id, &who.viewer(), sheet, base, patch)
-        .map_err(storage_error)?
+    match share::update_sheet(
+        &state,
+        &id,
+        &who.viewer(),
+        who.map_fog_v1,
+        sheet,
+        base,
+        patch,
+    )
+    .map_err(storage_error)?
     {
         Some(e) => Ok(Json(e)),
         None => Err(ApiError(
@@ -1948,11 +2259,9 @@ struct TokenMove {
 /// place reaches every client the way any encounter change does.
 async fn move_token<R: tauri::Runtime>(
     State(s): State<Served<R>>,
-    headers: HeaderMap,
     Path((id, combatant)): Path<(String, String)>,
-    Json(input): Json<TokenMove>,
+    FromSeat(who, Json(input)): FromSeat<Json<TokenMove>>,
 ) -> Result<StatusCode, ApiError> {
-    let who = authed(&s, &headers)?;
     let state = s.app.state::<AppState>();
     let checked = share::token_move(&state, &id, &who.viewer(), &combatant, input.cell)
         .map_err(storage_error)?
@@ -1973,28 +2282,26 @@ async fn move_token<R: tauri::Runtime>(
 
 /// A player writing a note: a new file in the GM's campaign folder, theirs
 /// and the GM's until they share it.
-async fn create_note(
-    State(s): State<Served>,
-    headers: HeaderMap,
-    Json(input): Json<share::NoteInput>,
+async fn create_note<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
+    FromSeat(who, Json(input)): FromSeat<Json<share::NoteInput>>,
 ) -> Result<Json<Element>, ApiError> {
-    let who = authed(&s, &headers)?;
     let state = s.app.state::<AppState>();
-    share::create_note(&state, &who.viewer(), input)
+    share::create_note(&state, &who.viewer(), who.map_fog_v1, input)
         .map(Json)
         .map_err(storage_error)
 }
 
 /// The author of a note changing its title, body or sharing.
-async fn update_note(
-    State(s): State<Served>,
-    headers: HeaderMap,
+async fn update_note<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
     Path(id): Path<String>,
-    Json(input): Json<share::NoteInput>,
+    FromSeat(who, Json(input)): FromSeat<Json<share::NoteInput>>,
 ) -> Result<Json<Element>, ApiError> {
-    let who = authed(&s, &headers)?;
     let state = s.app.state::<AppState>();
-    match share::update_note(&state, &id, &who.viewer(), input).map_err(storage_error)? {
+    match share::update_note(&state, &id, &who.viewer(), who.map_fog_v1, input)
+        .map_err(storage_error)?
+    {
         Some(e) => Ok(Json(e)),
         None => Err(ApiError(
             StatusCode::FORBIDDEN,
@@ -2004,8 +2311,8 @@ async fn update_note(
 }
 
 /// The author of a note deleting it, file and all.
-async fn delete_note(
-    State(s): State<Served>,
+async fn delete_note<R: tauri::Runtime>(
+    State(s): State<Served<R>>,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
@@ -2081,11 +2388,14 @@ mod tests {
             system: None,
             addresses: vec![addr.to_owned()],
             endpoints: vec![endpoint.parse().unwrap()],
+            screens_only: name == "Hidden",
         };
         let rooms = rooms_of(
             vec![
                 table("Ours", "192.168.1.20:80", "192.168.1.20:80"),
                 table("Vault", "192.168.1.31:80", "192.168.1.31:80"),
+                // Unlisted, and connecting a screen: not a player's room.
+                table("Hidden", "192.168.1.32:80", "192.168.1.32:80"),
                 table("Keep", "192.168.1.20:47530", "192.168.1.20:47530"),
                 table("Secure", "https://gm.lan", "192.168.1.40:443"),
             ],
@@ -2166,6 +2476,9 @@ mod tests {
         Player {
             playback_revision: None,
             map_fog_v1: false,
+            theories_v1: false,
+            safety_v1: false,
+            entered_code: false,
             name: name.to_owned(),
             joined_at: when.clone(),
             last_seen: when,
@@ -2185,8 +2498,7 @@ mod tests {
     }
 
     #[test]
-    fn guests_cannot_take_a_paired_or_seated_name() {
-        let now = Instant::now();
+    fn a_guest_name_is_never_an_id() {
         let registry = vec![players::PlayerRecord {
             id: "p1".to_owned(),
             name: "Mira".to_owned(),
@@ -2194,7 +2506,33 @@ mod tests {
             last_seen: None,
             gm: false,
         }];
+        let id = "11111111-2222-3333-4444-555555555555";
+        // Shaped like an id, whether or not anybody has it.
+        assert!(name_is_an_id(&registry, id));
+        assert!(name_is_an_id(&[], &id.to_uppercase()));
+        assert!(name_is_an_id(&[], &format!("  {id}\t")));
+        // A registry written by hand may hold ids of any shape.
+        assert!(name_is_an_id(&registry, "p1"));
+        assert!(name_is_an_id(&registry, " P1 "));
+        assert!(!name_is_an_id(&[], "p1"));
+        assert!(!name_is_an_id(&registry, "Tam"));
+        assert!(!name_is_an_id(&registry, "Mira"));
+    }
+
+    #[test]
+    fn guests_cannot_take_a_paired_or_seated_name() {
+        let now = Instant::now();
+        let mut registry = vec![players::PlayerRecord {
+            id: "p1".to_owned(),
+            name: "Mira".to_owned(),
+            devices: Vec::new(),
+            last_seen: Some("2026-12-01T19:00:00Z".to_owned()),
+            gm: false,
+        }];
         assert!(name_taken(&registry, &HashMap::new(), " mira ", None, now, GRACE).is_some());
+        // The GM only wrote this name down: its owner still has to join.
+        registry[0].last_seen = None;
+        assert!(name_taken(&registry, &HashMap::new(), "Mira", None, now, GRACE).is_none());
         assert!(name_taken(&registry, &HashMap::new(), "Tam", None, now, GRACE).is_none());
         assert!(name_taken(&[], &seated("Tam", 5), "TAM", None, now, GRACE).is_some());
         // A name whose holder has gone quiet is free again.
@@ -2447,6 +2785,22 @@ mod tests {
             .collect();
         on_disk.sort();
         let mut served: Vec<String> = GAMES_MODULES
+            .iter()
+            .map(|(name, _)| (*name).to_owned())
+            .collect();
+        served.sort();
+        assert_eq!(served, on_disk);
+    }
+
+    #[test]
+    fn every_safety_module_is_served() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/lib/safety");
+        let mut on_disk: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        on_disk.sort();
+        let mut served: Vec<String> = SAFETY_MODULES
             .iter()
             .map(|(name, _)| (*name).to_owned())
             .collect();

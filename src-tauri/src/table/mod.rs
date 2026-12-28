@@ -8,6 +8,7 @@
 //! whole campaign instead ([`gm`]): the GM's own second machine at the table.
 
 mod client;
+mod clocks;
 mod discovery;
 mod gm;
 pub mod players;
@@ -61,6 +62,7 @@ use crate::storage::{AppState, Element, SaveElementInput};
 
 pub use client::SessionInfo;
 pub use discovery::FoundTable;
+pub use gm::shared_stash;
 pub use server::{Player, TableChange};
 
 /// Everything about hosting and joining, managed by Tauri.
@@ -86,6 +88,8 @@ struct Host {
     roster: std::sync::Arc<server::RosterHub>,
     messages: std::sync::Arc<server::MessageHub>,
     games: std::sync::Arc<server::GamesHub>,
+    safety: std::sync::Arc<server::SafetyHub>,
+    safety_rounds: std::sync::Arc<server::RoundHub>,
     /// The hosting window's own seen reports (their rate limit).
     host_seen: Mutex<server::messages::ChatView>,
     /// Kept alive while hosting; dropping it unregisters the service.
@@ -126,6 +130,8 @@ pub struct HostStatus {
     pub game_rules: server::games::GameRules,
     pub game_catalogue: &'static [server::games::GameInfo],
     pub game_rooms: Vec<server::games::RoomView>,
+    /// The pause and Ask the table, with nothing about who.
+    pub safety: server::safety::HostSafety,
 }
 
 impl Host {
@@ -152,6 +158,7 @@ impl Host {
             game_rules: games.rules,
             game_catalogue: games.catalogue,
             game_rooms: games.rooms,
+            safety: server::safety::host_view(&self.safety, &self.safety_rounds),
         }
     }
 }
@@ -180,6 +187,36 @@ fn join_code() -> String {
         bytes.as_bytes()[3],
     ]);
     format!("{:06}", n % 1_000_000)
+}
+
+/// Shows an unlisted table to the screens on the network while the GM is
+/// connecting one. Best effort: the address and room code always work.
+async fn announce_to_screens(
+    app: AppHandle,
+    hub: std::sync::Arc<server::screen::ScreenHub>,
+    mut stop: watch::Receiver<bool>,
+) {
+    let mut connecting = hub.connecting();
+    loop {
+        let open = *connecting.borrow_and_update();
+        if let Ok(mut guard) = app.state::<TableState>().host.lock()
+            && let Some(host) = guard.as_mut()
+            && std::sync::Arc::ptr_eq(&host.screen, &hub)
+            && let Some(registration) = host.registration.as_mut()
+        {
+            let _ = registration.show_to_screens(open);
+        }
+        tokio::select! {
+            _ = stop.changed() => return,
+            changed = connecting.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+            }
+            // It also closes by itself, with nobody asking.
+            () = tokio::time::sleep(std::time::Duration::from_secs(1)), if open => hub.expire(),
+        }
+    }
 }
 
 // ---- Hosting --------------------------------------------------------------
@@ -239,6 +276,8 @@ pub async fn table_start_hosting(
         roster: running.roster,
         messages: running.messages,
         games: running.games,
+        safety: running.safety,
+        safety_rounds: running.safety_rounds,
         host_seen: Mutex::default(),
         registration,
         announce_error,
@@ -246,7 +285,9 @@ pub async fn table_start_hosting(
         easy: running.easy,
     };
     let status = host.status();
+    let announcing = announce_to_screens(app.clone(), host.screen.clone(), host.stop.subscribe());
     *lock(&table.host)? = Some(host);
+    tauri::async_runtime::spawn(announcing);
     Ok(status)
 }
 
@@ -382,9 +423,9 @@ impl TableState {
     /// Pairs a connected device with a player: an existing one (`player_id`)
     /// or a new one named `name`. From then on that device joins without a
     /// code and counts as that player for audiences and character ownership.
-    pub fn bind_device(
+    pub fn bind_device<R: tauri::Runtime>(
         &self,
-        app: &AppHandle,
+        app: &AppHandle<R>,
         connection_id: &str,
         player_id: Option<&str>,
         name: Option<&str>,
@@ -528,12 +569,15 @@ pub(crate) async fn save_element(
     app: AppHandle,
     input: SaveElementInput,
 ) -> CommandResult<Element> {
-    if server::screen::source_save_candidate(&input) {
-        let table = app.state::<TableState>();
-        let hub = lock(&table.host)?.as_ref().map(|host| host.screen.clone());
-        if let Some(hub) = hub {
-            return server::screen::save_scene_source(app, hub, None, input).await;
-        }
+    let table = app.state::<TableState>();
+    // Every page saves through here. A table in trouble must not stop that.
+    let hub = lock(&table.host)
+        .ok()
+        .and_then(|host| host.as_ref().map(|host| host.screen.clone()));
+    if let Some(hub) = hub
+        && hub.needs_source_save(&input)
+    {
+        return server::screen::save_scene_source(app, hub, None, input).await;
     }
     app.state::<AppState>()
         .save_element(input)
@@ -595,6 +639,13 @@ pub async fn scene_command(
 
 // ---- Messages (the hosting window) ------------------------------------------
 
+/// Who the Chat plugin is on for in the open campaign right now. Each
+/// command below reads it before taking the host lock and hands it to the
+/// hub, so the GM's own sends are checked against the setting as it is.
+fn chat_audience(app: &AppHandle) -> crate::storage::plugins::Audience {
+    share::chat::audience_now(&app.state::<AppState>())
+}
+
 fn hosting(table: &TableState) -> CommandResult<std::sync::MutexGuard<'_, Option<Host>>> {
     let guard = lock(&table.host)?;
     if guard.is_none() {
@@ -607,14 +658,17 @@ fn hosting(table: &TableState) -> CommandResult<std::sync::MutexGuard<'_, Option
 /// none of these commands is reachable from `/api/gm/call`.
 #[tauri::command]
 pub fn table_send_message(
+    app: AppHandle,
     table: State<'_, TableState>,
     to: String,
     cid: Option<String>,
     text: String,
     client_id: String,
 ) -> CommandResult<server::messages::ChatAck> {
+    let audience = chat_audience(&app);
     let guard = hosting(&table)?;
     let host = guard.as_ref().expect("checked");
+    host.messages.set_audience(audience);
     Ok(host.messages.send(
         0,
         server::messages::HOST_KEY,
@@ -631,9 +685,16 @@ pub fn table_send_message(
 }
 
 #[tauri::command]
-pub fn table_set_typing(table: State<'_, TableState>, to: String, on: bool) -> CommandResult<()> {
+pub fn table_set_typing(
+    app: AppHandle,
+    table: State<'_, TableState>,
+    to: String,
+    on: bool,
+) -> CommandResult<()> {
+    let audience = chat_audience(&app);
     let guard = hosting(&table)?;
     let host = guard.as_ref().expect("checked");
+    host.messages.set_audience(audience);
     host.messages.typing(
         0,
         server::messages::HOST_KEY,
@@ -645,9 +706,16 @@ pub fn table_set_typing(table: State<'_, TableState>, to: String, on: bool) -> C
 }
 
 #[tauri::command]
-pub fn table_mark_seen(table: State<'_, TableState>, cid: String, seq: u64) -> CommandResult<()> {
+pub fn table_mark_seen(
+    app: AppHandle,
+    table: State<'_, TableState>,
+    cid: String,
+    seq: u64,
+) -> CommandResult<()> {
+    let audience = chat_audience(&app);
     let guard = hosting(&table)?;
     let host = guard.as_ref().expect("checked");
+    host.messages.set_audience(audience);
     let mut view = lock(&host.host_seen)?;
     host.messages.seen(
         &mut view,
@@ -661,9 +729,16 @@ pub fn table_mark_seen(table: State<'_, TableState>, cid: String, seq: u64) -> C
 
 /// The hosting GM mutes (or unmutes) one of their conversations.
 #[tauri::command]
-pub fn table_mute_chat(table: State<'_, TableState>, cid: String, on: bool) -> CommandResult<()> {
+pub fn table_mute_chat(
+    app: AppHandle,
+    table: State<'_, TableState>,
+    cid: String,
+    on: bool,
+) -> CommandResult<()> {
+    let audience = chat_audience(&app);
     let guard = hosting(&table)?;
     let host = guard.as_ref().expect("checked");
+    host.messages.set_audience(audience);
     host.messages
         .mute(server::messages::HOST_KEY, &cid, on)
         .then_some(())
@@ -711,6 +786,91 @@ pub fn table_game_close(table: State<'_, TableState>, room: String) -> CommandRe
     Ok(host.status())
 }
 
+// ---- Safety ------------------------------------------------------------------
+
+/// The hosting GM pauses the table: the same pause a player's button
+/// raises. Prints and returns nothing about it.
+#[tauri::command]
+pub fn table_safety_pause(app: AppHandle, table: State<'_, TableState>) -> CommandResult<()> {
+    let enabled = server::safety::enabled_now(&app.state::<AppState>());
+    let guard = hosting(&table)?;
+    let host = guard.as_ref().expect("checked");
+    host.safety.set_enabled(enabled);
+    host.safety.pause();
+    Ok(())
+}
+
+/// The hosting GM ends the pause `id`, and no newer one.
+#[tauri::command]
+pub fn table_safety_resume(table: State<'_, TableState>, id: String) -> CommandResult<()> {
+    let guard = hosting(&table)?;
+    guard.as_ref().expect("checked").safety.resume(&id);
+    Ok(())
+}
+
+/// What a GM does with a round of Ask the table.
+#[derive(Debug, serde::Deserialize)]
+#[serde(tag = "do", rename_all = "camelCase", deny_unknown_fields)]
+pub enum RoundAction {
+    Open,
+    Close {
+        id: String,
+    },
+    /// Saves a reviewed entry, reworded or not, in one of the lists.
+    #[serde(rename_all = "camelCase")]
+    Accept {
+        campaign_id: String,
+        id: String,
+        list: crate::storage::safety::List,
+        text: String,
+    },
+    Discard {
+        id: String,
+    },
+}
+
+impl TableState {
+    /// Runs one round action, for the hosting window or a joined GM.
+    pub fn safety_round(&self, state: &AppState, action: RoundAction) -> CommandResult<()> {
+        let rounds = {
+            let guard = hosting(self)?;
+            guard.as_ref().expect("checked").safety_rounds.clone()
+        };
+        let gone = || "Another GM has already gone through that entry.".to_owned();
+        match action {
+            RoundAction::Open => rounds.open(),
+            RoundAction::Close { id } => rounds.close(&id),
+            RoundAction::Discard { id } => {
+                rounds.take(&id).ok_or_else(gone)?;
+            }
+            RoundAction::Accept {
+                campaign_id,
+                id,
+                list,
+                text,
+            } => {
+                // Out of the review first, so two GMs can't both save it.
+                let entry = rounds.take(&id).ok_or_else(gone)?;
+                let add = crate::storage::safety::SafetyEdit::Add { list, text };
+                if let Err(e) = state.edit_table_safety(&campaign_id, &add) {
+                    rounds.put_back(entry);
+                    return Err(e.to_string());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[tauri::command]
+pub fn table_safety_round(
+    app: AppHandle,
+    table: State<'_, TableState>,
+    action: RoundAction,
+) -> CommandResult<()> {
+    table.safety_round(&app.state::<AppState>(), action)
+}
+
 /// Whether players may message each other (the GM always may, and may
 /// always be messaged).
 #[tauri::command]
@@ -730,9 +890,14 @@ pub fn table_message_rules(
 /// The hosting GM's conversations, typing and rules as they are now; the
 /// `table://chats` event then carries what changes.
 #[tauri::command]
-pub fn table_chats(table: State<'_, TableState>) -> CommandResult<server::messages::ChatFrame> {
+pub fn table_chats(
+    app: AppHandle,
+    table: State<'_, TableState>,
+) -> CommandResult<server::messages::ChatFrame> {
+    let audience = chat_audience(&app);
     let guard = hosting(&table)?;
     let host = guard.as_ref().expect("checked");
+    host.messages.set_audience(audience);
     Ok(host.messages.host_snapshot(std::time::Instant::now()))
 }
 
@@ -829,6 +994,15 @@ pub async fn table_fetch_element(
     session(&table)?.element(&id).await
 }
 
+/// A player's search in the text of the pages shared with them.
+#[tauri::command]
+pub async fn table_search(
+    table: State<'_, TableState>,
+    query: String,
+) -> CommandResult<Vec<share::search::TextMatch>> {
+    session(&table)?.search(&query).await
+}
+
 #[tauri::command]
 pub async fn table_update_sheet(
     table: State<'_, TableState>,
@@ -851,6 +1025,22 @@ pub async fn table_patch_sheet(
     session(&table)?
         .update_sheet(&id, patch, &base_version, true)
         .await
+}
+
+#[tauri::command]
+pub async fn table_claim_stash(
+    table: State<'_, TableState>,
+    claim: serde_json::Value,
+) -> CommandResult<serde_json::Value> {
+    session(&table)?.claim_stash(&claim).await
+}
+
+#[tauri::command]
+pub async fn table_return_stash(
+    table: State<'_, TableState>,
+    claim: String,
+) -> CommandResult<serde_json::Value> {
+    session(&table)?.return_stash(&claim).await
 }
 
 #[tauri::command]
@@ -880,6 +1070,18 @@ pub async fn table_update_note(
     input: share::NoteInput,
 ) -> CommandResult<Element> {
     session(&table)?.update_note(&id, &input).await
+}
+
+/// Starts the players' theory board (no `board`), or makes one edit to it.
+#[tauri::command]
+pub async fn table_theories(
+    table: State<'_, TableState>,
+    board: Option<String>,
+    edit: Option<Value>,
+) -> CommandResult<Value> {
+    session(&table)?
+        .theories(board.as_deref().zip(edit.as_ref()))
+        .await
 }
 
 /// This window's user went idle, or came back: shown to everyone at the

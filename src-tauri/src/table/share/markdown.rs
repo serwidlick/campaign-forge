@@ -4,7 +4,9 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use pulldown_cmark::{BrokenLink, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{
+    BrokenLink, CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd,
+};
 
 use crate::storage::element_target;
 
@@ -378,3 +380,169 @@ fn section(
     }
     Ok(start.map(|(from, _)| from..end))
 }
+
+/// Where private lines the GM sorts into a page are gathered.
+const CAPTURED: &str = "Captured";
+const NOT_PLACED: &str =
+    "There is no safe place for this line on the page. Edit the page yourself.";
+
+pub(crate) struct Placed {
+    pub body: String,
+    /// Nothing marks off a player section, so sharing the page shares it all.
+    pub whole_body: bool,
+}
+
+struct Heading {
+    event: usize,
+    level: HeadingLevel,
+    /// Start of its line in the source.
+    start: usize,
+    label: String,
+}
+
+impl Parsed<'_> {
+    /// The public section as written, before any link is redacted.
+    fn section_source(&self, len: usize) -> Option<Range<usize>> {
+        let range = self.section.as_ref()?;
+        let end = self.spans.get(range.end).map_or(len, |next| next.start);
+        Some(self.spans[range.start - 1].end..end)
+    }
+
+    /// Headings outside lists and quotes, in order.
+    fn headings(&self, body: &str) -> Vec<Heading> {
+        let mut out: Vec<Heading> = Vec::new();
+        let mut depth = 0;
+        let mut inside = false;
+        for (i, event) in self.events.iter().enumerate() {
+            match event {
+                Event::Start(Tag::BlockQuote(_) | Tag::List(_)) => depth += 1,
+                Event::End(TagEnd::BlockQuote(_) | TagEnd::List(_)) => depth -= 1,
+                Event::Start(Tag::Heading { level, .. }) if depth == 0 => {
+                    inside = true;
+                    let at = self.spans[i].start;
+                    out.push(Heading {
+                        event: i,
+                        level: *level,
+                        start: body[..at].rfind('\n').map_or(0, |n| n + 1),
+                        label: String::new(),
+                    });
+                }
+                Event::End(TagEnd::Heading(_)) => inside = false,
+                Event::Text(text) if inside => {
+                    if let Some(heading) = out.last_mut() {
+                        heading.label.push_str(text);
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+}
+
+/// Adds list items to a page's "Captured" section, making one if needed. It
+/// never goes in or after the start of "Players know", and the result is
+/// parsed again: if a single character a player could read would differ, or
+/// an item would not be a list item, the page is refused.
+pub(crate) fn place_captured(body: &str, items: &[String]) -> Result<Placed, String> {
+    let before = parse(body)?;
+    let whole_body = before.whole_body();
+    let nl = if body.contains("\r\n") { "\r\n" } else { "\n" };
+    let headings = before.headings(body);
+    // The player heading, and the events that belong to its section.
+    let public = before.section.as_ref().and_then(|section| {
+        let at = headings.iter().rposition(|h| h.event < section.start)?;
+        Some((at, section.end))
+    });
+    let existing = headings.iter().position(|h| {
+        h.level == HeadingLevel::H2
+            && h.label.trim().eq_ignore_ascii_case(CAPTURED)
+            && public.is_none_or(|(at, end)| h.event < headings[at].event || h.event >= end)
+    });
+
+    let mut added = String::new();
+    let at;
+    if let Some(found) = existing {
+        let end = headings
+            .iter()
+            .enumerate()
+            .skip(found + 1)
+            .find(|(i, h)| h.level <= HeadingLevel::H2 || public.is_some_and(|(p, _)| p == *i))
+            .map_or(body.len(), |(_, h)| h.start);
+        at = body[..end].trim_end().len();
+        let last = body[..at].rsplit('\n').next().unwrap_or_default();
+        added.push_str(nl);
+        if !last.starts_with("- ") {
+            added.push_str(nl);
+        }
+    } else {
+        // A nested player heading keeps its parent: go before that instead.
+        at = public.map_or(body.len(), |(p, _)| {
+            headings[..=p]
+                .iter()
+                .rfind(|h| h.level <= HeadingLevel::H2)
+                .filter(|h| h.level == HeadingLevel::H2)
+                .unwrap_or(&headings[p])
+                .start
+        });
+        let head = &body[..at];
+        if !head.trim().is_empty() {
+            if !head.ends_with('\n') {
+                added.push_str(nl);
+            }
+            let blank = head.trim_end_matches([' ', '\t']);
+            let blank = blank.strip_suffix(nl).unwrap_or(blank);
+            if !blank.trim_end_matches([' ', '\t']).ends_with('\n') {
+                added.push_str(nl);
+            }
+        }
+        added.push_str(&format!("## {CAPTURED}{nl}{nl}"));
+    }
+    let mut starts = Vec::with_capacity(items.len());
+    for item in items {
+        starts.push(at + added.len());
+        added.push_str(item);
+        added.push_str(nl);
+    }
+    let rest = &body[at..];
+    if existing.is_none() {
+        if !rest.trim().is_empty() {
+            added.push_str(nl);
+        }
+    } else if rest.starts_with(&nl.repeat(2)) || (rest.trim().is_empty() && rest.starts_with(nl)) {
+        // The text after already starts with this line's ending.
+        added.truncate(added.len() - nl.len());
+    }
+    let placed = [&body[..at], &added, rest].concat();
+
+    let after = parse(&placed)?;
+    let same_public = match (
+        before.section_source(body.len()),
+        after.section_source(placed.len()),
+    ) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            body[a] == placed[b.clone()]
+                && project(body, None) == project(&placed, None)
+                && starts.iter().all(|at| !b.contains(at))
+        }
+        _ => false,
+    };
+    let listed = starts.iter().all(|at| {
+        after
+            .events
+            .iter()
+            .zip(&after.spans)
+            .any(|(event, span)| matches!(event, Event::Start(Tag::Item)) && span.start == *at)
+    });
+    if !same_public || !listed {
+        return Err(NOT_PLACED.into());
+    }
+    Ok(Placed {
+        body: placed,
+        whole_body,
+    })
+}
+
+#[cfg(test)]
+mod tests;

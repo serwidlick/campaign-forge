@@ -12,6 +12,7 @@ import { rowId } from "@/lib/row-id";
  */
 import { modifier, readSheet5e } from "@/features/templates/dnd5e-model";
 import { readStatBlock5e } from "@/features/templates/dnd5e-statblock";
+import { audienceOf } from "@/features/table/players-model";
 import { ELEMENT_KINDS, type ElementSummary } from "@/lib/types";
 
 export type EncounterStatus = "planned" | "running" | "done";
@@ -56,6 +57,57 @@ export function shownOnScreen(c: Combatant): boolean {
   if (c.screenName !== undefined && typeof c.screenName !== "string")
     return false;
   return c.showOnScreen === true;
+}
+
+/** Hidden or limited to some players, so it never appears on a screen. */
+export function restrictedRow(c: Combatant): boolean {
+  return (
+    (c.hidden !== undefined && c.hidden !== false) ||
+    (c.shared !== undefined && c.shared !== true) ||
+    audienceOf({ audience: c.audience })?.length !== 0
+  );
+}
+
+/**
+ * Ticks everyone a screen can show. `drafts` are the display names typed but
+ * not saved yet, by combatant: a disguise must go out with the tick, never
+ * the name it hides.
+ */
+export function showAllOnScreen(
+  data: EncounterData,
+  drafts: Readonly<Record<string, string>> = {},
+): EncounterData {
+  return {
+    ...data,
+    combatants: data.combatants.map((c) =>
+      shownOnScreen(c) || restrictedRow(c)
+        ? c
+        : {
+            ...c,
+            showOnScreen: true,
+            screenName:
+              drafts[c.id] ??
+              (typeof c.screenName === "string" ? c.screenName : ""),
+          },
+    ),
+  };
+}
+
+/**
+ * Whether a name on a screen is the linked page's own, so that its portrait
+ * may appear beside it: "Kit" is Kit Vale, "Hooded figure" is a disguise. The
+ * host decides (`own_name` in table/share/scene/tokens.rs). This one only
+ * tells the GM why a portrait is missing.
+ */
+export function screenNameMatches(shown: string, page: string): boolean {
+  const words = (text: string) =>
+    text.toLowerCase().match(/[\p{Alphabetic}\p{N}]+/gu) ?? [];
+  const known = new Set(words(page));
+  const all = words(shown);
+  return (
+    all.some((word) => known.has(word)) &&
+    all.every((word) => known.has(word) || /^\p{N}+$/u.test(word))
+  );
 }
 
 export interface EncounterData {

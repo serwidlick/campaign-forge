@@ -3,6 +3,7 @@ import {
   ArrowDownWideNarrow,
   ArrowUp,
   GripVertical,
+  MonitorUp,
   Play,
   Plus,
   RotateCcw,
@@ -14,17 +15,20 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useMemo, useState, type DragEvent, type KeyboardEvent } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 
 import { Button } from "@/components/Button";
+import { DragPreview, DropLine } from "@/components/DragPreview";
+import { dropIndex, useListDrag } from "@/components/use-list-drag";
 import { BattleSection } from "@/features/battle/BattleSection";
 import { useElementDraft } from "@/features/bible/use-element-draft";
 import { Portrait } from "@/features/images/Portrait";
 import { portraitOf } from "@/features/images/portrait-model";
+import { isShared } from "@/features/player/player-model";
 import { CONDITIONS, signed } from "@/features/templates/dnd5e-model";
-import { audienceOf } from "@/features/table/players-model";
 import { storage } from "@/lib/tauri";
 import { elementLabel, type Element, type ElementSummary } from "@/lib/types";
+import { CanReveal } from "@/features/secrets/CanReveal";
 import { useCampaignStore } from "@/stores/campaign-store";
 
 import {
@@ -41,8 +45,11 @@ import {
   readEncounter,
   removeCombatant,
   resetEncounter,
+  restrictedRow,
+  screenNameMatches,
   searchPeople,
   setBattleMap,
+  showAllOnScreen,
   shownOnScreen,
   sortByInitiative,
   startEncounter,
@@ -64,16 +71,18 @@ export function EncounterPanel({ element }: { element: Element }) {
   const elements = useCampaignStore((s) => s.elements);
   const navigate = useCampaignStore((s) => s.navigate);
 
-  const {
-    draft: data,
-    update,
-    flush,
-  } = useElementDraft(
+  const { draft: data, update } = useElementDraft(
     element.id,
     () => readEncounter(element),
     // An encounter that never had a battle map keeps a file without one.
     ({ battle, ...encounter }) =>
       battle || "battle" in element ? { ...encounter, battle } : encounter,
+  );
+
+  /** The pages of everyone taking part, for the secrets they know. */
+  const present = useMemo(
+    () => data.combatants.flatMap((c) => c.element ?? []),
+    [data.combatants],
   );
 
   // ---- Adding combatants ---------------------------------------------------
@@ -120,33 +129,31 @@ export function EncounterPanel({ element }: { element: Element }) {
   }
 
   // ---- Drag to reorder -----------------------------------------------------
-  // Only a drag that began on the grip handle moves a row, so selecting text
-  // in a notes field never picks the row up by accident.
-  const [armed, setArmed] = useState<string | null>(null);
-  const [dragging, setDragging] = useState<string | null>(null);
+  // The drop is worked out by id on the newest list, so a player who moves or
+  // a turn that passes meanwhile does not end the drag.
+  const rows = useRef<HTMLOListElement>(null);
+  const { drag, preview } = useListDrag(
+    rows,
+    null,
+    data.combatants.length < 2,
+    (id, target) =>
+      update((current) => {
+        const ids = current.combatants.map((c) => c.id);
+        return moveCombatant(
+          current,
+          ids.indexOf(id),
+          dropIndex(ids, id, target),
+        );
+      }, "immediate"),
+  );
 
-  function onDragStart(e: DragEvent<HTMLLIElement>, id: string) {
-    e.dataTransfer.effectAllowed = "move";
-    e.dataTransfer.setData("text/plain", id);
-    setDragging(id);
-  }
+  // Display names typed for unticked combatants, by id. They are only saved,
+  // and only reach a TV, together with the tick.
+  const [aliases, setAliases] = useState<Record<string, string>>({});
 
-  function onDragOver(e: DragEvent<HTMLLIElement>, overId: string) {
-    if (!dragging || dragging === overId) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = "move";
-    // Reorder live as the pointer passes rows; the save waits for the drop.
-    update((current) => {
-      const from = current.combatants.findIndex((c) => c.id === dragging);
-      const to = current.combatants.findIndex((c) => c.id === overId);
-      return moveCombatant(current, from, to);
-    }, "manual");
-  }
-
-  function onDragEnd() {
-    setDragging(null);
-    setArmed(null);
-    flush();
+  function showAll() {
+    update((d) => showAllOnScreen(d, aliases), "immediate");
+    setAliases({});
   }
 
   const { status, round, turn, combatants } = data;
@@ -154,10 +161,15 @@ export function EncounterPanel({ element }: { element: Element }) {
   const selected = combatants.filter(shownOnScreen).length;
   const linkedPages = useMemo(
     () =>
-      new Set(
-        elements.filter((page) => !("fog" in page)).map((page) => page.id),
+      new Map(
+        elements
+          .filter((page) => !("fog" in page))
+          .map((page) => [page.id, page]),
       ),
     [elements],
+  );
+  const canShowMore = combatants.some(
+    (c) => !shownOnScreen(c) && !restrictedRow(c),
   );
 
   return (
@@ -225,6 +237,12 @@ export function EncounterPanel({ element }: { element: Element }) {
         )}
       </div>
 
+      {!isShared(element) && status !== "done" && (
+        <p className="mt-2 text-xs text-ink-500">
+          Players get turn alerts when you share this encounter.
+        </p>
+      )}
+
       <BattleSection
         data={data}
         elements={elements}
@@ -234,6 +252,11 @@ export function EncounterPanel({ element }: { element: Element }) {
         }
         onOpen={(id, pane) => void navigate(id, { pane })}
       />
+
+      {/* ---- What they could give away ------------------------------------ */}
+      <div className="mt-4 empty:hidden">
+        <CanReveal pages={present} named />
+      </div>
 
       {/* ---- Add combatants ---------------------------------------------- */}
       <div className="relative mt-4">
@@ -281,8 +304,8 @@ export function EncounterPanel({ element }: { element: Element }) {
                     name={e.name}
                     kind={e.type}
                     size={24}
-                    scope="local"
-                    load={storage.readAsset}
+                    scope="thumb"
+                    load={storage.readThumbnail}
                   />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm text-ink-100">
@@ -333,23 +356,36 @@ export function EncounterPanel({ element }: { element: Element }) {
             </span>
           )}
         </h2>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={combatants.length < 2}
-          onClick={() => update(sortByInitiative, "immediate")}
-          title="Highest initiative first; blanks last"
-        >
-          <ArrowDownWideNarrow size={14} /> Sort by initiative
-        </Button>
+        <span className="flex flex-wrap justify-end gap-1">
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!canShowMore}
+            onClick={showAll}
+            title="Tick Show on screen for everyone who is not hidden. A TV showing this encounter changes at once."
+          >
+            <MonitorUp size={14} /> Show all on screen
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={combatants.length < 2}
+            onClick={() => update(sortByInitiative, "immediate")}
+            title="Highest initiative first; blanks last"
+          >
+            <ArrowDownWideNarrow size={14} /> Sort by initiative
+          </Button>
+        </span>
       </div>
 
       {combatants.length > 0 && (
         <p className="text-xs text-ink-400">
-          To use an alias, enter a <strong>Display name</strong> before ticking{" "}
-          <strong>Show on screen</strong>. Ticking saves the name and can show
-          it on TV immediately, even for a private page. Seated players still
-          see the usual names in a shared encounter.
+          <strong>Show on screen</strong> puts the name on the TV, and the
+          portrait on the battle map, even for a private page. It can appear
+          immediately. To use an alias, enter a <strong>Display name</strong>{" "}
+          before ticking. A name that is not the page’s own keeps the portrait
+          hidden. Seated players still see the usual names in a shared
+          encounter.
         </p>
       )}
       {combatants.length === 0 ? (
@@ -359,23 +395,29 @@ export function EncounterPanel({ element }: { element: Element }) {
           then press Start.
         </p>
       ) : (
-        <ol className="mt-2 space-y-1.5">
+        <ol ref={rows} data-sort-rows className="mt-2 space-y-1.5">
           {combatants.map((c, i) => (
             <CombatantRow
               key={c.id}
               combatant={c}
               missingLink={c.element !== null && !linkedPages.has(c.element)}
+              page={c.element ? linkedPages.get(c.element) : undefined}
+              draftAlias={aliases[c.id]}
+              onDraftAlias={(alias) =>
+                setAliases(({ [c.id]: _, ...others }) =>
+                  alias === null ? others : { ...others, [c.id]: alias },
+                )
+              }
               index={i}
               current={status === "running" && i === turn}
               isFirst={i === 0}
               isLast={i === combatants.length - 1}
-              dragging={dragging === c.id}
-              draggable={armed === c.id}
-              onArm={() => setArmed(c.id)}
-              onDisarm={() => setArmed(null)}
-              onDragStart={(e) => onDragStart(e, c.id)}
-              onDragOver={(e) => onDragOver(e, c.id)}
-              onDragEnd={onDragEnd}
+              dragging={drag?.id === c.id}
+              dropEdge={
+                drag && drag.id !== c.id && drag.target?.anchorId === c.id
+                  ? drag.target.edge
+                  : undefined
+              }
               onChange={(patch, timing) =>
                 update((d) => patchCombatant(d, c.id, patch), timing)
               }
@@ -394,6 +436,7 @@ export function EncounterPanel({ element }: { element: Element }) {
           ))}
         </ol>
       )}
+      <DragPreview box={preview} />
     </section>
   );
 }
@@ -421,17 +464,15 @@ function StatusPill({ status }: { status: EncounterData["status"] }) {
 function CombatantRow({
   combatant: c,
   missingLink,
+  page,
+  draftAlias,
+  onDraftAlias,
   index,
   current,
   isFirst,
   isLast,
   dragging,
-  draggable,
-  onArm,
-  onDisarm,
-  onDragStart,
-  onDragOver,
-  onDragEnd,
+  dropEdge,
   onChange,
   onMove,
   onRemove,
@@ -439,17 +480,18 @@ function CombatantRow({
 }: {
   combatant: Combatant;
   missingLink: boolean;
+  /** The page this combatant stands for, when it is in the campaign. */
+  page?: ElementSummary;
+  /** A display name typed while unticked. */
+  draftAlias?: string;
+  onDraftAlias: (alias: string | null) => void;
   index: number;
   current: boolean;
   isFirst: boolean;
   isLast: boolean;
   dragging: boolean;
-  draggable: boolean;
-  onArm: () => void;
-  onDisarm: () => void;
-  onDragStart: (e: DragEvent<HTMLLIElement>) => void;
-  onDragOver: (e: DragEvent<HTMLLIElement>) => void;
-  onDragEnd: () => void;
+  /** Where a dragged row would land beside this one. */
+  dropEdge?: "before" | "after";
   onChange: (patch: Partial<Combatant>, timing?: "immediate") => void;
   onMove: (delta: -1 | 1) => void;
   onRemove: () => void;
@@ -496,18 +538,15 @@ function CombatantRow({
   const show = shownOnScreen(c);
   // Keep an unticked alias local, including the last one for a quick undo.
   // Publish it with the checkbox so a live TV never flashes the usual name.
-  const [draftAlias, setDraftAlias] = useState<string | null>(null);
   const alias =
     (show ? null : draftAlias) ??
     (typeof c.screenName === "string" && c.screenName.trim()
       ? c.screenName
       : "");
   const label = alias.trim() || c.name.trim();
-  const restricted =
-    (c.hidden !== undefined && c.hidden !== false) ||
-    (c.shared !== undefined && c.shared !== true) ||
-    audienceOf({ audience: c.audience })?.length !== 0;
-  const issue = restricted
+  const masked =
+    !!page && !!portraitOf(page) && !screenNameMatches(label, page.name);
+  const issue = restrictedRow(c)
     ? "This combatant is hidden or restricted and won’t appear on the TV."
     : missingLink
       ? "The linked page is missing or protected."
@@ -532,25 +571,20 @@ function CombatantRow({
 
   return (
     <li
-      draggable={draggable}
-      onDragStart={onDragStart}
-      onDragOver={onDragOver}
-      onDrop={(e) => e.preventDefault()}
-      onDragEnd={onDragEnd}
-      className={`rounded-md border border-l-2 bg-ink-900 px-2 py-2 ${accent} ${
+      data-sort-row={c.id}
+      className={`relative rounded-md border border-l-2 bg-ink-900 px-2 py-2 ${accent} ${
         dragging ? "opacity-40" : ""
       }`}
       aria-current={current ? "step" : undefined}
     >
+      <DropLine edge={dropEdge} />
       <div className="flex items-center gap-2">
         <button
           type="button"
-          onMouseDown={onArm}
-          onMouseUp={onDisarm}
-          onMouseLeave={onDisarm}
+          data-sort-handle
           title="Drag to reorder"
           aria-label="Drag to reorder"
-          className="cursor-grab text-ink-600 hover:text-ink-300 active:cursor-grabbing"
+          className="cursor-grab touch-none text-ink-600 hover:text-ink-300 active:cursor-grabbing"
         >
           <GripVertical size={14} />
         </button>
@@ -759,7 +793,7 @@ function CombatantRow({
               const value = event.target.value;
               const screenName = value.trim() ? value : "";
               if (show) onChange({ screenName });
-              else setDraftAlias(screenName);
+              else onDraftAlias(screenName);
             }}
             className="w-40 min-w-0 max-w-full rounded-md border border-ink-700 bg-ink-950 px-2 py-1 text-ink-100 outline-none placeholder:text-ink-400 focus:border-ember-500"
           />
@@ -772,7 +806,7 @@ function CombatantRow({
             checked={show}
             onChange={(event) => {
               const checked = event.target.checked;
-              setDraftAlias(checked ? null : alias);
+              onDraftAlias(checked ? null : alias);
               onChange(
                 {
                   showOnScreen: checked,
@@ -784,7 +818,16 @@ function CombatantRow({
           />
           Show on screen
         </label>
-        {show && issue && <span className="text-amber-300">{issue}</span>}
+        {show && issue ? (
+          <span className="text-amber-300">{issue}</span>
+        ) : (
+          show &&
+          masked && (
+            <span className="text-ink-300">
+              The portrait stays off the TV because this is not the page’s name.
+            </span>
+          )
+        )}
       </div>
     </li>
   );

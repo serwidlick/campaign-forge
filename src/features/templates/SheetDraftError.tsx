@@ -1,5 +1,9 @@
 import type { Element } from "@/lib/types";
-import { sheetPatch, type SheetChange } from "@/lib/sheet-edits.js";
+import {
+  rebaseDraft,
+  sheetPatch,
+  type SheetChange,
+} from "@/lib/sheet-edits.js";
 import { readSheet5e, type Sheet5e } from "./dnd5e-model";
 import { TEXT_BUTTON } from "./SheetSection";
 
@@ -18,13 +22,6 @@ function display(change: SheetChange) {
   return String(v);
 }
 
-function overlaps(left: string[], right: string[]) {
-  return (
-    left.every((part, i) => part === right[i]) ||
-    right.every((part, i) => part === left[i])
-  );
-}
-
 // Report a list as a single field. A stale position in an id-less list
 // cannot be matched safely to a row in another revision.
 export function SheetDraftError({
@@ -32,26 +29,30 @@ export function SheetDraftError({
   draft,
   host,
   retry,
+  yieldTo,
   discard,
 }: {
   failure: SheetFailure;
   draft: Sheet5e;
   host: Element;
   retry: () => void;
+  /** Takes the host's value where both changed one, and saves the rest. */
+  yieldTo: (host: Element) => void;
   discard: () => void;
 }) {
   const local = sheetPatch(failure.base, draft).changes;
   const stale = host.version && host.version !== failure.version;
   const latest = stale ? readSheet5e(host.sheet) : null;
   const incoming = latest ? sheetPatch(failure.base, latest).changes : [];
-  const conflicts = local.flatMap((mine) => {
-    const theirs = incoming.find((c) => overlaps(mine.path, c.path));
-    if (!theirs) return [];
-    const key = mine.path.join(".");
-    const sameField = key === theirs.path.join(".");
-    if (sameField && JSON.stringify(mine) === JSON.stringify(theirs)) return [];
+  const both = latest ? rebaseDraft(failure.base, draft, latest).conflicts : [];
+  const conflicts = both.flatMap((path) => {
+    const key = path.join(".");
+    const at = (c: SheetChange) => c.path.join(".") === key;
+    const mine = local.find(at);
+    const theirs = incoming.find(at);
     const scalar =
-      sameField &&
+      mine &&
+      theirs &&
       [mine, theirs].every(
         (c) =>
           "value" in c && (c.value === null || typeof c.value !== "object"),
@@ -89,6 +90,15 @@ export function SheetDraftError({
         <button type="button" className={TEXT_BUTTON} onClick={retry}>
           Retry
         </button>
+        {conflicts.length > 0 && (
+          <button
+            type="button"
+            className={TEXT_BUTTON}
+            onClick={() => yieldTo(host)}
+          >
+            Use the host’s values there and keep my other edits
+          </button>
+        )}
         <button type="button" className={TEXT_BUTTON} onClick={discard}>
           Discard draft and use host copy
         </button>

@@ -65,6 +65,43 @@ The [shared tool controller](../src/features/table/screen-tools.ts) owns permiss
 
 Extend the [display fixture](../tests/fixtures/display-output.json) and [browser checks](../tests/browser/display-parity.mjs) with an expected visible result. Rust checks the fixture against the host output. The browser checks the receiver, both sizes of Now playing and the private player preview. The opt-in Rust test `browser_media_walkthrough` runs two receivers and a joined browser GM against a temporary table.
 
+### Changing a picture that a TV shows
+
+A change to a running Show does not send the picture again. Everything that makes one, a live edit, a turn, a drag, the next day or a saved page, ends in `Session::update_picture` in [pieces.rs](../src-tauri/src/table/server/screen/pieces.rs). It picks the quickest route that is right for each display:
+
+1. **Pieces.** A new turn or a token's move is a few positions, and any sprite the display lacks.
+2. **A change to the still picture.** Anything else in the picture: a counter, dice, a date, text, a layer that is shown, hidden or resized, a dragged map.
+3. **The whole picture**, for a display that can do neither. That is an older app, another film, or a clock that runs over the picture and has to change with it. Lit places on a map also need it when they move.
+
+A new kind of layer gets the second route without any code of its own:
+
+1. Draw it in [scene.rs](../src-tauri/src/table/share/scene.rs) from its scene item and its approved sources, and nothing else. The same input has to give the same pixels, because the host finds a change by comparing two pictures.
+2. Add it to `LAYER_KINDS` in [scenes.rs](../src-tauri/src/storage/scenes.rs). The test [kinds.rs](../src-tauri/src/table/server/live/tests/screens/pictures/pieces/kinds.rs) then fails until you add an example of it. It moves, hides and shows every kind on a TV and in a GM's preview, and fails if one needs a whole picture. Only add to its list of exceptions with a reason.
+3. If the GM can change its value from **Now playing**, add that to `classify` in [change.rs](../src-tauri/src/table/server/screen/change.rs). `Change::Value` draws the picture again from memory and lets the GM press on. `Change::Review` waits until the TV shows it.
+4. Do not send bytes to a display, or replace its picture, in any other way. For something that moves by itself, like a pointer, an effect or a clock, use an overlay with its own small numbers in the poll.
+
+[stage.rs](../src-tauri/src/table/share/scene/stage.rs) splits every scene into a still picture and sprites, and flattens the same pieces for a display that cannot draw them, so both show the same thing. A display that sends `pieces` in its poll downloads the sprites inside the PNG, in a private `cfPc` chunk that other readers skip. [screen-pieces.js](../src-tauri/web/screen-pieces.js) draws them. The picture revision, its paint receipt and its lease stay as they are for the TV, so a change never waits for one and cannot keep a withdrawn picture alive. A GM's app still sees a new revision for every change, so a tool, an approval or a second press made for the one before is refused as it always was. Pieces are named by their content: a lost or skipped reply corrects itself on the next poll.
+
+When the display polls, [change.rs](../src-tauri/src/table/share/scene/change.rs) works out the change from the picture that display confirmed: which map to slide, how far, and the parts that are new. A slow display therefore skips steps instead of falling behind. Maps lie on whole pixels, so a pan moves their pixels by whole numbers. Large parts come at lower quality first, and exact once the picture has rested for a moment. The display never holds a part of the map outside its frame, and gets no change once its own source check is due until that check has passed. One that keeps asking without applying a change gets the whole picture.
+
+A GM's preview asks for the same change with `from`, the name of the picture it shows. The host keeps the last few pictures that previews read, and sends the whole one when it no longer has that name or the change is as large. A preview keeps the GM's own copy of a map on top until it has the picture of where the drag ended.
+
+A display must never hold what the flattened picture hides. Pixels under a solid layer are cut out of the sprites, a compact turn order sends only the names it shows, and hidden combatants have no sprite or position. Tokens are numbered at random, so a missing number says nothing either. Keep that true for a new kind of layer and extend the [stage tests](../src-tauri/src/table/share/scene/tests/stage.rs).
+
+### Keeping new private data private
+
+A player's copy of a page carries only the frontmatter keys that `player_fields` in [share.rs](../src-tauri/src/table/share.rs) names for its kind, so a new key is private until you add it there. `relations` is the one exception: [relations.rs](../src-tauri/src/table/share/relations.rs) puts back only the rows a player may see. The value goes whole for a sheet or stat block, so a new field inside one of those does reach players. A test compares that list with the fields in [fields.rs](../src-tauri/src/storage/import/fields.rs) and fails until a new one is named as the players' or the GM's. Hosts before 0.8.0 send every key they don't know to be private. Until few people run those, don't store something private in a page's frontmatter without a release in between. Private data that isn't part of a page is safer in its own file outside `elements/`, as the [party stash](../src-tauri/src/storage/stash.rs) does. Ordinary sharing never reads it, and [one module](../src-tauri/src/table/share/stash.rs) decides what players get.
+
+A player's response must also hide that a private edit happened. Its version and time come only from what that player can see.
+
+### Adding a plugin
+
+List the plugin in [plugins.rs](../src-tauri/src/storage/plugins.rs) with a stable ID, then give it a panel in [surfaces.ts](../src/features/plugins/surfaces.ts). The [sharing rule](../src-tauri/src/table/share/plugins.rs) tells players only about plugins that are on for them. Hiding a button is not a permission check: a plugin that sends anything over the table needs the host to read the setting for each request, as [chat](../src-tauri/src/table/share/chat.rs) and the stash do. The phone page is separate, so add the plugin there too if players need it.
+
+### Importing many pages at once
+
+The [vault](../src-tauri/src/storage/import/vault.rs) and [adventure pack](../src-tauri/src/storage/import/pack.rs) readers decide what to write. Both hand it to the same [batch](../src-tauri/src/storage/import/mod.rs), which stages complete files in a hidden folder and commits them with renames while holding the campaign lock. An interrupted commit is undone at once or finished when the campaign next opens. Use the batch for any new importer. Which files a pack may hold and an import may write is decided by one [list of places](../src-tauri/src/storage/import/place.rs).
+
 ### Removing media
 
 The [editor inventory](../src/features/scenes/library/use-media-references.ts) identifies references in the open draft, saved files and Recently deleted. [Storage](../src-tauri/src/storage/scenes/references.rs) rechecks the files while holding the campaign lock. Picture confirmation names the saved and trashed revisions separately. Moving a scene between those lists requires a new review. A referenced playback copy cannot be removed until its tracks have been removed from recoverable scenes. The original clip and each playback copy are checked separately.
@@ -95,13 +132,14 @@ src/features/scenes/
   model/             Pure transformations, equality and geometry
 ```
 
-| When adding a feature       | Choose this boundary                                                                                                                                                                      |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A new audio option          | Define its stored default, equality and playback meaning together. Check converted scenes with the field omitted as well as newly saved files.                                            |
-| A new map detail            | Extend [map selection](../src-tauri/src/table/share/map.rs) and its editor projection. Test both visible and hidden details in the player and scene views.                                |
-| A new live command          | Keep target selection and cancellation in the controller. Validate the screen revision and apply the operation on the host. Test a delayed reply after navigation.                        |
-| A reusable UI control       | Start in its feature. Promote it to [shared components](../src/components) when a second feature needs the same behaviour and accessibility semantics.                                    |
-| A rule used by two runtimes | Share a pure module or data file where the runtimes can load it. When Rust and the browser must implement it separately, use paired test cases with the same inputs and expected outputs. |
+| When adding a feature       | Choose this boundary                                                                                                                                                                                                                                                                            |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A new audio option          | Define its stored default, equality and playback meaning together. Check converted scenes with the field omitted as well as newly saved files.                                                                                                                                                  |
+| A new map detail            | Extend [map selection](../src-tauri/src/table/share/map.rs) and its editor projection. Test both visible and hidden details in the player and scene views.                                                                                                                                      |
+| A new live command          | Keep target selection and cancellation in the controller. Validate the screen revision and apply the operation on the host. Test a delayed reply after navigation.                                                                                                                              |
+| A reusable UI control       | Start in its feature. Promote it to [shared components](../src/components) when a second feature needs the same behaviour and accessibility semantics.                                                                                                                                          |
+| Dragging inside the page    | Use [`useListDrag`](../src/components/use-list-drag.ts) for the order of a list and [`useDragOnto`](../src/components/use-drag-onto.ts) for dropping on a surface. HTML drag and drop does nothing in the Windows app, whose window takes drops to accept files. Offer a click or keys as well. |
+| A rule used by two runtimes | Share a pure module or data file where the runtimes can load it. When Rust and the browser must implement it separately, use paired test cases with the same inputs and expected outputs.                                                                                                       |
 
 ## Review a change
 

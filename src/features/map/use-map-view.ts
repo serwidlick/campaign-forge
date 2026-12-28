@@ -8,6 +8,7 @@ import {
   usePortraitUrls,
   type AssetLoader,
 } from "@/features/images/portrait-model";
+import { drawingShape, type MapDrawing } from "./drawing-model";
 import { TERRITORY_PANE } from "./leaflet-annotations";
 import {
   fitZoom,
@@ -28,7 +29,24 @@ type Options = {
 };
 
 const GRID_PANE = "cf-grid";
+const DRAWING_PANE = "cf-drawings";
 const SVG = "http://www.w3.org/2000/svg";
+
+function drawingNode(drawing: MapDrawing) {
+  const { tag, attrs } = drawingShape(drawing);
+  const node = document.createElementNS(SVG, tag);
+  for (const [key, value] of Object.entries(attrs))
+    node.setAttribute(key, String(value));
+  // Only the GM is ever given a hidden drawing.
+  if (drawing.hidden) {
+    node.setAttribute("opacity", "0.55");
+    node.setAttribute(
+      "stroke-dasharray",
+      `${drawing.width * 2} ${drawing.width * 2}`,
+    );
+  }
+  return node;
+}
 
 // The GM, player and fog preview use the same viewport. The caller must
 // supply its own asset reader. A player view never falls back to GM files.
@@ -95,13 +113,22 @@ export function useMapView(
     const gridPane = map.createPane(GRID_PANE);
     gridPane.style.zIndex = "300";
     gridPane.style.pointerEvents = "none";
+    // What is drawn on the map is part of its picture: over the grid, under
+    // every mark and token. The editor reads clicks from the map itself.
+    const drawingPane = map.createPane(DRAWING_PANE);
+    drawingPane.style.zIndex = "320";
+    drawingPane.style.pointerEvents = "none";
     for (const layer of Object.values(layers)) layer.addTo(map);
     mapRef.current = map;
+    // A TV remote has only arrows: tell its navigation, and the hint it
+    // shows, that arrows pan this map while it has focus.
+    if (map.keyboard.enabled()) el.dataset.keyboardPan = "";
 
     const observer = new ResizeObserver(() => map.invalidateSize());
     observer.observe(el);
     return () => {
       observer.disconnect();
+      delete el.dataset.keyboardPan;
       map.remove();
       mapRef.current = null;
     };
@@ -194,6 +221,52 @@ export function useMapView(
     };
   }, [imageUrl, data.width, data.height, gridSize, gridX, gridY, gridColor]);
 
+  // ---- Drawings ---------------------------------------------------------
+  // One overlay in image pixels, stretched with the image like the grid, so
+  // a wall keeps its width in squares at any zoom. Only its shapes are
+  // replaced while the GM draws.
+  const [drawingSvg] = useState(() => {
+    const svg = document.createElementNS(SVG, "svg");
+    // Saved drawings, then the one in progress on top.
+    svg.append(
+      document.createElementNS(SVG, "g"),
+      document.createElementNS(SVG, "g"),
+    );
+    return svg;
+  });
+  useEffect(() => {
+    const map = mapRef.current;
+    const width = data.width;
+    const height = data.height;
+    if (!map || !imageUrl || !width || !height) return;
+    drawingSvg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    drawingSvg.setAttribute("preserveAspectRatio", "none");
+    const overlay = L.svgOverlay(
+      drawingSvg,
+      [
+        [0, 0],
+        [height, width],
+      ],
+      { pane: DRAWING_PANE, interactive: false },
+    ).addTo(map);
+    return () => {
+      if (mapRef.current === map) overlay.remove();
+    };
+  }, [drawingSvg, imageUrl, data.width, data.height]);
+  useEffect(() => {
+    drawingSvg.firstElementChild?.replaceChildren(
+      ...data.drawings.map(drawingNode),
+    );
+  }, [drawingSvg, data.drawings]);
+  /** Shows a drawing that is not saved yet, or none. */
+  const showDraft = useCallback(
+    (draft: MapDrawing | null) =>
+      drawingSvg.lastElementChild?.replaceChildren(
+        ...(draft ? [drawingNode(draft)] : []),
+      ),
+    [drawingSvg],
+  );
+
   // ---- Lock: the image can never leave the frame -----------------------
   // Locked, the pan limit is the image itself: when the whole image is in
   // view there is nothing to pan, and when zoomed in you can pan only as far
@@ -216,5 +289,6 @@ export function useMapView(
     applyFit,
     imageUrl,
     pinPortraits,
+    showDraft,
   };
 }

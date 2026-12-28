@@ -13,7 +13,7 @@ A local-first desktop campaign manager for tabletop game masters (world bible, m
 
 ## Layout
 
-- `src-tauri/src/storage/` — Rust storage layer. Owns all file IO. Elements are `elements/<kind>/<slug>.md` with YAML frontmatter; campaign metadata is `campaign.json`.
+- `src-tauri/src/storage/` — Rust storage layer. Owns all file IO. Elements are `elements/<kind>/<slug>.md` with YAML frontmatter; campaign metadata is `campaign.json`; saved assistant conversations are `conversations/<id>.json` (GM-only, never served to players); the party stash is `stash/party.md` (GM-only; `table/share/stash.rs` decides what players get of it).
 - `src-tauri/src/commands.rs` — Tauri commands exposed to the frontend. Thin wrappers over `storage`.
 - `src-tauri/src/table/` — hosting and joining a table over the LAN (axum server, mDNS discovery, reqwest client, sharing rules).
 - `src/lib/tauri.ts` — typed `invoke` wrappers. The only place the frontend calls Rust.
@@ -30,6 +30,10 @@ A local-first desktop campaign manager for tabletop game masters (world bible, m
 ## Conventional Commits
 
 Commit subjects follow `type: subject` and are enforced by commitlint + husky. Types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert. Scopes are allowed by commitlint but not used here: write `feat: subject`, not `feat(map): subject`. Keep subjects imperative, lower-case, no trailing full stop. CI lints every PR's commits.
+
+## Changelog
+
+`CHANGELOG.md` serves users and developers. When either would notice a change, add a line under **Unreleased** in the same pull request, as described in README.md, "Changelog entries". Write the user sections in plain words from the user's side, and put technical changes under **For developers**. Release notes are taken from this file, and `pnpm test` fails when the current version has no section.
 
 ## Git
 

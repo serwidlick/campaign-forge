@@ -481,6 +481,7 @@ async fn blanking_another_tv_interrupts_group_confirmation_immediately() {
         campaign: Default::default(),
         source_edits: Mutex::new(()),
         displays: Mutex::new(displays),
+        connecting: watch::channel(false).0,
     };
     let waiting = hub.confirm_update(sent, None, None, false);
     tokio::pin!(waiting);
@@ -494,6 +495,28 @@ async fn blanking_another_tv_interrupts_group_confirmation_immediately() {
         futures_util::poll!(&mut waiting),
         std::task::Poll::Ready(Err(error)) if error == STALE
     ));
+}
+
+/// The announcement to screens must end when nobody comes, even if the GM's
+/// window no longer asks for the status.
+#[test]
+fn waiting_for_a_screen_ends_without_another_request() {
+    let now = Instant::now();
+    let hub = ScreenHub {
+        epoch: "host".into(),
+        campaign: Default::default(),
+        source_edits: Mutex::new(()),
+        displays: Mutex::new(Displays::new(now)),
+        connecting: watch::channel(false).0,
+    };
+    let connecting = hub.connecting();
+    hub.change(|displays, now| displays.slots[0].apply(Action::Open, None, now))
+        .unwrap();
+    hub.expire();
+    assert!(*connecting.borrow());
+    hub.displays.lock().unwrap().slots[0].deadline = now;
+    hub.expire();
+    assert!(!*connecting.borrow());
 }
 
 #[test]
@@ -566,8 +589,11 @@ pub(super) fn picture_fixture() -> Presentation {
             motion_frame: false,
             geometry: share::scene::Geometry::default(),
             whole_body: false,
-            thumbnail: String::new(),
-            video_poster: None,
+            image: media::Image::Flat {
+                png: Bytes::new(),
+                thumbnail: String::new(),
+                poster: None,
+            },
             scene: serde_json::from_value(json!({
                 "version":crate::storage::scenes::LATEST_SCENE_VERSION,"order":0,"name":"GM only","canvas":[16,9],"items":[]
             }))
@@ -575,7 +601,7 @@ pub(super) fn picture_fixture() -> Presentation {
             saved: true.into(),
             digest: String::new(),
             approved_sources: String::new(),
-            png: Bytes::new(),
+            approved: Default::default(),
         })),
         source: None,
         fingerprint: String::new(),
@@ -772,6 +798,82 @@ fn a_pointer_cannot_extend_the_check_or_lease_and_expires_across_live_edits() {
     tv.set_pointer(Some([0.2, 0.1]), now);
     tv.present(&picture, false, now);
     assert_eq!(tv.pointer.json(), json!({"seq":0,"point":null}));
+}
+
+#[tokio::test]
+async fn a_save_during_a_check_only_replaces_the_picture_when_it_changed() {
+    let folder = tempfile::tempdir().unwrap();
+    let state = AppState::default();
+    state
+        .create_campaign(folder.path().to_str().unwrap().into(), "A".into(), None)
+        .unwrap();
+    let hub = ScreenHub::new(&state).unwrap();
+    let picture = picture_fixture();
+    // The TV shows a picture, and a save has reserved it.
+    let reserve = || {
+        hub.change(|screens, now| {
+            let tv = &mut screens.slots[0];
+            *tv = Session::new(now);
+            tv.phase = Phase::Connected;
+            tv.token = Some("tv".into());
+            tv.present(&picture, false, now);
+            tv.frame("tv", Some(tv.revision), now, now)?;
+            let painted = Poll {
+                ack: tv.sent,
+                dimensions: Some([1280, 720]),
+                ..Default::default()
+            };
+            assert!(tv.acknowledge("tv", &painted, now)?);
+            tv.revealing = true;
+            Ok((tv.revision, tv.lease))
+        })
+        .unwrap()
+    };
+    let answer = async |pieces: Option<&str>, save: &dyn Fn(&mut Session)| {
+        let (revision, lease) = reserve();
+        let poll = Poll {
+            ack: Some(revision),
+            pieces: pieces.map(str::to_owned),
+            ..Default::default()
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let waiting = hub.stale_picture("tv", deadline, Some(&poll));
+        let finish = async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            hub.change(|screens, _| {
+                save(&mut screens.slots[0]);
+                screens.slots[0].revealing = false;
+                screens.slots[0].changed.send_replace(());
+                Ok(())
+            })
+            .unwrap();
+        };
+        let (reply, ()) = tokio::join!(waiting, finish);
+        let reply = reply.ok().unwrap();
+        let kept = hub.change(|screens, _| Ok(screens.slots[0].lease == lease));
+        assert!(kept.unwrap(), "a race renewed the lease");
+        let status = reply.status();
+        let body = axum::body::to_bytes(reply.into_body(), 1024).await.unwrap();
+        (
+            status,
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            revision,
+        )
+    };
+    let (status, reply, revision) = answer(Some(""), &|_| ()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reply, json!({"state":"pieces","revision":revision}));
+    // An older TV starts over with the picture it may still show.
+    let (status, reply, revision) = answer(None, &|_| ()).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(reply, json!({"retryPicture":revision}));
+    // So does every TV when the save made another picture.
+    let redraw = |tv: &mut Session| {
+        tv.present(&picture, true, Instant::now());
+        tv.source_confirmed = true;
+    };
+    let (status, ..) = answer(Some(""), &redraw).await;
+    assert_eq!(status, StatusCode::CONFLICT);
 }
 
 #[test]

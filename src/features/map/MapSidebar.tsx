@@ -2,6 +2,7 @@ import { CornerLeftUp, Eye, EyeOff, Layers, Ruler, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/Button";
 import { kindById, type ElementSummary } from "@/lib/types";
+import { ArrivalForm } from "./ArrivalForm";
 import {
   GRID_COLORS,
   MIN_GRID_SIZE,
@@ -133,6 +134,7 @@ export function RoutesList({
 }
 
 export function RouteEditor({
+  map,
   route,
   scale,
   travel,
@@ -140,6 +142,7 @@ export function RouteEditor({
   onDelete,
   onMeasure,
 }: {
+  map: ElementSummary;
   route: MapRoute;
   scale: MapScale | null;
   travel: TravelSettings;
@@ -224,6 +227,14 @@ export function RouteEditor({
       >
         <Trash2 size={14} />
       </Button>
+      {distance !== null && travel.paces.length > 0 && (
+        <ArrivalForm
+          map={map}
+          route={route.name}
+          distance={distance}
+          paces={travel.paces}
+        />
+      )}
     </div>
   );
 }

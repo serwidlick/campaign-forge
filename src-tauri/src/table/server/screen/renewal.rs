@@ -20,10 +20,12 @@ struct Copy {
     item: Presentation,
     direct: bool,
     map_link: bool,
+    // A combatant's page. Only its portrait and name are on the screen.
+    token_page: bool,
 }
 impl Copy {
     fn current(&self, session: &Session) -> bool {
-        session.revealing && session.revision == self.revision && session.token == self.token
+        session.revealing && session.edition() == self.revision && session.token == self.token
     }
 }
 
@@ -102,7 +104,8 @@ impl Redraw {
         if saved.meta.kind == "encounter" {
             show.reset_encounter(&saved.meta.id);
         }
-        let (mut picture, _, proof) = Picture::after_source_edit(state, &old.scene, &show).ok()?;
+        let (mut picture, _, proof) =
+            Picture::after_source_edit(state, &old.scene, old, &show).ok()?;
         // A pin or turn update must not approve a new handout label,
         // event countdown or battle grid in another layer of the scene.
         if old.geometry.reviewed != picture.geometry.reviewed
@@ -116,7 +119,9 @@ impl Redraw {
             picture.approved_sources.clone_from(&old.approved_sources);
         }
         // Substitute only the exact revision we saved. An unrelated change
-        // to the previously approved sources requires another preview.
+        // to the previously approved sources requires another preview. Keep
+        // this between drawing and `valid`: read any earlier, it could miss a
+        // file that changed just before it was drawn.
         if !share::scene::prior_to_source_edit(
             state,
             &old.scene,
@@ -128,15 +133,17 @@ impl Redraw {
         }
         let turn_changed = public_turn_changed(&picture, previous, saved)
             && (old.show == picture.show || old.active_turn != picture.active_turn);
-        // Moving a token repaints this encounter without starting a turn.
-        // If a public turn disappears, still discard its queued announcement.
-        let battle_redraw = saved.meta.kind == "encounter"
-            && old.active_turn == picture.active_turn
-            && picture.scene.items.iter().any(|item| {
-                !item.hidden
-                    && item.kind == "battle"
-                    && item.source_id.as_ref() == Some(&saved.meta.id)
-            });
+        // Moving a token repaints this encounter without starting a turn, and
+        // so does a new portrait on one. If a public turn disappears, still
+        // discard its queued announcement.
+        let battle_redraw = old.active_turn == picture.active_turn
+            && (old.geometry.shows_token(&saved.meta.id)
+                || (saved.meta.kind == "encounter"
+                    && picture.scene.items.iter().any(|item| {
+                        !item.hidden
+                            && item.kind == "battle"
+                            && item.source_id.as_ref() == Some(&saved.meta.id)
+                    })));
         Some(Self {
             picture: Arc::new(picture),
             proof,
@@ -166,7 +173,7 @@ impl PendingPaint {
         if !screen.can_redraw()
             || screen.background
             || screen.revision != self.revision
-            || screen.ack == Some(self.revision)
+            || (screen.ack == Some(self.revision) && !screen.awaits_change())
         {
             return None;
         }
@@ -174,7 +181,7 @@ impl PendingPaint {
         // let a slow decoder finish within the receiver's 7s request limit.
         // A late poll or retry must not restart the budget for this save.
         let request = Duration::from_secs(7);
-        let budget = if screen.sent == Some(self.revision) {
+        let budget = if screen.sent == Some(self.revision) && !screen.awaits_change() {
             request
         } else {
             Duration::from_secs(1)
@@ -280,17 +287,19 @@ impl<'a> Renewal<'a> {
                 let map_link = key
                     .as_ref()
                     .is_some_and(|id| picture.geometry.map_links.contains(id));
-                if !direct && !map_link {
+                let token_page = source.is_some_and(|id| picture.geometry.shows_token(id));
+                if !direct && !map_link && !token_page {
                     continue;
                 }
                 debug_assert!(!s.revealing);
                 copies.push(Copy {
                     slot,
-                    revision: s.revision,
+                    revision: s.edition(),
                     token: s.token.clone(),
                     item: item.clone(),
                     direct,
                     map_link,
+                    token_page,
                 });
             }
             for copy in &copies {
@@ -309,7 +318,13 @@ impl<'a> Renewal<'a> {
     // A page may be selected directly on one TV and supply an indirect
     // map detail on another. Release unaffected copies, including any
     // paint in flight, before attempting a redraw.
-    fn retain_changed(&mut self, change: SourceChange, access_changed: bool, unreviewed_pin: bool) {
+    fn retain_changed(
+        &mut self,
+        change: SourceChange,
+        access_changed: bool,
+        unreviewed_pin: bool,
+        looks_changed: bool,
+    ) {
         let _ = self.hub.change(|displays, _| {
             self.copies.retain(|copy| {
                 let screen = &mut displays.slots[copy.slot];
@@ -326,6 +341,7 @@ impl<'a> Renewal<'a> {
                 }
                 if (copy.direct && change != SourceChange::Unchanged)
                     || (copy.map_link && access_changed)
+                    || (copy.token_page && looks_changed)
                 {
                     return true;
                 }
@@ -354,7 +370,8 @@ impl<'a> Renewal<'a> {
             && change != SourceChange::Unchanged
             && (access_changed || previous.meta.name != saved.meta.name)
             && share::scene::map_link_visible(state, &saved.meta);
-        self.retain_changed(change, access_changed, unreviewed_pin);
+        let looks_changed = share::scene::looks_differ(&previous.meta, &saved.meta);
+        self.retain_changed(change, access_changed, unreviewed_pin, looks_changed);
         if self.copies.is_empty() {
             return Vec::new();
         }
@@ -374,7 +391,7 @@ impl<'a> Renewal<'a> {
             let mut show = old.show.clone();
             show.reset_day();
             let (mut picture, _, proof) =
-                Picture::after_source_edit(state, &old.scene, &show).ok()?;
+                Picture::after_source_edit(state, &old.scene, old, &show).ok()?;
             if old.geometry.reviewed != picture.geometry.reviewed
                 || !share::scene::prior_to_calendar_edit(
                     state, &old.scene, previous, saved, original,
@@ -470,6 +487,8 @@ impl<'a> Renewal<'a> {
             caller,
             copy.item.owner.as_ref(),
         )?;
+        let mut packed = self.hub.pack_pieces(picture);
+        let fresh = packed.get_mut(copy.slot).and_then(Option::take);
         self.hub.change(|displays, now| {
             let session = &mut displays.slots[copy.slot];
             if displays.stopped
@@ -494,16 +513,25 @@ impl<'a> Renewal<'a> {
                 Ok(None)
             } else {
                 let deadline = session.render_due;
-                session.present_frame(&item, false, *keep_visuals, now);
-                session.source_confirmed = true;
+                let update = Update {
+                    fresh: fresh.as_ref(),
+                    live: false,
+                    keep_visuals: *keep_visuals,
+                    confirm: true,
+                };
+                let route = session.update_picture(&item, &update, now);
+                if route == Route::Whole {
+                    session.source_confirmed = true;
+                    // A burst of edits must never extend the paint deadline.
+                    if deadline.is_some() {
+                        session.render_due = deadline;
+                    }
+                }
                 if *turn_changed {
                     session.trigger_turn(cue_at);
                 }
-                // A burst of edits must never extend the paint deadline.
-                if deadline.is_some() {
-                    session.render_due = deadline;
-                }
-                Ok(Some(PendingPaint {
+                // With new pieces alone there is no paint to wait for.
+                Ok((route != Route::Pieces).then_some(PendingPaint {
                     slot: copy.slot,
                     revision: session.revision,
                 }))
@@ -520,7 +548,10 @@ impl Drop for Renewal<'_> {
                 if !copy.current(s) {
                     continue;
                 }
-                if self.committed {
+                // A portrait that could not be redrawn is checked by the next
+                // poll like any other source. Most saves of a character do
+                // not touch it, and must not take a fight off the TV.
+                if self.committed && (copy.direct || copy.map_link) {
                     s.fail();
                 } else {
                     s.revealing = false;

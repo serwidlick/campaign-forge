@@ -43,7 +43,9 @@ pub fn search(
     for path in index.values() {
         let element = match elements::read(root, path) {
             Ok(e) => e,
-            Err(StorageError::InvalidFrontmatter { .. }) => continue,
+            // A page that went missing or unreadable since the last scan
+            // must not fail the whole search. The next scan reports it.
+            Err(StorageError::InvalidFrontmatter { .. } | StorageError::Io { .. }) => continue,
             Err(other) => return Err(other),
         };
         let meta = &element.meta;
@@ -78,9 +80,13 @@ pub fn search(
 /// Excerpt around the first match in `body`, or the start of the body if the
 /// needle does not occur there. Always cut on character boundaries.
 fn excerpt(body: &str, body_lower: &str, needle: &str) -> String {
-    let at = body_lower.find(needle).unwrap_or(0);
+    excerpt_around(body, body_lower.find(needle).unwrap_or(0), needle.len())
+}
+
+/// The text on either side of the `len` bytes at `at`, on one line.
+pub(crate) fn excerpt_around(body: &str, at: usize, len: usize) -> String {
     let start = floor_char_boundary(body, at.saturating_sub(SNIPPET_RADIUS));
-    let end = ceil_char_boundary(body, (at + needle.len() + SNIPPET_RADIUS).min(body.len()));
+    let end = ceil_char_boundary(body, (at + len + SNIPPET_RADIUS).min(body.len()));
     let mut out = String::new();
     if start > 0 {
         out.push('…');
