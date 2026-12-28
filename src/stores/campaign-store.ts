@@ -248,6 +248,14 @@ interface CampaignState {
   changeElementKind: (id: string, kind: string) => Promise<void>;
   /** Re-read an element from disk after an external change. */
   reloadElement: (id: string, background?: boolean) => Promise<void>;
+  /**
+   * Run a write to a page's file that does not come from its editor: the
+   * assistant's, or an import's. What the GM typed is saved first, the write
+   * takes its turn in the page's queue, and an open copy then shows the
+   * result. Text typed meanwhile is kept, and its save raises the conflict.
+   * Read the page inside `write`, never before.
+   */
+  writeOutsideEditor: <T>(id: string, write: () => Promise<T>) => Promise<T>;
   /** An editor has typed changes it has not handed to `saveElement` yet. */
   setEditing: (id: string, editing: boolean) => void;
   /** React to files changed outside this window (the folder watcher). */
@@ -431,13 +439,17 @@ function sameText(
   );
 }
 
-function busyWith(id: string): boolean {
+/** Whether a panel holds changes to the page that the store has not seen. */
+function drafting(id: string): boolean {
   return (
     editing.has(id) ||
-    saveChains.has(id) ||
     fogDrafts.has(id) ||
     [...formDrafts.values()].includes(id)
   );
+}
+
+function busyWith(id: string): boolean {
+  return drafting(id) || saveChains.has(id);
 }
 
 /** Resolve the latest optimistic copy, including a previous edit in this event. */
@@ -2174,6 +2186,49 @@ export const useCampaignStore = create<CampaignState>((set, get) => {
       } finally {
         if (backgroundReads.get(id) === request) backgroundReads.delete(id);
       }
+    },
+
+    async writeOutsideEditor<T>(id: string, write: () => Promise<T>) {
+      const activeSession = session;
+      await flushOpenEditors();
+      let outcome: { value: T } | { error: unknown } | undefined;
+      await queueWrite(id, async () => {
+        // Keep the autosave queue usable: nothing may be thrown in here.
+        try {
+          if (get().conflicts[id] || failedWrites.has(id))
+            throw new Error(
+              "This page has changes that are not saved. Open it and finish saving them first.",
+            );
+          const before = shown(id);
+          try {
+            outcome = { value: await write() };
+          } catch (error) {
+            outcome = { error };
+          }
+          // Show the result, unless the GM went on typing: that text stays,
+          // and its save meets the version check.
+          const untouched = () => {
+            for (const flush of editorFlushes) flush();
+            return (
+              activeSession === session && shown(id) === before && !drafting(id)
+            );
+          };
+          if (!before || !untouched()) return;
+          const latest = await storage.readElement(id);
+          if (latest.version && latest.version === before.version) return;
+          if (!untouched()) return;
+          set((s) => ({
+            selected: s.selected?.id === id ? latest : s.selected,
+            loaded: s.loaded[id] ? { ...s.loaded, [id]: latest } : s.loaded,
+            revisions: { ...s.revisions, [id]: (s.revisions[id] ?? 0) + 1 },
+          }));
+        } catch (error) {
+          outcome ??= { error };
+        }
+      });
+      if (!outcome) throw new Error("The page could not be written.");
+      if ("error" in outcome) throw outcome.error;
+      return outcome.value;
     },
 
     setEditing(id, on) {

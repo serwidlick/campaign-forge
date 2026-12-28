@@ -136,13 +136,14 @@ src/features/scenes/
   model/             Pure transformations, equality and geometry
 ```
 
-| When adding a feature       | Choose this boundary                                                                                                                                                                      |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A new audio option          | Define its stored default, equality and playback meaning together. Check converted scenes with the field omitted as well as newly saved files.                                            |
-| A new map detail            | Extend [map selection](../src-tauri/src/table/share/map.rs) and its editor projection. Test both visible and hidden details in the player and scene views.                                |
-| A new live command          | Keep target selection and cancellation in the controller. Validate the screen revision and apply the operation on the host. Test a delayed reply after navigation.                        |
-| A reusable UI control       | Start in its feature. Promote it to [shared components](../src/components) when a second feature needs the same behaviour and accessibility semantics.                                    |
-| A rule used by two runtimes | Share a pure module or data file where the runtimes can load it. When Rust and the browser must implement it separately, use paired test cases with the same inputs and expected outputs. |
+| When adding a feature       | Choose this boundary                                                                                                                                                                                                                                                                            |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A new audio option          | Define its stored default, equality and playback meaning together. Check converted scenes with the field omitted as well as newly saved files.                                                                                                                                                  |
+| A new map detail            | Extend [map selection](../src-tauri/src/table/share/map.rs) and its editor projection. Test both visible and hidden details in the player and scene views.                                                                                                                                      |
+| A new live command          | Keep target selection and cancellation in the controller. Validate the screen revision and apply the operation on the host. Test a delayed reply after navigation.                                                                                                                              |
+| A reusable UI control       | Start in its feature. Promote it to [shared components](../src/components) when a second feature needs the same behaviour and accessibility semantics.                                                                                                                                          |
+| Dragging inside the page    | Use [`useListDrag`](../src/components/use-list-drag.ts) for the order of a list and [`useDragOnto`](../src/components/use-drag-onto.ts) for dropping on a surface. HTML drag and drop does nothing in the Windows app, whose window takes drops to accept files. Offer a click or keys as well. |
+| A rule used by two runtimes | Share a pure module or data file where the runtimes can load it. When Rust and the browser must implement it separately, use paired test cases with the same inputs and expected outputs.                                                                                                       |
 
 ## Review a change
 
