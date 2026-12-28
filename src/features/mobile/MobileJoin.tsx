@@ -17,7 +17,7 @@ import type { DeviceIdentity, FoundTable } from "@/lib/types";
 import { useTableStore } from "@/stores/table-store";
 
 import { codeAsked, rememberCodeAsked } from "./code-asked";
-import { Sheet } from "./Sheet";
+import { firstField, Sheet } from "./Sheet";
 import { FIELD, ICON_BUTTON, PRIMARY, QUIET } from "./styles";
 import { ThemeSheet } from "./ThemeSheet";
 import { usePhoneLook } from "./use-phone-look";
@@ -230,6 +230,8 @@ function JoinSheet({
   const [address, setAddress] = useState("");
   const [name, setName] = useState(rememberedName);
   const [code, setCode] = useState("");
+  // What the player still has to give, as the sheet opens.
+  const [first] = useState(() => (!room ? "address" : name ? "code" : "name"));
   const [device, setDevice] = useState<DeviceIdentity | null>(null);
   useEffect(() => {
     deviceIdentity()
@@ -272,7 +274,7 @@ function JoinSheet({
             <label className={label}>
               The GM’s address
               <input
-                autoFocus
+                ref={firstField}
                 value={address}
                 onChange={(event) => setAddress(event.target.value)}
                 placeholder="192.168.1.20:51234"
@@ -287,7 +289,7 @@ function JoinSheet({
           <label className={label}>
             Your name
             <input
-              autoFocus={room !== null && !name}
+              ref={first === "name" ? firstField : undefined}
               value={name}
               onChange={(event) => setName(event.target.value)}
               placeholder="As the GM knows you"
@@ -298,7 +300,7 @@ function JoinSheet({
           <label className={label}>
             Code from the GM
             <input
-              autoFocus={room !== null && name !== ""}
+              ref={first === "code" ? firstField : undefined}
               value={code}
               onChange={(event) =>
                 setCode(

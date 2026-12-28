@@ -8,7 +8,7 @@ import { errorMessage } from "@/lib/tauri";
 import type { ElementSummary } from "@/lib/types";
 
 import { usePhoneApp } from "./phone";
-import { Sheet } from "./Sheet";
+import { firstField, Sheet } from "./Sheet";
 import { FIELD, PRIMARY, SECTION } from "./styles";
 import { TabHeader } from "./ui";
 
@@ -167,7 +167,7 @@ function NewNote({ onClose }: { onClose: () => void }) {
           <label className="block pt-1 text-[15px] text-ink-200">
             What is it about?
             <input
-              autoFocus
+              ref={firstField}
               value={name}
               onChange={(event) => setName(event.target.value)}
               className={`${FIELD} mt-1.5 h-[60px] text-lg`}

@@ -158,7 +158,17 @@ try {
   // Android's Back closes what lies on top, never the app.
   assert.equal(await back(), "handled");
   await heading("Join The Ashen Reach").waitFor({ state: "detached" });
+  // A sheet opens on what is still missing, not on its Close button.
+  const opensOn = async (label) => {
+    const field = await tab.getByLabel(label).elementHandle();
+    await eventually((el) => el === document.activeElement, field);
+  };
+  await button("Type the GM’s address").click();
+  await opensOn("The GM’s address");
+  assert.equal(await back(), "handled");
+  await heading("Join a table").waitFor({ state: "detached" });
   await button(/The Ashen Reach/).click();
+  await opensOn("Your name");
   await tab.getByLabel("Your name").fill("Priya");
   // With the keyboard up, the button to press is still there to press.
   const keyboard = async (up) => {
@@ -319,6 +329,7 @@ try {
 
   await go("Notes");
   await button("New note").click();
+  await opensOn("What is it about?");
   await tab.getByLabel("What is it about?").fill("The ferry");
   await button("Start writing").click();
   const words = tab.getByPlaceholder("Write what you want to remember");
@@ -622,6 +633,7 @@ try {
   await leaveTable();
   await button(/Salt and Silver/).click();
   await heading("Join Salt and Silver").waitFor();
+  await opensOn("Code from the GM");
   assert.equal(await tab.getByLabel("Your name").inputValue(), "Priya");
   await button("Skip the code and sit down").click();
   await heading("The party").waitFor();
