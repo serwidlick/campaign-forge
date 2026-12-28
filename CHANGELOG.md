@@ -66,8 +66,10 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - Text you had just typed on an open page is no longer replaced when the assistant or a book import changes that page. Your text is saved first, and the page then shows both.
 - A player's open note or character sheet no longer closes, taking unsaved typing with it, when the app loses the GM.
 - The table no longer offers the address of a network adapter that is down.
+- A picture in an assistant reply, or in a page a player reads in the app, is shown as its description and is no longer fetched from the internet, where its address could give away what you wrote. The app now loads pictures only from the campaign and the table.
 - The Android player app is now built to work on devices that use 16 KB memory pages.
 - A film or soundtrack no longer gets stuck when a TV, or the preview in **Now playing**, joins it at an unlucky moment.
+- On the desktop app, saying no now stops the action when you are asked about removing every drawing from a map, replacing the image of a map with fog, importing or preparing very large media, downloading from YouTube, or cancelling a media task before you close. Before, the action went ahead without waiting for your answer.
 - The phone page in a browser shows the turn order of a shared encounter. Without a battle map it showed only the title and any text.
 
 ### For developers
@@ -82,6 +84,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - Plugins are registered in Rust, and each campaign's choices are saved in `campaign.json` (#132, #134).
 - A write to a page from outside its editor goes through `writeOutsideEditor` in the campaign store: it saves the editor’s draft, takes its turn in the page’s write queue and refreshes an open copy. `addGmText` in `features/bible/gm-text.ts` places text outside the players’ section (#198).
 - One list decides which files an import may write (#172), and one helper retries settings that another GM changed first (#171).
+- The desktop content security policy no longer allows `https:` in `img-src`, and the Markdown renderers for assistant replies and the player reader map `img` to `imageAsText` in `src/lib/markdown-image.tsx`. A feature that needs a remote picture should fetch it in Rust or allow its one host.
 - The website is written in `site-src/` and built into `site/` with `pnpm site:build` (#130).
 - The macOS check in CI runs on Intel runners (#145).
 - Release pages, the app's **What’s new** window and the notes in `latest.json` all come from this file.
