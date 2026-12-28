@@ -27,7 +27,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 ### For developers
 
 - A picture with a battle map or a turn order is split into a still picture and small sprites. A display that says it can draw them gets a turn or a move as positions in its next poll, under the same picture revision. See [Changing what players see](https://github.com/serwidlick/campaign-forge/blob/development/docs/architecture.md#changing-what-players-see).
-- `GET /api/table` gives the players and the calendar only to a request with a session token, and a guest name shaped like an ID is refused at the join. `Viewer::is` in `table/share.rs` is the one check that a note, a sheet or a stash claim is the caller’s.
+- `GET /api/table` gives the players and the calendar only to a request with a session token, and a guest name shaped like an ID is refused at the join. `Viewer::is` in `table/share.rs` is the one check that a note, a sheet or a stash claim is the caller’s (#206).
 
 ## 0.8.0
 
