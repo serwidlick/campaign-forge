@@ -269,6 +269,18 @@ export function openStream(window, track, request, fail) {
         next = current;
       }
       pump();
+      // The decoder may still wait for a group that the clock has passed.
+      // That group is never requested again, so its seek cannot finish.
+      if (!player.seeking) return false;
+      const waits = fragmentAt(times, player.currentTime * 1000);
+      return (
+        waits < current &&
+        !retained(
+          buffer?.buffered ?? { length: 0 },
+          times[waits - 1],
+          times[waits],
+        )
+      );
     },
     close() {
       freeze();

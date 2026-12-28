@@ -25,6 +25,14 @@ export default tseslint.config(
         "warn",
         { allowConstantExport: true },
       ],
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "JSXAttribute[name.name='onDragStart']",
+          message:
+            "HTML drag and drop does nothing in the Windows app. Use useListDrag or useDragOnto from src/components.",
+        },
+      ],
       "@typescript-eslint/consistent-type-imports": "error",
       "@typescript-eslint/no-unused-vars": [
         "error",

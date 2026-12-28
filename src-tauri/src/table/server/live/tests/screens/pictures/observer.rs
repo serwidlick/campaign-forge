@@ -67,7 +67,9 @@ async fn watch_screen_does_not_confirm_paint_and_rejects_stale_assets() {
     let mut after = address.clone();
     after["version"] = first["version"].clone();
     let (shown, confirmed) = tokio::join!(paint(&table, 1, &tv), watch(after));
-    assert_eq!(shown["frame"], first["output"]["frame"]);
+    // A monitor that cannot draw pieces sees each of them as a new picture.
+    let frame = first["output"]["frame"].as_str().unwrap();
+    assert!(frame.starts_with(shown["frame"].as_str().unwrap()));
     assert_eq!(confirmed["confirmed"], true);
     assert_eq!(confirmed["lastPaint"]["revision"], shown["revision"]);
     assert!(confirmed["version"].as_u64() > first["version"].as_u64());
@@ -83,7 +85,7 @@ async fn watch_screen_does_not_confirm_paint_and_rejects_stale_assets() {
     .unwrap();
     let mark = watch(address.clone()).await;
     assert_eq!(mark["output"]["pointer"]["point"], json!([0.27, 0.81]));
-    assert_eq!(mark["output"]["frame"], shown["frame"]);
+    assert_eq!(mark["output"]["frame"], first["output"]["frame"]);
     assert!(mark["version"].as_u64() > confirmed["version"].as_u64());
     assert!(!mark.to_string().contains(png.as_str()));
 
