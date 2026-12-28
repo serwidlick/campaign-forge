@@ -152,8 +152,36 @@ async function moveMap(page, frame, pages) {
     await page.mouse.move(x + width * 0.9, y + height / 2);
     await page.mouse.down();
     await page.mouse.move(x + width * 0.1, y + height / 2, { steps: 6 });
+    // From now on every frame shows where the map was let go.
+    await page.evaluate(() => {
+      const { contentDocument: view } = document.querySelector(
+        "[data-screen-monitor] iframe",
+      );
+      const context = document
+        .createElement("canvas")
+        .getContext("2d", { willReadFrequently: true });
+      window.jumps = [];
+      window.watched = 0;
+      const look = () => {
+        window.watching = requestAnimationFrame(look);
+        if (view.querySelector("[data-local-map]")) return;
+        const image = view.querySelector("#picture > *");
+        const { naturalWidth, naturalHeight } = image;
+        context.drawImage(image, -naturalWidth / 2, -naturalHeight / 2);
+        const [red, , blue] = context.getImageData(0, 0, 1, 1).data;
+        window.watched++;
+        if (red > blue) window.jumps.push(Math.round(performance.now()));
+      };
+      look();
+    });
     await page.mouse.up();
   });
+  const { jumps, watched } = await page.evaluate(() => {
+    cancelAnimationFrame(window.watching);
+    return { jumps: window.jumps, watched: window.watched };
+  });
+  assert.deepEqual(jumps, [], "The map jumped back after the drag");
+  assert.ok(watched > 0, "The finished picture never took over");
   for (const display of [...pages, frame]) {
     const until = performance.now() + 5000;
     while (String(await colour(display)) !== "0,0,255")

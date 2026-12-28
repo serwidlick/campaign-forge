@@ -832,6 +832,10 @@ export function createDisplay(window, post, allowed, observer, readImage) {
     get pieces() {
       if (usesPieces) return stages.get(visibleImage)?.tag ?? "";
     },
+    /** The name of the still picture under them, as the host gave it. */
+    get base() {
+      return stages.get(visibleImage)?.base;
+    },
     /** The number of the still picture under them. */
     get still() {
       if (usesPieces) return stages.get(visibleImage)?.still ?? 0;
