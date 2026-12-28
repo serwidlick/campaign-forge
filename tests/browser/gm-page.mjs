@@ -73,8 +73,9 @@ const seated = async (page) => {
 async function inBrowser(browser) {
   const { context, page, errors } = await open(browser);
   // The table: who is seated, and whether this browser is a GM's.
-  const table = { gm: true, seats: new Set(), joins: 0 };
+  const table = { gm: true, up: true, seats: new Set(), joins: 0 };
   await page.route(origin + "/api/**", (route) => {
+    if (!table.up) return route.abort();
     const request = route.request();
     const { pathname } = new URL(request.url());
     const refuse = (status, error) =>
@@ -143,6 +144,15 @@ async function inBrowser(browser) {
   await seated(page);
   assert.equal(table.joins, 1, "a reload keeps the seat");
   assert.equal((await stored()).token, "seat-1");
+
+  // Opened while the host is out of reach: the seat is kept, and the
+  // campaign loads once the host answers.
+  table.up = false;
+  await page.reload();
+  await page.getByText(/^Lost the hosting machine/).waitFor();
+  table.up = true;
+  await seated(page);
+  assert.equal(table.joins, 1, "a lost connection keeps the seat");
 
   // The host was restarted and knows nobody: the page sits down again.
   table.seats.clear();
