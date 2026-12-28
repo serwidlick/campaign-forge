@@ -7,7 +7,8 @@ import { setRemoteGm, table } from "@/lib/tauri";
 import { useCampaignStore } from "@/stores/campaign-store";
 
 setRemoteGm(true);
-void useCampaignStore.getState().refreshElements();
+// The GM's own copy of a map needs the open campaign, as in the app.
+void useCampaignStore.getState().restore();
 const controller = createScreenController(table.screen, async () => true);
 createRoot(document.getElementById("board")).render(
   <NowPlaying controller={controller} />,

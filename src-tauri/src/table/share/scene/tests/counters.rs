@@ -30,7 +30,7 @@ fn counters_bind_public_output_and_an_edit_reuses_only_external_dependencies() {
         edited["items"][0][key] = payload;
         let edited: Scene = serde_json::from_value(edited).unwrap();
         let next = render(&state, &edited).unwrap();
-        assert_ne!(old.png, next.png);
+        assert_ne!(old.png(), next.png());
         assert_ne!(old.fingerprint, next.fingerprint);
         assert_eq!(
             check_scene(&state, &edited).unwrap()["layouts"][0]["displayText"],
@@ -95,7 +95,7 @@ fn date_uses_the_selected_event_independently_of_player_access() {
         })
         .unwrap();
     assert_eq!(fingerprint(&state, &scene).unwrap(), before.fingerprint);
-    assert!(render(&state, &scene).unwrap().png == before.png);
+    assert!(render(&state, &scene).unwrap().png() == before.png());
     scene.items[0].source_id = Some("deleted".into());
     assert!(render(&state, &scene).is_err());
 }
@@ -144,8 +144,8 @@ fn automatic_alignment_survives_border_and_text_changes() {
         let mut explicit = scene.clone();
         explicit.items[0].style.as_mut().unwrap().align = expected.into();
         assert_eq!(
-            render(&state, &scene).unwrap().png,
-            render(&state, &explicit).unwrap().png
+            render(&state, &scene).unwrap().png(),
+            render(&state, &explicit).unwrap().png()
         );
     }
 }
