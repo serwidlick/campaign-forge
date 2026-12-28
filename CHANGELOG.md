@@ -18,6 +18,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 - **Scenes** says how many tokens on a battle map are blank, and why.
 - **Turns and token moves appear on a TV almost at once**, and tokens slide to their new square. Pressing **Next turn** several times no longer leaves the TV catching up. Update the installed TV apps, and reload a TV that uses the browser page. Older ones still work, at the old speed.
 - **Dragging or zooming a map from Now playing moves it on the TV as you go**, instead of a few times a second. The part that comes into view can look soft for a moment and turns sharp when you stop. This needs the same TV update. The preview stays where you let go.
+- **Counters, dice, dates and text change on a TV almost at once too**, and so does anything you show, hide or edit in a running scene. The preview in **Now playing** keeps up as well. This needs the same TV update.
 - Battle maps with portraits update faster on a TV when the campaign has many imported pictures, films or sounds.
 - Campaigns with many pages open faster.
 
@@ -32,8 +33,9 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 - `GET /api/table` has two new optional fields, `run` and `table`. `GET /api/host-proof` returns them signed by a new host key, kept beside the device key. `JoinRequest` takes `rejoin`.
 - While hosting, the app keeps `table-session.json` in its data directory. It is deleted when hosting stops or the app quits.
+- Every change to a running scene goes through `Session::update_picture`, which sends a display the difference between two pictures instead of a new one. A new kind of layer gets this without code of its own, and a test fails until it has an example. See [Changing a picture that a TV shows](https://github.com/serwidlick/campaign-forge/blob/development/docs/architecture.md#changing-a-picture-that-a-tv-shows).
 - A map that is dragged or zoomed live is sent to a display as a shift and the parts that are new, worked out against the picture that display confirmed. Maps are drawn on whole pixels, with a dedicated scaling routine on several threads. Loops over every pixel live in the small `src-tauri/pixels` crate, so `pnpm tauri:dev` and the tests optimize them.
-- A picture with a map or a turn order is split into a still picture and small sprites. A display that says it can draw them gets a turn or a move as positions in its next poll, under the same picture revision. See [Changing what players see](https://github.com/serwidlick/campaign-forge/blob/development/docs/architecture.md#changing-what-players-see).
+- A picture with a map or a turn order is split into a still picture and small sprites. A display that says it can draw them gets a turn or a move as positions in its next poll, under the same picture revision.
 
 ## 0.8.0
 

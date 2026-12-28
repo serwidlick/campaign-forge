@@ -1143,7 +1143,9 @@ function piecesMonitor({ supported = true, read, localCamera } = {}) {
     localCamera,
     async read(asset, _signal, revision) {
       reads.push({ ...asset, revision });
-      const layout = await read(revision, reads.length);
+      const layout = await read(revision, reads.length, asset);
+      if (layout?.still)
+        return new TextEncoder().encode(JSON.stringify(layout));
       const bytes = await pictureOfPieces(layout).arrayBuffer();
       return new Uint8Array(bytes);
     },
@@ -1338,6 +1340,57 @@ test("a monitor keeps the GM's own map until it has the picture of a drag", asyn
   await view.turn(9, nextTag, [[7, 90, 10, 1]], 9, { base: "map-8" });
   assert.equal(view.state(), "ready");
   assert.equal(view.reads.length, 2);
+  view.monitor.dispose();
+});
+
+test("a monitor gets only what changed in the picture it shows", async () => {
+  let refuse = false;
+  const view = piecesMonitor({
+    async read(revision, _count, { from }) {
+      const next = {
+        tag: "tag-" + revision,
+        base: "map-" + revision,
+        items: [[7, 80 + revision, 10, 1]],
+      };
+      if (!from) return { ...pieceLayout, ...next };
+      // A piece that this monitor does not have.
+      if (refuse) next.items = [[8, 0, 0, 1]];
+      return { ...next, still: { shift: [], patches: [] } };
+    },
+  });
+  const step = (revision) =>
+    view.turn(
+      revision,
+      "tag-" + revision,
+      [[7, 80 + revision, 10, 1]],
+      revision,
+      {
+        base: "map-" + revision,
+      },
+    );
+  await step(4);
+  const image = view.tv.picture.children[0];
+  await step(5);
+  await step(6);
+  assert.deepEqual(
+    view.reads.map((asset) => asset.from),
+    [undefined, "map-4", "map-5"],
+  );
+  assert.equal(view.tv.picture.children[0], image);
+  assert.equal(view.state(), "ready");
+  // Without a piece it needs, it reads the whole picture instead.
+  refuse = true;
+  await step(7);
+  assert.deepEqual(
+    view.reads.slice(3).map((asset) => asset.from),
+    ["map-6", undefined],
+  );
+  assert.equal(view.state(), "ready");
+  assert.equal(view.tv.picture.hidden, false);
+  refuse = false;
+  await step(8);
+  assert.equal(view.reads.at(-1).from, "map-7");
+  assert.equal(view.state(), "ready");
   view.monitor.dispose();
 });
 

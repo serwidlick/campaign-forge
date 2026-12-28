@@ -787,7 +787,7 @@ async fn poll<R: tauri::Runtime>(
                         screen.send_whole(revision, now);
                         return Ok(None);
                     };
-                    Ok(screen.send_change(&req, changed))
+                    Ok(screen.send_change(&req, changed, now))
                 })
                 .map_err(unauthorized)?
         }

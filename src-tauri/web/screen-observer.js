@@ -1,5 +1,8 @@
 import { createDisplay } from "./screen-display.js";
 
+// How a change to a picture starts. It is JSON, and a picture never is.
+const BRACE = "{".charCodeAt(0);
+
 // A controller or draft supplies snapshots directly. No pairing, TV session,
 // transport votes or acknowledgements are created by this adapter.
 export function observeDisplay(
@@ -196,10 +199,15 @@ export function observeDisplay(
     void pieces(attempt);
   }
   async function load(attempt, request, url) {
+    // The picture on show can be enough to make the next one from.
+    const from =
+      !url && attempt.ready && !attempt.whole ? display.base : undefined;
     const [imageBytes, revision] = url
       ? [png(url), output.revision]
-      : await readPicture(attempt, request);
+      : await readPicture(attempt, from ? { ...request, from } : request);
     if (attempt.signal.aborted) return;
+    if (from && new Uint8Array(imageBytes)[0] === BRACE)
+      return change(attempt, request, imageBytes, revision);
     const image = await display.decode(
       new Blob([imageBytes], { type: "image/png" }),
     );
@@ -214,6 +222,24 @@ export function observeDisplay(
     endRedraw();
     display.paint(image, frame, paintedRevision);
     attempt.ready = true;
+    attempt.whole = false;
+    approve(revision);
+    overlays();
+    report();
+  }
+  // The host sent only what changed. Number it as it does for a TV.
+  async function change(attempt, request, bytes, revision) {
+    if (monitor?.revision > output.revision) return;
+    const next = JSON.parse(new TextDecoder().decode(bytes));
+    const from = display.still;
+    next.still = { ...next.still, from, to: from + 1 };
+    if (!(await display.receivePieces(next))) {
+      if (attempt.signal.aborted) return;
+      attempt.whole = true;
+      return load(attempt, request);
+    }
+    if (attempt.signal.aborted) return;
+    endRedraw();
     approve(revision);
     overlays();
     report();

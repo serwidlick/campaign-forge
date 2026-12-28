@@ -356,13 +356,12 @@ impl Builder {
         }
     }
 
-    pub(super) fn finished_key(&self) -> Option<[u8; 32]> {
-        self.reusable.then(|| self.key.clone().finalize().into())
+    pub(super) fn has_pieces(&self) -> bool {
+        !self.parts.is_empty()
     }
 
-    /// Nothing moves on a picture without a map or a turn order.
-    pub(super) fn is_empty(&self) -> bool {
-        self.encounters.is_empty() && self.cameras.is_empty()
+    pub(super) fn finished_key(&self) -> Option<[u8; 32]> {
+        self.reusable.then(|| self.key.clone().finalize().into())
     }
 
     /// Take the pixels out of a sprite that a solid layer covers.
