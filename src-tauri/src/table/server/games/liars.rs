@@ -173,6 +173,10 @@ impl Game for Liars {
         self.view_for(None)
     }
 
+    fn out(&self, seat: usize) -> bool {
+        self.outcome.is_none() && self.dice.get(seat).is_some_and(Vec::is_empty)
+    }
+
     fn view_for(&self, viewer: Option<usize>) -> Value {
         let over = self.outcome.is_some();
         let dice: Vec<Option<&Vec<u64>>> = self

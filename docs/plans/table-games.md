@@ -9,7 +9,7 @@ This builds on the live socket (`docs/plans/table-communication.md`), the roster
 - **One switch for all of it**, in the host panel's **Minigames** section. Off (the default), players see nothing: no button, no lobby. On, every player's banner (and the phone page's header) grows a **Games** button.
 - **One switch per game.** The panel lists every game the host knows with its player count and a line about it. Unticking a game closes its open rooms at once.
 - **Rooms in view.** The panel lists every open room (game, who is seated, waiting / being played / over, how many are watching) with a **Close** button. The GM may close any room at any time.
-- **Saved with the campaign.** The switches live in `campaign.json` under `tableGames` (`{ enabled, games }`) so the next evening starts where the last left off. Games added in a later version are offered by default: a campaign saved before a game existed does not have to opt in.
+- **Saved with the campaign.** The switches live in `campaign.json` under `tableGames` (`{ enabled, games }`) so the next evening starts where the last left off. Games added in a later version are offered by default: a campaign saved before a game existed does not have to opt in. To tell such a game from one the GM switched off, the save also lists every game the app knew at the time (`known`); a save without it knew the first six.
 
 ## Pick up and drop
 
@@ -18,7 +18,7 @@ This builds on the live socket (`docs/plans/table-communication.md`), the roster
 - **The room outlives its opener.** Seats are in order of arrival, so when the opener leaves, the room passes to whoever has been seated longest: they get Start now, and the room closes only when the last person leaves it. A player cannot close a waiting room over others' heads (a `gameClose` while waiting is treated as a leave); only the GM closes rooms outright. A finished room is cleared by anyone who was in it, or expires on its own.
 - **The GM's spotlight wins.** Showing something to a player takes them back to the table and opens it; the phone page does the same.
 - **Rooms expire on their own**: a waiting room after 10 minutes untouched, a game under way after 30 minutes without a move, a finished one two minutes after it ended. At most 12 rooms are open at once.
-- **One game at a time.** A person seated in a room still going cannot open or join another; they can watch any.
+- **One game at a time.** A person seated in a room still going cannot open or join another; they can watch any. A seat that is out of a game which goes on without it (no dice left in Liar's Dice; the room lists it in `out`) no longer counts: that person may play something else, and their leaving, or dropping off the roster, does not end the game for the rest.
 
 ## The games
 

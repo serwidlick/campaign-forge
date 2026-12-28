@@ -21,6 +21,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 ### For developers
 
+- `tableGames` in `campaign.json` also lists the games the app knew when the switches were saved (`known`), so a game added later is offered instead of loading switched off. A game says how its board looks to each seat (`view_for`) and which seats are out of it (`out`) (#196).
 - Editing the title or description of a pull request runs **commitlint** again instead of skipping it. The skip blocked the release pull request until it was closed and reopened (#217).
 
 ## 0.8.0 - 2026-12-28

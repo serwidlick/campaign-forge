@@ -3,7 +3,9 @@ import { test } from "node:test";
 
 import { TableGames } from "../src/lib/games/controller.js";
 import {
+  holdsSeat,
   invitable,
+  isOut,
   nameOf,
   outcomeText,
   playerCount,
@@ -184,6 +186,32 @@ test("what a person may do with a room", () => {
     "a watcher may not",
   );
   assert.equal(roomActions(over, NOUGHTS, BO).leave, false);
+});
+
+test("a seat out of a game that goes on is free to play elsewhere", () => {
+  const liars = room({
+    game: "liars",
+    seats: [ME, BO, CY],
+    phase: "playing",
+    turn: 1,
+    out: [0],
+  });
+  assert.equal(isOut(liars, ME), true);
+  assert.equal(isOut(liars, BO), false);
+  assert.equal(isOut(liars, "player:nobody"), false);
+  assert.equal(holdsSeat(liars, ME), false);
+  assert.equal(holdsSeat(liars, BO), true);
+  // Nothing to give up, and the game is not theirs to end.
+  assert.equal(roomActions(liars, null, ME).leave, false);
+  assert.equal(roomActions(liars, null, BO).leave, true);
+  // Once it is over nobody is out any more.
+  assert.equal(isOut({ ...liars, phase: "over" }, ME), false);
+  // The controller no longer counts it as their game, so New game works.
+  const games = new TableGames({ send: () => true });
+  games.receive(frame([liars]));
+  assert.equal(games.view().mine, null);
+  games.receive(frame([{ ...liars, out: [] }]));
+  assert.equal(games.view().mine.id, "r1");
 });
 
 test("the lobby lists your games first, then waiting, playing, over", () => {

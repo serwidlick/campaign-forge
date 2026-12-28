@@ -153,7 +153,8 @@ fn all_game_ids() -> Vec<String> {
 
 /// The GM's switches: whether minigames are on at all, and which games are
 /// offered while they are. New games are offered by default: a campaign
-/// saved before a game existed does not have to opt into it.
+/// saved before a game existed does not have to opt into it (`from_meta`
+/// tells such a game from one the GM switched off).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GameRules {
@@ -172,13 +173,62 @@ impl Default for GameRules {
     }
 }
 
+/// What `campaign.json` holds: the switches, and every game the app knew
+/// when they were saved. A game that is not among those did not exist yet,
+/// so the GM never switched it off and it is offered.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedRules {
+    #[serde(default)]
+    enabled: bool,
+    games: Option<Vec<String>>,
+    known: Option<Vec<String>>,
+}
+
+/// The games there were before saves listed what they knew: a save
+/// without `known` knew these.
+const FIRST_GAMES: [&str; 6] = ["noughts", "connect", "reversi", "boxes", "pig", "mines"];
+
 impl GameRules {
-    /// The switches saved with the campaign, or the defaults.
+    /// The switches saved with the campaign, or the defaults. Games added
+    /// to the app since the save are offered.
     pub fn from_meta(extra: &Extra) -> Self {
-        extra
+        let Some(saved) = extra
             .get(RULES_KEY)
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .unwrap_or_default()
+            .and_then(|v| serde_json::from_value::<SavedRules>(v.clone()).ok())
+        else {
+            return Self::default();
+        };
+        let Some(mut games) = saved.games else {
+            return Self {
+                enabled: saved.enabled,
+                games: all_game_ids(),
+            };
+        };
+        let known = saved
+            .known
+            .unwrap_or_else(|| FIRST_GAMES.iter().map(|id| (*id).to_owned()).collect());
+        games.extend(
+            CATALOGUE
+                .iter()
+                .filter(|g| !known.iter().any(|k| k == g.id))
+                .map(|g| g.id.to_owned()),
+        );
+        Self {
+            enabled: saved.enabled,
+            games,
+        }
+        .cleaned()
+    }
+
+    /// What is written to `campaign.json`: the switches and the games known
+    /// now, so one added later is told apart from one switched off.
+    pub fn saved(&self) -> Value {
+        serde_json::json!({
+            "enabled": self.enabled,
+            "games": self.games,
+            "known": all_game_ids(),
+        })
     }
 
     /// Only known games are kept, each once, in the catalogue's order.
@@ -254,6 +304,12 @@ pub trait Game: Send {
     fn view_for(&self, _seat: Option<usize>) -> Value {
         self.view()
     }
+    /// Whether `seat` is out of a game that goes on without it (no dice
+    /// left in Liar's Dice). Such a seat is free to leave and to play
+    /// something else; the game is not abandoned when it goes.
+    fn out(&self, _seat: usize) -> bool {
+        false
+    }
 }
 
 /// A fresh board of game `id` for `players` seats, when `id` is known.
@@ -306,6 +362,25 @@ impl Room {
         self.seats.iter().position(|s| s == person)
     }
 
+    /// Seats the game under way goes on without.
+    fn out(&self) -> Vec<usize> {
+        match (&self.board, self.phase) {
+            (Some(board), Phase::Playing) => (0..self.seats.len())
+                .filter(|&seat| board.out(seat))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether `person` holds a seat here that still counts: the room is
+    /// not over and their seat is not out of the game.
+    fn holds(&self, person: &str) -> bool {
+        self.active()
+            && self
+                .seat_of(person)
+                .is_some_and(|seat| !self.out().contains(&seat))
+    }
+
     fn touch(&mut self, now: Instant, at: u64) {
         self.updated = now;
         self.updated_at = at;
@@ -343,6 +418,7 @@ impl Room {
             phase: self.phase,
             turn: self.board.as_ref().and_then(|b| b.turn()),
             outcome: self.outcome.clone(),
+            out: self.out(),
             state: self.board.as_ref().map(|b| b.view_for(seat)),
             watching,
             seq: self.seq,
@@ -364,6 +440,9 @@ pub struct RoomView {
     pub turn: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<Outcome>,
+    /// Seats out of a game still under way: free to go and play elsewhere.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub out: Vec<usize>,
     /// The board, once started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<Value>,
@@ -652,6 +731,10 @@ impl GamesHub {
         if r.seat_of(person).is_none() {
             return Err(Refusal::NotSeated);
         }
+        // Out of a game that goes on: there is nothing left to give up.
+        if r.active() && !r.holds(person) {
+            return Ok(());
+        }
         hub.vacate_room(room, person, now, at);
         hub.prune_watching();
         self.commit(hub);
@@ -844,9 +927,7 @@ impl Hub {
     }
 
     fn active_room(&self, person: &str) -> Option<&Room> {
-        self.rooms
-            .iter()
-            .find(|r| r.active() && r.seat_of(person).is_some())
+        self.rooms.iter().find(|r| r.holds(person))
     }
 
     /// Takes `person` out of every room they are in. True when anything changed.
@@ -854,7 +935,7 @@ impl Hub {
         let rooms: Vec<String> = self
             .rooms
             .iter()
-            .filter(|r| r.active() && r.seat_of(person).is_some())
+            .filter(|r| r.holds(person))
             .map(|r| r.id.clone())
             .collect();
         for id in &rooms {
@@ -986,12 +1067,112 @@ pub(crate) mod tests {
         );
         let rules = GameRules::from_meta(&extra).cleaned();
         assert!(rules.enabled);
-        assert_eq!(rules.games, vec!["pig".to_owned()]);
+        // Pig was ticked; the games added since that save are offered too.
+        assert_eq!(rules.games, ["battleships", "pairs", "pig", "liars"]);
         assert!(rules.offers("pig"));
         assert!(!rules.offers("noughts"));
         // A campaign saved before a game existed offers it.
         extra.insert(RULES_KEY.into(), json!({ "enabled": true }));
         assert_eq!(GameRules::from_meta(&extra).games.len(), CATALOGUE.len());
+    }
+
+    #[test]
+    fn a_game_added_since_the_save_is_offered_and_one_switched_off_stays_off() {
+        let load = |saved: Value| {
+            let mut extra = Extra::new();
+            extra.insert(RULES_KEY.into(), saved);
+            GameRules::from_meta(&extra)
+        };
+        // Saved by a version with the first six games and no `known`: the
+        // ones it left ticked stay, Pig stays off, the newer games are on.
+        let old = load(json!({
+            "enabled": true,
+            "games": ["noughts", "connect", "reversi", "boxes", "mines"],
+        }));
+        assert!(!old.offers("pig"));
+        for id in ["noughts", "mines", "battleships", "pairs", "liars"] {
+            assert!(old.offers(id), "{id}");
+        }
+        // What is saved now says what was known, so switching a newer game
+        // off holds, and a game not known then would still be offered.
+        let rules = GameRules {
+            enabled: true,
+            games: vec!["noughts".into(), "pairs".into()],
+        };
+        let saved = rules.saved();
+        assert_eq!(saved["known"].as_array().unwrap().len(), CATALOGUE.len());
+        assert_eq!(load(saved.clone()), rules);
+        let mut before_pairs = saved;
+        before_pairs["known"] = json!(["noughts", "battleships"]);
+        before_pairs["games"] = json!(["noughts"]);
+        let loaded = load(before_pairs);
+        assert!(loaded.offers("pairs") && loaded.offers("mines"));
+        assert!(!loaded.offers("battleships"));
+    }
+
+    #[test]
+    fn a_seat_out_of_a_game_that_goes_on_is_free_to_leave_and_play_elsewhere() {
+        let hub = table(true);
+        let room = hub.create("player:a", "liars", now(), 1).unwrap();
+        hub.join("player:b", &room, now(), 2).unwrap();
+        hub.join("guest:c", &room, now(), 3).unwrap();
+        hub.start("player:a", &room, now(), 4).unwrap();
+        // The first cups are rolled for real; every roll after a call is a
+        // 1. From then on a bid of one 1 is true (the caller pays) and a bid
+        // of one 6 is a lie (the bidder pays). Seat 0 lies on its own turn
+        // and calls a true bid on the others, so it runs out of dice.
+        let mut ones = Fixed(Default::default());
+        let mut act = |action: Value, at: u64| {
+            let view = hub.frame().rooms[0].clone();
+            let seat = view.turn.expect("under way");
+            hub.play_with(&view.seats[seat], &room, &action, now(), at, &mut ones)
+                .unwrap();
+            seat
+        };
+        act(json!({"act": "bid", "count": 1, "face": 1}), 5);
+        act(json!({"act": "call"}), 5);
+        let mut at = 10;
+        while hub.frame().rooms[0].out.is_empty() {
+            let face = if hub.frame().rooms[0].turn == Some(0) {
+                6
+            } else {
+                1
+            };
+            act(json!({"act": "bid", "count": 1, "face": face}), at);
+            act(json!({"act": "call"}), at);
+            at += 1;
+            assert!(at < 40, "seat 0 should have run out");
+        }
+        let view = hub.frame().rooms[0].clone();
+        assert_eq!(view.phase, Phase::Playing);
+        assert_eq!(view.out, vec![0]);
+        // Out, they may open another game, and leaving this one (or the
+        // table) does not end it for the two still playing.
+        hub.leave("player:a", &room, now(), 20).unwrap();
+        let solo = hub.create("player:a", "mines", now(), 21).unwrap();
+        hub.set_present(
+            &[entry("host"), entry("player:b"), entry("guest:c")],
+            now(),
+            22,
+        );
+        let frame = hub.frame();
+        let liars = frame.rooms.iter().find(|r| r.id == room).unwrap();
+        assert_eq!(liars.phase, Phase::Playing);
+        assert_eq!(liars.outcome, None);
+        // Their own game went with them.
+        let mines = frame.rooms.iter().find(|r| r.id == solo).unwrap();
+        assert_eq!(mines.phase, Phase::Over);
+        // Someone still in it leaving does end it.
+        hub.leave("guest:c", &room, now(), 23).unwrap();
+        assert_eq!(
+            hub.frame()
+                .rooms
+                .iter()
+                .find(|r| r.id == room)
+                .unwrap()
+                .phase,
+            Phase::Over
+        );
     }
 
     #[test]

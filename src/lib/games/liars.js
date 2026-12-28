@@ -150,7 +150,17 @@ export function render(root, room, ctx) {
   );
 
   // Bidding, for someone still in the game.
-  if (!(ctx.seat >= 0) || !counts[ctx.seat]) return;
+  if (!(ctx.seat >= 0)) return;
+  if (!counts[ctx.seat]) {
+    root.appendChild(
+      el(
+        "p",
+        { class: "turn-line" },
+        "You are out. Watch the rest, or go back and play something else.",
+      ),
+    );
+    return;
+  }
   const lowest = lowestRaise(bid, total, sides);
   let pick = picking.get(root);
   if (!raises(pick, bid, total, sides)) pick = lowest;
