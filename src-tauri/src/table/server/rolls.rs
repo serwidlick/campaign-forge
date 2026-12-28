@@ -627,11 +627,12 @@ fn targets(
             None => c.character.is_none() && Some(&c.person) == asked.person.as_ref(),
         });
         let who = found.ok_or(LEFT)?.clone();
-        let from_sheet = match &who.character {
-            Some(id) if dice.is_d20() => {
-                let page = state.read_element(id).map_err(|_| LEFT)?;
-                share::rolls::sheet_modifier(&page.meta.extra, label)
-            }
+        let page = match &who.character {
+            Some(id) => Some(state.read_element(id).map_err(|_| LEFT)?),
+            None => None,
+        };
+        let from_sheet = match &page {
+            Some(page) if dice.is_d20() => share::rolls::sheet_modifier(&page.meta.extra, label),
             _ => 0,
         };
         targets.push(Target {
@@ -641,6 +642,7 @@ fn targets(
             person: who.person,
             person_name: who.person_name,
             character: who.character,
+            path: page.map(|p| p.meta.path),
             name: who.name,
             modifier: (dice.modifier + from_sheet)
                 .clamp(-(MAX_MODIFIER as i32), MAX_MODIFIER as i32),
@@ -656,14 +658,22 @@ fn targets(
 }
 
 /// Whether `target` is still its person's to answer, and if so whether
-/// their app can. Reads the character's page as it is now.
+/// their app can. Reads the character's page as it is now. A page that is
+/// there but can't be read, such as one another program is still writing,
+/// says nothing about whose it is, so the target keeps what it had.
 fn holds(state: &AppState, people: &[Person], target: &Target) -> Option<bool> {
     let person = people.iter().find(|p| p.key == target.person)?;
-    let theirs = target.character.as_deref().is_none_or(|id| {
-        state
-            .read_element(id)
-            .is_ok_and(|e| e.meta.id == id && share::can_edit_sheet(&e, &person.viewer()))
-    });
+    let Some(id) = target.character.as_deref() else {
+        return Some(person.ready);
+    };
+    let theirs = match state.read_element(id) {
+        Ok(e) => e.meta.id == id && share::can_edit_sheet(&e, &person.viewer()),
+        // The index forgets a page it can't read, so ask for the file.
+        Err(_) => target
+            .path
+            .as_deref()
+            .is_some_and(|path| state.element_file_exists(path)),
+    };
     theirs.then_some(person.ready)
 }
 

@@ -8,6 +8,7 @@ fn target(person: &str, character: &str) -> Target {
         person: person.into(),
         person_name: person.into(),
         character: Some(character.into()),
+        path: None,
         name: character.into(),
         modifier: 0,
         ready: true,

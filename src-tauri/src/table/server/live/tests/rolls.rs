@@ -279,6 +279,43 @@ async fn a_request_closes_when_the_character_or_the_seat_changes() {
 }
 
 #[tokio::test]
+async fn a_page_that_cannot_be_read_for_a_moment_keeps_its_request() {
+    let table = plain_table().await;
+    table.host();
+    let ayla = table.character("Ayla", "Ana");
+    let (mut ana, _, epoch) = table.roller("Ana").await;
+    table
+        .roll(json!({"do": "ask", "label": "Stealth", "who": [{"character": ayla.meta.id}]}))
+        .unwrap();
+    let roll = asked(&mut ana).await;
+
+    let state = table.app.state::<AppState>();
+    let file =
+        std::path::PathBuf::from(state.current_campaign().unwrap().path).join(&ayla.meta.path);
+    let whole = std::fs::read(&file).unwrap();
+    let check = || {
+        state
+            .apply_disk_changes(std::slice::from_ref(&file))
+            .unwrap();
+        crate::table::server::rolls::reconcile(&state, &table.served.players, &table.served.rolls);
+        table.requests()[0].targets[0].gone
+    };
+    // Another program has written only the start of the page.
+    std::fs::write(&file, &whole[..12]).unwrap();
+    assert!(!check(), "a half-written page closed the request");
+    std::fs::write(&file, &whole).unwrap();
+    assert!(!check());
+    let typed = json!({"how": "typed", "total": 20});
+    command(&mut ana, answer(epoch, &roll, &id(), typed)).await;
+    assert_eq!(told(&mut ana).await.0, None);
+
+    // A page that is really deleted does close it.
+    std::fs::remove_file(&file).unwrap();
+    assert!(check(), "a deleted page kept the request open");
+    table.close().await;
+}
+
+#[tokio::test]
 async fn an_app_without_the_card_is_noticed_and_left_alone() {
     let table = plain_table().await;
     table.host();

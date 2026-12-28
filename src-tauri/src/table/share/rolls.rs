@@ -80,6 +80,9 @@ pub struct Target {
     pub person: String,
     pub person_name: String,
     pub character: Option<String>,
+    /// The file of the character's page when they were asked.
+    #[serde(skip)]
+    pub path: Option<String>,
     /// The character's name, or the person's.
     pub name: String,
     /// What the card starts with.
@@ -336,6 +339,7 @@ mod tests {
             person: person.into(),
             person_name: format!("Person {person}"),
             character: Some(character.into()),
+            path: None,
             name: character.into(),
             modifier: 3,
             ready: true,
