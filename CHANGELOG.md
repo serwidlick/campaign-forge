@@ -6,6 +6,10 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 ## Unreleased
 
+### Fixed
+
+- When the GM stops hosting or quits the app, every player's device now says that the GM ended the table. Before, some kept showing “Lost the GM” and trying to reconnect.
+
 ### For developers
 
 - Editing the title or description of a pull request runs **commitlint** again instead of skipping it. The skip blocked the release pull request until it was closed and reopened (#217).
