@@ -6,6 +6,8 @@ import {
   type RefObject,
 } from "react";
 
+import { carry, scrollAtEdge, scrollPanel, visibleArea } from "./pointer-drag";
+
 export interface ListDrop {
   groupId?: string;
   anchorId?: string;
@@ -53,24 +55,6 @@ function destination(
   };
 }
 
-function scrollPanel(root: HTMLElement) {
-  for (let node: HTMLElement | null = root; node; node = node.parentElement) {
-    if (["auto", "scroll"].includes(getComputedStyle(node).overflowY))
-      return node;
-  }
-}
-
-function visibleArea(panel: HTMLElement) {
-  const { left, right, top, bottom } = panel.getBoundingClientRect();
-  const sticky = panel.querySelector<HTMLElement>("[data-sort-sticky]");
-  return {
-    left,
-    right,
-    bottom,
-    top: sticky?.getBoundingClientRect().bottom ?? top,
-  };
-}
-
 export function focusListRow(row: HTMLElement) {
   const handle = row.querySelector<HTMLButtonElement>("[data-sort-handle]");
   if (!handle) return;
@@ -86,78 +70,6 @@ export function focusListRow(row: HTMLElement) {
   } else if (bounds.top < top) panel.scrollTop += bounds.top - top - 4;
   else if (bounds.bottom > bottom)
     panel.scrollTop += bounds.bottom - bottom + 4;
-}
-
-function scrollAtEdge(
-  panel: HTMLElement,
-  list: HTMLElement,
-  x: number,
-  y: number,
-) {
-  const { left, right, top, bottom } = visibleArea(panel);
-  if (x < left || x > right || y < top || y > bottom) return false;
-  const edge = Math.min(44, (bottom - top) / 4);
-  const distance =
-    y < top + edge ? y - top - edge : Math.max(0, y - bottom + edge);
-  if (!distance || edge <= 0) return false;
-  // A scroll panel can contain other tools after the list. Keep the first
-  // and last drop targets under the pointer when it reaches either end.
-  const bounds = list.getBoundingClientRect();
-  const remaining = distance < 0 ? top - bounds.top : bounds.bottom - bottom;
-  if (list !== panel && remaining <= 0) return false;
-  const step = Math.ceil((12 * Math.abs(distance)) / edge);
-  const previous = panel.scrollTop;
-  panel.scrollTop +=
-    Math.sign(distance) * (list === panel ? step : Math.min(step, remaining));
-  return previous !== panel.scrollTop;
-}
-
-// Rows are styled by the width of a container around them. Give the lifted
-// copy the same container, or it would lay out as if the panel were narrow.
-function matchContainer(box: HTMLElement, row: HTMLElement) {
-  for (let node = row.parentElement; node; node = node.parentElement) {
-    const style = getComputedStyle(node);
-    if (style.containerType === "normal") continue;
-    box.style.containerType = "inline-size";
-    box.style.containerName = style.containerName;
-    box.style.width =
-      node.clientWidth -
-      parseFloat(style.paddingLeft) -
-      parseFloat(style.paddingRight) +
-      "px";
-    return;
-  }
-  box.style.containerType = box.style.containerName = "";
-  box.style.width = row.getBoundingClientRect().width + "px";
-}
-
-// Lift a full-size copy of the row so it follows the pointer from the point
-// where it was grabbed. The copy is inert and carries no ids or drag markers.
-function lift(box: HTMLElement, row: HTMLElement, x: number, y: number) {
-  const plate = box.firstElementChild as HTMLElement | null;
-  if (!plate) return;
-  const bounds = row.getBoundingClientRect();
-  const copy = row.cloneNode(true) as HTMLElement;
-  for (const node of [copy, ...copy.querySelectorAll<HTMLElement>("*")]) {
-    for (const name of node.getAttributeNames())
-      if (/^(id|for|name|title|data-(sort|drag)-.*)$/.test(name))
-        node.removeAttribute(name);
-  }
-  copy.style.margin = "0";
-  matchContainer(box, row);
-  const grab = [x - bounds.left, y - bounds.top] as const;
-  plate.style.width = bounds.width + "px";
-  plate.style.minHeight = bounds.height + "px";
-  plate.style.transformOrigin = grab[0] + "px " + grab[1] + "px";
-  plate.replaceChildren(copy);
-  delete plate.dataset.lifted;
-  box.inert = true;
-  box.hidden = false;
-  // Start flat on the row, then rise on the next frame.
-  requestAnimationFrame(() => {
-    if (plate.firstChild === copy) plate.dataset.lifted = "";
-  });
-  return grab;
 }
 
 /**
@@ -215,102 +127,37 @@ export function useListDrag(
         : grip.closest<HTMLElement>("[data-sort-row]");
       const id = external ? grip.dataset.dragSource : row?.dataset.sortRow;
       if (!row || !id) return;
-      const pointer = event.pointerId;
-      grip.setPointerCapture(pointer);
-      const listeners = new AbortController();
-      const options = { signal: listeners.signal };
       const panel = scrollPanel(root);
-      let frame = 0;
-      let point = event;
-      let dragging = false;
-      let grab: readonly [number, number] | undefined;
       let previous: Drag | undefined;
-      const paint = () => {
-        frame = 0;
-        if (!grip.isConnected) {
-          cancel?.();
-          return;
-        }
-        const { clientX: x, clientY: y } = point;
-        const target = destination(root, x, y, external);
-        if (preview.current && grab)
-          preview.current.style.transform = `translate3d(${x - grab[0]}px, ${y - grab[1]}px, 0)`;
-        if (
-          !previous ||
-          target?.anchorId !== previous.target?.anchorId ||
-          target?.edge !== previous.target?.edge ||
-          target?.groupId !== previous.target?.groupId
-        ) {
-          previous = { id, target, external };
-          setDrag(previous);
-        }
-        if (panel && scrollAtEdge(panel, root, x, y))
-          frame = requestAnimationFrame(paint);
-      };
-      const queuePaint = () => {
-        if (dragging && !frame) frame = requestAnimationFrame(paint);
-      };
-      const move = (e: PointerEvent) => {
-        if (e.pointerId !== pointer) return;
-        if (!dragging) {
-          if (
-            Math.hypot(e.clientX - event.clientX, e.clientY - event.clientY) < 5
-          )
-            return;
-          dragging = true;
+      cancel = carry(event, grip, {
+        row,
+        preview,
+        panel,
+        begin: () => {
           suppressClick.current = true;
-          // Copy the row before the drag state restyles it as an empty slot.
-          if (preview.current)
-            grab = lift(preview.current, row, event.clientX, event.clientY);
-          point = e;
-          paint();
-          return;
-        }
-        point = e;
-        queuePaint();
-      };
-      cancel = () => {
-        listeners.abort();
-        cancelAnimationFrame(frame);
-        if (grip.hasPointerCapture(pointer))
-          grip.releasePointerCapture(pointer);
-        if (dragging) setDrag(undefined);
-        if (preview.current) {
-          preview.current.hidden = true;
-          preview.current.firstElementChild?.replaceChildren();
-        }
-        cancel = undefined;
-      };
-      const end = (e: PointerEvent) => {
-        if (e.pointerId !== pointer) return;
-        const target =
-          dragging &&
-          e.type === "pointerup" &&
-          destination(root, e.clientX, e.clientY, external);
-        cancel?.();
-        if (target && target.anchorId !== id) commit(id, target, external);
-      };
-      grip.addEventListener("pointermove", move, options);
-      grip.addEventListener("pointerup", end, options);
-      grip.addEventListener("pointercancel", end, options);
-      // If a row unmounts, the browser reports capture loss on the document.
-      document.addEventListener("lostpointercapture", end, {
-        ...options,
-        capture: true,
-      });
-      panel?.addEventListener("scroll", queuePaint, options);
-      window.addEventListener("blur", cancel, options);
-      window.addEventListener(
-        "keydown",
-        (e) => {
-          if (e.key === "Escape") {
-            e.preventDefault();
-            e.stopPropagation();
-            cancel?.();
-          }
         },
-        { ...options, capture: true },
-      );
+        move: (x, y) => {
+          const target = destination(root, x, y, external);
+          if (
+            !previous ||
+            target?.anchorId !== previous.target?.anchorId ||
+            target?.edge !== previous.target?.edge ||
+            target?.groupId !== previous.target?.groupId
+          ) {
+            previous = { id, target, external };
+            setDrag(previous);
+          }
+          return !!panel && scrollAtEdge(panel, root, x, y);
+        },
+        end: (dropped) => {
+          cancel = undefined;
+          if (previous) setDrag(undefined);
+          const target =
+            dropped &&
+            destination(root, dropped.clientX, dropped.clientY, external);
+          if (target && target.anchorId !== id) commit(id, target, external);
+        },
+      });
     }
     const roots = [root, source?.current].filter((node) => !!node);
     for (const node of roots) {
@@ -327,4 +174,13 @@ export function useListDrag(
   }, [list, source, revision, disabled]);
 
   return { drag, preview };
+}
+
+/** Where an item of a flat list goes, once it has been taken out of it. */
+export function dropIndex(ids: string[], id: string, target: ListDrop) {
+  const from = ids.indexOf(id);
+  const anchor = target.anchorId ? ids.indexOf(target.anchorId) : -1;
+  if (from < 0 || anchor < 0) return -1;
+  const to = anchor + (target.edge === "after" ? 1 : 0);
+  return from < to ? to - 1 : to;
 }

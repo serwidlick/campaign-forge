@@ -38,6 +38,7 @@ const LISTS = new Set([
   "list_conversations",
   "list_shared_elements",
   "list_plugins",
+  "list_skipped_files",
   "table_discover",
 ]);
 

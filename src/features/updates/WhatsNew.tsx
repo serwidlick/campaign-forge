@@ -4,6 +4,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { SceneDialog } from "@/features/scenes/SceneDialog";
+import { imageAsText } from "@/lib/markdown-image";
 import { isTv, openExternal } from "@/lib/platform";
 
 import changelog from "../../../CHANGELOG.md?raw";
@@ -111,7 +112,7 @@ function Notes({ text }: { text: string }) {
             <h4 className="mt-3 mb-1 font-semibold text-ink-100">{children}</h4>
           ),
           // An update's notes come from outside the app: load no pictures.
-          img: ({ alt }) => <span>{alt}</span>,
+          img: imageAsText,
           // A TV seldom has a browser to open a link in.
           a: ({ href, children }) =>
             !isTv && href && /^https:/i.test(href) ? (

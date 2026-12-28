@@ -11,6 +11,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 
+import { addGmText, gmTextRefusal } from "@/features/bible/gm-text";
 import {
   heldBack,
   incomingRelations,
@@ -545,7 +546,7 @@ const updateElement: AgentTool = {
   definition: {
     name: "update_element",
     description:
-      "Change an existing element. Any of: name, tags (replaces the list), body (replaces the whole Markdown body), append (adds Markdown at the end, preferred for notes), fields (merged into the kind-specific fields; set a field to null to remove it). Read the element first so you do not overwrite what the GM wrote. For every character edit, include the version from read_element as baseVersion and leave role, ownership and sharing to the GM. To change a 5e character sheet, supply only id, baseVersion from read_element, and fields.sheet with the individual values to change. Use the sheet editor for lists.",
+      "Change an existing element. Any of: name, tags (replaces the list), body (replaces the whole Markdown body), append (adds Markdown to the GM's own part of the page, outside any Players know section; preferred for notes), fields (merged into the kind-specific fields; set a field to null to remove it). Read the element first so you do not overwrite what the GM wrote. For every character edit, include the version from read_element as baseVersion and leave role, ownership and sharing to the GM. To change a 5e character sheet, supply only id, baseVersion from read_element, and fields.sheet with the individual values to change. Use the sheet editor for lists.",
     input_schema: {
       type: "object",
       properties: {
@@ -560,7 +561,8 @@ const updateElement: AgentTool = {
         body: { type: "string", description: "New Markdown body (replaces)." },
         append: {
           type: "string",
-          description: "Markdown to add at the end of the body.",
+          description:
+            "Markdown to add to the GM's notes. It goes above a Players know section that ends the page, else at the end. A shared page without that section is refused.",
         },
         fields: {
           type: "object",
@@ -580,52 +582,57 @@ const updateElement: AgentTool = {
     if (fields && Object.hasOwn(fields, RELATIONS)) return GM_RELATIONS;
     if (fields && Object.hasOwn(fields, "sheet"))
       return updateSheet(parsed.data);
-    const existing = await storage.readElement(id);
-    if (existing.type === "theory" || Object.hasOwn(existing, "theory"))
-      return THEORY_BOARD;
-    if (changesSecret(holdsSecret(existing), fields)) return SECRET_GM_ONLY;
-    // Text players already have goes to them as soon as it is saved, and an
-    // appended note would land in their section.
-    if (
-      (body !== undefined || append !== undefined) &&
-      readSecret(existing).learned.some((entry) => entry.sent)
-    )
-      return "INVALID_INPUT: Players already have this secret's page, so a change to its text could reach them at once. Suggest the wording and let the GM make the change.";
-    if (existing.type === "character") {
-      if (changesCharacterControls(fields)) return GM_ONLY;
-      if (!parsed.data.baseVersion)
-        return "INVALID_INPUT: Read the character first and send its version as baseVersion.";
-    }
-    if (
-      parsed.data.baseVersion !== undefined &&
-      parsed.data.baseVersion !== existing.version
-    )
-      return "CONFLICT: Read the latest element and review changed values with the GM.";
-
-    const nextBody =
-      body !== undefined
-        ? body
-        : append !== undefined
-          ? `${existing.body.trimEnd()}\n\n${append.trim()}\n`
-          : existing.body;
-    const extra: Record<string, unknown> = { ...extraOf(existing) };
-    for (const [k, v] of Object.entries(fields ?? {})) {
-      if (v === null || v === undefined) delete extra[k];
-      else extra[k] = v;
-    }
-
-    const saved = await storage.saveElement({
-      id,
-      baseVersion: existing.version,
-      name: name ?? existing.name,
-      tags: tags ?? existing.tags,
-      body: nextBody,
-      extra,
-    });
-
     const store = useCampaignStore.getState();
+    // The open editor saves what the GM typed before the page is read, so
+    // this change starts from it and neither text replaces the other.
+    const saved = await store.writeOutsideEditor(id, async () => {
+      const existing = await storage.readElement(id);
+      if (existing.type === "theory" || Object.hasOwn(existing, "theory"))
+        return THEORY_BOARD;
+      if (changesSecret(holdsSecret(existing), fields)) return SECRET_GM_ONLY;
+      // Text players already have goes to them as soon as it is saved.
+      if (
+        (body !== undefined || append !== undefined) &&
+        readSecret(existing).learned.some((entry) => entry.sent)
+      )
+        return "INVALID_INPUT: Players already have this secret's page, so a change to its text could reach them at once. Suggest the wording and let the GM make the change.";
+      if (existing.type === "character") {
+        if (changesCharacterControls(fields)) return GM_ONLY;
+        if (!parsed.data.baseVersion)
+          return "INVALID_INPUT: Read the character first and send its version as baseVersion.";
+      }
+      if (
+        parsed.data.baseVersion !== undefined &&
+        parsed.data.baseVersion !== existing.version
+      )
+        return "CONFLICT: Read the latest element and review changed values with the GM.";
+
+      let nextBody = body ?? existing.body;
+      if (append !== undefined) {
+        // A note is the GM's own: it goes above the players' section, and
+        // never onto a page players read in full.
+        const placed = addGmText(existing, append);
+        if ("refused" in placed)
+          return `INVALID_INPUT: ${gmTextRefusal(existing.name, placed.refused)} An appended note would reach players at once, so nothing was changed. Suggest the wording and let the GM place it.`;
+        nextBody = placed.body;
+      }
+      const extra: Record<string, unknown> = { ...extraOf(existing) };
+      for (const [k, v] of Object.entries(fields ?? {})) {
+        if (v === null || v === undefined) delete extra[k];
+        else extra[k] = v;
+      }
+
+      return storage.saveElement({
+        id,
+        baseVersion: existing.version,
+        name: name ?? existing.name,
+        tags: tags ?? existing.tags,
+        body: nextBody,
+        extra,
+      });
+    });
+    if (typeof saved === "string") return saved;
     await store.refreshElements();
-    await store.reloadElement(id);
 
     const changed = [
       name !== undefined ? "name" : null,

@@ -6,7 +6,11 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 ## Unreleased
 
-## 0.8.0
+### Fixed
+
+- The GM’s page in a browser no longer opens with an error saying “get campaign is only available in the Campaign Forge app”, and reloading it keeps your place at the table instead of joining again.
+
+## 0.8.0 - 2026-12-28
 
 ### Before you update
 
@@ -41,6 +45,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 ### Improved
 
+- **Connect a TV without typing the room code.** While you connect a screen, your table shows up on the TV, even if you keep it unlisted. Choose it there, check that both screens show the same phrase and press **Allow screen**. The room code still works. Update the TV app to see the list.
 - **A TV follows a running scene almost at once.** That goes for turns, token moves, counters, dice, dates, text, what you show or hide, and dragging or zooming a map. Tokens slide to their new square. A part of a map that comes into view can look soft for a moment and turns sharp when you stop. Update the installed TV apps, and reload a TV that uses the browser page. Older ones still work, at the old speed.
 - Battle maps on a TV show the portrait and name of each combatant you tick **Show on screen** in the encounter. **Show all on screen** ticks everyone at once.
 - **Scenes** says how many tokens on a battle map are blank, and why.
@@ -50,25 +55,41 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 
 ### Fixed
 
+- In the Windows app, characters can be dragged onto a battle map. You can also drag combatants and the scenes of a playlist into order, and drag campaign sources onto a scene. Before, none of these did anything there.
 - Players' devices receive only the page details meant for them. Before, they also got any the host did not know to be private, such as those added by other programs.
+- A guest can no longer sit down under a player’s ID and read, change or delete that player’s private notes. The table no longer tells a device that has not joined who the players are.
 - Page links open in the player reader and the assistant.
+- A note the assistant adds to a page, and a section a book import adds to one, no longer land under **Players know**, where players at the table could read them at once. They go above that heading. The assistant leaves a shared page without a **Players know** section alone and says why, a book import stops before writing anything, and its review marks every match that is **shared with players**.
+- Text you had just typed on an open page is no longer replaced when the assistant or a book import changes that page. Your text is saved first, and the page then shows both.
 - The table no longer offers the address of a network adapter that is down.
+- A picture in an assistant reply, or in a page a player reads in the app, is shown as its description and is no longer fetched from the internet, where its address could give away what you wrote. The app now loads pictures only from the campaign and the table.
 - The Android player app is now built to work on devices that use 16 KB memory pages.
-- The GM’s page in a browser no longer opens with an error saying “get campaign is only available in the Campaign Forge app”, and reloading it keeps your place at the table instead of joining again.
+- A paragraph that starts with **Mr.**, **Dr.**, **St.**, **No.**, **Ms.** or another short word and a full stop is no longer saved as `1.`. Check pages you edited before this update for paragraphs that now start with `1.`.
+- Clicking into a page that ends in a list, heading, quote or code block no longer saves it again. To write below one of these, press **Enter** at its end, twice in a list or quote, or the down arrow in a code block.
+- `&`, `<` and `>` in a page stay as you typed them instead of being saved as `&amp;`, `&lt;` and `&gt;`. Ones saved that way before are put right the next time you edit the page.
 - A film or soundtrack no longer gets stuck when a TV, or the preview in **Now playing**, joins it at an unlucky moment.
+- On the desktop app, saying no now stops the action when you are asked about removing every drawing from a map, replacing the image of a map with fog, importing or preparing very large media, downloading from YouTube, or cancelling a media task before you close. Before, the action went ahead without waiting for your answer.
 - The phone page in a browser shows the turn order of a shared encounter. Without a battle map it showed only the title and any text.
+- **One damaged file no longer stops a campaign opening.** A page that is not plain UTF-8 text or cannot be read, or a second copy of a screen media file left by Dropbox, OneDrive or Syncthing, is left out and the rest of the campaign opens. A notice at the top lists the files that were left out and why. They stay on disk untouched and are never sent to players. If a second copy of a damaged page is in the folder, players don’t see that copy either until you repair or remove the damaged file.
 
 ### For developers
 
+- A screen can `pair` without a `code` while the GM is connecting one, and `preflight` says so with `joinable`. `Registration::show_to_screens` announces an unlisted table to TVs for that time.
+- Things inside the page are dragged with `useListDrag` or `useDragOnto` from `src/components`. HTML drag and drop does nothing in the Windows app, so lint and the browser checks refuse it.
 - Every change to a running scene goes through `Session::update_picture`, which sends a display the difference between two pictures instead of a new one. A new kind of layer gets this without code of its own, and a test fails until it has an example. See [Changing a picture that a TV shows](https://github.com/serwidlick/campaign-forge/blob/development/docs/architecture.md#changing-a-picture-that-a-tv-shows) (#209).
 - A map that is dragged or zoomed live is sent to a display as a shift and the parts that are new, worked out against the picture that display confirmed. Maps are drawn on whole pixels, with a dedicated scaling routine on several threads. Loops over every pixel live in the small `src-tauri/pixels` crate, so `pnpm tauri:dev` and the tests optimize them (#194).
 - A picture with a map or a turn order is split into a still picture and small sprites. A display that says it can draw them gets a turn or a move as positions in its next poll, under the same picture revision (#186).
 - Players receive only the frontmatter keys listed for each kind of page. A test fails when a new field has no decision about who sees it (#170).
 - The host checks the seat before it reads a request body, and limits what a device can send (#168).
+- `GET /api/table` gives the players and the calendar only to a request with a session token, and a guest name shaped like an ID is refused at the join. `Viewer::is` in `table/share.rs` is the one check that a note, a sheet or a stash claim is the caller’s (#206).
 - Plugins are registered in Rust, and each campaign's choices are saved in `campaign.json` (#132, #134).
+- A write to a page from outside its editor goes through `writeOutsideEditor` in the campaign store: it saves the editor’s draft, takes its turn in the page’s write queue and refreshes an open copy. `addGmText` in `features/bible/gm-text.ts` places text outside the players’ section (#198).
 - One list decides which files an import may write (#172), and one helper retries settings that another GM changed first (#171).
+- The desktop content security policy no longer allows `https:` in `img-src`, and the Markdown renderers for assistant replies and the player reader map `img` to `imageAsText` in `src/lib/markdown-image.tsx`. A feature that needs a remote picture should fetch it in Rust or allow its one host.
 - The website is written in `site-src/` and built into `site/` with `pnpm site:build` (#130).
+- The rich editor's Markdown setup lives in `src/features/bible/editor-extensions.ts`, and `tests/markdown.test.mjs` runs against it. It reads ordered lists with marked alone, has no trailing node, and writes `&`, `<` and `>` as entities only where they would be read as an entity, a tag or a quote marker.
 - The macOS check in CI runs on Intel runners (#145).
+- The element scan skips a file it cannot read or decode instead of failing, and an ordinary open skips a screen media record or playback record that is unreadable or not named by an ID. `list_skipped_files` (also a remote GM command) returns their paths and reasons. The offline scene upgrade still refuses such records.
 - Release pages, the app's **What’s new** window and the notes in `latest.json` all come from this file.
 
 ## 0.7.4 - 2026-12-18

@@ -43,7 +43,9 @@ pub fn search(
     for path in index.values() {
         let element = match elements::read(root, path) {
             Ok(e) => e,
-            Err(StorageError::InvalidFrontmatter { .. }) => continue,
+            // A page that went missing or unreadable since the last scan
+            // must not fail the whole search. The next scan reports it.
+            Err(StorageError::InvalidFrontmatter { .. } | StorageError::Io { .. }) => continue,
             Err(other) => return Err(other),
         };
         let meta = &element.meta;

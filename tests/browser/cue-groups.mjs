@@ -18,7 +18,9 @@ export async function checkCueGroups({ open, page, button }) {
     await page.mouse.move(b.x + b.width / 2, b.y + b.height * ratio, {
       steps: 10,
     });
-    await page.locator("[data-drag-preview]").waitFor({ state: "visible" });
+    await page
+      .locator("[data-drag-preview]:not([hidden])")
+      .waitFor({ state: "visible" });
     if (cancel) await page.keyboard.press("Escape");
     await page.mouse.up();
   };

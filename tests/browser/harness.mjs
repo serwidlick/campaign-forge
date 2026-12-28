@@ -16,6 +16,21 @@ export function launchBrowser() {
   });
 }
 
+// The app's window on Windows takes drops for itself, to accept files. HTML
+// drag and drop inside the page never arrives. Behave the same everywhere, so
+// a check fails on something that would only work in a browser.
+function refuseDrops() {
+  for (const type of ["dragenter", "dragover", "drop"])
+    window.addEventListener(
+      type,
+      (event) => {
+        if (!event.dataTransfer?.types.includes("Files"))
+          event.stopImmediatePropagation();
+      },
+      true,
+    );
+}
+
 // Load real components without a dev server, a selected campaign, or
 // permission to contact a real device. Also serve lazy chunks in memory.
 export async function mount(page, input, modules, origin = "http://127.0.0.1") {
@@ -51,6 +66,7 @@ export async function mount(page, input, modules, origin = "http://127.0.0.1") {
   const entry = result.output.find((o) => o.type === "chunk" && o.isEntry);
   const css = result.output.find((o) => o.fileName.endsWith(".css"));
   const html = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/${css.fileName}"><div id="board" class="flex flex-col" style="height:100dvh"></div><script type="module" src="/${entry.fileName}"></script>`;
+  await page.addInitScript(refuseDrops);
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();

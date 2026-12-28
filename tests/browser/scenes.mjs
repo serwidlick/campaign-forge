@@ -680,6 +680,30 @@ try {
   await playlist.getByLabel("GM cue note").fill("Keep this secret");
   await button("Move cue 4 up", playlist).click();
   await button("Move cue 3 up", playlist).click();
+  // Dragging the first cue to the end and back leaves the order as it was.
+  const cueRows = playlist.locator("[data-sort-row]");
+  const order = () =>
+    cueRows.evaluateAll((rows) => rows.map((r) => r.dataset.sortRow));
+  const dragCue = async (from, to, below) => {
+    const grip = await cueRows
+      .nth(from)
+      .locator("[data-sort-handle]")
+      .boundingBox();
+    const over = await cueRows.nth(to).boundingBox();
+    await page.mouse.move(grip.x + 5, grip.y + 5);
+    await page.mouse.down();
+    await page.mouse.move(grip.x + 5, grip.y + 20, { steps: 3 });
+    await page.mouse.move(grip.x + 5, over.y + (below ? over.height - 3 : 3), {
+      steps: 8,
+    });
+    await page.mouse.up();
+  };
+  const cueOrder = await order();
+  assert.equal(cueOrder.length, 4);
+  await dragCue(0, 3, true);
+  assert.deepEqual(await order(), [...cueOrder.slice(1), cueOrder[0]]);
+  await dragCue(3, 0, false);
+  assert.deepEqual(await order(), cueOrder);
   await button("Save playlist", playlist).click();
   await playlist.waitFor({ state: "hidden" });
   await openTvCopy(page, button);

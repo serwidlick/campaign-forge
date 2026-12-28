@@ -1,6 +1,4 @@
-import { Markdown } from "@tiptap/markdown";
 import { EditorContent, useEditor } from "@tiptap/react";
-import StarterKit from "@tiptap/starter-kit";
 import {
   ArrowRight,
   ArrowLeft,
@@ -63,6 +61,7 @@ import {
   matchesSharedDraft,
   shareDraft,
 } from "./player-section";
+import { editorExtensions } from "./editor-extensions";
 import {
   insertIntoEditor,
   insertIntoSource,
@@ -310,22 +309,19 @@ export function ElementEditor({ element, panel, BodyEditor }: Props) {
     queue({ body });
   }
 
+  // The body as the editor last wrote it. Opening a page rewrites nothing:
+  // only a change to this text is an edit worth saving.
+  const written = useRef<string | null>(null);
+  const [extensions] = useState(() => [
+    ...editorExtensions(),
+    ElementMention.configure({
+      getItems: getMentionItems,
+      onStateChange: setMention,
+      keyHandler: mentionKeysRef,
+    }),
+  ]);
   const editor = useEditor({
-    extensions: [
-      StarterKit.configure({
-        link: {
-          openOnClick: false,
-          autolink: true,
-          protocols: [{ scheme: "cf", optionalSlashes: true }],
-        },
-      }),
-      Markdown,
-      ElementMention.configure({
-        getItems: getMentionItems,
-        onStateChange: setMention,
-        keyHandler: mentionKeysRef,
-      }),
-    ],
+    extensions,
     content: sourceBody === null ? element.body : "",
     contentType: "markdown",
     editorProps: {
@@ -345,7 +341,15 @@ export function ElementEditor({ element, panel, BodyEditor }: Props) {
     onFocus: () => {
       caretPlaced.current = true;
     },
-    onUpdate: ({ editor }) => queue({ body: editor.getMarkdown() }),
+    onCreate: ({ editor }) => {
+      written.current = editor.getMarkdown();
+    },
+    onUpdate: ({ editor }) => {
+      const body = editor.getMarkdown();
+      if (body === written.current) return;
+      written.current = body;
+      queue({ body });
+    },
   });
 
   const inSource = source !== null;
