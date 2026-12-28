@@ -111,6 +111,8 @@ pnpm rust:audit        # needs cargo-audit (cargo install cargo-audit --locked);
 pnpm tauri:dev         # run the app
 ```
 
+Every worktree builds in its own `src-tauri/target`. Never point `CARGO_TARGET_DIR`, `--target-dir` or `build.build-dir` at a folder that another worktree uses, not even to save time or disk space: Cargo compares file times, so it can take the other worktree's newer build for yours, and a check then passes on code it never read.
+
 ## Android (player app)
 
 The Android build is the player side only: it boots into a join screen (`src/features/table/PlayerWelcomeScreen.tsx`, or the phone's own) and shows the player view once seated. No campaign folder, hosting, assistant or updater. The frontend knows it is the mobile build from `isMobile` in `src/lib/platform.ts`, set at build time from Tauri's `TAURI_ENV_PLATFORM`; Rust gates desktop-only plugins and the keyring with `#[cfg(desktop)]`, and the device key lives in the app's private data directory instead (`src-tauri/src/identity.rs`). Capabilities are split by platform: `capabilities/default.json` is desktop, `capabilities/mobile.json` is Android/iOS.
