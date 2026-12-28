@@ -1,6 +1,6 @@
 # Keep devices awake at the table
 
-**Built, not yet checked on devices · 27 December 2026 · Second of three [local table reliability](README.md#local-table-reliability) plans**
+**Built, checked on an Android phone, not yet on computers · 28 December 2026 · Second of three [local table reliability](README.md#local-table-reliability) plans**
 
 The GM talks through a long negotiation without touching the laptop. It stays awake, so the table does. A player's phone lies face up beside their dice with the character sheet still showing.
 
@@ -48,7 +48,7 @@ The setting **Keep this computer awake while hosting** sits in the Table panel a
 
 Add a second message channel, `campaignForgeAwake`, that accepts `on` and `off` from the same trusted origins. Do not add a mode to `campaignForgeDisplay`: that channel also controls full-screen mode and the Back button.
 
-`MainActivity` keeps both answers and sets `keepScreenOn` to `display || seated`. Leaving a table must not switch off a TV's lock, and leaving display mode must not switch off a player's.
+`MainActivity` keeps both answers and holds the window's `FLAG_KEEP_SCREEN_ON` while either is true. The WebView's own `keepScreenOn` will not do: Chromium uses it for its own screen locks, and clears it when one ends. Leaving a table must not switch off a TV's lock, and leaving display mode must not switch off a player's.
 
 The frontend sends `on` when a player is seated and connected. It sends `off` when they leave, turn the setting off, or have been disconnected for five minutes. That last rule stops a phone burning its battery overnight at a table that is gone. Send `off` on startup too, as [`main.tsx`](../../src/main.tsx) already does for display mode.
 
@@ -81,7 +81,9 @@ Steps 1 and 2 are independent and can ship separately.
 - **Windows by hand:** `powercfg /requests` lists the app while hosting and not afterwards. Set sleep to one minute and leave the machine alone for ten with a player seated, once plugged in and once on battery. Record what the battery run does.
 - **On the connected Android phone:** set the screen timeout to 30 seconds. Check it stays on while seated, times out after leaving, and times out while another app is in front.
 
-The automated tests are in place. **None of the checks by hand has been done yet**: the Windows sleep and battery runs, the Android phone, and any run on macOS or Linux, where the code has only been compiled.
+The automated tests are in place. On 28 December 2026 a Pixel 8a with a 30-second timeout stayed on while seated, and slept about 30 seconds after leaving or switching the setting off. Both settings worked in the running apps.
+
+**Still to check by hand:** the Windows sleep and battery runs, a phone with another app in front, and any run on macOS or Linux, where the code has only been compiled.
 
 ## Decision for the GM
 

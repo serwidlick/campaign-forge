@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -50,10 +51,14 @@ class MainActivity : TauriActivity() {
     // A TV display and a seated player each ask for the screen to stay on.
     // Neither may switch the other's off. Android drops it by itself while
     // another app is in front.
+    //
+    // Asked of the window, not of the WebView: Chromium uses the view's own
+    // `keepScreenOn` for its screen locks, and clears it when one ends.
     var display = false
     var seated = false
     fun keepScreenOn() {
-      webView.keepScreenOn = display || seated
+      val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+      if (display || seated) window.addFlags(flag) else window.clearFlags(flag)
     }
     val origins = setOf("http://tauri.localhost", "https://tauri.localhost")
     WebViewCompat.addWebMessageListener(webView, "campaignForgeDisplay", origins) {
