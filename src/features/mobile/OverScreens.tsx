@@ -51,13 +51,18 @@ export function Plugin({ plugin }: { plugin: SharedPlugin }) {
   );
 }
 
-export function Theories() {
+export function Theories({ active }: { active: boolean }) {
   const { source, open, back } = usePhoneApp();
   return (
     <>
       <OverHeader title="Theories" />
       <div className="phone-shared flex min-h-0 flex-1 flex-col pb-[var(--phone-bottom)]">
-        <PlayerTheories source={source} onOpen={open} onBack={back} />
+        <PlayerTheories
+          source={source}
+          onOpen={open}
+          onBack={back}
+          active={active}
+        />
       </div>
     </>
   );

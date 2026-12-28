@@ -15,6 +15,10 @@ const stylesheet = (name) =>
       ),
   )}`;
 
+// React's development build, as `pnpm android:dev` has: only there does
+// StrictMode run every effect twice.
+process.env.NODE_ENV = "development";
+
 // Built once, for a phone and a tablet.
 const scripts = [];
 let serve;
@@ -383,6 +387,32 @@ try {
   await tab.getByText("Playing Oren. Away for 7 min").waitFor();
   await fits("the table");
   await shoot("table");
+  // A swipe anywhere on its top sends the panel away.
+  // It has to have stopped moving, or the finger misses it.
+  await tab.evaluate(() =>
+    Promise.all(document.getAnimations().map((a) => a.finished)),
+  );
+  const title = await heading("At the table").boundingBox();
+  await tab.mouse.move(title.x + 60, title.y + 12);
+  await tab.mouse.down();
+  await tab.mouse.move(title.x + 60, title.y + 170, { steps: 5 });
+  await tab.mouse.up();
+  await heading("At the table").waitFor({ state: "detached" });
+  // Closing one gives the button behind it the focus back. That gets a frame
+  // only for somebody who moves around with keys.
+  const frame = () =>
+    tab.evaluate(() => getComputedStyle(document.activeElement).outlineStyle);
+  await button(/^At the table/).click();
+  await tab.keyboard.press("Escape");
+  await heading("At the table").waitFor({ state: "detached" });
+  assert.equal(
+    await tab.evaluate(() => document.activeElement.tagName),
+    "BUTTON",
+  );
+  assert.equal(await frame(), "none", "a frame after a panel closed");
+  await tab.keyboard.press("Shift+Tab");
+  assert.equal(await frame(), "solid", "no frame for the keyboard");
+  await button(/^At the table/).click();
   await button(/^Everyone/).click();
   await heading("Everyone").waitFor();
   await eventually(() =>
@@ -413,6 +443,101 @@ try {
     await heading("My notes").waitFor();
     await tab.waitForTimeout(350);
   }
+
+  // ---- What others do meanwhile ---------------------------------------------
+
+  // A game on top of a chat: nobody has seen what is said there.
+  await button(/^At the table/).click();
+  await button(/^Everyone/).click();
+  await heading("Everyone").waitFor();
+  // As taking up an invitation in the chat does.
+  await tab.evaluate(() =>
+    window.table.setState((s) => ({ gamesShow: s.gamesShow + 1 })),
+  );
+  await heading("Games").waitFor();
+  await tab.evaluate(() => window.say("m5", 5, "player:p-lena", "Hello?"));
+  const seen = async () => (await sent("seen")).some((c) => c.seq === 5);
+  await tab.waitForTimeout(2500);
+  assert.equal(await seen(), false, "seen under a game");
+  await back();
+  await eventually(() =>
+    window.sent.some((c) => c.t === "seen" && c.seq === 5),
+  );
+  await tab.waitForTimeout(350);
+  await back();
+  // The map being read stays, whatever the GM does to another one.
+  await go("Map");
+  const reading = (name) =>
+    button(new RegExp("^" + name + "\\. Its places")).waitFor();
+  await reading("Saltmere harbour");
+  const picture = tab.locator(".phone-map img.leaflet-image-layer");
+  const width = async () => Math.round((await picture.boundingBox()).width);
+  const loads = () =>
+    tab.evaluate(
+      () => window.fetched.filter((path) => path.includes("harbour")).length,
+    );
+  await picture.waitFor();
+  await tab.waitForTimeout(400);
+  const whole = await width();
+  await button("Zoom in").click();
+  await tab.waitForTimeout(500);
+  const zoomed = await width();
+  assert.ok(zoomed > whole, "it zooms in");
+  await tab.evaluate(() => window.addMap("cellar", "The cellar"));
+  await tab.waitForTimeout(400);
+  await reading("Saltmere harbour");
+  assert.equal(await width(), zoomed, "another map undid the zoom");
+  // Its own fog may have changed, and a page taken back may have been on it:
+  // the picture goes at once, and is asked for again.
+  let asked = await loads();
+  await tab.evaluate(() => window.edit("saltmere", { tags: ["Coast"] }));
+  await eventually(
+    (n) => window.fetched.filter((p) => p.includes("harbour")).length > n,
+    asked,
+  );
+  await picture.waitFor();
+  asked = await loads();
+  await tab.evaluate(() => window.takeBack("inn"));
+  await eventually(
+    (n) => window.fetched.filter((p) => p.includes("harbour")).length > n,
+    asked,
+  );
+  await picture.waitFor();
+  await tab.evaluate(() => window.drop());
+  await lost.waitFor();
+  await tab.evaluate(() => window.back());
+  await lost.waitFor({ state: "detached" });
+  await reading("Saltmere harbour");
+  await go("Home");
+  await go("Map");
+  await reading("The cellar");
+  // Back on a page belongs to that page, not to the board under it.
+  await tab.evaluate(() => window.pinBoard());
+  await button(/^At the table/).click();
+  await button(/^Theories/).click();
+  await button("Board").click();
+  await button(/^Location: The Drowned Bell/).click();
+  const card = tab.getByRole("toolbar", { name: /The Drowned Bell/ });
+  await card.getByRole("button", { name: /^Open/ }).click();
+  await heading("The Drowned Bell").waitFor();
+  await tab.waitForTimeout(350);
+  await back();
+  await card.waitFor();
+  await tab.waitForTimeout(350);
+  await back();
+  await card.waitFor({ state: "detached" });
+  await back();
+  // Leaving says why it can't, and works once the change is saved.
+  await go("Character");
+  await tab.evaluate(() => (window.failure = "The host did not answer."));
+  await button("Lose 1 hit point").click();
+  await tab.getByText(/^Your last change isn’t saved\. The host/).waitFor();
+  await button(/^At the table/).click();
+  await button("Leave table").click();
+  await unsettled.waitFor();
+  await tab.evaluate(() => (window.failure = null));
+  await button("Try again").click();
+  await unsettled.waitFor({ state: "detached" });
 
   // ---- Safety and the connection -------------------------------------------
 

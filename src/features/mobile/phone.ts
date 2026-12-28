@@ -44,7 +44,7 @@ export interface Phone {
   safety: PhoneSafety | null;
   /** The page the GM is showing now, when it is shared. */
   showing: ElementSummary | null;
-  /** The map being looked at, when it is not the newest. */
+  /** The map in the Map tab. */
   mapId: string | null;
 
   /** Goes to a page, wherever it lives. */
@@ -54,6 +54,8 @@ export interface Phone {
   back: () => void;
   /** "What do we know?", narrowed to a kind, NEW or UPDATED. */
   list: (filter: string | null) => void;
+  /** Gets up from the table, once everything is saved. */
+  leaveTable: () => void;
   /** Who is here, and everything else about the table. */
   openTable: () => void;
   /** Says what just happened, with a way to take it back. */

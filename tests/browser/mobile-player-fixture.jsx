@@ -1,4 +1,5 @@
 import "@/index.css";
+import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "@/App";
 import { table } from "@/lib/tauri";
@@ -260,7 +261,8 @@ const saveNote = (id, input) => {
 };
 table.createNote = async (input) => saveNote("new" + elements.length, input);
 table.updateNote = async (id, input) => saveNote(id, input);
-table.deleteNote = async (id) => {
+/** The GM stops sharing a page, or it is deleted. */
+window.takeBack = (id) => {
   elements = elements.filter((e) => e.id !== id);
   window.frame({
     delta: {
@@ -384,6 +386,42 @@ window.seat = () => {
     },
   });
 };
+table.deleteNote = async (id) => window.takeBack(id);
+/** Somebody says something to everyone. */
+window.say = (id, n, from, text) =>
+  window.frame({
+    chats: {
+      conversations: [
+        {
+          cid: "g",
+          with: "general",
+          messages: [said(id, n, from, text, 0)],
+          seenByMe: 4,
+          seenByThem: 4,
+          unread: 1,
+          muted: false,
+        },
+      ],
+    },
+  });
+/** Another map, the newest. */
+window.addMap = (id, name) => {
+  const map = elements.find((e) => e.type === "map");
+  upsert({ ...map, id, name, updatedAt: at(0), version: "1" });
+};
+/** The theories, with one page pinned to the board. */
+window.pinBoard = () =>
+  window.frame({
+    plugins: [{ id: "theories", name: "Theories" }],
+    theories: {
+      view: "seat",
+      rev: 1,
+      id: "board",
+      readOnly: false,
+      cards: [{ id: "c1", element: "bell", x: 0, y: 0, by: "Kofi" }],
+      threads: [],
+    },
+  });
 window.table = useTableStore;
 window.people = (roster) => window.frame({ roster, you: "player:p-priya" });
 
@@ -392,7 +430,10 @@ if (params.has("seated")) {
   void useTableStore.getState().join("192.168.1.20:51234", "Priya");
 }
 createRoot(document.getElementById("board")).render(
-  <div className="min-h-0 flex-1 bg-ink-950 text-ink-100">
-    <App />
-  </div>,
+  // As main.tsx has it: effects run twice, which has closed a sheet before.
+  <StrictMode>
+    <div className="min-h-0 flex-1 bg-ink-950 text-ink-100">
+      <App />
+    </div>
+  </StrictMode>,
 );

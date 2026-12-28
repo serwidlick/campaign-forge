@@ -46,7 +46,7 @@ export function TableSheet({
   onAlerts: () => void;
   onTheme: () => void;
 }) {
-  const { source, presence, port, safety, push } = usePhoneApp();
+  const { source, presence, port, safety, push, leaveTable } = usePhoneApp();
   const { chat, invites } = presence;
   const roster = useTableRoster();
   const you = useRosterYou();
@@ -58,7 +58,6 @@ export function TableSheet({
   const plugins = useTableStore((s) => s.plugins);
   const stash = useTableStore((s) => s.stash);
   const turns = useTableStore((s) => s.turns);
-  const leave = useTableStore((s) => s.leave);
   const theme = useThemeStore((s) => s.theme);
   const theories = useTheories(source.theories) !== null;
   const [said, setSaid] = useState("");
@@ -201,7 +200,7 @@ export function TableSheet({
               <Door
                 icon={LogOut}
                 name="Leave table"
-                onClick={() => close(() => void leave())}
+                onClick={() => close(leaveTable)}
               />
             </div>
           </>

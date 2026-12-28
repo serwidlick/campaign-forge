@@ -15,6 +15,24 @@ export interface PageState {
 }
 
 /**
+ * Whether a map read from `then` may show what is hidden by now: the map
+ * itself was changed (its fog too), or a page was taken back that may have
+ * been marked on it. Other maps have pictures of their own, so a change to one
+ * of those leaves this one, and the player's zoom, alone. Every new list from
+ * the host brings new copies, so a reconnect always reads the map again.
+ */
+function outdated(
+  then: Map<string, ElementSummary>,
+  now: Map<string, ElementSummary>,
+  id: string,
+): boolean {
+  if (then === now) return false;
+  if (then.get(id) !== now.get(id)) return true;
+  for (const page of then.keys()) if (!now.has(page)) return true;
+  return false;
+}
+
+/**
  * One shared page, read again whenever the table changes: what the GM takes
  * back must go. While the host can't be reached a page that is still listed
  * stays as it was, with whatever is being typed on it. A page counts as
@@ -31,7 +49,8 @@ export function usePage(
   const [loaded, setLoaded] = useState<{
     id: string;
     page: Element | null;
-    reader?: unknown;
+    /** The host's list when it was read. */
+    list: Map<string, ElementSummary>;
   } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
 
@@ -42,7 +61,7 @@ export function usePage(
       .readElement(id)
       .then((page) => {
         if (cancelled) return;
-        setLoaded({ id, page, reader: source.readAsset });
+        setLoaded({ id, page, list: byId });
         setFailed(null);
       })
       .catch(() => {
@@ -51,17 +70,16 @@ export function usePage(
     return () => {
       cancelled = true;
     };
-  }, [id, active, source, tries]);
+  }, [id, active, source, byId, tries]);
 
   const listed: ElementSummary | undefined = id ? byId.get(id) : undefined;
   // Once listed, a page that leaves the list is gone, ours or not.
   const [seen, setSeen] = useState(!!listed);
   if (listed && !seen) setSeen(true);
   const mine = loaded?.id === id ? loaded : null;
-  // A map from before the last change may show what is hidden by now.
   const stale =
     mine?.page?.type === "map" &&
-    (mine.reader !== source.readAsset || mine.page.image !== listed?.image);
+    (mine.page.image !== listed?.image || outdated(mine.list, byId, mine.id));
   const known = mine && !stale ? mine.page : undefined;
   const page = listed
     ? known === undefined

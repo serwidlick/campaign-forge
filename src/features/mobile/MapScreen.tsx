@@ -20,12 +20,11 @@ import { ICON_BUTTON, OVER_PICTURE, SECTION } from "./styles";
 import { OverHeader, PageRow, TabHeader, Tile, Tools } from "./ui";
 import { usePage } from "./use-page";
 
-/** The Map tab: the newest map, or the one last chosen. */
+/** The Map tab. MobileTable picks the map, and keeps it. */
 export function MapTab({ active }: { active: boolean }) {
   const { source, byId, mapId } = usePhoneApp();
   const maps = useMemo(() => sharedMaps(source.elements), [source.elements]);
-  const chosen = mapId ? byId.get(mapId) : undefined;
-  const map = chosen?.type === "map" ? chosen : maps[0];
+  const map = mapId ? byId.get(mapId) : undefined;
   if (map)
     return <MapScreen key={map.id} id={map.id} active={active} maps={maps} />;
   return (
@@ -200,9 +199,13 @@ function Chart({
   onPick: (mark: MarkSelection | null) => void;
 }) {
   const { source, open } = usePhoneApp();
+  // The picture stays as long as this chart. usePage takes the chart away
+  // when the picture may have changed.
+  const [readImage] = useState(() => source.readAsset);
   const view = useMapView(data, {
     elements: source.elements,
     readAsset: source.readAsset,
+    readImage,
     scope: "player",
   });
   const { containerRef } = view;

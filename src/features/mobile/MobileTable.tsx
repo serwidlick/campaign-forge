@@ -15,6 +15,7 @@ import { afterPlayerSaves } from "@/features/player/player-saves";
 import {
   changedPages,
   inView,
+  sharedMaps,
   unreadPages,
 } from "@/features/player/player-views";
 import { useReadMarks } from "@/features/player/use-read-marks";
@@ -100,6 +101,7 @@ export function MobileTable() {
   const links = useTableStore((s) => s.stash?.links);
   const theories = useTableStore((s) => s.theories);
   const safetyTools = useTableStore((s) => s.safety);
+  const leaveSeat = useTableStore((s) => s.leave);
 
   const [tab, setTab] = useState<Tab>("home");
   const [stack, setStack] = useState<(Over & { key: number })[]>([]);
@@ -264,6 +266,12 @@ export function MobileTable() {
     },
     [leave],
   );
+  // The Map tab opens on the newest map and stays there, also when the GM
+  // changes another one. While the connection is down there are no maps.
+  const newest = useMemo(() => sharedMaps(elements)[0], [elements]);
+  const kept = mapId ? byId.get(mapId)?.type === "map" : false;
+  if (tab === "map" && newest && !kept) setMapId(newest.id);
+
   const deep = stack.length > 0;
   const back = useCallback(() => {
     if (!deep) return go("home");
@@ -367,6 +375,7 @@ export function MobileTable() {
       push,
       back,
       list,
+      leaveTable: () => void leave(leaveSeat),
       openTable: () => setPanel("table"),
       say,
       settled,
@@ -391,6 +400,8 @@ export function MobileTable() {
       push,
       back,
       list,
+      leave,
+      leaveSeat,
       say,
       settled,
     ],
@@ -469,12 +480,14 @@ export function MobileTable() {
                   {over.at === "sheet" && (
                     <WholeSheet id={over.id} active={active} />
                   )}
-                  {over.at === "chat" && <Chat person={over.person} />}
+                  {over.at === "chat" && (
+                    <Chat person={over.person} active={active && !turnUp} />
+                  )}
                   {over.at === "plugin" && (
                     <Plugin plugin={plugins.find((p) => p.id === over.id)!} />
                   )}
                   {over.at === "games" && games && <Games games={games} />}
-                  {over.at === "theories" && <Theories />}
+                  {over.at === "theories" && <Theories active={active} />}
                 </Layer>
               );
             })}

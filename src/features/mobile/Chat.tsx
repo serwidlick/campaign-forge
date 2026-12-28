@@ -46,7 +46,14 @@ const SEEN_SPACING_MS = 1_100;
 const AT_END_PX = 24;
 
 /** One conversation, full screen: everyone, or one person. */
-export function Chat({ person: key }: { person: string }) {
+export function Chat({
+  person: key,
+  active,
+}: {
+  person: string;
+  /** On top, so what arrives here is seen. */
+  active: boolean;
+}) {
   const { presence, port, back } = usePhoneApp();
   const { chat } = presence;
   const roster = useTableRoster();
@@ -70,9 +77,10 @@ export function Chat({ person: key }: { person: string }) {
         : "At the table";
 
   useEffect(() => {
+    if (!active) return;
     port.look(key);
     return () => port.look(null);
-  }, [port, key]);
+  }, [port, key, active]);
 
   return (
     <>
@@ -116,6 +124,7 @@ export function Chat({ person: key }: { person: string }) {
               : `Say hello to ${name}.`
           }
           person={key}
+          active={active}
         />
       ) : (
         <main className="flex-1" />
@@ -137,6 +146,7 @@ function Thread({
   readable,
   empty,
   person,
+  active,
 }: {
   view: ChatView;
   port: PhonePresence;
@@ -144,6 +154,7 @@ function Thread({
   readable: boolean;
   empty: string;
   person: string;
+  active: boolean;
 }) {
   const offset = useRosterOffset();
   // "4:32 PM" becomes "Yesterday 4:32 PM" overnight.
@@ -170,7 +181,7 @@ function Thread({
   // again until the host has taken it.
   const see = useCallback(() => {
     clearTimeout(timer.current);
-    if (!cid || !readable || lastSeq <= seenByMe) return;
+    if (!active || !cid || !readable || lastSeq <= seenByMe) return;
     const report = () => {
       if (document.visibilityState === "hidden" || !atEnd.current) return;
       const wait = sent.current + SEEN_SPACING_MS - Date.now();
@@ -181,7 +192,7 @@ function Thread({
       timer.current = setTimeout(report, wait > 0 ? wait : SEEN_SPACING_MS * 2);
     };
     report();
-  }, [cid, lastSeq, seenByMe, readable, port]);
+  }, [active, cid, lastSeq, seenByMe, readable, port]);
   useEffect(() => {
     see();
     document.addEventListener("visibilitychange", see);

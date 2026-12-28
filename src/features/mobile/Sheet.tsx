@@ -16,7 +16,7 @@ const DROP = 90;
 
 /**
  * A panel that comes up from the bottom, over whatever is open. Closed by its
- * button, a tap above it, a drag on the handle, Back or Escape; `onClose`
+ * button, a tap above it, a drag on its top, Back or Escape; `onClose`
  * comes once it has gone. `children` gets the same way out, for an action
  * that ends the sheet, with what to do afterwards.
  */
@@ -44,6 +44,9 @@ export function Sheet({
     if (!dialog) return;
     let gone = false;
     const leave = () => {
+      // A `close` event comes late: this one is from before the sheet opened
+      // again, as StrictMode has it do.
+      if (dialog.open) return;
       // The slide out, where there is one.
       const moving = dialog.getAnimations().map((a) => a.finished);
       void Promise.allSettled(moving).then(() => {
@@ -95,8 +98,10 @@ export function Sheet({
       }}
     >
       <div
-        className="-mx-5 flex touch-none justify-center pt-3 pb-2"
+        className="-mx-5 mb-1.5 touch-none px-5"
         onPointerDown={(event) => {
+          // A finger on a button there presses it.
+          if ((event.target as HTMLElement).closest("button")) return;
           drag.current = event.clientY;
           event.currentTarget.setPointerCapture(event.pointerId);
           if (ref.current) ref.current.dataset.dragging = "";
@@ -108,21 +113,24 @@ export function Sheet({
         onPointerUp={drop}
         onPointerCancel={drop}
       >
-        <span aria-hidden className="h-1 w-9 rounded-sm bg-ink-600" />
-      </div>
-      <div className="mb-1.5 flex items-center gap-2">
-        <h2 className="m-0 min-w-0 flex-1 font-serif text-[23px] leading-tight font-semibold [overflow-wrap:anywhere]">
-          {title}
-        </h2>
-        {aside}
-        <button
-          type="button"
-          aria-label="Close"
-          onClick={() => close()}
-          className={`${ICON_BUTTON} -mr-3 text-ink-300`}
-        >
-          <X size={22} />
-        </button>
+        <span
+          aria-hidden
+          className="mx-auto mt-3 mb-2 block h-1 w-9 rounded-sm bg-ink-600"
+        />
+        <div className="flex items-center gap-2">
+          <h2 className="m-0 min-w-0 flex-1 font-serif text-[23px] leading-tight font-semibold [overflow-wrap:anywhere]">
+            {title}
+          </h2>
+          {aside}
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={() => close()}
+            className={`${ICON_BUTTON} -mr-3 text-ink-300`}
+          >
+            <X size={22} />
+          </button>
+        </div>
       </div>
       <Inside close={close}>{children}</Inside>
     </dialog>

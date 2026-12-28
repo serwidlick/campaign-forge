@@ -341,14 +341,15 @@ function SaveFailed(props: ComponentProps<typeof SheetDraftError>) {
   // The GM's copy moved on as well: only the full comparison settles that.
   if (host.version && host.version !== failure.version)
     return <SheetDraftError {...props} />;
+  const why = failure.message.replace(/^(\w*Error: )+/, "");
   return (
     <div
       role="alert"
       className="rounded-[20px] bg-red-500/15 px-[18px] pt-3 pb-1 text-[15px] [overflow-wrap:anywhere]"
     >
       <p>
-        Your last change isn’t saved.{" "}
-        {failure.message.replace(/^(\w*Error: )+/, "")}
+        Your last change isn’t saved. {why.charAt(0).toUpperCase()}
+        {why.slice(1)}
       </p>
       <div className="flex flex-wrap gap-x-5">
         <button type="button" onClick={retry} className="min-h-11 font-bold">

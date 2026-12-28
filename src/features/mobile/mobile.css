@@ -94,14 +94,15 @@ html:is([data-theme="parchment"], [data-theme="daylight"], [data-theme="sage"])
 
 .phone :focus-visible,
 .phone-sheet :focus-visible {
-  outline: 2px solid var(--color-ember-400);
-  outline-offset: 2px;
+  outline: none;
 }
 
-.phone :is(input, textarea):focus-visible,
-.phone-sheet :is(input, textarea):focus-visible,
-.phone [tabindex="-1"]:focus-visible {
-  outline: none;
+/* Fields show the focus in their own border. */
+html[data-keys]
+  :is(.phone, .phone-sheet)
+  :focus-visible:not(input, textarea, [tabindex="-1"]) {
+  outline: 2px solid var(--color-ember-400);
+  outline-offset: 2px;
 }
 
 .phone-chips {
