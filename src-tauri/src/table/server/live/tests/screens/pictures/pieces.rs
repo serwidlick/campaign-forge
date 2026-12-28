@@ -3,6 +3,7 @@
 use super::*;
 
 mod drags;
+mod kinds;
 
 const CHUNK: &[u8] = b"cfPc";
 
@@ -24,7 +25,7 @@ async fn poll(table: &Table, tv: &str, ack: &Value, shown: &str) -> Value {
 async fn poll_still(table: &Table, tv: &str, ack: &Value, shown: &str, still: u64) -> Value {
     let body = json!({
         "pages":1,"dimensions":[1280,720],"ack":ack,"pieces":shown,"still":still,"pointerSeq":0,
-        "visualSeq":0,"visualLayers":[]
+        "visualSeq":0,"visualLayers":[],"countdownSeq":0
     });
     read(request(&table.http, &table.origin, "poll", tv, body).await).await
 }

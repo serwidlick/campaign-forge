@@ -4,17 +4,17 @@ use super::*;
 use image::{Rgba, RgbaImage, imageops};
 
 /// Does what the page does with the still picture under its pieces.
-struct Tv<'a> {
+pub(super) struct Tv<'a> {
     table: &'a Table,
     token: String,
-    ack: Value,
-    shown: String,
+    pub(super) ack: Value,
+    pub(super) shown: String,
     still: u64,
     picture: RgbaImage,
 }
 
 impl<'a> Tv<'a> {
-    async fn show(table: &'a Table, token: String) -> (Self, Value) {
+    pub(super) async fn show(table: &'a Table, token: String) -> (Self, Value) {
         let (first, layout) = show_pieces(table, 1, &token).await;
         let picture = picture(&download(table, &token, &first).await);
         let tv = Self {
@@ -28,13 +28,13 @@ impl<'a> Tv<'a> {
         (tv, layout)
     }
 
-    async fn poll(&self) -> Value {
+    pub(super) async fn poll(&self) -> Value {
         poll_still(self.table, &self.token, &self.ack, &self.shown, self.still).await
     }
 
     /// The next change to the still picture. A regular check of the sources
     /// can come first and brings none.
-    async fn change(&self) -> Value {
+    pub(super) async fn change(&self) -> Value {
         for _ in 0..5 {
             let reply = self.poll().await;
             assert_eq!(reply["revision"], self.ack);
@@ -45,37 +45,16 @@ impl<'a> Tv<'a> {
         panic!("the map did not move");
     }
 
-    fn apply(&mut self, pieces: &Value) {
+    pub(super) fn apply(&mut self, pieces: &Value) {
         let still = &pieces["still"];
         assert_eq!(still["from"], self.still);
-        for shift in still["shift"].as_array().unwrap() {
-            let [x, y, w, h, dx, dy] = numbers(shift);
-            let old = self.picture.clone();
-            let inside = |a: i64, b: i64| (x..x + w).contains(&a) && (y..y + h).contains(&b);
-            for (a, b) in (y..y + h).flat_map(|b| (x..x + w).map(move |a| (a, b))) {
-                let (from, to) = ((a - dx, b - dy), (a as u32, b as u32));
-                let pixel = if inside(from.0, from.1) {
-                    *old.get_pixel(from.0 as u32, from.1 as u32)
-                } else {
-                    Rgba([0; 4])
-                };
-                self.picture.put_pixel(to.0, to.1, pixel);
-            }
-        }
-        for patch in still["patches"].as_array().unwrap() {
-            let [x, y, w, h] = numbers(&json!(patch.as_array().unwrap()[..4]));
-            let bytes = BASE64_STANDARD.decode(patch[4].as_str().unwrap()).unwrap();
-            let image = image::load_from_memory(&bytes).unwrap().into_rgba8();
-            let whole =
-                imageops::resize(&image, w as u32, h as u32, imageops::FilterType::Triangle);
-            imageops::replace(&mut self.picture, &whole, x, y);
-        }
+        redraw(&mut self.picture, still);
         self.still = still["to"].as_u64().unwrap();
         self.shown = pieces["tag"].as_str().unwrap().into();
     }
 
     /// Follow every change until the host has nothing more to send.
-    async fn settle(&mut self) {
+    pub(super) async fn settle(&mut self) {
         while let Ok(reply) = tokio::time::timeout(Duration::from_millis(600), self.poll()).await {
             assert_eq!(reply["revision"], self.ack);
             if reply["pieces"]["still"].is_object() {
@@ -85,18 +64,14 @@ impl<'a> Tv<'a> {
     }
 
     /// Download the whole picture, and compare it with what the TV made.
-    async fn compare(&mut self) {
+    pub(super) async fn compare(&mut self) {
         let again = poll(self.table, &self.token, &Value::Null, "").await;
         assert_eq!(again["revision"], self.ack);
         let bytes = download(self.table, &self.token, &again).await;
         assert_eq!(layout(&bytes)["tag"], self.shown);
         let whole = picture(&bytes);
-        let furthest = whole
-            .iter()
-            .zip(self.picture.iter())
-            .map(|(a, b)| a.abs_diff(*b))
-            .max();
-        assert!(furthest <= Some(3), "off by {furthest:?}");
+        let furthest = furthest(&whole, &self.picture);
+        assert!(furthest <= 3, "off by {furthest}");
         self.picture = whole;
         self.still = 0;
         // Its receipt confirms the picture again.
@@ -104,7 +79,38 @@ impl<'a> Tv<'a> {
     }
 }
 
-fn picture(png: &[u8]) -> RgbaImage {
+/// Turn a still picture into the next one, as the page does.
+pub(super) fn redraw(picture: &mut RgbaImage, still: &Value) {
+    for shift in still["shift"].as_array().unwrap() {
+        let [x, y, w, h, dx, dy] = numbers(shift);
+        let old = picture.clone();
+        let inside = |a: i64, b: i64| (x..x + w).contains(&a) && (y..y + h).contains(&b);
+        for (a, b) in (y..y + h).flat_map(|b| (x..x + w).map(move |a| (a, b))) {
+            let (from, to) = ((a - dx, b - dy), (a as u32, b as u32));
+            let pixel = if inside(from.0, from.1) {
+                *old.get_pixel(from.0 as u32, from.1 as u32)
+            } else {
+                Rgba([0; 4])
+            };
+            picture.put_pixel(to.0, to.1, pixel);
+        }
+    }
+    for patch in still["patches"].as_array().unwrap() {
+        let [x, y, w, h] = numbers(&json!(patch.as_array().unwrap()[..4]));
+        let bytes = BASE64_STANDARD.decode(patch[4].as_str().unwrap()).unwrap();
+        let image = image::load_from_memory(&bytes).unwrap().into_rgba8();
+        let whole = imageops::resize(&image, w as u32, h as u32, imageops::FilterType::Triangle);
+        imageops::replace(picture, &whole, x, y);
+    }
+}
+
+/// The largest difference between any two pixels.
+pub(super) fn furthest(a: &RgbaImage, b: &RgbaImage) -> u8 {
+    let differences = a.iter().zip(b.iter()).map(|(a, b)| a.abs_diff(*b));
+    differences.max().unwrap()
+}
+
+pub(super) fn picture(png: &[u8]) -> RgbaImage {
     image::load_from_memory(png).unwrap().into_rgba8()
 }
 
@@ -414,7 +420,7 @@ async fn blank_wins_over_a_drag() {
 }
 
 #[tokio::test]
-async fn every_screen_of_a_group_gets_pictures_when_one_cannot_slide_a_map() {
+async fn a_screen_that_cannot_slide_a_map_does_not_hold_back_the_others() {
     let table = plain_table().await;
     let host = &table.served;
     let (new, old) = two_displays(&table).await;
@@ -440,16 +446,12 @@ async fn every_screen_of_a_group_gets_pictures_when_one_cannot_slide_a_map() {
             )
         };
         let (a, b) = pictures.await;
-        for (picture, before) in [(&a, &first), (&b, &before)] {
-            assert_eq!(picture["state"], "present");
-            assert_ne!(picture["frame"], before["frame"]);
-        }
-        let tag = super::layout(&download(&table, &new, &a).await)["tag"].clone();
+        assert_eq!(a["revision"], first["revision"]);
+        assert!(a["pieces"]["still"].is_object());
+        assert_eq!(b["state"], "present");
+        assert_ne!(b["frame"], before["frame"]);
         frame(&table, &old, &b).await.bytes().await.unwrap();
-        tokio::join!(
-            poll(&table, &new, &a["revision"], tag.as_str().unwrap()),
-            poll_media(&table, &old, b["revision"].as_u64())
-        )
+        poll_media(&table, &old, b["revision"].as_u64()).await
     };
     tokio::select! {
         after = moving => assert!(after.unwrap()["liveProof"].is_string()),
