@@ -630,6 +630,11 @@ try {
   await shoot("roll");
   assert.ok((await bottom(nav)) <= (await rollCard.boundingBox()).y + 1);
   assert.ok((await bottom(rollCard)) <= phone.height);
+  for (const name of ["Home", "Map", "Notes", "Character"]) {
+    await go(name);
+    assert.ok(await rollCard.isVisible(), `no card on ${name}`);
+    assert.ok((await bottom(nav)) <= (await rollCard.boundingBox()).y + 1);
+  }
   // Writing something else, the keyboard's room is not shared with it.
   const rollsBar = tab.locator(".phone-rolls");
   await go("Known");
@@ -659,6 +664,40 @@ try {
   await ask({ mine: [], shared: [] });
   await rollCard.waitFor({ state: "hidden" });
   assert.equal((await rollsBar.boundingBox()).height, 0);
+  // A pause comes first: a new card waits until the game goes on.
+  await safety({ id: "p2" });
+  await button("Keep reading").click();
+  const secret = {
+    ...wanted,
+    request: "r2",
+    target: "t2",
+    initiative: false,
+    label: "Insight",
+    sees: "hidden",
+  };
+  await ask({ mine: [secret], shared: [] });
+  await tab.waitForTimeout(300);
+  assert.ok(!(await rollCard.isVisible()), "a card came up in the pause");
+  await safety(null);
+  await tab.getByText(/^Insight for Bram Ashdown · d20/).waitFor();
+  // Hidden from the player: no typing, one press, and no number.
+  await rollCard.getByText("Only the GM sees the result.").waitFor();
+  assert.equal(await button("Type my total").count(), 0);
+  await tab.waitForTimeout(600);
+  await button("Roll for me").click();
+  await eventually(
+    () => window.sent.filter((c) => c.t === "rollAnswer").length === 2,
+  );
+  const hiddenAnswer = (await sent("rollAnswer"))[1];
+  await tab.evaluate((r) => window.frame(r), {
+    rollAcks: [{ submission: hiddenAnswer.submission }],
+    rolls: { mine: [{ ...secret, answered: true, fixed: true }], shared: [] },
+  });
+  await rollCard.getByText("Sent to the GM.").waitFor();
+  await fits("a hidden roll");
+  await shoot("roll-hidden");
+  await ask({ mine: [], shared: [] });
+  await rollCard.waitFor({ state: "hidden" });
   await tab.waitForTimeout(350);
   await back();
   await go("Home");
