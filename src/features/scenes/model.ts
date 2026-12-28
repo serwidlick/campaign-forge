@@ -235,7 +235,6 @@ export const labels: Record<Kind, string> = {
 };
 export const maxItems = 16;
 export const maxTracks = 16;
-export const sourceType = "application/x-campaign-forge-scene-source";
 
 // Reserve hidden clocks too. Earlier drafts have no numbers, so assign
 // the first free number in stack order before changing that order.

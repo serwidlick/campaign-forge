@@ -117,13 +117,7 @@ pub(crate) fn is_theirs(claim: &Claim, viewer: &Viewer<'_>) -> bool {
     !claim.given
         && match (&claim.by, viewer.player_id) {
             (Some(by), Some(id)) => by == id,
-            (None, None) => {
-                claim.character.is_some()
-                    && claim
-                        .by_name
-                        .trim()
-                        .eq_ignore_ascii_case(viewer.name.trim())
-            }
+            (None, None) => claim.character.is_some() && viewer.is_named(&claim.by_name),
             _ => false,
         }
 }

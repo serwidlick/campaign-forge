@@ -107,12 +107,14 @@ try {
   await oracle.getByText("Added to The gate.").waitFor();
   if (process.env.SCREENSHOT)
     await tab.screenshot({ path: process.env.SCREENSHOT });
-  // The keyboard is back in the entry, on a line of its own.
+  // The keyboard is back in the entry, on a line of its own. The editor takes
+  // it one frame later, and until then Space would press the button again.
+  await tab.waitForFunction(() => document.activeElement?.closest(".tiptap"));
   await tab.keyboard.type("The guard sleeps.");
   await flush();
   assert.match(
     await body(2),
-    /^The scout waits\. Quietly\.\n\n> \*\*# Is \\\[it\\\]\(x\) &lt;b&gt;guarded&lt;\/b&gt;\?\*\* Even\n>\n> \*\*[^\n]+\*\* \(d20: \d+\)\n\nThe guard sleeps\.\n\nRain falls\.\n\n## Players know\n\nIt rained\.\s*$/,
+    /^The scout waits\. Quietly\.\n\n> \*\*# Is \\\[it\\\]\(x\) &lt;b>guarded&lt;\/b>\?\*\* Even\n>\n> \*\*[^\n]+\*\* \(d20: \d+\)\n\nThe guard sleeps\.\n\nRain falls\.\n\n## Players know\n\nIt rained\.\s*$/,
   );
   await tab.keyboard.press("Control+z");
   await tab.keyboard.press("Control+z");
