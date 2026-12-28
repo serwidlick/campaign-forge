@@ -24,7 +24,7 @@ Leave out your own campaign content, API keys and join codes.
 
 **The LAN table speaks plain HTTP by default.** It is meant for trusted home networks. Join codes, session credentials and campaign traffic are sent without encryption, so someone else on the network may be able to read them, and a device cannot check that it is talking to your computer. Do not host an HTTP table on public or shared Wi-Fi, or expose it to the internet. You can [host over HTTPS](docs/playing-at-the-table.md#secure-table-connections) with a certificate your players' devices already trust.
 
-**What players see.** The host decides what a player is sent. A player or screen getting hold of something that was not shared with them is a vulnerability, please report it. A shared picture or PDF is sent as the whole file, including anything inside it. A device you pair as a GM can see and change the campaign.
+**What players see.** The host decides what a player is sent. A player or screen getting hold of something that was not shared with them is a vulnerability, please report it. A shared picture or PDF is sent as the whole file, including anything inside it. The exception is a map protected with Fog of war: players get a new picture of the revealed areas only, so covered areas or the original file reaching a player is a vulnerability too. A device you pair as a GM can see and change the campaign.
 
 **The assistant's API key.** The desktop app keeps it in your operating system's credential store, not in the campaign folder. The GM page in a browser keeps it in that tab's session storage.
 

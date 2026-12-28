@@ -98,7 +98,7 @@ Your campaign stays in its folder, and there is no account or server of ours. Th
 
 - **Update check.** The desktop app asks GitHub Releases for a newer version, and downloads it when you choose to install.
 - **LAN table.** While you host, your computer serves the table to devices on your local network. Players, TVs and the Android app connect to it.
-- **Assistant.** Optional, with your own API key. When you ask it something, your message and what it reads from the campaign go to Anthropic. The same goes for a book you import with it.
+- **Assistant.** Optional, with your own API key. When you ask it something, your message and what it reads from the campaign go to Anthropic. The same goes for a book you import with it, and for character sheet pages you send for scan help.
 - **YouTube importer.** Only when you import a video, the desktop app contacts YouTube's servers.
 - **Pictures from the web.** Dragging a picture from a browser onto a map downloads it from its address.
 
