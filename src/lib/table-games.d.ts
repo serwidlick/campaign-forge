@@ -98,6 +98,8 @@ export type GameRenderer = (
     seat: number;
     yourTurn: boolean;
     canPlay: boolean;
+    /** This seat may send something, its turn or not. */
+    canAct: boolean;
     roster: RosterEntry[];
     names: string[];
     colour: (seat: number) => string;

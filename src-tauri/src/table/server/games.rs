@@ -10,9 +10,11 @@
 //!   first seat. Others join until the game is full; a full game starts by
 //!   itself, a game that can take more starts when its opener presses
 //!   Start with enough people seated. A one-player game starts at once.
-//! - Everyone at the table sees every room and may watch it; the room's
-//!   view is the same for players and watchers (nothing hidden in it is
-//!   anyone's advantage).
+//! - Everyone at the table sees every room and may watch it. A room's
+//!   view is the same for players and watchers unless the game keeps
+//!   something from the other side (a fleet in Battleships, a cup of dice
+//!   in Liar's Dice): then each
+//!   seat is sent its own view and everyone else what a watcher may see.
 //! - A person sits in one unfinished room at a time, so a game is something
 //!   picked up and put down, not a backlog. Leaving a game in progress ends
 //!   it ("Mira left"); leaving the roster does the same to every game they
@@ -36,10 +38,13 @@ use tokio::sync::watch;
 use super::super::share::RosterEntry;
 use crate::storage::Extra;
 
+mod battleships;
 mod boxes;
 mod connect;
+mod liars;
 mod mines;
 mod noughts;
+mod pairs;
 mod pig;
 mod reversi;
 
@@ -95,6 +100,13 @@ pub const CATALOGUE: &[GameInfo] = &[
         max: 2,
     },
     GameInfo {
+        id: "battleships",
+        name: "Battleships",
+        blurb: "Hunt the fleet you cannot see. Sink all four ships to win.",
+        min: 2,
+        max: 2,
+    },
+    GameInfo {
         id: "boxes",
         name: "Dots & Boxes",
         blurb: "Draw a side; close a box to claim it and draw again.",
@@ -102,9 +114,23 @@ pub const CATALOGUE: &[GameInfo] = &[
         max: 4,
     },
     GameInfo {
+        id: "pairs",
+        name: "Pairs",
+        blurb: "Turn two cards; a matching pair is yours and you go again. Most pairs wins.",
+        min: 2,
+        max: 4,
+    },
+    GameInfo {
         id: "pig",
         name: "Pig",
         blurb: "Roll a die as often as you dare and bank before a 1 takes it all. First to 50.",
+        min: 2,
+        max: 6,
+    },
+    GameInfo {
+        id: "liars",
+        name: "Liar's Dice",
+        blurb: "Bid on the dice under every cup, or call the last bid a lie. Last one with a die wins.",
         min: 2,
         max: 6,
     },
@@ -223,6 +249,11 @@ pub trait Game: Send {
     fn outcome(&self) -> Option<Outcome>;
     /// The board as everyone sees it.
     fn view(&self) -> Value;
+    /// The board as `seat` sees it (`None`: a watcher, or the GM). Only a
+    /// game with something to hide from the other side says otherwise.
+    fn view_for(&self, _seat: Option<usize>) -> Value {
+        self.view()
+    }
 }
 
 /// A fresh board of game `id` for `players` seats, when `id` is known.
@@ -231,8 +262,11 @@ fn make(id: &str, players: usize, random: &mut dyn Random) -> Option<Box<dyn Gam
         "noughts" => Box::new(noughts::Noughts::new()),
         "connect" => Box::new(connect::Connect::new()),
         "reversi" => Box::new(reversi::Reversi::new()),
+        "battleships" => Box::new(battleships::Battleships::new(random)),
         "boxes" => Box::new(boxes::Boxes::new(players)),
+        "pairs" => Box::new(pairs::Pairs::new(players, random)),
         "pig" => Box::new(pig::Pig::new(players)),
+        "liars" => Box::new(liars::Liars::new(players, random)),
         "mines" => Box::new(mines::Mines::new(random)),
         _ => return None,
     })
@@ -298,7 +332,9 @@ impl Room {
             }
     }
 
-    fn view(&self, watching: usize) -> RoomView {
+    /// The room as `viewer` (a person key) sees it; `None` is a watcher.
+    fn view(&self, watching: usize, viewer: Option<&str>) -> RoomView {
+        let seat = viewer.and_then(|person| self.seat_of(person));
         RoomView {
             id: self.id.clone(),
             game: self.game.id.to_owned(),
@@ -307,7 +343,7 @@ impl Room {
             phase: self.phase,
             turn: self.board.as_ref().and_then(|b| b.turn()),
             outcome: self.outcome.clone(),
-            state: self.board.as_ref().map(|b| b.view()),
+            state: self.board.as_ref().map(|b| b.view_for(seat)),
             watching,
             seq: self.seq,
             updated_at: self.updated_at,
@@ -765,26 +801,26 @@ impl GamesHub {
         next
     }
 
-    /// The whole picture as it is now.
+    /// The whole picture as it is now, as a watcher sees it.
     pub fn frame(&self) -> GamesFrame {
         let hub = self.hub();
-        hub.frame()
+        hub.frame(None)
     }
 
-    /// The picture, when it has changed since revision `seen` (which is
-    /// brought up to date).
-    pub fn frame_since(&self, seen: &mut u64) -> Option<GamesFrame> {
+    /// The picture as `person` sees it, when it has changed since revision
+    /// `seen` (which is brought up to date).
+    pub fn frame_since(&self, person: &str, seen: &mut u64) -> Option<GamesFrame> {
         let hub = self.hub();
         if hub.revision == *seen {
             return None;
         }
         *seen = hub.revision;
-        Some(hub.frame())
+        Some(hub.frame(Some(person)))
     }
 }
 
 impl Hub {
-    fn frame(&self) -> GamesFrame {
+    fn frame(&self, viewer: Option<&str>) -> GamesFrame {
         let mut counts: HashMap<&str, usize> = HashMap::new();
         for id in self.watching.values() {
             *counts.entry(id.as_str()).or_default() += 1;
@@ -795,7 +831,7 @@ impl Hub {
             rooms: self
                 .rooms
                 .iter()
-                .map(|r| r.view(counts.get(r.id.as_str()).copied().unwrap_or(0)))
+                .map(|r| r.view(counts.get(r.id.as_str()).copied().unwrap_or(0), viewer))
                 .collect(),
         }
     }
@@ -1256,13 +1292,50 @@ pub(crate) mod tests {
     fn frames_are_sent_only_when_something_changed() {
         let hub = table(true);
         let mut seen = 0;
-        assert!(hub.frame_since(&mut seen).is_some());
-        assert!(hub.frame_since(&mut seen).is_none());
+        assert!(hub.frame_since("player:a", &mut seen).is_some());
+        assert!(hub.frame_since("player:a", &mut seen).is_none());
         hub.create("player:a", "pig", now(), 1).unwrap();
-        let frame = hub.frame_since(&mut seen).unwrap();
+        let frame = hub.frame_since("player:a", &mut seen).unwrap();
         assert_eq!(frame.rooms.len(), 1);
         assert_eq!(frame.catalogue.len(), CATALOGUE.len());
-        assert!(hub.frame_since(&mut seen).is_none());
+        assert!(hub.frame_since("player:a", &mut seen).is_none());
+    }
+
+    #[test]
+    fn a_hidden_fleet_is_sent_only_to_the_seat_it_belongs_to() {
+        let hub = table(true);
+        let room = hub.create("player:a", "battleships", now(), 1).unwrap();
+        hub.join("player:b", &room, now(), 2).unwrap();
+        let ships = |person: Option<&str>, seat: usize| {
+            let frame = match person {
+                Some(person) => hub.frame_since(person, &mut 0).unwrap(),
+                None => hub.frame(),
+            };
+            let state = frame.rooms[0].state.clone().unwrap();
+            !state["seas"][seat]["ships"].is_null()
+        };
+        assert!(ships(Some("player:a"), 0));
+        assert!(!ships(Some("player:a"), 1));
+        assert!(!ships(Some("player:b"), 0));
+        assert!(ships(Some("player:b"), 1));
+        // Someone watching, and the GM's host panel, see neither.
+        for seat in 0..2 {
+            assert!(!ships(Some("guest:c"), seat));
+            assert!(!ships(None, seat));
+        }
+        // Both set up at once: nobody has the turn until both are ready.
+        assert_eq!(hub.frame().rooms[0].turn, None);
+        hub.play("player:b", &room, &json!({"act": "shuffle"}), now(), 3)
+            .unwrap();
+        hub.play("player:b", &room, &json!({"act": "ready"}), now(), 4)
+            .unwrap();
+        hub.play("player:a", &room, &json!({"act": "ready"}), now(), 5)
+            .unwrap();
+        assert_eq!(hub.frame().rooms[0].turn, Some(0));
+        assert_eq!(
+            hub.play("player:b", &room, &json!({"cell": 0}), now(), 6),
+            Err(Refusal::NotYourTurn)
+        );
     }
 
     #[test]

@@ -321,6 +321,7 @@ export class TableGames extends HTMLElement {
     const seated = seat >= 0;
     const mine = yourTurn(room, s.you);
     const canPlay = seated && mine && s.online && !s.busy;
+    const canAct = seated && room.phase === "playing" && s.online && !s.busy;
     const names = room.seats.map((key) => nameOf(s.roster, key, s.you));
     const can = roomActions(
       room,
@@ -399,7 +400,9 @@ export class TableGames extends HTMLElement {
     );
 
     // The board itself, redrawn only when what it shows has changed.
-    const key = [room.id, room.seq, canPlay, names.join("\u0000")].join("|");
+    const key = [room.id, room.seq, canPlay, canAct, names.join("\u0000")].join(
+      "|",
+    );
     if (!this.#boardRoot || this.#boardKey !== key) {
       const root =
         this.#boardRoot?.dataset.room === room.id
@@ -425,6 +428,7 @@ export class TableGames extends HTMLElement {
           seat,
           yourTurn: mine,
           canPlay,
+          canAct,
           roster: s.roster,
           names,
           colour: seatColour,

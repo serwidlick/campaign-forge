@@ -1334,6 +1334,10 @@ async fn safety_module(Path(file): Path<String>) -> Response {
 }
 
 const GAMES_MODULES: &[(&str, &str)] = &[
+    (
+        "battleships.js",
+        include_str!("../../../src/lib/games/battleships.js"),
+    ),
     ("boxes.js", include_str!("../../../src/lib/games/boxes.js")),
     ("card.js", include_str!("../../../src/lib/games/card.js")),
     (
@@ -1353,12 +1357,14 @@ const GAMES_MODULES: &[(&str, &str)] = &[
         "element.js",
         include_str!("../../../src/lib/games/element.js"),
     ),
+    ("liars.js", include_str!("../../../src/lib/games/liars.js")),
     ("lobby.js", include_str!("../../../src/lib/games/lobby.js")),
     ("mines.js", include_str!("../../../src/lib/games/mines.js")),
     (
         "noughts.js",
         include_str!("../../../src/lib/games/noughts.js"),
     ),
+    ("pairs.js", include_str!("../../../src/lib/games/pairs.js")),
     ("pig.js", include_str!("../../../src/lib/games/pig.js")),
     (
         "reversi.js",

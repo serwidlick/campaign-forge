@@ -9,6 +9,7 @@ Downloads for every version are on the [Releases page](https://github.com/serwid
 ### New
 
 - **Turn alerts** tell players when their character is up or next in a shared encounter, with a banner on every page and a buzz on phones that can. The bell at the top turns the alerts, or all buzzing, off on that device.
+- **Three more minigames** for players while the GM sets up: **Battleships** (two players, each with a hidden fleet), **Pairs** (two to four, turn cards to find matches) and **Liar’s Dice** (two to six, bid on the dice under every cup or call the bluff). They are offered as soon as **Minigames** is on; untick any you do not want.
 
 ### Improved
 

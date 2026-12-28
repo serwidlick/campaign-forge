@@ -695,7 +695,7 @@ The GM's machine passes every message on, so it holds them while the table runs,
 
 ### Minigames
 
-While the GM sorts their notes or sets up a scene, players can play a quick game with each other. The GM switches this on in the host panel under **Minigames**, and chooses which games are offered: Noughts & Crosses, Connect Four, Reversi (two players each), Dots & Boxes (two to four), Pig (two to six, one die, first to 50) and Minesweeper (one player). Each game says how many players it takes. Off, players see nothing of this.
+While the GM sorts their notes or sets up a scene, players can play a quick game with each other. The GM switches this on in the host panel under **Minigames**, and chooses which games are offered: Noughts & Crosses, Connect Four, Reversi, Battleships (two players each), Dots & Boxes and Pairs (two to four), Pig (two to six, one die, first to 50), Liar's Dice (two to six) and Minesweeper (one player). Each game says how many players it takes. Off, players see nothing of this.
 
 When the games are on, players get a **Games** button in the banner at the top of their table view (in the phone browser, in the header). It opens the lobby over the table: the games open right now, with who is seated and whose move it is, and the games on offer. **New game** opens a room with you in the first seat; others press **Join** and the game starts when the seats are full, or the opener presses **Start now** once enough people are in. Anyone can press **Watch** to look at a game they are not in; a room says how many are watching. A badge on the Games button counts the games waiting for your move.
 

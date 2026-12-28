@@ -22,18 +22,21 @@ This builds on the live socket (`docs/plans/table-communication.md`), the roster
 
 ## The games
 
-| id        | Game              | Players | Notes                                                      |
-| --------- | ----------------- | ------- | ---------------------------------------------------------- |
-| `noughts` | Noughts & Crosses | 2       | Over in a minute.                                          |
-| `connect` | Connect Four      | 2       | Press a column to drop a disc.                             |
-| `reversi` | Reversi           | 2       | Legal squares are marked; passes are forced and announced. |
-| `boxes`   | Dots & Boxes      | 2–4     | 4×4 boxes; closing one earns another turn.                 |
-| `pig`     | Pig               | 2–6     | One die; first to 50.                                      |
-| `mines`   | Minesweeper       | 1       | 9×9, ten mines laid after the first (always safe) reveal.  |
+| id            | Game              | Players | Notes                                                                                                |
+| ------------- | ----------------- | ------- | ---------------------------------------------------------------------------------------------------- |
+| `noughts`     | Noughts & Crosses | 2       | Over in a minute.                                                                                    |
+| `connect`     | Connect Four      | 2       | Press a column to drop a disc.                                                                       |
+| `reversi`     | Reversi           | 2       | Legal squares are marked; passes are forced and announced.                                           |
+| `battleships` | Battleships       | 2       | 8×8 seas, four ships laid by the host; shuffle, then Ready. Each seat sees only its own fleet.       |
+| `boxes`       | Dots & Boxes      | 2–4     | 4×4 boxes; closing one earns another turn.                                                           |
+| `pairs`       | Pairs             | 2–4     | Twenty cards, ten pictures twice; a pair earns another go. A miss stays face up until the next card. |
+| `pig`         | Pig               | 2–6     | One die; first to 50.                                                                                |
+| `liars`       | Liar's Dice       | 2–6     | Five, four or three dice each by table size; bid or call. Each seat sees only its own cup.           |
+| `mines`       | Minesweeper       | 1       | 9×9, ten mines laid after the first (always safe) reveal.                                            |
 
-A game is a Rust `Game` (`src-tauri/src/table/server/games/<id>.rs`): whose turn it is, what a move does, how the board looks to everyone, and when it is over. It never sees people, only seats. The hub owns everything else: seating, the opener's right to start early, turn checks, the outcome's effect on the room, expiry and the move-rate limit (20 moves per two seconds per person). The client has one renderer per id (`src/lib/games/<id>.js`); a game from a newer host without one shows its state as text rather than failing.
+A game is a Rust `Game` (`src-tauri/src/table/server/games/<id>.rs`): whose turn it is, what a move does, how the board looks to everyone, and when it is over. It never sees people, only seats. A game that hides something from the other side (Battleships' fleets, the cups in Liar's Dice) also says how the board looks to each seat (`view_for`): the hub then sends every person the rooms as they may see them, and watchers and the GM's host panel the view with nothing hidden in it. A game with moves outside turns (both sides setting up at once) reports no turn until it has one, and refuses what does not fit itself; the renderer's `ctx.canAct` says whether this seat may send anything. The hub owns everything else: seating, the opener's right to start early, turn checks, the outcome's effect on the room, expiry and the move-rate limit (20 moves per two seconds per person). The client has one renderer per id (`src/lib/games/<id>.js`); a game from a newer host without one shows its state as text rather than failing.
 
-Randomness (the die, the mines) comes from UUID v4 bytes, which the host already depends on; tests pass a fixed sequence.
+Randomness (the dice, the mines, the fleets, the shuffled cards) comes from UUID v4 bytes, which the host already depends on; tests pass a fixed sequence.
 
 ## Invitations
 
@@ -59,6 +62,6 @@ An invitation is a table message with a room in it, so it rides the message hub 
 
 ## Tests
 
-- `games.rs`: rules defaults and cleaning, refusals (not offered, one room per person, full, not your turn, not the opener, too fast), auto-start and the opener's early start, outcomes ending rooms, abandoning, roster departures, GM closes and rule changes closing rooms, expiry per phase, watcher counts, `frame_since`, the serialized shape. Each game has unit tests for its rules.
+- `games.rs`: rules defaults and cleaning, refusals (not offered, one room per person, full, not your turn, not the opener, too fast), auto-start and the opener's early start, outcomes ending rooms, abandoning, roster departures, GM closes and rule changes closing rooms, expiry per phase, watcher counts, `frame_since`, the serialized shape. Each game has unit tests for its rules; a hidden fleet reaches only its own seat.
 - `live/tests.rs`: a `gameCreate` reaches every player's picture and answers the sender; a join starts the game; a move out of turn and a stale epoch are refused with the right words.
 - `tests/table-games.test.mjs`: the lobby's pure helpers (counts, statuses, outcomes, actions, ordering) and the controller (epochs and client ids, following acks, watching after a reconnect, offline refusals, listeners, the switch going off).

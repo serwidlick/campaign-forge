@@ -374,7 +374,7 @@ button:disabled {
   color: var(--tg-muted);
 }
 
-/* ---- Grids (noughts, connect, reversi, mines) ---------------------------- */
+/* ---- Grids (noughts, connect, reversi, mines, seas) ---------------------------- */
 
 .grid {
   display: grid;
@@ -721,6 +721,252 @@ svg.boxes .edge.open.playable:focus-visible {
 
 svg.boxes .edge.drawn.last {
   filter: drop-shadow(0 0 3px rgba(255, 255, 255, 0.6));
+}
+
+/* ---- Battleships --------------------------------------------------------- */
+
+.seas {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 14px 20px;
+  width: 100%;
+}
+
+.sea {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 240px;
+  max-width: 340px;
+}
+
+.sea.small {
+  flex: 0 1 190px;
+}
+
+.sea-title {
+  font-size: 13px;
+  color: var(--tg-muted);
+}
+
+.grid.sea-grid {
+  gap: 2px;
+  background: #0c4a6e;
+  max-width: min(100%, calc(var(--cols, 8) * 40px));
+}
+
+.sea.small .grid.sea-grid {
+  gap: 1px;
+  padding: 4px;
+  max-width: min(100%, calc(var(--cols, 8) * 22px));
+}
+
+.sea-cell {
+  background: #075985;
+  border-radius: 3px;
+  font-size: clamp(12px, 4vw, 18px);
+  font-weight: 700;
+}
+
+.sea.small .sea-cell {
+  font-size: 11px;
+  border-radius: 2px;
+}
+
+.sea-cell.playable {
+  cursor: crosshair;
+}
+
+.sea-cell.playable:hover {
+  background: #0284c7;
+}
+
+.sea-cell.ship {
+  background: #94a3b8;
+}
+
+.sea-cell.miss {
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.sea-cell.hit {
+  background: var(--tg-bad);
+  color: #fff;
+}
+
+.sea-cell.sunk {
+  background: #450a0a;
+  color: #fca5a5;
+  box-shadow: inset 0 0 0 1.5px var(--tg-bad);
+}
+
+.hulls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 10px;
+}
+
+.hull {
+  display: inline-flex;
+  gap: 1px;
+}
+
+.hull i {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: var(--tg-muted);
+}
+
+.hull.sunk i {
+  background: var(--tg-bad);
+  opacity: 0.6;
+}
+
+/* ---- Liar's Dice --------------------------------------------------------- */
+
+.score-row.cup {
+  grid-template-columns: 12px 1fr auto;
+}
+
+.score-row.cup.out {
+  opacity: 0.55;
+}
+
+.cup-dice,
+.reveal-cup {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.cup-die {
+  font-size: 26px;
+  line-height: 1;
+  font-style: normal;
+}
+
+.cup-die.hidden {
+  width: 18px;
+  height: 18px;
+  margin: 4px 2px;
+  border-radius: 4px;
+  background: var(--tg-line);
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.25);
+}
+
+.cup-die.match {
+  color: var(--tg-accent);
+}
+
+.reveal {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--tg-line);
+}
+
+.reveal-cups {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 14px;
+  font-size: 12px;
+  color: var(--tg-muted);
+}
+
+.reveal-cup .who {
+  margin-right: 3px;
+}
+
+.reveal-cup .cup-die {
+  font-size: 20px;
+  color: var(--tg-faint);
+}
+
+.reveal-cup .cup-die.match {
+  color: var(--tg-accent);
+}
+
+.bid-line {
+  font-size: 15px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.bidding {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.bid-count,
+.bid-faces {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.bid-count .count {
+  min-width: 2ch;
+  text-align: center;
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.action.step {
+  min-width: 42px;
+  min-height: 42px;
+  font-size: 18px;
+}
+
+.action.face {
+  min-width: 42px;
+  min-height: 42px;
+  padding: 2px 6px;
+  font-size: 26px;
+  line-height: 1;
+}
+
+/* ---- Pairs --------------------------------------------------------------- */
+
+.grid.pairs {
+  gap: 6px;
+  max-width: min(100%, calc(var(--cols, 5) * 68px));
+}
+
+.card {
+  border-radius: 8px;
+  font-size: clamp(20px, 7vw, 32px);
+}
+
+.card.down {
+  background: var(--tg-line);
+  box-shadow: inset 0 0 0 3px var(--tg-raised);
+}
+
+.card.down.playable:hover {
+  background: color-mix(in srgb, var(--tg-accent) 30%, var(--tg-line));
+}
+
+.card.taken {
+  box-shadow: inset 0 0 0 2px var(--seat, var(--tg-accent));
+  opacity: 0.75;
+}
+
+.card.missed {
+  box-shadow: inset 0 0 0 2px var(--tg-faint);
 }
 
 @media (prefers-reduced-motion: reduce) {
