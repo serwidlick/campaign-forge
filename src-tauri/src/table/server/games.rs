@@ -27,6 +27,7 @@
 //! (identity), then this hub's lock, and releases both. The roster task
 //! replaces the present set on its own, after its seats snapshot.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -64,12 +65,12 @@ const MOVE_WINDOW: Duration = Duration::from_secs(2);
 pub const RULES_KEY: &str = "tableGames";
 
 /// A game on offer: what the lobby shows for it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GameInfo {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub blurb: &'static str,
+    pub id: Cow<'static, str>,
+    pub name: Cow<'static, str>,
+    pub blurb: Cow<'static, str>,
     /// Players it takes: `min..=max`. One and one is a solo game.
     pub min: usize,
     pub max: usize,
@@ -79,65 +80,71 @@ pub struct GameInfo {
 /// client has a renderer for each id (`src/lib/games/`).
 pub const CATALOGUE: &[GameInfo] = &[
     GameInfo {
-        id: "noughts",
-        name: "Noughts & Crosses",
-        blurb: "Three in a row wins. Over in a minute.",
+        id: Cow::Borrowed("noughts"),
+        name: Cow::Borrowed("Noughts & Crosses"),
+        blurb: Cow::Borrowed("Three in a row wins. Over in a minute."),
         min: 2,
         max: 2,
     },
     GameInfo {
-        id: "connect",
-        name: "Connect Four",
-        blurb: "Drop discs; four in a line wins.",
+        id: Cow::Borrowed("connect"),
+        name: Cow::Borrowed("Connect Four"),
+        blurb: Cow::Borrowed("Drop discs; four in a line wins."),
         min: 2,
         max: 2,
     },
     GameInfo {
-        id: "reversi",
-        name: "Reversi",
-        blurb: "Flank a line of their discs to flip it. Most discs at the end wins.",
+        id: Cow::Borrowed("reversi"),
+        name: Cow::Borrowed("Reversi"),
+        blurb: Cow::Borrowed("Flank a line of their discs to flip it. Most discs at the end wins."),
         min: 2,
         max: 2,
     },
     GameInfo {
-        id: "battleships",
-        name: "Battleships",
-        blurb: "Hunt the fleet you cannot see. Sink all four ships to win.",
+        id: Cow::Borrowed("battleships"),
+        name: Cow::Borrowed("Battleships"),
+        blurb: Cow::Borrowed("Hunt the fleet you cannot see. Sink all four ships to win."),
         min: 2,
         max: 2,
     },
     GameInfo {
-        id: "boxes",
-        name: "Dots & Boxes",
-        blurb: "Draw a side; close a box to claim it and draw again.",
+        id: Cow::Borrowed("boxes"),
+        name: Cow::Borrowed("Dots & Boxes"),
+        blurb: Cow::Borrowed("Draw a side; close a box to claim it and draw again."),
         min: 2,
         max: 4,
     },
     GameInfo {
-        id: "pairs",
-        name: "Pairs",
-        blurb: "Turn two cards; a matching pair is yours and you go again. Most pairs wins.",
+        id: Cow::Borrowed("pairs"),
+        name: Cow::Borrowed("Pairs"),
+        blurb: Cow::Borrowed(
+            "Turn two cards; a matching pair is yours and you go again. Most pairs wins.",
+        ),
         min: 2,
         max: 4,
     },
     GameInfo {
-        id: "pig",
-        name: "Pig",
-        blurb: "Roll a die as often as you dare and bank before a 1 takes it all. First to 50.",
+        id: Cow::Borrowed("pig"),
+        name: Cow::Borrowed("Pig"),
+        blurb: Cow::Borrowed(
+            "Roll a die as often as you dare and bank before a 1 takes it all. First to 50.",
+        ),
         min: 2,
         max: 6,
     },
     GameInfo {
-        id: "liars",
-        name: "Liar's Dice",
-        blurb: "Bid on the dice under every cup, or call the last bid a lie. Last one with a die wins.",
+        id: Cow::Borrowed("liars"),
+        name: Cow::Borrowed("Liar's Dice"),
+        blurb: Cow::Borrowed(
+            "Bid on the dice under every cup, or call the last bid a lie. Last one with a die wins.",
+        ),
         min: 2,
         max: 6,
     },
     GameInfo {
-        id: "mines",
-        name: "Minesweeper",
-        blurb: "Clear the field without stepping on one of the ten mines.",
+        id: Cow::Borrowed("mines"),
+        name: Cow::Borrowed("Minesweeper"),
+        blurb: Cow::Borrowed("Clear the field without stepping on one of the ten mines."),
         min: 1,
         max: 1,
     },
@@ -148,7 +155,7 @@ pub fn info(id: &str) -> Option<&'static GameInfo> {
 }
 
 fn all_game_ids() -> Vec<String> {
-    CATALOGUE.iter().map(|g| g.id.to_owned()).collect()
+    CATALOGUE.iter().map(|g| g.id.to_string()).collect()
 }
 
 /// The GM's switches: whether minigames are on at all, and which games are
@@ -211,8 +218,8 @@ impl GameRules {
         games.extend(
             CATALOGUE
                 .iter()
-                .filter(|g| !known.iter().any(|k| k == g.id))
-                .map(|g| g.id.to_owned()),
+                .filter(|g| !known.iter().any(|k| *k == g.id))
+                .map(|g| g.id.to_string()),
         );
         Self {
             enabled: saved.enabled,
@@ -236,8 +243,8 @@ impl GameRules {
         let wanted: HashSet<&str> = self.games.iter().map(String::as_str).collect();
         self.games = CATALOGUE
             .iter()
-            .filter(|g| wanted.contains(g.id))
-            .map(|g| g.id.to_owned())
+            .filter(|g| wanted.contains(&*g.id))
+            .map(|g| g.id.to_string())
             .collect();
         self
     }
@@ -393,7 +400,7 @@ impl Room {
     }
 
     fn start(&mut self, random: &mut dyn Random) {
-        self.board = make(self.game.id, self.seats.len(), random);
+        self.board = make(&self.game.id, self.seats.len(), random);
         self.phase = Phase::Playing;
     }
 
@@ -417,7 +424,7 @@ impl Room {
         let seat = viewer.and_then(|person| self.seat_of(person));
         RoomView {
             id: self.id.clone(),
-            game: self.game.id.to_owned(),
+            game: self.game.id.to_string(),
             creator: self.creator.clone(),
             seats: self.seats.clone(),
             phase: self.phase,
@@ -472,8 +479,10 @@ pub struct RoomView {
 #[serde(rename_all = "camelCase")]
 pub struct GamesFrame {
     pub rules: GameRules,
-    #[serde(default, skip_deserializing)]
-    pub catalogue: &'static [GameInfo],
+    /// The host's own list. The app hands it on to its page as it came, since
+    /// the host may be another version with other games.
+    #[serde(default)]
+    pub catalogue: Cow<'static, [GameInfo]>,
     pub rooms: Vec<RoomView>,
 }
 
@@ -481,7 +490,7 @@ impl Default for GamesFrame {
     fn default() -> Self {
         Self {
             rules: GameRules::default(),
-            catalogue: CATALOGUE,
+            catalogue: Cow::Borrowed(CATALOGUE),
             rooms: Vec::new(),
         }
     }
@@ -615,7 +624,7 @@ impl GamesHub {
         }
         hub.rules = rules.clone();
         let offered = hub.rules.clone();
-        hub.rooms.retain(|r| offered.offers(r.game.id));
+        hub.rooms.retain(|r| offered.offers(&r.game.id));
         hub.prune_watching();
         self.commit(hub);
         rules
@@ -922,7 +931,7 @@ impl Hub {
         }
         GamesFrame {
             rules: self.rules.clone(),
-            catalogue: CATALOGUE,
+            catalogue: Cow::Borrowed(CATALOGUE),
             rooms: self
                 .rooms
                 .iter()
@@ -1022,6 +1031,7 @@ pub async fn run(hub: Arc<GamesHub>, mut closing: watch::Receiver<bool>) {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use super::super::TableChange;
     use super::*;
     use crate::table::share::roster::{RosterRole, RosterState};
     use serde_json::json;
@@ -1569,6 +1579,19 @@ pub(crate) mod tests {
             100,
         )
         .unwrap();
+    }
+
+    #[test]
+    fn the_app_hands_its_page_the_games_as_the_host_sent_them() {
+        let hub = table(true);
+        hub.create("player:a", "liars", now(), 1).unwrap();
+        let mut sent = json!({ "version": 1, "games": hub.frame() });
+        // A newer host may offer a game this app has never heard of.
+        sent["games"]["catalogue"][0]["id"] = json!("chess");
+        // A browser gets the text itself; the app reads it into this first.
+        let read: TableChange = serde_json::from_str(&sent.to_string()).unwrap();
+        let passed_on = serde_json::to_value(read).unwrap();
+        assert_eq!(passed_on["games"], sent["games"]);
     }
 
     #[test]
