@@ -1832,6 +1832,9 @@
           /** The paired player's id, when the GM has paired this browser. */
           playerId: null,
           info: null,
+          /** Which table and run this seat is at, to tell a restarted host
+           *  from having been sent away. */
+          seat: null,
           elements: [],
           filter: null,
           query: "",
@@ -2203,6 +2206,98 @@
             });
         }
 
+        var UNPROVEN =
+          "this browser can't tell whether it is the same GM's computer";
+
+        /** What the host proves about itself (src-tauri/src/table/proof.rs),
+         *  or null when it proves nothing. Rejects when it cannot be
+         *  reached. */
+        async function hostProof() {
+          if (typeof nacl === "undefined") return null;
+          var nonce = nacl.randomBytes(32);
+          var hex = Array.from(nonce, function (b) {
+            return b.toString(16).padStart(2, "0");
+          }).join("");
+          var r = await fetch("/api/host-proof?nonce=" + hex, {
+            cache: "no-store",
+            signal: AbortSignal.timeout(15000),
+          });
+          if (!r.ok) return null;
+          try {
+            var proof = await r.json();
+            var said = asciiBytes(
+              "campaign-forge host-proof v1\n" +
+                proof.table +
+                "\n" +
+                proof.run +
+                "\n",
+            );
+            var message = new Uint8Array(said.length + nonce.length);
+            message.set(said);
+            message.set(nonce, said.length);
+            return nacl.sign.detached.verify(
+              message,
+              b64ToBytes(proof.signature),
+              b64ToBytes(proof.publicKey),
+            )
+              ? proof
+              : null;
+          } catch (e) {
+            return null;
+          }
+        }
+
+        function askForSeat(body) {
+          return fetch("/api/join", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(
+              Object.assign(
+                {
+                  mapFogV1: true,
+                  safetyV1: true,
+                  theoriesV1: true,
+                  liveProtocol: LIVE_PROTOCOL,
+                  playbackRevision: 3,
+                },
+                body,
+              ),
+            ),
+          });
+        }
+
+        /** This browser holds the seat `joined`, which it asked for as
+         *  `name`. A paired browser takes the name the GM gave the player.
+         *  `host` is what the host proved, for knowing it again later. */
+        function takeSeat(joined, name, host) {
+          var who = joined.name || name;
+          state.token = joined.token;
+          state.name = who;
+          state.joinedAs = name;
+          state.playerId = joined.playerId || null;
+          state.info = joined.info;
+          var info = joined.info;
+          state.seat = { run: info.run, table: info.table };
+          if (host && host.run === info.run && host.table === info.table)
+            state.seat.key = host.publicKey;
+          try {
+            localStorage.setItem("cf.playerName", who);
+            sessionStorage.setItem("cf.token", joined.token);
+            sessionStorage.setItem("cf.name", who);
+            sessionStorage.setItem("cf.seat", JSON.stringify(state.seat));
+          } catch (e) {}
+          keepPlayerId();
+        }
+
+        /** Whose seat this is, for after a reload. */
+        function keepPlayerId() {
+          try {
+            if (state.playerId)
+              sessionStorage.setItem("cf.playerId", state.playerId);
+            else sessionStorage.removeItem("cf.playerId");
+          } catch (e) {}
+        }
+
         // Sit down with the name and code above, or (`open`, from an open
         // room's Join below) with the name alone: a broadcast table takes a
         // new browser without the code, and says so if it wants one.
@@ -2224,21 +2319,10 @@
               if (!code && !device && !open) {
                 throw new Error("The code the GM reads out is needed.");
               }
-              var body = {
-                name: name,
-                mapFogV1: true,
-                safetyV1: true,
-                theoriesV1: true,
-                liveProtocol: LIVE_PROTOCOL,
-                playbackRevision: 3,
-              };
+              var body = { name: name };
               if (code) body.code = code;
               if (device) body.device = device;
-              return fetch("/api/join", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(body),
-              });
+              return askForSeat(body);
             })
             .then(function (r) {
               return r.json().then(function (b) {
@@ -2248,23 +2332,16 @@
             })
             .then(function (joined) {
               checkHost(joined.info);
-              // A paired browser takes the name the GM gave the player.
-              var who = joined.name || name;
-              state.token = joined.token;
-              state.name = who;
-              state.joinedAs = name;
-              state.playerId = joined.playerId || null;
-              state.info = joined.info;
-              try {
-                localStorage.setItem("cf.playerName", who);
-                sessionStorage.setItem("cf.token", joined.token);
-                sessionStorage.setItem("cf.name", who);
-                if (state.playerId) {
-                  sessionStorage.setItem("cf.playerId", state.playerId);
-                } else {
-                  sessionStorage.removeItem("cf.playerId");
-                }
-              } catch (e) {}
+              // Without a proof the seat still works, for this run.
+              return hostProof()
+                .catch(function () {
+                  return null;
+                })
+                .then(function (host) {
+                  takeSeat(joined, name, host);
+                });
+            })
+            .then(function () {
               enter();
             })
             .catch(function (e) {
@@ -2288,6 +2365,7 @@
             state.token = t;
             state.name = n;
             state.playerId = sessionStorage.getItem("cf.playerId") || null;
+            state.seat = JSON.parse(sessionStorage.getItem("cf.seat"));
             // The socket ticket revalidates this saved session after a restart.
             json("/api/table")
               .then(checkHost)
@@ -2324,6 +2402,7 @@
           releaseAssets();
           state.token = null;
           state.playerId = null;
+          state.seat = null;
           state.roster = [];
           state.you = null;
           state.offline = false;
@@ -2343,6 +2422,7 @@
             sessionStorage.removeItem("cf.token");
             sessionStorage.removeItem("cf.name");
             sessionStorage.removeItem("cf.playerId");
+            sessionStorage.removeItem("cf.seat");
           } catch (e) {}
           show("join");
           var err = $("join-error");
@@ -3056,6 +3136,89 @@
           state.marks.list(state.elements, resumed);
         }
 
+        /** Asks a restarted host for this browser's seat back. Nothing about
+         *  this browser is sent until the host has proved the key it had when
+         *  the seat was taken: after a change of network, another computer
+         *  may answer at this address. Throws only when the host cannot be
+         *  reached, or was started yet again. */
+        async function askForSeatBack() {
+          if (!deviceKey())
+            return { refused: "this browser could not keep a device key" };
+          const host = await hostProof();
+          if (
+            !host ||
+            host.publicKey !== state.seat.key ||
+            host.table !== state.seat.table ||
+            host.run === state.seat.run
+          )
+            return { refused: UNPROVEN };
+          const device = await deviceProof();
+          if (!device) throw new Error("No answer");
+          const answer = await askForSeat({
+            name: state.name,
+            device: device,
+            rejoin: true,
+            paired: Boolean(state.playerId),
+          });
+          const body = await answer.json();
+          if (!answer.ok) return { refused: body.error || "the table said no" };
+          if (body.info.liveProtocol !== LIVE_PROTOCOL)
+            return { refused: UPGRADE_HOST };
+          if (body.info.run !== host.run || body.info.table !== host.table)
+            throw new Error("The table was restarted");
+          return { session: body, host: host };
+        }
+
+        /** The host does not know this seat: sits down again if the host was
+         *  restarted (src/lib/table-return.js), and otherwise leaves. The
+         *  same person keeps the open page, its drafts and the chat. True
+         *  when it is worth going on trying with whatever token is held. */
+        async function comeBack(token, module) {
+          let proven = null;
+          const back = await module.returnToTable({
+            seat: state.seat,
+            host: async function () {
+              const r = await fetch("/api/table", {
+                cache: "no-store",
+                signal: AbortSignal.timeout(15000),
+              });
+              if (!r.ok) throw new Error("The table answered " + r.status);
+              return r.json();
+            },
+            rejoin: async function () {
+              const answer = await askForSeatBack();
+              proven = answer.host;
+              return answer;
+            },
+            current: () => state.token === token,
+          });
+          if (back.outcome === "leave") {
+            const name = state.name;
+            leave(back.why);
+            $("name").value = name;
+          }
+          if (back.outcome !== "seated") return back.outcome === "retry";
+          const joined = back.session;
+          const same =
+            joined.name === state.name &&
+            (joined.playerId || null) === state.playerId;
+          if (!same) {
+            // Somebody else now: nothing typed as who this was goes along.
+            leave();
+            takeSeat(joined, joined.name, proven);
+            enter();
+            return false;
+          }
+          takeSeat(joined, state.joinedAs || state.name, proven);
+          try {
+            // What came while this was away is still new after a reload.
+            if (sessionStorage.getItem("cf.readSeat") === token)
+              sessionStorage.setItem("cf.readSeat", joined.token);
+          } catch (e) {}
+          $("campaign-name").textContent = state.info.name;
+          return true;
+        }
+
         var MOVED_AFTER_MS = 30000;
 
         /** What the bar says while the GM cannot be reached, and after a
@@ -3084,10 +3247,13 @@
 
         async function runTable(token) {
           var failures = 0;
+          let returning = null;
           var lost = null;
           while (state.token === token) {
             var socket;
             try {
+              // Fetched while the host is there. Older hosts have none.
+              returning ??= await import("/table-return.js").catch(() => null);
               if (!state.marks) await startMarks(token);
               if (!turns) await startTurns(token);
               if (!state.search) await startSearch(token);
@@ -3126,6 +3292,7 @@
                   playerId !== state.playerId || playerName !== state.name;
                 if (identityChanged) {
                   updateNoteIdentity(playerId, playerName);
+                  keepPlayerId();
                   $("player-name").textContent = playerName
                     ? " · " + playerName
                     : "";
@@ -3203,7 +3370,19 @@
               }
             } catch (e) {
               if (state.token !== token) return;
-              if (e.message === "CLOSED" || e.message === "UNAUTHORIZED") {
+              if (e.message === "UNAUTHORIZED" && returning) {
+                if (!(await comeBack(token, returning))) return;
+                if (state.token !== token) {
+                  token = state.token;
+                  // Its timer was for the old seat.
+                  if (lost) clearTimeout(lost.timer);
+                  lost = null;
+                  continue;
+                }
+              } else if (
+                e.message === "CLOSED" ||
+                e.message === "UNAUTHORIZED"
+              ) {
                 leave(
                   e.message === "CLOSED"
                     ? "The GM ended the table."

@@ -630,6 +630,7 @@ dependencies = [
  "base64 0.23.1",
  "campaign-forge-pixels",
  "chrono",
+ "core-foundation 0.10.1",
  "ed25519-dalek",
  "epaint_default_fonts",
  "futures-util",
@@ -668,6 +669,7 @@ dependencies = [
  "uuid",
  "walkdir",
  "windows-sys 0.61.2",
+ "zbus",
  "zip",
 ]
 

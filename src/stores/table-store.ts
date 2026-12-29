@@ -2,7 +2,10 @@ import { applyDelta, livePlayerName } from "@/lib/table-live.js";
 import { create } from "zustand";
 
 import { ownsCharacter } from "@/features/player/player-model";
-import { flushPlayerEditors } from "@/features/player/player-saves";
+import {
+  discardPlayerEditors,
+  flushPlayerEditors,
+} from "@/features/player/player-saves";
 import { inTauri, isMobile } from "@/lib/platform";
 import { ReadMarks } from "@/lib/read-marks.js";
 import type { SharedStash } from "@/lib/stash-types";
@@ -14,6 +17,7 @@ import {
   setHapticsEnabled,
   tableStirred,
 } from "@/lib/table-presence.js";
+import { ENDED, returnToTable } from "@/lib/table-return.js";
 import { TableSafety } from "@/lib/table-safety.js";
 import { TurnAlerts } from "@/lib/turn-alert.js";
 import {
@@ -27,6 +31,7 @@ import type {
   ChatAck,
   ElementSummary,
   FoundTable,
+  GoneTable,
   HostSafety,
   HostStatus,
   RosterEntry,
@@ -47,6 +52,12 @@ interface TableState {
   hostBusy: boolean;
   remindBeforeHosting: boolean;
   setBackupReminder: (enabled: boolean) => void;
+  /** The open campaign's table that went down while hosting, until the GM
+   *  resumes it or says no. */
+  gone: GoneTable | null;
+  /** This computer's own choice: stay awake while it hosts. */
+  keepAwake: boolean;
+  setKeepAwake: (on: boolean) => Promise<void>;
 
   // ---- Player side ----
   found: FoundTable[];
@@ -54,6 +65,12 @@ interface TableState {
    *  list at the foot of the welcome screen. */
   pickedRoom: FoundTable | null;
   session: TableSession | null;
+  /** Counts the people this device has been: the player view starts afresh
+   *  with each, so nobody inherits an open page or a draft. */
+  seat: number;
+  /** Where and as whom this device last sat, when it lost its seat without
+   *  leaving: fills in the join form. */
+  lostSeat: { address: string; name: string } | null;
   /** Shared elements as last received from the GM. */
   elements: ElementSummary[];
   /** The GM's change counter we are caught up to. */
@@ -115,6 +132,11 @@ interface TableState {
     backup?: "save" | "skip",
   ) => Promise<void>;
   stopHosting: () => Promise<void>;
+  /** Looks for a table the open campaign was hosting when it went down. */
+  findGoneTable: () => Promise<void>;
+  /** Hosts it again. True once it is up. */
+  resumeHosting: () => Promise<boolean>;
+  forgetGoneTable: () => Promise<void>;
   refreshHost: () => Promise<void>;
   /** GM: show an element to every player, or clear with null. */
   showToPlayers: (id: string | null) => Promise<void>;
@@ -164,6 +186,16 @@ function loadBackupReminder() {
     return localStorage.getItem(REMINDER_KEY) === "1";
   } catch {
     return false;
+  }
+}
+
+const AWAKE_KEY = "cf.keepAwakeWhileHosting";
+
+function loadKeepAwake() {
+  try {
+    return localStorage.getItem(AWAKE_KEY) !== "0";
+  } catch {
+    return true;
   }
 }
 
@@ -358,8 +390,16 @@ export const useTableStore = create<TableState>((set, get) => {
       } catch (err) {
         if (generation !== loopGeneration) return;
         if (errorMessage(err) === "TABLE_UNAUTHORIZED") {
-          await detach("Your table session has ended. Join the table again.");
-          return;
+          // An old "You're up" must neither stay nor buzz while this waits.
+          get().turns?.connected(false);
+          const back = await comeBack(generation);
+          if (generation !== loopGeneration) return;
+          if (back === "seated") {
+            // A new host counts from the start.
+            event = 0;
+            subscribe = true;
+            continue;
+          }
         }
         if (errorMessage(err) === CLOSED_ERROR) {
           await detach(CLOSED_NOTICE);
@@ -381,6 +421,52 @@ export const useTableStore = create<TableState>((set, get) => {
         await sleep(RETRY_MS + Math.random() * 1000);
       }
     }
+  }
+
+  /** The host does not know this seat. Sits down again if the host was
+   *  restarted, and otherwise leaves (which ends the calling loop). */
+  async function comeBack(generation: number): Promise<"seated" | "retry"> {
+    const before = get().session;
+    const back = await returnToTable({
+      seat: before?.info,
+      host: () => table.hostInfo(),
+      rejoin: () => table.rejoin(Boolean(before?.playerId)),
+      current: () => generation === loopGeneration,
+    });
+    if (back.outcome === "leave") {
+      if (before && back.why !== ENDED)
+        set({
+          lostSeat: { address: before.address, name: before.playerName },
+        });
+      await detach(back.why);
+    }
+    if (back.outcome !== "seated") return "retry";
+    // The phone app only has the player view, and the host sends it a player's
+    // frames even when the player is also a GM. Taken as a change of role,
+    // that would throw away what they had typed.
+    const session = isMobile ? { ...back.session, gm: false } : back.session;
+    if (
+      before?.playerId === session.playerId &&
+      before.playerName === session.playerName &&
+      before.gm === session.gm
+    ) {
+      reseat(session);
+      return "seated";
+    }
+    // Somebody else now, or the GM changed their role while the host was
+    // down. Nothing typed as who they were may go out as who they are.
+    discardPlayerEditors();
+    if (before?.gm) exitGm();
+    await attach(session);
+    return "retry";
+  }
+
+  /** The same person on a new seat. The open page, its drafts, the chat, the
+   *  board and the GM screen all stay: the new socket starts with a whole
+   *  snapshot that brings each of them up to date. */
+  function reseat(session: TableSession) {
+    set({ session });
+    if (session.gm && !isMobile) void get().refreshHost();
   }
 
   /** Leaves the table; with a notice, the welcome screen says why. */
@@ -472,6 +558,8 @@ export const useTableStore = create<TableState>((set, get) => {
     });
     set({
       session,
+      seat: get().seat + 1,
+      lostSeat: null,
       elements: [],
       roster: [],
       rosterYou: null,
@@ -516,9 +604,27 @@ export const useTableStore = create<TableState>((set, get) => {
         // Keep the preference for this session if local storage is unavailable.
       }
     },
+    keepAwake: loadKeepAwake(),
+    async setKeepAwake(on) {
+      set({ keepAwake: on });
+      try {
+        localStorage.setItem(AWAKE_KEY, on ? "1" : "0");
+      } catch {
+        // Keep the choice for this session if local storage is unavailable.
+      }
+      if (!get().hosting || get().session) return;
+      try {
+        set({ hosting: await table.setKeepAwake(on) });
+      } catch (err) {
+        set({ error: errorMessage(err) });
+      }
+    },
     found: [],
+    gone: null,
     pickedRoom: null,
     session: null,
+    seat: 0,
+    lostSeat: null,
     elements: [],
     version: 0,
     connection: "connected",
@@ -555,13 +661,56 @@ export const useTableStore = create<TableState>((set, get) => {
       set({ hostBusy: true, error: null });
       try {
         if (backup === "save" && !(await backUp())) return;
-        const hosting = await table.startHosting(broadcast);
-        set({ hosting });
+        const hosting = await table.startHosting(broadcast, get().keepAwake);
+        set({ hosting, gone: null });
         setHostSafety(hosting.safety ?? null);
       } catch (err) {
         set({ error: errorMessage(err) });
       } finally {
         set({ hostBusy: false });
+      }
+    },
+
+    async findGoneTable() {
+      const { session, hosting } = get();
+      const campaign = useCampaignStore.getState().campaign?.id;
+      let gone: GoneTable | null = null;
+      if (inTauri && !isMobile && !session && !hosting && campaign) {
+        try {
+          gone = await table.goneTable();
+        } catch {
+          /* nothing to offer */
+        }
+      }
+      if (campaign === useCampaignStore.getState().campaign?.id)
+        set({ gone: get().hosting ? null : gone });
+    },
+
+    async resumeHosting() {
+      const { gone, session, hosting, hostBusy } = get();
+      if (!gone || session || hosting || hostBusy) return false;
+      set({ hostBusy: true, error: null });
+      try {
+        // No backup reminder: this table is already under way, and players
+        // are waiting for it.
+        const hosting = await table.resumeHosting(get().keepAwake);
+        set({ hosting, gone: null });
+        setHostSafety(hosting.safety ?? null);
+        return true;
+      } catch (err) {
+        set({ error: errorMessage(err) });
+        return false;
+      } finally {
+        set({ hostBusy: false });
+      }
+    },
+
+    async forgetGoneTable() {
+      try {
+        await table.forgetGoneTable();
+        set({ gone: null });
+      } catch (err) {
+        set({ error: errorMessage(err) });
       }
     },
 

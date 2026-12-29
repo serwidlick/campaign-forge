@@ -15,6 +15,7 @@ import safetyStylesheet from "@/lib/table-safety.css?url";
 import { mountTableSafety } from "@/lib/table-safety.js";
 import { useTableStore } from "@/stores/table-store";
 
+import { DeviceSettings } from "./DeviceSettings";
 import { TableGamesButton, TableGamesPanel } from "./TableGamesPanel";
 import { TurnBanner, TurnSettings } from "./TurnAlerts";
 
@@ -179,6 +180,7 @@ export function TableScreen() {
                   }}
                 />
                 {turns && <TurnSettings alerts={turns} />}
+                <DeviceSettings />
               </>
             }
             exitLabel="Leave table"

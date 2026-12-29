@@ -290,11 +290,6 @@ async fn live<R: tauri::Runtime>(
     let mut last_pong = Instant::now();
     loop {
         if *closed.borrow() || closed.has_changed().is_err() {
-            let _ = send(
-                &mut socket,
-                Message::Text(r#"{"closed":true,"version":0,"spotlightSeq":0,"gm":false}"#.into()),
-            )
-            .await;
             break;
         }
         let current = *versions.borrow_and_update();
@@ -348,7 +343,7 @@ async fn live<R: tauri::Runtime>(
         let games_frame = if who.gm {
             None
         } else {
-            s.games.frame_since(&mut games_seen)
+            s.games.frame_since(&who.roster_key, &mut games_seen)
         };
         // A player hears which plugins are on for players: all of them on a
         // new identity, then again whenever the GM changes the set.
@@ -550,6 +545,16 @@ async fn live<R: tauri::Runtime>(
                 if !send(&mut socket, Message::Text("heartbeat".into())).await || !send(&mut socket, Message::Ping(Bytes::new())).await { break; }
             }
         }
+    }
+    // Said here and not in the loop: stopping also drops the host's channels
+    // and refuses every seat, and the loop may notice one of those first. The
+    // device cannot ask again, because the server no longer accepts anyone.
+    if *closed.borrow() || closed.has_changed().is_err() {
+        let _ = send(
+            &mut socket,
+            Message::Text(r#"{"closed":true,"version":0,"spotlightSeq":0,"gm":false}"#.into()),
+        )
+        .await;
     }
     // Whatever this socket was typing, or watching, ends with it.
     s.messages.drop_socket(socket_id);

@@ -90,7 +90,19 @@ Players can join from a browser on the same network, the desktop app or the Andr
 
 Read the [guide in this checkout](docs/README.md) or the [published guide](https://serwidlick.github.io/campaign-forge/guide/). The website reads the guide from `master`. Features on `development` can be ahead of the latest installer.
 
-**Updates.** The app checks GitHub Releases a few seconds after launch and every few hours after that. When a newer version exists, a strip across the top offers _Install and restart_; the welcome screen also has a _Check for updates_ link. Update packages are signed, and the app only installs a package whose signature matches the public key built into it. Nothing else is contacted. The Linux updater offers the matching signed AppImage or Debian package.
+**Updates.** The app checks GitHub Releases a few seconds after launch and every few hours after that. When a newer version exists, a strip across the top offers _Install and restart_; the welcome screen also has a _Check for updates_ link. Update packages are signed, and the app only installs a package whose signature matches the public key built into it. The Linux updater offers the matching signed AppImage or Debian package.
+
+### Network use
+
+Your campaign stays in its folder, and there is no account or server of ours. The app goes online or uses the network for these:
+
+- **Update check.** The desktop app asks GitHub Releases for a newer version, and downloads it when you choose to install.
+- **LAN table.** While you host, your computer serves the table to devices on your local network. Players, TVs and the Android app connect to it.
+- **Assistant.** Optional, with your own API key. When you ask it something, your message and what it reads from the campaign go to Anthropic. The same goes for a book you import with it, and for character sheet pages you send for scan help.
+- **YouTube importer.** Only when you import a video, the desktop app contacts YouTube's servers.
+- **Pictures from the web.** Dragging a picture from a browser onto a map downloads it from its address.
+
+To report a security problem, see the [security policy](SECURITY.md).
 
 ### Making a release
 
@@ -149,7 +161,7 @@ gh pr create --base development
 
 CI checks pull requests and pushes to both long-lived branches. GitHub administrators can enforce this workflow by setting `development` as the default branch, requiring pull requests on both `development` and `master`, and making the **branch target** check required on `master`.
 
-Prerequisites: Node 22, pnpm, a Rust toolchain, and on Windows the Visual Studio C++ build tools. See the [Tauri prerequisites](https://tauri.app/start/prerequisites/).
+Prerequisites: Node 22 (CI uses the version in `.nvmrc`), pnpm, a Rust toolchain, and on Windows the Visual Studio C++ build tools. See the [Tauri prerequisites](https://tauri.app/start/prerequisites/).
 
 ```bash
 pnpm install

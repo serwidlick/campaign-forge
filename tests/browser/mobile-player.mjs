@@ -3,76 +3,8 @@
 // screens (src/features/mobile/), what they send, and Android's Back. A tablet
 // keeps the shared player view. Set PHONE_SHOTS to a folder to keep pictures.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import path from "node:path";
-import { launchBrowser, mount } from "./harness.mjs";
-
-const stylesheet = (name) =>
-  `export default ${JSON.stringify(
-    "data:text/css," +
-      encodeURIComponent(
-        readFileSync(new URL("../../src/lib/" + name, import.meta.url), "utf8"),
-      ),
-  )}`;
-
-// React's development build, as `pnpm android:dev` has: only there does
-// StrictMode run every effect twice.
-process.env.NODE_ENV = "development";
-
-// Built once, for a phone and a tablet.
-const scripts = [];
-let serve;
-await mount(
-  {
-    addInitScript: async (script) => void scripts.push(script),
-    route: async (_, handler) => void (serve = handler),
-  },
-  "tests/browser/mobile-player-fixture.jsx",
-  {
-    "@/lib/table-games.css?url": stylesheet("table-games.css"),
-    "@/lib/table-presence.css?url": stylesheet("table-presence.css"),
-    "@/lib/table-safety.css?url": stylesheet("table-safety.css"),
-    "@/lib/platform": `export * from "@/lib/../lib/platform";
-      export const isMobile = true;
-      export const isTv = false;`,
-  },
-);
-
-const browser = await launchBrowser();
-const failures = [];
-
-async function app(size, address, before) {
-  const context = await browser.newContext({
-    viewport: size,
-    screen: size,
-    hasTouch: true,
-    isMobile: true,
-  });
-  for (const script of scripts) await context.addInitScript(script);
-  await context.addInitScript(() => {
-    window.modes = [];
-    window.campaignForgeDisplay = {
-      onmessage: null,
-      postMessage: (mode) => window.modes.push(mode),
-    };
-    // MainActivity.kt: Back is ours between "lobby" and "exit".
-    window.goBack = () => {
-      if (window.modes.at(-1) !== "lobby") return "left the app";
-      window.campaignForgeDisplay.onmessage();
-      return "handled";
-    };
-  });
-  if (before) await context.addInitScript(before);
-  await context.route("**/*", serve);
-  const tab = await context.newPage();
-  tab.setDefaultTimeout(8000);
-  tab.on("pageerror", (error) => failures.push(error.message));
-  tab.on("console", (message) => {
-    if (message.type() === "error") failures.push(message.text());
-  });
-  await tab.goto("http://127.0.0.1/" + address);
-  return tab;
-}
+import { app, browser, failures, phone } from "./mobile-app.mjs";
 
 /** Held sideways, the keyboard leaves a note 135 pixels, status bar included.
  *  The line being written is in them, and nothing slides under the clock. */
@@ -133,7 +65,6 @@ const small = (tab) =>
       ),
   );
 
-const phone = { width: 390, height: 844 };
 try {
   const tab = await app(phone, "", () => {
     window.rooms = [
@@ -502,6 +433,22 @@ try {
   }
 
   // ---- What others do meanwhile ---------------------------------------------
+
+  // The phone sleeps as usual until its player says otherwise.
+  await button(/^At the table/).click();
+  const screenOn = tab.getByRole("switch", { name: /^Keep the screen on/ });
+  await screenOn.scrollIntoViewIfNeeded();
+  assert.equal(await screenOn.getAttribute("aria-checked"), "false");
+  await screenOn.click();
+  assert.equal(await screenOn.getAttribute("aria-checked"), "true");
+  assert.equal(
+    await tab.evaluate(() => localStorage.getItem("cf.keepScreenOn")),
+    "1",
+  );
+  await fits("the table sheet");
+  await shoot("keep-screen-on");
+  assert.equal(await back(), "handled");
+  await tab.waitForTimeout(350);
 
   // A game on top of a chat: nobody has seen what is said there.
   await button(/^At the table/).click();

@@ -10,6 +10,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.view.WindowManager
 import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -52,9 +53,21 @@ class MainActivity : TauriActivity() {
       }
     }
     onBackPressedDispatcher.addCallback(this, back)
+    // A TV display and a seated player each ask for the screen to stay on.
+    // Neither may switch the other's off. Android drops it by itself while
+    // another app is in front.
+    //
+    // Asked of the window, not of the WebView: Chromium uses the view's own
+    // `keepScreenOn` for its screen locks, and clears it when one ends.
+    var display = false
+    var seated = false
+    fun keepScreenOn() {
+      val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+      if (display || seated) window.addFlags(flag) else window.clearFlags(flag)
+    }
     val origins = setOf("http://tauri.localhost", "https://tauri.localhost")
     WebViewCompat.addWebMessageListener(webView, "campaignForgeDisplay", origins) {
-      view, message, _, mainFrame, reply ->
+      _, message, _, mainFrame, reply ->
       if (!mainFrame) return@addWebMessageListener
       val mode = message.data
       val immersive = when (mode) {
@@ -64,9 +77,10 @@ class MainActivity : TauriActivity() {
       }
       receiver = if (mode == "exit") null else reply
       back.isEnabled = receiver != null
-      view.keepScreenOn = mode == "display"
+      display = mode == "display"
+      keepScreenOn()
       val bars = WindowInsetsCompat.Type.systemBars()
-      val controller = WindowCompat.getInsetsController(window, view)
+      val controller = WindowCompat.getInsetsController(window, webView)
       if (immersive) {
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(bars)
@@ -74,6 +88,16 @@ class MainActivity : TauriActivity() {
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
         controller.show(bars)
       }
+    }
+    WebViewCompat.addWebMessageListener(webView, "campaignForgeAwake", origins) {
+      _, message, _, mainFrame, _ ->
+      if (!mainFrame) return@addWebMessageListener
+      seated = when (message.data) {
+        "on" -> true
+        "off" -> false
+        else -> return@addWebMessageListener
+      }
+      keepScreenOn()
     }
   }
 

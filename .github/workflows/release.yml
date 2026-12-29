@@ -1,5 +1,9 @@
 # Only the final job can write a release. A failed build or verification
 # leaves the current public installers and updater manifest in place.
+#
+# Every action is pinned to a commit. Signing secrets are in the environment
+# of single `run` steps, never of an action, and the Android keystore is on
+# disk only for the Gradle build. Keep it that way when adding steps.
 name: Release
 
 on:
@@ -21,12 +25,12 @@ jobs:
       sha: ${{ steps.source.outputs.sha }}
       tag: ${{ steps.source.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 22
+          node-version-file: .nvmrc
       - name: Verify the promoted master commit and versions
         id: source
         run: |
@@ -52,16 +56,19 @@ jobs:
             host: x86_64-unknown-linux-gnu
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.release-source.outputs.sha }}
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: pnpm
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: swatinem/rust-cache@v2
+      # Keep the version in step with ci.yml.
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: 1.101.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
       - name: Linux build dependencies
@@ -70,11 +77,28 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
       - run: pnpm install --frozen-lockfile
-      - name: Build and sign desktop installer and updater
+      # Only whether the key exists reaches this step, so a release without
+      # one fails before the long compile.
+      - name: Require the updater signing key
+        shell: bash
+        env:
+          HAS_UPDATER_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: test "$HAS_UPDATER_KEY" = true
+      # The frontend build, Cargo build scripts and proc macros run here,
+      # with no secret in the environment.
+      - name: Compile the app without signing secrets
         shell: bash
         env:
           EXPECTED_HOST: ${{ matrix.host }}
-          PLATFORM: ${{ matrix.os }}
+        run: |
+          rustc -vV | tr -d '\r' | grep -Fx "host: $EXPECTED_HOST"
+          pnpm tauri build --no-bundle
+      # `tauri bundle` packages what the step above compiled and signs the
+      # installers and updater packages. It is the only step that sees the
+      # updater key and the Apple credentials.
+      - name: Bundle and sign desktop installer and updater
+        shell: bash
+        env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPLE_CERTIFICATE: ${{ matrix.os == 'macos' && secrets.APPLE_CERTIFICATE || '' }}
@@ -85,15 +109,18 @@ jobs:
           APPLE_TEAM_ID: ${{ matrix.os == 'macos' && secrets.APPLE_TEAM_ID || '' }}
         run: |
           test -n "$TAURI_SIGNING_PRIVATE_KEY"
-          rustc -vV | tr -d '\r' | grep -Fx "host: $EXPECTED_HOST"
           if [[ -n "$APPLE_CERTIFICATE" ]]; then
             export KEYCHAIN_PASSWORD="$APPLE_CERTIFICATE_PASSWORD"
           else
             unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
           fi
-          pnpm tauri build
-          node scripts/release.mjs desktop "$PLATFORM"
-      - uses: actions/upload-artifact@v4
+          pnpm tauri bundle
+      - name: Stage the signed bundles
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.os }}
+        run: node scripts/release.mjs desktop "$PLATFORM"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-${{ needs.release-source.outputs.sha }}-${{ matrix.os }}
           path: release-assets/
@@ -106,26 +133,27 @@ jobs:
     env:
       NDK_VERSION: 27.0.12077973
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.release-source.outputs.sha }}
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: pnpm
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
+          toolchain: 1.101.0
           targets: aarch64-linux-android
-      - uses: swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
           key: android
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: 17
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
         with:
           packages: ndk;${{ env.NDK_VERSION }} platform-tools
       - name: Point Tauri at the NDK
@@ -150,6 +178,12 @@ jobs:
           cert=$(keytool -exportcert -keystore release.jks -alias "$ANDROID_KEY_ALIAS" -storepass:env ANDROID_KEYSTORE_PASSWORD | sha256sum)
           echo "RELEASE_CERT=${cert%% *}" >> "$GITHUB_ENV"
       - run: pnpm tauri android build --apk --target aarch64
+      # Gradle signs the APK during the build, so the keystore has to be on
+      # disk for it. Nothing after the build needs it.
+      - name: Remove the keystore from the runner
+        if: always()
+        working-directory: src-tauri/gen/android
+        run: rm -f release.jks keystore.properties
       - name: Verify the APK against the release certificate
         shell: bash
         run: |
@@ -164,7 +198,7 @@ jobs:
           version=$(node -p "require('./package.json').version")
           mkdir release-assets
           cp "${files[0]}" "release-assets/Campaign.Forge_${version}_arm64.apk"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-${{ needs.release-source.outputs.sha }}-android
           path: release-assets/
@@ -179,14 +213,14 @@ jobs:
     env:
       RELEASE_SHA: ${{ needs.release-source.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           ref: ${{ needs.release-source.outputs.sha }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 22
-      - uses: actions/download-artifact@v4
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: release-${{ needs.release-source.outputs.sha }}-*
           path: bundles
