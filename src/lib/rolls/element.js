@@ -133,9 +133,12 @@ export class TableRollsElement extends Base {
       const end = this.#foot.hidden
         ? card.bottom
         : this.#foot.getBoundingClientRect().top;
-      if (bottom > end) this.#card.scrollTop += bottom - end + 10;
-      else if (top < card.top && bottom - top < end - card.top)
-        this.#card.scrollTop -= card.top - top + 10;
+      const spare = end - card.top - (bottom - top);
+      // More air than there is room for would push the other end out.
+      const air = Math.max(0, Math.min(10, spare));
+      if (bottom > end) this.#card.scrollTop += bottom - end + air;
+      else if (top < card.top && spare >= 0)
+        this.#card.scrollTop -= card.top - top + air;
     }
   }
 

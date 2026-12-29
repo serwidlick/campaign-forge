@@ -1016,6 +1016,38 @@ try {
       rollCard.getByRole("button", { name }).first(),
       `the keyboard hides ${name}`,
     );
+  // Nor when it only just fits, whatever the keyboard leaves.
+  const cut = await rollCard.evaluate(async (card) => {
+    const view = window.visualViewport;
+    const settle = () =>
+      new Promise((done) =>
+        window.requestAnimationFrame(() => window.setTimeout(done, 20)),
+      );
+    const request = document.activeElement.closest(".cfr-item");
+    const foot = card.querySelector(".cfr-foot");
+    const wrong = [];
+    let snug = 0;
+    for (let height = 470; height <= 580; height += 2) {
+      Object.defineProperty(view, "height", {
+        configurable: true,
+        value: height,
+      });
+      view.dispatchEvent(new window.Event("resize"));
+      await settle();
+      view.dispatchEvent(new window.Event("resize"));
+      await settle();
+      const { top, bottom } = request.getBoundingClientRect();
+      const start = card.getBoundingClientRect().top;
+      const end = foot.getBoundingClientRect().top;
+      const spare = end - start - (bottom - top);
+      if (spare >= 0 && spare < 10) snug += 1;
+      if (bottom > end + 1 || (spare >= 0 && top < start - 1))
+        wrong.push({ height, spare, top: top - start, bottom: bottom - end });
+    }
+    return { wrong, snug };
+  });
+  assert.deepEqual(cut.wrong, [], "a request that fits is cut off");
+  assert.ok(cut.snug > 0, "no height at which it only just fits was tried");
   await overlaid(false);
   // With one answered already, the total of the other and its buttons.
   const had = { ...wanted, target: "had" };
