@@ -245,7 +245,9 @@ export class TableGames {
     // those for sends the chat made are not ours and are left alone.
     if (Array.isArray(frame.acks)) {
       for (const ack of frame.acks) {
-        if (this.#pending.get(ack?.clientId)?.invite) this.#ack(ack);
+        if (!this.#pending.get(ack?.clientId)?.invite) continue;
+        this.#ack(ack);
+        changed = true;
       }
     }
     if (changed || Array.isArray(frame.roster)) this.#publish();

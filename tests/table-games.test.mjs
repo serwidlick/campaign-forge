@@ -629,6 +629,29 @@ test("play again opens a fresh room and invites everyone from the last one", () 
   assert.equal(games.again("nowhere"), null);
 });
 
+test("the board is free again once an invitation is answered", () => {
+  const sent = [];
+  const games = new TableGames({ send: (c) => sent.push(c) > 0 });
+  const board = new EventTarget();
+  let shown = null;
+  board.setState = (view) => (shown = view);
+  games.attach(board);
+  games.receive(frame([room({ phase: "over", seats: [ME, BO] })]));
+  const id = games.again("r1");
+  games.receive({
+    ...frame([room({ id: "r2" })]),
+    gameAcks: [{ clientId: id, room: "r2" }],
+  });
+  for (const c of sent.filter((c) => c.t === "gameClose"))
+    games.receive({ gameAcks: [{ clientId: c.clientId }] });
+  // The answer to the invitation comes last and alone, among the chat's acks.
+  const invite = sent.find((c) => c.t === "invite");
+  assert.equal(shown.busy, true);
+  games.receive({ acks: [{ clientId: invite.clientId }] });
+  assert.equal(shown.busy, false);
+  games.dispose();
+});
+
 test("a game that ended with a restart of the host leaves the lobby, not a dead board", () => {
   const sent = [];
   let up = true;
