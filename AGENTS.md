@@ -98,6 +98,8 @@ When asked to run the app, start `pnpm tauri:dev` in a tab of the user's Termina
 
 Several agents share one phone and one desktop app. When the `test-queue` skill is available, agents never test on them directly: no `adb`, no `pnpm tauri:dev` or `pnpm android:dev`, no APK installs, no starting the built app. Add a test with the skill instead, also for a pull request screenshot and also as a subagent, and do not finish the task until its result has been read. A test runner session runs the queue and sends back a report with screenshots. Running a job that the queue gave you, with the commands of the skill, does not count as testing directly.
 
+Codex does not run these tests, neither directly nor through the queue, also when it does not find the skill. When its change needs a test on the phone or in the app, or a screenshot, it says so in the pull request, with the steps and what should be seen, so that the user or a Claude session can have it done. It runs the commands under "Checks" as usual.
+
 "Running the app" above is for when the user asks to see the app themselves. On the phone that is the same installed app the tests use: pause the phone in the queue first, let a running test finish, and resume it when the user is done. Without the skill, use it for tests too, one agent at a time.
 
 ## Checks
