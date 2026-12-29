@@ -88,6 +88,9 @@ pub struct Target {
     pub name: String,
     /// What the card starts with.
     pub modifier: i32,
+    /// The part of it that the GM wrote with the dice.
+    #[serde(skip)]
+    pub written: i32,
     /// Their app can answer.
     pub ready: bool,
     /// The character changed hands or the device became someone else.
@@ -98,6 +101,9 @@ pub struct Target {
     /// Names the result to others at the table, and orders it.
     #[serde(skip)]
     pub shown: Option<(u64, String)>,
+    /// How many answers were taken.
+    #[serde(skip)]
+    pub answers: u32,
     /// Submissions taken or refused already: each counts once.
     #[serde(skip)]
     pub seen: Vec<String>,
@@ -117,6 +123,10 @@ pub struct MyRoll {
     pub modifier: i32,
     pub sees: Sees,
     pub answered: bool,
+    /// How many answers were taken. A total sent back names the count it was
+    /// typed after, so one held up on another device can't undo a newer one.
+    #[serde(default)]
+    pub answers: u32,
     /// The result stands and can't be typed again.
     pub fixed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -208,6 +218,7 @@ fn my_roll(request: &Request, target: &Target) -> MyRoll {
         modifier: target.modifier,
         sees: request.sees,
         answered: result.is_some(),
+        answers: target.answers,
         fixed: target.used || result.is_some_and(|r| !r.typed),
         result: result.filter(|_| request.sees != Sees::Hidden).cloned(),
     }
@@ -340,6 +351,7 @@ mod tests {
             path: None,
             name: character.into(),
             modifier: 3,
+            written: 0,
             ready: true,
             gone: false,
             used: false,
@@ -352,6 +364,7 @@ mod tests {
                 mode: Mode::Normal,
             }),
             shown: total.map(|_| (n, format!("result-{n}"))),
+            answers: 0,
             seen: Vec::new(),
         }
     }

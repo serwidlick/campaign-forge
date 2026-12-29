@@ -289,7 +289,7 @@ async function walk(tab, name, openNote) {
   assert.equal(await low(), rest);
   await total.press("Enter");
   let last = (await answers(tab)).at(-1);
-  assert.deepEqual(last.reply, { how: "typed", total: 71 });
+  assert.deepEqual(last.reply, { how: "typed", total: 71, after: 0 });
   await frame(tab, {
     rollAcks: [{ submission: last.submission }],
     ...rolls([

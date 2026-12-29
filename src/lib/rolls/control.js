@@ -79,7 +79,11 @@ export class RollControl {
   }
 
   receive(change) {
-    if (typeof change?.epoch === "number") this.#epoch = change.epoch;
+    if (typeof change?.epoch === "number") {
+      // This device may be somebody else's now, who may not be told the same.
+      if (change.epoch !== this.#epoch) this.news = "";
+      this.#epoch = change.epoch;
+    }
     let touched = false;
     if (change?.safety) {
       const paused = !!change.safety.pause;
@@ -93,9 +97,12 @@ export class RollControl {
     for (const ack of change?.rollAcks ?? []) {
       for (const item of this.#items.values()) {
         if (item.pending?.submission !== ack.submission) continue;
+        const { after } = item.pending.reply;
         item.pending = null;
         item.error = ack.error ?? null;
-        item.typing = !!ack.error && item.typing;
+        // Answered on another device since: show that instead.
+        item.typing =
+          !!ack.error && item.typing && after === (item.roll.answers ?? 0);
         touched = true;
       }
     }
@@ -148,7 +155,9 @@ export class RollControl {
       ...r,
       shown: before.get(r.id)?.shown ?? false,
     }));
-    if (!next.has(this.#about) && !shared.some((r) => r.id === this.#about))
+    const about = shared.find((r) => r.id === this.#about);
+    const was = before.get(this.#about);
+    if (about ? was && about.name !== was.name : !next.has(this.#about))
       this.news = "";
     if (this.#resend) {
       this.#resend = false;
@@ -253,7 +262,8 @@ export class RollControl {
       this.#changed();
       return;
     }
-    this.#answer(item, { how: "typed", total });
+    const after = item.roll.answers ?? 0;
+    this.#answer(item, { how: "typed", total, after });
   }
 
   #answer(item, reply) {
