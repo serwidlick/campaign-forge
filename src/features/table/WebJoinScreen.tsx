@@ -4,15 +4,27 @@ import { useEffect, useRef } from "react";
 import appIcon from "@/assets/icon.png";
 import { Button } from "@/components/Button";
 import { ThemePicker } from "@/components/ThemePicker";
-import { deviceLabel } from "@/lib/web-table";
+import { deviceLabel, UNPROVEN, web } from "@/lib/web-table";
 import { useTableStore } from "@/stores/table-store";
+
+/** Takes up the stored seat, or joins: joining gives that seat up. Neither
+ *  tells a computer that isn't the GM's who this is. */
+async function connect() {
+  await useTableStore.getState().restore();
+  const { session, join } = useTableStore.getState();
+  if (session) return;
+  const doubt = await web.hostDoubt();
+  if (doubt) useTableStore.setState({ error: doubt });
+  else await join(location.host, "GM");
+}
 
 /**
  * The gate of the `/gm` page a hosting machine serves. There is nothing to
  * type: the browser's own key is the proof, and the table seats this page
  * only when the GM has paired the browser and made that player a GM. It
- * connects on its own; turned away, it says what the GM has to do and
- * offers to try again.
+ * connects on its own as the page opens, in the seat it had before a reload
+ * when the table still knows it. Turned away, or back here because the table
+ * was lost, it says why and leaves trying again to the GM.
  */
 export function WebJoinScreen() {
   const joining = useTableStore((s) => s.joining);
@@ -20,15 +32,26 @@ export function WebJoinScreen() {
   const notice = useTableStore((s) => s.notice);
   const join = useTableStore((s) => s.join);
 
-  // One attempt as the page opens; after that the button asks again.
+  // One attempt as the page opens; after that the button asks again. Not
+  // after losing the table: whoever answers here now may not be the GM's
+  // computer, and joining would sign in to it.
   const tried = useRef(false);
   useEffect(() => {
     if (tried.current) return;
     tried.current = true;
-    void join(location.host, "GM");
-  }, [join]);
+    if (useTableStore.getState().notice === null) void connect();
+  }, []);
 
   const refused = !joining && (error !== null || notice !== null);
+  const why = notice ?? error;
+
+  function tryAgain() {
+    // Told that this may not be the GM's computer, they join it all the same.
+    const anyway = why?.includes(UNPROVEN);
+    useTableStore.setState({ notice: null, error: null });
+    if (anyway) void join(location.host, "GM");
+    else void connect();
+  }
 
   return (
     <div className="flex h-full flex-col items-center justify-center bg-ink-950 px-6 text-ink-100">
@@ -54,9 +77,9 @@ export function WebJoinScreen() {
           <div className="mt-6 space-y-4">
             <div className="flex items-start gap-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
               <ShieldAlert size={16} className="mt-0.5 shrink-0" />
-              <span>{notice ?? error}</span>
+              <span>{why}</span>
             </div>
-            <Button onClick={() => void join(location.host, "GM")}>
+            <Button onClick={tryAgain}>
               <RefreshCw size={14} /> Try again
             </Button>
           </div>

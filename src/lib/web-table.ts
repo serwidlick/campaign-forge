@@ -12,6 +12,7 @@ import nacl from "tweetnacl";
 
 import type { ClaimState, StashClaimInput } from "./stash-types";
 import { LIVE_PROTOCOL, tableSocket } from "./table-live.js";
+import { returnToTable, type Rejoined } from "./table-return.js";
 import { playbackRevision } from "../../src-tauri/web/playback-revision.js";
 import type {
   Element,
@@ -26,6 +27,9 @@ import type {
 /** Shared with the phone page, so both are the same device to the GM. */
 const SEED_KEY = "cf.deviceSeed";
 const SESSION_KEY = "cf.webSession";
+/** The key of the host this browser last joined at this address. It outlives
+ *  the seat, so a reload still knows the GM's computer from another one. */
+const HOST_KEY = "cf.webHost";
 /** Error text the table store recognises as "the table closed". */
 export const CLOSED_ERROR = "TABLE_CLOSED";
 
@@ -41,6 +45,17 @@ interface JoinResponse {
 interface Stored {
   token: string;
   session: TableSession;
+  /** The key the host proved when this seat was taken, for knowing it again
+   *  after a restart. Missing when it proved none. */
+  hostKey?: string;
+}
+
+/** The answer to `/api/host-proof`: see src-tauri/src/table/proof.rs. */
+interface HostProof {
+  table: string;
+  run: string;
+  publicKey: string;
+  signature: string;
 }
 
 function b64(bytes: Uint8Array): string {
@@ -111,6 +126,8 @@ function remember(s: Stored | null): void {
   }
 }
 
+const UNREACHABLE = "could not reach the table (is the GM still hosting?)";
+
 let current: Stored | null = stored();
 let live: ReturnType<typeof tableSocket> | undefined;
 
@@ -139,7 +156,7 @@ async function request(
   try {
     resp = await fetch(path, { ...init, headers });
   } catch {
-    throw "could not reach the table (is the GM still hosting?)";
+    throw UNREACHABLE;
   }
   if (resp.status === 405 && init.method === "PATCH" && path.endsWith("/sheet"))
     throw "This host needs an update for sheet edits. Keep your draft and retry after upgrading.";
@@ -159,6 +176,68 @@ function postJson(body: unknown): RequestInit {
   };
 }
 
+export const UNPROVEN =
+  "this browser can't tell whether it is the same GM's computer";
+
+/** Asks who answers at this address without saying who is asking: until it
+ *  has proved itself, it may not be the host this page came from. */
+async function ask(path: string): Promise<Response> {
+  try {
+    return await fetch(path, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch {
+    throw UNREACHABLE;
+  }
+}
+
+/** What the host proves about itself, or null when it proves nothing.
+ *  Throws only when it cannot be reached. */
+async function hostProof(): Promise<HostProof | null> {
+  const nonce = nacl.randomBytes(32);
+  const hex = Array.from(nonce, (b) => b.toString(16).padStart(2, "0"));
+  const resp = await ask(`/api/host-proof?nonce=${hex.join("")}`);
+  if (!resp.ok) return null;
+  try {
+    const proof = (await resp.json()) as HostProof;
+    const said = new TextEncoder().encode(
+      `campaign-forge host-proof v1\n${proof.table}\n${proof.run}\n`,
+    );
+    const message = new Uint8Array(said.length + nonce.length);
+    message.set(said);
+    message.set(nonce, said.length);
+    return nacl.sign.detached.verify(
+      message,
+      fromB64(proof.signature),
+      fromB64(proof.publicKey),
+    )
+      ? proof
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function knownHost(): string | null {
+  try {
+    return localStorage.getItem(HOST_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function rememberHost(key: string) {
+  try {
+    localStorage.setItem(HOST_KEY, key);
+  } catch {
+    /* no storage: every visit is the first */
+  }
+}
+
+const isFrom = (info: TableInfo, proof: HostProof) =>
+  info.run === proof.run && info.table === proof.table;
+
 const UPGRADE_HOST =
   "Update the GM’s host and your client to compatible WebSocket versions to join this table.";
 
@@ -166,6 +245,52 @@ function requireLiveHost(info: TableInfo) {
   if (info.liveProtocol !== LIVE_PROTOCOL) throw UPGRADE_HOST;
   if (info.playbackRevision !== playbackRevision)
     throw "Update the host and reload this page to join as a GM.";
+}
+
+/** Sits down as a GM and remembers the seat. `rejoin` asks for it back
+ *  after the host was restarted. */
+async function sitDown(name: string, rejoin: boolean): Promise<Stored> {
+  const key = deviceKey();
+  if (!key) {
+    throw "this browser cannot make a device key, so the GM cannot pair it; try another browser";
+  }
+  const challenge = await json<{ nonce: string }>("/api/challenge");
+  const device = {
+    publicKey: b64(key.publicKey),
+    label: deviceLabel(),
+    nonce: challenge.nonce,
+    signature: b64(
+      nacl.sign.detached(
+        new TextEncoder().encode(challenge.nonce),
+        key.secretKey,
+      ),
+    ),
+  };
+  const joined = await json<JoinResponse>(
+    "/api/join",
+    postJson({
+      name,
+      device,
+      gmOnly: true,
+      rejoin,
+      playbackRevision,
+      mapFogV1: true,
+      safetyV1: true,
+      liveProtocol: LIVE_PROTOCOL,
+    }),
+  );
+  requireLiveHost(joined.info);
+  return {
+    token: joined.token,
+    session: {
+      address: location.host,
+      playerName: joined.name,
+      playerId: joined.playerId ?? null,
+      recognized: joined.recognized ?? false,
+      gm: joined.gm ?? false,
+      info: joined.info,
+    },
+  };
 }
 
 export const web = {
@@ -179,49 +304,73 @@ export const web = {
     closeLive();
     current = null;
     requireLiveHost(await json<TableInfo>("/api/table"));
-    const key = deviceKey();
-    if (!key) {
-      throw "this browser cannot make a device key, so the GM cannot pair it; try another browser";
+    // Without a proof the seat still works, for this run.
+    const host = await hostProof().catch(() => null);
+    const seat = await sitDown(name, false);
+    if (host && isFrom(seat.session.info, host)) {
+      seat.hostKey = host.publicKey;
+      rememberHost(host.publicKey);
     }
-    let device: Record<string, string> | undefined;
-    if (key) {
-      const challenge = await json<{ nonce: string }>("/api/challenge");
-      device = {
-        publicKey: b64(key.publicKey),
-        label: deviceLabel(),
-        nonce: challenge.nonce,
-        signature: b64(
-          nacl.sign.detached(
-            new TextEncoder().encode(challenge.nonce),
-            key.secretKey,
-          ),
-        ),
-      };
-    }
-    const joined = await json<JoinResponse>(
-      "/api/join",
-      postJson({
-        name,
-        device,
-        gmOnly: true,
-        playbackRevision,
-        mapFogV1: true,
-        safetyV1: true,
-        liveProtocol: LIVE_PROTOCOL,
-      }),
-    );
-    requireLiveHost(joined.info);
-    const session: TableSession = {
-      address: location.host,
-      playerName: joined.name,
-      playerId: joined.playerId ?? null,
-      recognized: joined.recognized ?? false,
-      gm: joined.gm ?? false,
-      info: joined.info,
-    };
-    current = { token: joined.token, session };
+    current = seat;
     remember(current);
-    return session;
+    return current.session;
+  },
+
+  /**
+   * Why this page should not sign in by itself: another computer than the
+   * one it knows here may be answering, or none is. Null when it may, as on
+   * a first visit.
+   */
+  async hostDoubt(): Promise<string | null> {
+    const known = knownHost();
+    if (!known) return null;
+    try {
+      return (await hostProof())?.publicKey === known ? null : UNPROVEN;
+    } catch {
+      return UNREACHABLE;
+    }
+  },
+
+  /** What the host says about itself now. */
+  async hostInfo(): Promise<TableInfo> {
+    const resp = await ask("/api/table");
+    if (!resp.ok) throw await failure(resp);
+    return resp.json() as Promise<TableInfo>;
+  },
+
+  /**
+   * Asks a restarted host for this seat back. Nothing about this browser is
+   * sent until the host has proved the key it had when the seat was taken:
+   * after a change of network, another computer may answer at this address.
+   * Throws only when the host cannot be reached, or was started yet again.
+   */
+  async rejoin(): Promise<Rejoined<TableSession>> {
+    const seat = current;
+    if (!seat) return { refused: "this browser has left the table" };
+    const host = await hostProof();
+    if (current !== seat) return { refused: "this browser has left the table" };
+    const { run, table } = seat.session.info;
+    if (
+      !host ||
+      host.publicKey !== seat.hostKey ||
+      host.table !== table ||
+      host.run === run
+    )
+      return { refused: UNPROVEN };
+    let back: Stored;
+    try {
+      back = await sitDown(seat.session.playerName, true);
+    } catch (err) {
+      if (err === UNREACHABLE) throw err;
+      return { refused: String(err) };
+    }
+    if (current !== seat) return { refused: "this browser has left the table" };
+    if (!isFrom(back.session.info, host)) throw UNREACHABLE;
+    back.hostKey = host.publicKey;
+    closeLive();
+    current = back;
+    remember(back);
+    return { session: back.session };
   },
 
   /** The table joined before a reload, if its token still works. */
@@ -238,11 +387,28 @@ export const web = {
       remember(null);
       return null;
     }
+    // The seat stays stored, for when its own host answers here again.
+    if ((await web.hostDoubt()) === UNPROVEN) return null;
+    if (current !== seat) return null;
     try {
-      await request("/api/elements");
+      // A GM's call, so a seat that lost its GM standing is refused too.
+      await web.gmCall("get_campaign", {});
     } catch (err) {
       if (current !== seat) return null;
-      if (err === CLOSED_ERROR || err === "TABLE_UNAUTHORIZED") {
+      if (err === "TABLE_UNAUTHORIZED") {
+        // The host may have been restarted since this page was last open.
+        const back = await returnToTable({
+          seat: seat.session.info,
+          host: web.hostInfo,
+          rejoin: web.rejoin,
+          current: () => current !== null,
+        });
+        if (back.outcome === "seated") return back.session;
+        // The sync loop goes on trying.
+        if (back.outcome === "retry") return seat.session;
+      }
+      // Refused for any reason: joining afresh gets a new seat, or says why.
+      if (err !== UNREACHABLE) {
         current = null;
         remember(null);
         return null;

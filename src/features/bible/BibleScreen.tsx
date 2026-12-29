@@ -59,6 +59,7 @@ import { AUTO_PREP, type PrepChoice } from "@/features/prep/prep-model";
 import { SceneDialog } from "@/features/scenes/SceneDialog";
 import { useSecretsSupported } from "@/features/secrets/use-secrets";
 import { HostPanel, StartHosting } from "@/features/table/HostPanel";
+import { ResumeTable } from "@/features/table/ResumeTable";
 import { ScreenControls } from "@/features/table/ScreenControls";
 import { newItem, newScene, type Scene } from "@/features/scenes/model";
 import { leaveSceneEditor } from "@/features/scenes/leave";
@@ -775,6 +776,7 @@ export function BibleScreen() {
     <div className="flex h-full flex-col">
       <StashSync />
       <ErrorBanner />
+      <ResumeTable onResumed={() => setView("table")} />
       {screenControls}
       <div className="flex min-h-0 flex-1">
         {/* ---- Rail ---------------------------------------------------- */}

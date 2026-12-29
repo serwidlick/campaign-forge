@@ -6,7 +6,9 @@
  * A frame is `{ rules, catalogue, rooms }` as the host sends it
  * (src-tauri/src/table/server/games.rs). A room is
  * `{ id, game, creator, seats, phase, turn?, outcome?, state?, watching,
- *    seq, updatedAt }`; `seats` are person keys in seat order.
+ *    seq, updatedAt, out? }`; `seats` are person keys in seat order and
+ * `out` the seats a game under way goes on without; `awaits` are the
+ * seats it waits for while nobody has the turn.
  */
 
 import { mayMessage } from "../presence/messages.js";
@@ -25,12 +27,36 @@ export function seatIndex(room, you) {
   return room.seats.indexOf(you);
 }
 
+/** Whether `you` are out of a game in `room` that goes on without you
+ *  (no dice left in Liar's Dice): still listed at your seat, but free to
+ *  go and play something else. */
+export function isOut(room, you) {
+  const seat = seatIndex(room, you);
+  return (
+    seat >= 0 &&
+    room.phase === "playing" &&
+    Array.isArray(room.out) &&
+    room.out.includes(seat)
+  );
+}
+
+/** Whether `you` hold a seat in `room` that still counts: it is not
+ *  over and you are not out of it. One such room at a time. */
+export function holdsSeat(room, you) {
+  return (
+    room.phase !== "over" && seatIndex(room, you) >= 0 && !isOut(room, you)
+  );
+}
+
 /** Whether `room` waits for `you` to move. */
 export function yourTurn(room, you) {
-  if (!room || room.phase !== "playing" || typeof room.turn !== "number") {
-    return false;
-  }
-  return seatIndex(room, you) === room.turn;
+  if (!room || room.phase !== "playing") return false;
+  const seat = seatIndex(room, you);
+  if (seat < 0) return false;
+  if (typeof room.turn === "number") return seat === room.turn;
+  // Nobody has the turn: the host says whom the game waits for (both
+  // sides setting up in Battleships).
+  return Array.isArray(room.awaits) && room.awaits.includes(seat);
 }
 
 /** How many players a game takes, in words: "2 players", "2–4 players",
@@ -77,7 +103,17 @@ export function roomStatus(room, game, roster, you) {
       return "Ready to start";
     }
     case "playing": {
-      if (typeof room.turn !== "number") return "Playing";
+      if (typeof room.turn !== "number") {
+        const awaited = Array.isArray(room.awaits) ? room.awaits : [];
+        if (awaited.length === 0) return "Playing";
+        if (awaited.some((seat) => room.seats[seat] === you)) {
+          return "Waiting for you";
+        }
+        const names = awaited.map((seat) =>
+          nameOf(roster, room.seats[seat], you),
+        );
+        return `Waiting for ${names.join(" and ")}`;
+      }
       const key = room.seats[room.turn];
       if (key === you) return "Your move";
       return `${nameOf(roster, key, you)} to move`;
@@ -141,8 +177,9 @@ export function roomActions(room, game, you, seatedElsewhere = false) {
       room.seats.length < max,
     /** Stand up: from a waiting room freely (the opener leaving hands the
      *  room to whoever has been in it longest; the last one out closes
-     *  it), from a game under way by abandoning it. */
-    leave: seated && room.phase !== "over",
+     *  it), from a game under way by abandoning it. Someone already out
+     *  of the game has nothing to give up: they just go back. */
+    leave: seated && room.phase !== "over" && !isOut(room, you),
     /** Clear a finished room: anyone seated in it (the GM can close any
      *  room at any time, from the host panel). */
     close: room.phase === "over" && seated,
@@ -188,7 +225,7 @@ export function invitable(room, roster, you = null, chat = null) {
  *  within a group. */
 export function sortedRooms(rooms, you) {
   const rank = (room) => {
-    if (seatIndex(room, you) >= 0 && room.phase !== "over") return 0;
+    if (holdsSeat(room, you)) return 0;
     if (room.phase === "waiting") return 1;
     if (room.phase === "playing") return 2;
     return 3;

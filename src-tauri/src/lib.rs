@@ -1,3 +1,4 @@
+mod awake;
 mod commands;
 mod identity;
 #[cfg(desktop)]
@@ -144,6 +145,9 @@ pub fn run() {
             table::read_shared_asset,
             table::table_start_hosting,
             table::table_stop_hosting,
+            table::table_gone,
+            table::table_resume_hosting,
+            table::table_forget_gone,
             table::table_host_status,
             table::table_screen,
             table::table_watch_screen,
@@ -168,11 +172,14 @@ pub fn run() {
             table::table_spotlight,
             table::table_remove_person,
             table::table_set_broadcast,
+            table::table_set_keep_awake,
             table::table_discover,
             table::table_discover_stop,
             table::table_screen_request,
             table::table_join,
             table::table_leave,
+            table::table_host_info,
+            table::table_rejoin,
             table::table_session,
             table::table_fetch_element,
             table::table_search,

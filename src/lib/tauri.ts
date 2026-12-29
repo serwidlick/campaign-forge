@@ -15,6 +15,7 @@
  * once the GM has made that browser a GM.
  */
 import type { SheetPatch } from "./sheet-edits.js";
+import type { Rejoined } from "./table-return.js";
 import type { TheoryAnswer, TheoryEdit } from "./theories/board.js";
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -45,6 +46,7 @@ import type {
   ElementSummary,
   FoundTable,
   GameRules,
+  GoneTable,
   HostSafety,
   HostStatus,
   MessageRules,
@@ -73,6 +75,7 @@ import type {
   StoredConversation,
   TableChange,
   TableCommand,
+  TableInfo,
   TableSession,
   TextMatch,
   SkippedFile,
@@ -166,6 +169,10 @@ async function webCommand(
   switch (command) {
     case "table_join":
       return web.join(args.name as string);
+    case "table_host_info":
+      return web.hostInfo();
+    case "table_rejoin":
+      return web.rejoin();
     case "table_leave":
       web.leave();
       return;
@@ -1004,9 +1011,22 @@ export const stash = {
 
 export const table = {
   /** Starts hosting; `broadcast` lists the table on the network from the
-   *  start (on unless said otherwise). */
-  startHosting(broadcast = true) {
-    return ipc<HostStatus>("table_start_hosting", { broadcast });
+   *  start (on unless said otherwise), and `keepAwake` keeps this computer
+   *  from sleeping meanwhile. */
+  startHosting(broadcast = true, keepAwake = true) {
+    return ipc<HostStatus>("table_start_hosting", { broadcast, keepAwake });
+  },
+  /** The open campaign's table, if it went down while hosting. */
+  goneTable() {
+    return ipc<GoneTable | null>("table_gone");
+  },
+  /** Hosts that table again, with the same code and guests. */
+  resumeHosting(keepAwake = true) {
+    return ipc<HostStatus>("table_resume_hosting", { keepAwake });
+  },
+  /** The GM would rather not: it is not offered again. */
+  forgetGoneTable() {
+    return ipc<void>("table_forget_gone");
   },
   stopHosting() {
     return ipc<void>("table_stop_hosting");
@@ -1071,6 +1091,16 @@ export const table = {
       name,
       code: code ?? null,
     });
+  },
+  /** What the joined table's address says about itself now. */
+  hostInfo() {
+    return ipc<TableInfo>("table_host_info");
+  },
+  /** Asks a restarted host for this seat back, once it has proved it is the
+   *  same one. `paired`: this device was paired with a player until now.
+   *  Throws only when it cannot be reached. */
+  rejoin(paired: boolean) {
+    return ipc<Rejoined<TableSession>>("table_rejoin", { paired });
   },
   /** GM: pair a connected device with an existing player (id) or a new one (name). */
   bindDevice(token: string, playerId: string | null, name: string | null) {
@@ -1172,6 +1202,10 @@ export const table = {
    *  Never sent over the table, so a GM's device cannot do it. */
   setBroadcast(on: boolean) {
     return ipc<HostStatus>("table_set_broadcast", { on });
+  },
+  /** The hosting machine only: whether it may go to sleep by itself. */
+  setKeepAwake(on: boolean) {
+    return ipc<HostStatus>("table_set_keep_awake", { on });
   },
   /** Hosting: whether players may message each other. */
   setMessageRules(playersMayMessage: boolean) {

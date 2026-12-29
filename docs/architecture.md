@@ -15,6 +15,10 @@ Use this guide to decide where a change belongs and which tests should exercise 
 | Who is connected and what is live | [Screen host](../src-tauri/src/table/server/screen.rs) | Own pairing, presentation revisions, group commands, playback clocks and delivery acknowledgements.                               |
 | What a TV paints or plays         | [Receiver](../src-tauri/web/screen.js)                 | Render the approved output, follow the host clock, report progress and release retired resources.                                 |
 
+### Returning after a host restart
+
+A host tells clients two things about itself: `run` is new each time hosting starts, and `table` stays the same for one host key and one campaign. [One module](../src/lib/table-return.js) shared by the app and the browser pages uses them on a 401 to tell a removed seat from a restarted host. The app, the phone page and the GM's browser page then check a [proof signed by the host key](../src-tauri/src/table/proof.rs) before they ask for the seat back with a name, device key or signature. The GM's browser page remembers the key after the seat is gone, so a reload does not sign in to another computer either. [recovery.rs](../src-tauri/src/table/recovery.rs) owns `table-session.json` and decides who may come back without a code. A device says whether it was `paired` when it lost its seat; if the GM has unpaired it since, it is refused rather than seated as a guest. New state that lives only in the host's memory is lost in a restart, so say so in the resume message or give it a place on disk.
+
 ### Saving an edit
 
 The editor changes a draft in memory. Saving sends the current revision through the bridge to storage. Storage compares it to the file, preserves unknown fields and returns the new revision. A conflicting write leaves the draft available for recovery. The library reconciles the response with folder notifications, including edits by other GMs. A local index may speed up lookups while the library is open. The campaign folder remains authoritative.

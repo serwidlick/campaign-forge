@@ -90,11 +90,23 @@ Players can join from a browser on the same network, the desktop app or the Andr
 
 Read the [guide in this checkout](docs/README.md) or the [published guide](https://serwidlick.github.io/campaign-forge/guide/). The website reads the guide from `master`. Features on `development` can be ahead of the latest installer.
 
-**Updates.** The app checks GitHub Releases a few seconds after launch and every few hours after that. When a newer version exists, a strip across the top offers _Install and restart_; the welcome screen also has a _Check for updates_ link. Update packages are signed, and the app only installs a package whose signature matches the public key built into it. Nothing else is contacted. The Linux updater offers the matching signed AppImage or Debian package.
+**Updates.** The app checks GitHub Releases a few seconds after launch and every few hours after that. When a newer version exists, a strip across the top offers _Install and restart_; the welcome screen also has a _Check for updates_ link. Update packages are signed, and the app only installs a package whose signature matches the public key built into it. The Linux updater offers the matching signed AppImage or Debian package.
+
+### Network use
+
+Your campaign stays in its folder, and there is no account or server of ours. The app goes online or uses the network for these:
+
+- **Update check.** The desktop app asks GitHub Releases for a newer version, and downloads it when you choose to install.
+- **LAN table.** While you host, your computer serves the table to devices on your local network. Players, TVs and the Android app connect to it.
+- **Assistant.** Optional, with your own API key. When you ask it something, your message and what it reads from the campaign go to Anthropic. The same goes for a book you import with it, and for character sheet pages you send for scan help.
+- **YouTube importer.** Only when you import a video, the desktop app contacts YouTube's servers.
+- **Pictures from the web.** Dragging a picture from a browser onto a map downloads it from its address.
+
+To report a security problem, see the [security policy](SECURITY.md).
 
 ### Making a release
 
-Installers are built by the [Release workflow](.github/workflows/release.yml) on GitHub Actions for Windows, macOS (Apple Silicon) and Linux, plus the Android APK for players and displays. Include the version bump in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` in a PR to `development`, and give the version its section in `CHANGELOG.md` (see [Changelog entries](#changelog-entries)). Once the release is ready, open a PR from `development` to `master` and merge it with **Squash and merge**: the `master` ruleset allows no other method, and it also requires the branch to be up to date with `master` and every CI job to pass. After it merges, tag the promoted commit on `master`, then merge `origin/master` back into `development` so the next release PR shows only new work. For example, for version `0.5.0`:
+Installers are built by the [Release workflow](.github/workflows/release.yml) on GitHub Actions for Windows, macOS (Apple Silicon) and Linux, plus the Android APK for players and displays. Include the version bump in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` in a PR to `development`, then run `pnpm changelog:release` in the same PR to give the version its section in `CHANGELOG.md` (see [Changelog entries](#changelog-entries)). Once the release is ready, open a PR from `development` to `master` and merge it with **Squash and merge**: the `master` ruleset allows no other method, and it also requires the branch to be up to date with `master` and every CI job to pass. After it merges, tag the promoted commit on `master`, then merge `origin/master` back into `development` so the next release PR shows only new work. For example, for version `0.5.0`:
 
 ```bash
 git fetch origin
@@ -149,7 +161,7 @@ gh pr create --base development
 
 CI checks pull requests and pushes to both long-lived branches. GitHub administrators can enforce this workflow by setting `development` as the default branch, requiring pull requests on both `development` and `master`, and making the **branch target** check required on `master`.
 
-Prerequisites: Node 22, pnpm, a Rust toolchain, and on Windows the Visual Studio C++ build tools. See the [Tauri prerequisites](https://tauri.app/start/prerequisites/).
+Prerequisites: Node 22 (CI uses the version in `.nvmrc`), pnpm, a Rust toolchain, and on Windows the Visual Studio C++ build tools. See the [Tauri prerequisites](https://tauri.app/start/prerequisites/).
 
 ```bash
 pnpm install
@@ -179,12 +191,12 @@ This repo uses [Conventional Commits](https://www.conventionalcommits.org/): `ty
 
 ### Changelog entries
 
-[CHANGELOG.md](CHANGELOG.md) is written for two readers. When either would notice a change, add a line under **Unreleased** in the same pull request:
+The changelog is written for two readers. When either would notice a change, add a file to [changelog/](changelog/README.md) in the same pull request, named after the branch, such as `changelog/fix-table-reconnect.md`. Each pull request has its own file so that they never conflict; do not edit [CHANGELOG.md](CHANGELOG.md) for a change. List the changes under these headings, leaving out the ones you do not need:
 
 - **Before you update**, **New**, **Improved** and **Fixed** are for GMs and players. Say what they can do now or what stopped going wrong, in the words the app uses. Leave out file names, libraries and pull request numbers.
 - **For developers** covers changes to the code, build, file formats or table API that someone working on the app should know, with the pull request number.
 
-Skip changes nobody would notice, such as tests and small refactors, and fixes to something that has not been released yet. At release, **Unreleased** becomes that version, and the Release workflow puts the section on the release page above the install steps and in the update manifest. The app shows the file under **What’s new**, with **For developers** folded.
+Skip changes nobody would notice, such as tests and small refactors, and fixes to something that has not been released yet. `pnpm changelog` prints what the next version will say so far. At release, `pnpm changelog:release` moves the files into `CHANGELOG.md` as that version and deletes them. The Release workflow puts the section on the release page above the install steps and in the update manifest. The app shows `CHANGELOG.md` under **What’s new**, with **For developers** folded.
 
 ## Project layout
 

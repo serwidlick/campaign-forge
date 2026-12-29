@@ -13,6 +13,7 @@ import {
 import { useCallback, useState, useSyncExternalStore } from "react";
 
 import { surfaceOf } from "@/features/plugins/surfaces";
+import { canKeepScreenOn, useKeepScreenOn } from "@/features/table/seat-awake";
 import { useTheories } from "@/features/theories/use-theories";
 import { readSheet5e } from "@/features/templates/dnd5e-model";
 import { canInvite } from "@/lib/games/lobby.js";
@@ -203,6 +204,7 @@ export function TableSheet({
                 onClick={() => close(leaveTable)}
               />
             </div>
+            {canKeepScreenOn() && <KeepScreenOn />}
           </>
         );
       }}
@@ -334,6 +336,20 @@ function Door({
         {sub && <span className="block text-[13px] text-ink-300">{sub}</span>}
       </span>
     </button>
+  );
+}
+
+/** The phone's own choice. Tablets have it under a gear (DeviceSettings). */
+function KeepScreenOn() {
+  const { on, set } = useKeepScreenOn();
+  return (
+    <SwitchRow
+      label="Keep the screen on at the table"
+      hint="Uses more battery. Otherwise your phone sleeps as usual, and can’t show you anything until you wake it."
+      on={on}
+      onChange={set}
+      className="mt-3.5"
+    />
   );
 }
 

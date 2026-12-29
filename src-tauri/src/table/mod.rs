@@ -13,7 +13,9 @@ mod discovery;
 mod gm;
 mod network;
 pub mod players;
+mod proof;
 mod receiver;
+mod recovery;
 mod server;
 pub mod share;
 
@@ -59,6 +61,8 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
 use tokio::sync::watch;
 
+use crate::awake::{AwakeStatus, KeepAwake};
+use crate::identity::HostKey;
 use crate::storage::{AppState, Element, SaveElementInput};
 
 pub use client::SessionInfo;
@@ -103,6 +107,13 @@ struct Host {
     broadcast: bool,
     /// One-tap joins, on while the table is broadcast.
     easy: std::sync::Arc<server::EasyJoin>,
+    recovery: std::sync::Arc<recovery::Recovery>,
+    /// Whether devices will know this host again after a restart.
+    recognizable: bool,
+    /// Resumed, but on another port than before.
+    port_changed: bool,
+    /// Held while hosting; dropping it lets the computer sleep again.
+    awake: KeepAwake,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -139,6 +150,26 @@ pub struct HostStatus {
     pub game_rooms: Vec<server::games::RoomView>,
     /// The pause and Ask the table, with nothing about who.
     pub safety: server::safety::HostSafety,
+    /// Whether the table could be resumed after a crash.
+    pub resumable: bool,
+    /// Whether players would then come back by themselves. Not when this
+    /// computer has nowhere safe to keep its host key.
+    pub players_return: bool,
+    /// Resumed on another port: browsers have to open the new address.
+    pub port_changed: bool,
+    /// Whether this computer is kept from sleeping while it hosts.
+    pub awake: AwakeStatus,
+}
+
+/// A table that went down while hosting, for the GM to resume or not.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoneTable {
+    pub started_at: chrono::DateTime<chrono::Utc>,
+    /// When it was last known to be running.
+    pub last_seen: chrono::DateTime<chrono::Utc>,
+    /// Whether devices will recognise it and sit back down by themselves.
+    pub players_return: bool,
 }
 
 impl Host {
@@ -168,12 +199,19 @@ impl Host {
             game_catalogue: games.catalogue,
             game_rooms: games.rooms,
             safety: server::safety::host_view(&self.safety, &self.safety_rounds),
+            resumable: self.recovery.is_kept(),
+            players_return: self.recognizable,
+            port_changed: self.port_changed,
+            awake: self.awake.status(),
         }
     }
 }
 
 impl Drop for Host {
+    /// Only stopping and quitting get here. After a crash the file is left,
+    /// which is how the next start knows.
     fn drop(&mut self) {
+        self.recovery.end();
         self.screen.stop();
         let _ = self.stop.send(true);
     }
@@ -232,13 +270,92 @@ async fn announce_to_screens(
 
 /// Starts hosting. `broadcast` (on unless said otherwise) lists the table
 /// on the network from the start; off, only `forge.local` is announced.
+/// `keep_awake` (likewise) keeps this computer from sleeping meanwhile.
 #[tauri::command]
 pub async fn table_start_hosting(
     app: AppHandle,
     table: State<'_, TableState>,
     broadcast: Option<bool>,
+    keep_awake: Option<bool>,
 ) -> CommandResult<HostStatus> {
-    let broadcast = broadcast.unwrap_or(true);
+    let how = Hosting::Fresh(broadcast.unwrap_or(true));
+    host_table(app, table, how, keep_awake.unwrap_or(true)).await
+}
+
+/// Hosts the table that went down, with its code, listing choice and guests,
+/// and its port when that is free. `keep_awake` as for a new one.
+#[tauri::command]
+pub async fn table_resume_hosting(
+    app: AppHandle,
+    table: State<'_, TableState>,
+    keep_awake: Option<bool>,
+) -> CommandResult<HostStatus> {
+    host_table(app, table, Hosting::Resumed, keep_awake.unwrap_or(true)).await
+}
+
+/// The open campaign's table that went down while hosting, if there is one.
+/// Off the main thread: a key store may take its time.
+#[tauri::command(async)]
+pub fn table_gone(
+    app: AppHandle,
+    table: State<'_, TableState>,
+) -> CommandResult<Option<GoneTable>> {
+    if lock(&table.host)?.is_some() {
+        return Ok(None);
+    }
+    let campaign = app.state::<AppState>().current_campaign();
+    Ok(campaign
+        .and_then(|meta| gone_table(&app, &meta.id))
+        .map(|saved| GoneTable {
+            started_at: saved.started_at,
+            last_seen: saved.updated_at,
+            players_return: recognized_as(&saved, HostKey::load_or_create()),
+        }))
+}
+
+/// Whether players would take a host with `key` for the one that went down.
+/// They would not when either run had to use a temporary key.
+fn recognized_as(saved: &recovery::SavedTable, key: Result<HostKey, String>) -> bool {
+    key.is_ok_and(|key| proof::HostIdentity::new(key).table(&saved.campaign) == saved.table)
+}
+
+/// The GM would rather not resume it: it is not offered again.
+#[tauri::command]
+pub fn table_forget_gone(app: AppHandle, table: State<'_, TableState>) -> CommandResult<()> {
+    // Held throughout, so a table that starts meanwhile keeps its own file.
+    let host = lock(&table.host)?;
+    let campaign = app.state::<AppState>().current_campaign();
+    if host.is_none()
+        && let Some(campaign) = campaign
+        && let Some(file) = session_file(&app)
+    {
+        recovery::decline(&file, &campaign.id, chrono::Utc::now())
+            .map_err(|e| format!("could not keep the list of devices you removed: {e}"))?;
+    }
+    Ok(())
+}
+
+fn session_file(app: &AppHandle) -> Option<std::path::PathBuf> {
+    let dir = app.path().app_data_dir().ok()?;
+    Some(dir.join(recovery::FILE_NAME))
+}
+
+fn gone_table(app: &AppHandle, campaign: &str) -> Option<recovery::SavedTable> {
+    recovery::read(&session_file(app)?, campaign, chrono::Utc::now())
+}
+
+enum Hosting {
+    /// A new table, listed on the network or not.
+    Fresh(bool),
+    Resumed,
+}
+
+async fn host_table(
+    app: AppHandle,
+    table: State<'_, TableState>,
+    how: Hosting,
+    keep_awake: bool,
+) -> CommandResult<HostStatus> {
     let meta = app
         .state::<AppState>()
         .current_campaign()
@@ -246,17 +363,49 @@ pub async fn table_start_hosting(
     if let Some(existing) = lock(&table.host)?.as_ref() {
         return Ok(existing.status());
     }
-    let code = join_code();
+    let file = session_file(&app);
+    let now = chrono::Utc::now();
+    let (code, port, start) = match how {
+        Hosting::Fresh(listed) => {
+            let start = recovery::fresh(file.as_deref(), &meta.id, listed, now);
+            (join_code(), None, start)
+        }
+        Hosting::Resumed => {
+            let gone = gone_table(&app, &meta.id)
+                .ok_or("There is no table to resume. Start hosting instead.")?;
+            let start = recovery::Start {
+                listed: gone.listed,
+                guests: gone.guests,
+                removed: gone.removed,
+            };
+            (gone.code, Some(gone.port), start)
+        }
+    };
+    if let Some(file) = &file {
+        recovery::make_room(file, &meta.id, now);
+    }
+    let broadcast = start.listed;
     let ips = discovery::lan_ipv4_addresses().unwrap_or_default();
     let game_rules = server::games::GameRules::from_meta(&meta.extra);
-    let running = server::start(app.clone(), code.clone(), game_rules).await?;
-    let (port, origin) = (running.port, running.origin.clone());
+    let running = server::start(
+        app.clone(),
+        code.clone(),
+        game_rules,
+        server::Resumable {
+            file,
+            campaign: meta.id.clone(),
+            port,
+            start,
+        },
+    )
+    .await?;
+    let (now_on, origin) = (running.port, running.origin.clone());
     let announce: network::Announce = Box::new(move |ips, listed| {
         let system = meta.system.as_deref();
-        discovery::register(&meta.name, system, ips, port, origin.as_deref(), listed)
+        discovery::register(&meta.name, system, ips, now_on, origin.as_deref(), listed)
             .map(|r| Box::new(r) as Box<dyn discovery::Announcement>)
     });
-    let network = network::Network::new(port, running.origin, ips, announce);
+    let network = network::Network::new(now_on, running.origin, ips, announce);
     let (registration, announce_error) = match network.announce(broadcast) {
         Ok(r) => (Some(r), None),
         Err(e) => (None, Some(e)),
@@ -285,11 +434,16 @@ pub async fn table_start_hosting(
         announce_error,
         broadcast,
         easy: running.easy,
+        recovery: running.recovery,
+        recognizable: running.recognizable,
+        port_changed: port.is_some_and(|port| port != running.port),
+        awake: ask_awake(keep_awake).await,
     };
-    let status = host.status();
+    // From the start, so a table with only paired devices can be resumed.
+    host.recovery.begin();
     let announcing = announce_to_screens(app.clone(), host.screen.clone(), host.stop.subscribe());
     let stop = host.stop.subscribe();
-    *lock(&table.host)? = Some(host);
+    let status = table.open(host)?;
     tauri::async_runtime::spawn(announcing);
     tauri::async_runtime::spawn(network::follow(
         app.clone(),
@@ -300,6 +454,13 @@ pub async fn table_start_hosting(
     Ok(status)
 }
 
+/// On Linux this waits for D-Bus, so never on the window's own thread.
+async fn ask_awake(on: bool) -> KeepAwake {
+    tauri::async_runtime::spawn_blocking(move || KeepAwake::new(on))
+        .await
+        .unwrap_or_else(|_| KeepAwake::unavailable())
+}
+
 #[tauri::command]
 pub fn table_stop_hosting(table: State<'_, TableState>) -> CommandResult<()> {
     // Dropping the host stops the server and unregisters the service.
@@ -308,6 +469,12 @@ pub fn table_stop_hosting(table: State<'_, TableState>) -> CommandResult<()> {
 }
 
 impl TableState {
+    fn open(&self, host: Host) -> CommandResult<HostStatus> {
+        let status = host.status();
+        *lock(&self.host)? = Some(host);
+        Ok(status)
+    }
+
     /// Called when the app is quitting: tell waiting players the table
     /// closed and give the server a moment to deliver that before the
     /// process goes away.
@@ -407,6 +574,7 @@ impl TableState {
             for seat in seats.values().filter(|p| p.person_key() == key) {
                 if let Some(device) = &seat.device {
                     host.easy.turn_away(&device.fingerprint);
+                    host.recovery.remove(&device.fingerprint);
                 }
             }
             server::remove_person(&mut seats, key)
@@ -414,6 +582,9 @@ impl TableState {
         if removed == 0 {
             return Err("They have already left the table.".to_owned());
         }
+        // Written before the GM hears it is done: a crash straight after
+        // must not let them back in.
+        host.recovery.save();
         // Nothing stays shown to someone who is not there.
         host.spotlight.send_if_modified(|s| {
             if s.to.as_deref() != Some(key) {
@@ -492,6 +663,7 @@ impl TableState {
             // refused from now on.
             p.epoch += 1;
         }
+        host.recovery.touch();
         // The registry was saved before the seat changed; rebuild from both.
         host.roster.wake();
         // Wake its sockets even if the roster looks the same (re-paired as
@@ -529,6 +701,23 @@ pub fn table_set_broadcast(table: State<'_, TableState>, on: bool) -> CommandRes
     registration.set_listed(on)?;
     host.broadcast = on;
     host.easy.set(on);
+    host.recovery.set_listed(on);
+    Ok(host.status())
+}
+
+/// Keeps this computer awake while it hosts, or lets it sleep.
+/// The hosting window only: not in the `/api/gm/call` dispatcher.
+#[tauri::command]
+pub async fn table_set_keep_awake(
+    table: State<'_, TableState>,
+    on: bool,
+) -> CommandResult<HostStatus> {
+    let awake = ask_awake(on).await;
+    let mut guard = lock(&table.host)?;
+    let host = guard
+        .as_mut()
+        .ok_or_else(|| "not hosting a table".to_owned())?;
+    host.awake = awake;
     Ok(host.status())
 }
 
@@ -776,10 +965,7 @@ pub fn table_game_rules(
     let state = app.state::<AppState>();
     if state.current_campaign().is_some() {
         let mut extra = crate::storage::Extra::new();
-        extra.insert(
-            server::games::RULES_KEY.to_owned(),
-            serde_json::to_value(&rules).unwrap_or_default(),
-        );
+        extra.insert(server::games::RULES_KEY.to_owned(), rules.saved());
         state
             .update_campaign(None, None, Some(extra))
             .map_err(|e| e.to_string())?;
@@ -976,6 +1162,51 @@ pub async fn table_join(
         old.disconnect();
     }
     Ok(info)
+}
+
+/// What the joined table's address says about itself now. Public, and no
+/// proof of anything: `table_rejoin` asks for that.
+#[tauri::command]
+pub async fn table_host_info(table: State<'_, TableState>) -> CommandResult<server::TableInfo> {
+    session(&table)?.host_info().await
+}
+
+/// What came of asking a restarted host for this seat back.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Rejoined {
+    pub session: Option<SessionInfo>,
+    /// Why not, for the join form.
+    pub refused: Option<String>,
+}
+
+/// Sits down again at the joined table after its host was restarted. Fails
+/// only when the host cannot be reached, which is worth trying again.
+#[tauri::command]
+pub async fn table_rejoin(table: State<'_, TableState>, paired: bool) -> CommandResult<Rejoined> {
+    let old = session(&table)?;
+    let back = match old.rejoin(paired).await {
+        Ok(back) => back,
+        Err(client::NoSeat::Refused(why)) => {
+            return Ok(Rejoined {
+                session: None,
+                refused: Some(why),
+            });
+        }
+        Err(client::NoSeat::Unreachable(why)) => return Err(why),
+    };
+    let info = back.summary();
+    let mut joined = lock(&table.client)?;
+    // They left, or sat down elsewhere, while this was on its way.
+    if !joined.as_ref().is_some_and(|now| now.same_seat(&old)) {
+        return Err("no longer at this table".to_owned());
+    }
+    *joined = Some(back);
+    old.disconnect();
+    Ok(Rejoined {
+        session: Some(info),
+        refused: None,
+    })
 }
 
 #[tauri::command]

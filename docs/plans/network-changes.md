@@ -7,7 +7,7 @@ The café Wi-Fi drops, so the GM switches the laptop to a phone hotspot and the 
 ## Status
 
 - **Built:** the host follows its own address ([`network.rs`](../../src-tauri/src/table/network.rs)) and updates the panel, the QR code and the announcement. The phone page explains itself at a number address. The guides describe both.
-- **Waiting:** step 3, the app finding the table again. It needs the host identity from step 1 of the [recovery plan](table-recovery.md#1-tell-one-table-and-one-run-from-another). Until then the app keeps trying the address it joined with.
+- **Waiting:** step 3, the app finding the table again. The host identity it needs, from step 1 of the [recovery plan](table-recovery.md#1-tell-one-table-and-one-run-from-another), is there now. Until step 3 is built, the app keeps trying the address it joined with.
 - **Still to do by hand:** the two-network run under [Tests](#tests). The cause was confirmed in the code and the fix with a fake address source. Neither has been seen on real networks or devices.
 
 Three details differ from the design below:
