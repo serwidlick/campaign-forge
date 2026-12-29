@@ -4,6 +4,7 @@
 - In the Android app, a note you are writing fits above the keyboard, also with the device held sideways. Before, the page slid up under the clock. On a tablet, the tabs and player bubbles make way for the text.
 - With the tabs along the bottom, as on a tablet held upright or in a narrow window, the player bubbles stay above them, and the end of a long page is no longer hidden behind either.
 - In a low window, the list of areas on the left of the player view scrolls, so **My notes** and **Theories** can be reached.
+- With a phone held sideways and the keyboard open, you can scroll to the buttons and choices in the **Theories** dialogs.
 
 ### For developers
 

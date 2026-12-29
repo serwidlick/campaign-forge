@@ -469,6 +469,36 @@ async function shortWindow() {
     .locator("button[type=submit]")
     .boundingBox();
   assert.ok(save.y + save.height <= 135, "the save button is out of reach");
+  await tab.setViewportSize({ width: 915, height: 412 });
+  await tab.getByRole("dialog").locator("button[type=submit]").click();
+
+  // The lists to choose from, under a field that opens the keyboard.
+  const choose = async (what) => {
+    const dialog = tab.getByRole("dialog");
+    await dialog.waitFor();
+    await tab.setViewportSize({ width: 915, height: 135 });
+    await tab.mouse.move(457, 40);
+    await tab.mouse.wheel(0, 90);
+    await tab.waitForTimeout(300);
+    await shot(tab, "low-" + what);
+    const row = dialog.locator("li button").first();
+    const seen = await row.evaluate((node) => {
+      const { left, top, width, height } = node.getBoundingClientRect();
+      const hit = document.elementFromPoint(left + width / 2, top + height / 2);
+      return node.contains(hit);
+    });
+    assert.ok(seen, `${what}: nothing to choose in a low window`);
+    await row.click();
+    await dialog.waitFor({ state: "detached" });
+    await tab.setViewportSize({ width: 915, height: 412 });
+  };
+  await tab.getByRole("button", { name: "Pin a page" }).click();
+  await choose("pin");
+  await tab
+    .getByRole("button", { name: /^Connect/ })
+    .first()
+    .click();
+  await choose("connect");
   await tab.context().close();
 }
 
