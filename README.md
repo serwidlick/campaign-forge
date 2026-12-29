@@ -149,7 +149,7 @@ gh pr create --base development
 
 CI checks pull requests and pushes to both long-lived branches. GitHub administrators can enforce this workflow by setting `development` as the default branch, requiring pull requests on both `development` and `master`, and making the **branch target** check required on `master`.
 
-Prerequisites: Node 22, pnpm, a Rust toolchain, and on Windows the Visual Studio C++ build tools. See the [Tauri prerequisites](https://tauri.app/start/prerequisites/).
+Prerequisites: Node 22 (CI uses the version in `.nvmrc`), pnpm, a Rust toolchain, and on Windows the Visual Studio C++ build tools. See the [Tauri prerequisites](https://tauri.app/start/prerequisites/).
 
 ```bash
 pnpm install
