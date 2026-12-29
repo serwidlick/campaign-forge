@@ -372,11 +372,10 @@ async function typingAboveTheKeyboard() {
 }
 
 try {
-  await Promise.all([
-    noticeAfterRejoining(),
-    bubblesOffTheTabs(),
-    typingAboveTheKeyboard(),
-  ]);
+  // First, by itself: the others build the app in this process, and a busy
+  // computer then answers the page's requests too late.
+  await noticeAfterRejoining();
+  await Promise.all([bubblesOffTheTabs(), typingAboveTheKeyboard()]);
   assert.deepEqual(failures, []);
   console.log("narrow player: ok");
 } finally {
