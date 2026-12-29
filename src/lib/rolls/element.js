@@ -69,8 +69,12 @@ export class TableRollsElement extends Base {
   connectedCallback() {
     this.setAttribute("data-tv-always", "");
     if (!this.#card.isConnected) this.append(this.#news, this.#tab, this.#card);
-    this.#resized ??= new ResizeObserver(() => this.#measure());
+    this.#resized ??= new ResizeObserver(() => {
+      this.#measure();
+      this.#reveal();
+    });
     this.#resized.observe(this);
+    this.#resized.observe(this.#card);
     this.addEventListener("focusin", this.#lift);
     this.addEventListener("focusout", this.#lift);
     globalThis.visualViewport?.addEventListener("resize", this.#lift);
@@ -95,7 +99,8 @@ export class TableRollsElement extends Base {
    *  not move for that: only a field brings it up. */
   #lift = (event) => {
     const view = globalThis.visualViewport;
-    if (!view || this.contains(event.relatedTarget ?? null)) return;
+    if (!view) return;
+    if (this.contains(event.relatedTarget ?? null)) return this.#reveal();
     const field = document.activeElement;
     const covered =
       this.contains(field) &&
@@ -111,16 +116,28 @@ export class TableRollsElement extends Base {
     this.style.transform = up ? `translateY(${-up}px)` : "";
     this.#card.style.maxHeight = up ? `min(50dvh, ${view.height}px)` : "";
     this.#measure();
-    if (!up) return;
-    const { top, bottom } = field.getBoundingClientRect();
-    const card = this.#card.getBoundingClientRect();
-    // Not now lies over the end of the card.
-    const end = this.#foot.hidden
-      ? card.bottom
-      : this.#foot.getBoundingClientRect().top;
-    if (bottom > end) this.#card.scrollTop += bottom - end + 10;
-    else if (top < card.top) this.#card.scrollTop -= card.top - top + 10;
+    this.#reveal();
   };
+
+  /** Scrolls the card to the field being typed in, with its buttons, which
+   *  come before the title when not all of it fits. The phone app makes the card shorter for the keyboard instead of
+   *  moving it, and no browser scrolls to the field for that. */
+  #reveal() {
+    const field = document.activeElement;
+    if (!field?.matches("input") || !this.#card.contains(field)) return;
+    // The last one counts most.
+    for (const part of [field.closest(".cfr-item"), field]) {
+      const { top, bottom } = part.getBoundingClientRect();
+      const card = this.#card.getBoundingClientRect();
+      // Not now lies over the end of the card.
+      const end = this.#foot.hidden
+        ? card.bottom
+        : this.#foot.getBoundingClientRect().top;
+      if (bottom > end) this.#card.scrollTop += bottom - end + 10;
+      else if (top < card.top && bottom - top < end - card.top)
+        this.#card.scrollTop -= card.top - top + 10;
+    }
+  }
 
   #measure() {
     const root = document.documentElement;

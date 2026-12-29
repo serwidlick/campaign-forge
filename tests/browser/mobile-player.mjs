@@ -961,6 +961,80 @@ try {
     "the field is behind Not now",
   );
   await keyboard(false);
+  // A phone's keyboard makes only the visible part smaller, and then the
+  // browser does not scroll to the field by itself.
+  const overlaid = async (up) => {
+    await tab.evaluate((height) => {
+      const view = window.visualViewport;
+      if (height)
+        Object.defineProperty(view, "height", {
+          configurable: true,
+          value: height,
+        });
+      else delete view.height;
+      view.dispatchEvent(new window.Event("resize"));
+    }, up && 500);
+    await tab.waitForTimeout(300);
+  };
+  const inReach = async (node, what) => {
+    const box = await node.boundingBox();
+    const top = (await rollCard.boundingBox()).y;
+    const end = (await button("Not now").boundingBox()).y;
+    assert.ok(box.y >= top && box.y + box.height <= end + 1, what);
+  };
+  const many = (count) =>
+    ask({
+      mine: [1, 2, 3]
+        .slice(0, count)
+        .map((n) => ({ ...wanted, target: "many" + n })),
+      shared: [],
+    });
+  await button("Back").click();
+  await many(2);
+  await rollCard.getByRole("button", { name: "Type my total" }).nth(1).click();
+  await overlaid(true);
+  await shoot("roll-many-overlaid");
+  assert.ok(await second.evaluate((n) => n === document.activeElement));
+  await inReach(second, "the keyboard hides the second total");
+  await inReach(button("Send"), "the keyboard hides Send");
+  await many(3);
+  // From one field to another, with the keyboard up all the time.
+  const third = rollCard.getByRole("textbox", { name: "Modifier" }).last();
+  await third.evaluate((n) => n.focus({ preventScroll: true }));
+  await tab.waitForTimeout(100);
+  await inReach(third, "the next field stays hidden");
+  // The modifier of the first one: its buttons are not cut off.
+  await rollCard.evaluate((n) => (n.scrollTop = 0));
+  const first = rollCard.getByRole("textbox", { name: "Modifier" }).first();
+  await overlaid(false);
+  await first.evaluate((n) => n.focus({ preventScroll: true }));
+  await overlaid(true);
+  await shoot("roll-many-modifier");
+  await inReach(first, "the keyboard hides the modifier");
+  for (const name of ["Roll for me", "Type my total"])
+    await inReach(
+      rollCard.getByRole("button", { name }).first(),
+      `the keyboard hides ${name}`,
+    );
+  await overlaid(false);
+  // With one answered already, the total of the other and its buttons.
+  const had = { ...wanted, target: "had" };
+  const open = { ...wanted, target: "open" };
+  await ask({ mine: [had, open], shared: [] });
+  const result = { total: 16, typed: false, rolls: [14], modifier: 2 };
+  await ask({
+    mine: [{ ...had, answered: true, fixed: true, result }, open],
+    shared: [],
+  });
+  await rollCard.evaluate((n) => (n.scrollTop = 0));
+  await button("Type my total").click();
+  await overlaid(true);
+  await shoot("roll-answered-and-open");
+  await inReach(second, "the keyboard hides the total of the open one");
+  await inReach(button("Send"), "Send is behind Not now");
+  await inReach(button("Back"), "Back is behind Not now");
+  await overlaid(false);
+  await many(3);
   await button("Not now").click();
   await button("3 rolls waiting").waitFor();
   await fits("rolls put away");
