@@ -71,6 +71,14 @@ If the computer changes network while you host, the table stays open and the pan
 
 The table is announced on the local network with mDNS, the same mechanism printers use, so players see it under **Rooms on this network** and can join it with one tap, no code. Untick **Broadcast this table on the network** (before **Start hosting**, or any time in the Table panel) to take it off those lists and require the code again: players then join by address and code, and anyone already seated (phones on `forge.local` included) stays. While you [connect a screen](#pair-each-screen), an unlisted table still announces its name so that TVs can find it. Players’ lists leave it out. A device you remove needs the code to come back either way; while the table is broadcast anyone else on the network can still join with one tap, so untick Broadcast to keep someone out. Nothing leaves the network. A device that gets the code wrong five times is turned away for a minute before it may try again, and the hosting machine logs it.
 
+### Keep the computer awake
+
+If the hosting computer goes to sleep, every player loses the table until it wakes. **Keep this computer awake while hosting**, in the Table panel, stops it from sleeping by itself for as long as the table runs. It is on by default, and each computer remembers its own choice. The display may still turn off.
+
+- **On a laptop, plug in.** Many Windows laptops ignore the request on battery and sleep a few minutes after their usual time. The panel says **Plug in to keep the table running** while you are on battery.
+- **Closing the lid or choosing Sleep** still puts the computer to sleep. Once you wake it, it stays awake again for as long as you host.
+- If the panel says the computer did not accept the request, turn off automatic sleep in the system's power settings before you play.
+
 ## Controlling TVs and projectors
 
 Connect up to eight TVs or projectors on the same network. Use the installed app on a computer or compatible Android TV, or open a browser on the display. You can show different clues on different screens or send the same handout to everyone. Control them on the host or from an [authorised GM device](#running-the-table-from-a-second-machine). Opening a page in your editor or using **Show to players** leaves the screens alone.
@@ -826,6 +834,8 @@ When the GM shows something while you are on another screen, a card offers it. *
 Android’s Back goes one step at a time, from a page to its tab and then to Home. On Home it leaves the app.
 
 Tablets have the same player view as the desktop app. There, use **Join your GM’s table** on the welcome page.
+
+**Keep the screen on.** A phone that has gone to sleep can't show you a turn or a roll request. To keep it awake while you sit at a table, switch on **Keep the screen on at the table** in the Android app. On a phone, tap the faces at the top and scroll down to it. On a tablet, it is under the gear beside **Leave table**. It is off until you do, because it uses more battery over a long evening; the phone remembers your choice. Even when it is on, the screen may sleep once you leave, while another app is in front, or when the GM's table has been out of reach for five minutes. A web page can't do this: in a phone's browser, set a longer screen timeout in the phone's own settings, or use the Android app.
 
 To install the app, open the [download page](https://serwidlick.github.io/campaign-forge/), download the arm64 APK and open it on a compatible device. Allow installation from that source and local network access when Android asks. To update, install the new APK over the existing app.
 
