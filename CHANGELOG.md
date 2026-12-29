@@ -4,8 +4,6 @@ What changed in each version of Campaign Forge. The first part of each version i
 
 Downloads for every version are on the [Releases page](https://github.com/serwidlick/campaign-forge/releases). To add an entry, see [Changelog entries](https://github.com/serwidlick/campaign-forge/blob/development/README.md#changelog-entries).
 
-- Workflow actions are pinned to commit SHAs, with Dependabot proposing updates, and CI and releases build with Rust 1.101.0 and the Node version in `.nvmrc`. The Release workflow compiles the desktop app with no secret in the environment; only the `tauri bundle` step sees the updater key and the Apple credentials (#202).
-
 ## 0.8.0 - 2026-12-28
 
 ### Before you update
