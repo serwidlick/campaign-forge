@@ -42,7 +42,7 @@ table-rolls .cfr-card {
 }
 
 table-rolls .cfr-card[hidden],
-table-rolls .cfr-tab[hidden],
+table-rolls .cfr-btn[hidden],
 table-rolls .cfr-foot[hidden] {
   display: none;
 }

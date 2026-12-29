@@ -133,6 +133,30 @@ async function walk(tab, name, openNote) {
   await shot(tab, name + "-folded");
   await button(tab, "Roll waiting").click();
   await tab.getByText("Roll initiative for Ayla · d20 + 4").waitFor();
+  // Another request, or a new name, leaves the field being typed in alone.
+  const modifier = tab.getByLabel("Modifier", { exact: true }).first();
+  const typing = () => modifier.evaluate((n) => n === document.activeElement);
+  const other = roll({ target: "t9", request: "r9", name: "Borin" });
+  await modifier.fill("5");
+  await modifier.evaluate((n) => (n.kept = true));
+  await frame(tab, rolls([roll(), other]));
+  await tab.getByText("Roll initiative for Borin · d20 + 3").waitFor();
+  assert.ok(await typing(), "a second request took the focus");
+  assert.ok(await modifier.evaluate((n) => n.kept), "the field was rebuilt");
+  assert.equal(await button(tab, "Not now").count(), 1);
+  await frame(tab, rolls([roll({ name: "Ayla Vane" }), other]));
+  await tab.getByText("Roll initiative for Ayla Vane · d20 + 5").waitFor();
+  assert.ok(await typing(), "a new name took the focus");
+  await button(tab, "Not now").focus();
+  await frame(tab, rolls([roll()]));
+  await tab
+    .getByText("Roll initiative for Borin · d20 + 3")
+    .waitFor({ state: "detached" });
+  assert.ok(
+    await button(tab, "Not now").evaluate((n) => n === document.activeElement),
+    "the focus did not follow Not now",
+  );
+  await modifier.fill("4");
   await button(tab, "Advantage").click();
   assert.equal(
     await button(tab, "Advantage").getAttribute("aria-pressed"),
@@ -658,6 +682,14 @@ async function gm() {
   );
   assert.equal(Object.fromEntries(now).cora, 40);
   await button(tab, "Ask Borin again").first().click();
+  // Not saved, so the host keeps the answer.
+  const saves = await tab.evaluate(() => ((window.full = true), window.saves));
+  await button(tab, "Use the roll for Borin").click();
+  await tab.waitForFunction(() => window.failed);
+  await tab.waitForTimeout(200);
+  assert.equal(await tab.evaluate(() => window.saves), saves);
+  assert.equal(await tab.evaluate(() => window.sent.at(-1).do), "again");
+  await tab.evaluate(() => (window.full = false));
   await tab.evaluate(() => (window.refuse = "Nobody can roll for Borin."));
   await button(tab, "Use the roll for Borin").click();
   await tab.getByRole("alert").getByText("Nobody can roll").waitFor();
@@ -707,7 +739,10 @@ async function gm() {
       dice: "d20",
       sees: "hidden",
       needed: 15,
-      who: [{ character: "p-ayla" }, { person: "guest:dee" }],
+      who: [
+        { character: "p-ayla", person: "player:ana" },
+        { person: "guest:dee" },
+      ],
     },
   ]);
   await host([

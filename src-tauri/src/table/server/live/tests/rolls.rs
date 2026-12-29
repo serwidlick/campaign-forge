@@ -45,6 +45,24 @@ impl Table {
             .unwrap()
     }
 
+    /// Saves the page under `name`, with its fields as `edit` leaves them.
+    fn rewrite(&self, page: &Element, name: &str, edit: impl FnOnce(&mut crate::storage::Extra)) {
+        let state = self.app.state::<AppState>();
+        let now = state.read_element(&page.meta.id).unwrap();
+        let mut extra = now.meta.extra.clone();
+        edit(&mut extra);
+        state
+            .save_element(SaveElementInput {
+                id: page.meta.id.clone(),
+                name: name.into(),
+                tags: Vec::new(),
+                body: now.body,
+                extra: Some(extra),
+                base_version: None,
+            })
+            .unwrap();
+    }
+
     fn roll(&self, action: Value) -> Result<(), String> {
         let action: RollAction = serde_json::from_value(action).unwrap();
         self.app
@@ -275,6 +293,100 @@ async fn a_request_closes_when_the_character_or_the_seat_changes() {
     command(&mut ana, answer(epoch, &roll, &id(), typed)).await;
     assert!(told(&mut ana).await.0.is_some());
     assert!(table.requests()[1].targets[0].gone);
+    table.close().await;
+}
+
+#[tokio::test]
+async fn a_shared_result_never_shows_a_name_from_before_the_page_was_shared() {
+    let table = plain_table().await;
+    table.host();
+    let ayla = table.character("The Traitor", "Ana");
+    let token = table.sit_to_roll("Ana", true).await;
+    table.pair(&token, "Ana", false);
+    let ana_id = players::load(&table.app.state::<AppState>())[0].id.clone();
+    table.rewrite(&ayla, "The Traitor", |extra| {
+        extra.insert("audience".into(), json!([ana_id]));
+    });
+    let (mut ana, first) = table.watch(&token, true, |r| here(r, "Ana")).await;
+    let epoch = first.epoch.unwrap();
+    let (mut bo, ..) = table.roller("Bo").await;
+    table
+        .roll(json!({"do": "ask", "label": "Luck", "sees": "everyone",
+            "who": [{"character": ayla.meta.id}]}))
+        .unwrap();
+    let roll = asked(&mut ana).await;
+    let typed = json!({"how": "typed", "total": 20});
+    command(&mut ana, answer(epoch, &roll, &id(), typed)).await;
+    let name = |f: &TableChange| Some(f.rolls.as_ref()?.shared.first()?.name.clone());
+    let first = frame_until(&mut bo, |f| name(f).is_some()).await;
+    assert_eq!(name(&first).unwrap(), "Ana");
+
+    table.rewrite(&ayla, "Ayla", |_| {});
+    table.rewrite(&ayla, "Ayla", |extra| {
+        extra.remove("audience");
+    });
+    let shared = frame_until(&mut bo, |f| name(f).is_some()).await;
+    assert_eq!(name(&shared).unwrap(), "Ayla");
+    table.close().await;
+}
+
+#[tokio::test]
+async fn a_request_reaches_only_the_player_the_gm_picked() {
+    let table = plain_table().await;
+    table.host();
+    let ayla = table.character("Ayla", "Ana");
+    let (mut ana, ..) = table.roller("Ana").await;
+    let (mut bo, ..) = table.roller("Bo").await;
+    let state = table.app.state::<AppState>();
+    let picked = table.app.state::<TableState>().roll_people(&state).unwrap()[0].clone();
+    assert_eq!(picked.person_name, "Ana");
+    let who = json!([{"character": ayla.meta.id, "person": picked.person}]);
+    let ask = json!({"do": "ask", "label": "Your secret", "who": who});
+    table.roll(ask.clone()).unwrap();
+    asked(&mut ana).await;
+    table
+        .roll(json!({"do": "ask", "encounter": "ambush",
+            "who": [{"character": ayla.meta.id, "row": "row-7"}]}))
+        .unwrap();
+
+    table.rewrite(&ayla, "Ayla", |extra| {
+        extra["sheet"]["owner"] = json!("Bo");
+    });
+    let again = |n: usize| {
+        let request = &table.requests()[n];
+        json!({"do": "again", "request": request.id, "target": request.targets[0].id})
+    };
+    for action in [ask, again(0)] {
+        let error = table.roll(action).unwrap_err();
+        assert!(error.starts_with("Bo plays Ayla now."), "{error}");
+    }
+    // Initiative is the character's, whoever plays it now.
+    table.roll(again(1)).unwrap();
+    assert!(asked(&mut bo).await.initiative);
+    table.close().await;
+}
+
+#[tokio::test]
+async fn a_character_with_a_conflict_copy_cannot_be_asked_for() {
+    let table = plain_table().await;
+    table.host();
+    let ayla = table.character("Ayla", "Ana");
+    let (_ana, ..) = table.roller("Ana").await;
+    let state = table.app.state::<AppState>();
+    let file =
+        std::path::PathBuf::from(state.current_campaign().unwrap().path).join(&ayla.meta.path);
+    let copy = file.with_file_name("ayla (conflicted copy).md");
+    let ask = json!({"do": "ask", "label": "Luck", "who": [{"character": ayla.meta.id}]});
+    std::fs::copy(&file, &copy).unwrap();
+    state
+        .apply_disk_changes(std::slice::from_ref(&copy))
+        .unwrap();
+    assert!(table.roll(ask.clone()).is_err());
+    std::fs::remove_file(&copy).unwrap();
+    state
+        .apply_disk_changes(std::slice::from_ref(&copy))
+        .unwrap();
+    table.roll(ask).unwrap();
     table.close().await;
 }
 

@@ -68,6 +68,10 @@ if (params.has("gm")) {
   };
   window.saves = 0;
   storage.saveElement = async ({ baseVersion, extra }) => {
+    if (window.full) {
+      window.failed = true;
+      throw Error("disk full");
+    }
     if (baseVersion !== saved.version) throw Error("Stale encounter");
     window.saves += 1;
     saved = {

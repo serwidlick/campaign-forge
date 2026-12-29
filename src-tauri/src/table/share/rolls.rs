@@ -5,7 +5,8 @@
 //! player's copy leaves out: who else was asked, the encounter, the number
 //! the GM wants to see, and, when the GM rolls out of sight, the result
 //! itself. A shared result names the character only to someone who can see
-//! that page, and otherwise the person, whom the roster shows anyway.
+//! that page, by the name it has now, and otherwise the person, whom the
+//! roster shows anyway.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -153,12 +154,13 @@ pub fn for_gm(requests: &[Request]) -> RollsFrame {
     }
 }
 
-/// The view of the person with roster key `person`. `can_see` says which
-/// pages they can open.
-pub fn for_player(
+/// The view of the person with roster key `person`. `name_of` gives the name
+/// of a page they can open as they see it now. The name from when it was asked
+/// for may be one they were never meant to hear.
+pub fn for_player<'a>(
     requests: &[Request],
     person: &str,
-    can_see: impl Fn(&str) -> bool,
+    name_of: impl Fn(&str) -> Option<&'a str>,
 ) -> RollsFrame {
     let mut mine = Vec::new();
     let mut shared = Vec::new();
@@ -172,17 +174,13 @@ pub fn for_player(
                 && let Some(result) = &target.result
                 && let Some((at, id)) = &target.shown
             {
-                let named = target.character.as_deref().is_some_and(&can_see);
+                let name = target.character.as_deref().and_then(&name_of);
                 shared.push((
                     *at,
                     SharedRoll {
                         id: id.clone(),
                         label: request.label.clone(),
-                        name: if named {
-                            target.name.clone()
-                        } else {
-                            target.person_name.clone()
-                        },
+                        name: name.unwrap_or(&target.person_name).to_owned(),
                         total: result.total,
                         typed: result.typed,
                     },
@@ -383,7 +381,7 @@ mod tests {
                 target(2, "bo", "Borin", Some(1212)),
             ],
         )];
-        let frame = for_player(&requests, "ana", |_| true);
+        let frame = for_player(&requests, "ana", |_| Some(""));
         assert_eq!(frame.mine.len(), 1);
         assert_eq!(frame.mine[0].result.as_ref().unwrap().total, 1717);
         assert!(frame.shared.is_empty() && frame.gm.is_none());
@@ -392,7 +390,7 @@ mod tests {
             assert!(!text.contains(private), "{private} in {text}");
         }
         assert_eq!(
-            for_player(&requests, "cy", |_| true),
+            for_player(&requests, "cy", |_| Some("")),
             RollsFrame::default(),
             "someone who wasn't asked hears nothing"
         );
@@ -405,10 +403,13 @@ mod tests {
             Sees::Hidden,
             vec![target(1, "ana", "Ayla", Some(1717))],
         )];
-        let own = for_player(&requests, "ana", |_| true);
+        let own = for_player(&requests, "ana", |_| Some(""));
         assert!(own.mine[0].answered && own.mine[0].fixed);
         assert!(!wire(&own).contains("1717"));
-        assert_eq!(for_player(&requests, "bo", |_| true), RollsFrame::default());
+        assert_eq!(
+            for_player(&requests, "bo", |_| Some("")),
+            RollsFrame::default()
+        );
     }
 
     #[test]
@@ -421,19 +422,21 @@ mod tests {
                 target(3, "bo", "Borin", None),
             ],
         )];
-        let frame = for_player(&requests, "dee", |id| id == "Ayla");
+        let frame = for_player(&requests, "dee", |id| {
+            (id == "Ayla").then_some("Ayla the Bold")
+        });
         let told: Vec<_> = frame
             .shared
             .iter()
             .map(|r| (r.name.as_str(), r.total))
             .collect();
-        assert_eq!(told, [("Person cy", 14), ("Ayla", 9)]);
+        assert_eq!(told, [("Person cy", 14), ("Ayla the Bold", 9)]);
         let text = wire(&frame);
         for private in ["Cora", "Borin", "target-", "row-", "4321", "ambush"] {
             assert!(!text.contains(private), "{private} in {text}");
         }
         // Their own result comes once, with their request.
-        let own = for_player(&requests, "ana", |_| true);
+        let own = for_player(&requests, "ana", |_| Some(""));
         assert_eq!((own.mine.len(), own.shared.len()), (1, 1));
     }
 
@@ -443,7 +446,7 @@ mod tests {
         gone.gone = true;
         let requests = [request(Sees::Player, vec![gone])];
         assert_eq!(
-            for_player(&requests, "ana", |_| true),
+            for_player(&requests, "ana", |_| Some("")),
             RollsFrame::default()
         );
     }

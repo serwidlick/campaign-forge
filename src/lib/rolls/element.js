@@ -33,6 +33,8 @@ export class TableRollsElement extends Base {
   /** Not now is beside the only request rather than below them all. */
   #alone = false;
   #news;
+  /** The last news written, by the control's count. */
+  #told = 0;
   /** Item nodes by target, so a frame never rebuilds one being used. */
   #nodes = new Map();
   #othersKey = "";
@@ -141,10 +143,16 @@ export class TableRollsElement extends Base {
     // Results of others still come up beside a card that was put away.
     const shown = folded ? [] : items;
     this.#alone = shown.length === 1;
+    const leaving = document.activeElement?.matches(`${TAG} .cfr-not-now`);
     this.#paintItems(shown);
     this.#paintOthers(shared);
     this.#foot.hidden = this.#alone || !shown.some((i) => !i.roll.answered);
     this.#card.hidden = !shown.length && !shared.length;
+    // There is one Not now at a time, and the focus goes with it.
+    if (leaving)
+      this.#card
+        .querySelector(".cfr-not-now:not([hidden], [hidden] *)")
+        ?.focus({ preventScroll: true });
     let tab = "";
     if (folded && waiting)
       tab = waiting === 1 ? "Roll waiting" : `${waiting} rolls waiting`;
@@ -152,7 +160,10 @@ export class TableRollsElement extends Base {
     this.#tab.hidden = !tab;
     if (this.#tab.textContent !== tab) this.#tab.textContent = tab;
     const news = c?.news ?? "";
-    if (this.#news.textContent !== news) this.#news.textContent = news;
+    const told = c?.told ?? 0;
+    if (this.#told !== told || this.#news.textContent !== news)
+      this.#news.textContent = news;
+    this.#told = told;
   }
 
   #paintItems(items) {
@@ -178,8 +189,11 @@ export class TableRollsElement extends Base {
       }
       if (this.#list.children[n] !== held.node)
         this.#list.insertBefore(held.node, this.#list.children[n] ?? null);
+      // Not part of the key: a second request must not rebuild the first
+      // under someone's fingers.
+      const notNow = held.node.querySelector(".cfr-not-now");
+      if (notNow) notNow.hidden = !this.#alone;
       const key = JSON.stringify([
-        this.#alone,
         item.roll,
         item.mode,
         item.typing,
@@ -189,11 +203,15 @@ export class TableRollsElement extends Base {
       if (key === held.key) return;
       held.key = key;
       const refocus = held.node.contains(document.activeElement);
-      const label = document.activeElement?.textContent;
+      const { textContent: label, dataset } = document.activeElement ?? {};
+      const field = refocus && dataset.cfrField;
       fill(held.node, this.#item(item));
       if (!refocus) return;
-      const controls = [...held.node.querySelectorAll("button, input")];
+      const controls = [
+        ...held.node.querySelectorAll("button:not([hidden]), input"),
+      ];
       const next =
+        controls.find((b) => field && b.dataset.cfrField === field) ??
         held.node.querySelector("[data-cfr-focus]") ??
         controls.find((b) => b.textContent && b.textContent === label) ??
         held.node.querySelector(".cfr-primary") ??
@@ -268,6 +286,7 @@ export class TableRollsElement extends Base {
       inputmode: "numeric",
       autocomplete: "off",
       maxlength: 4,
+      "data-cfr-field": "modifier",
       oninput: (e) => {
         c.draft(target, { modifier: e.target.value });
         name();
@@ -317,7 +336,7 @@ export class TableRollsElement extends Base {
         }),
         roll.sees !== "hidden" &&
           this.#button("Type my total", () => c.type(target)),
-        this.#alone && this.#notNow(),
+        this.#notNow(!this.#alone),
       ),
     ];
   }
@@ -370,11 +389,15 @@ export class TableRollsElement extends Base {
     );
   }
 
-  #notNow() {
-    return this.#button("Not now", () => {
-      this.#control?.notNow();
-      this.#tab.focus();
-    });
+  #notNow(hidden = false) {
+    return this.#button(
+      "Not now",
+      () => {
+        this.#control?.notNow();
+        this.#tab.focus();
+      },
+      { class: "cfr-btn cfr-not-now", hidden },
+    );
   }
 
   #button(label, onclick, attrs = {}) {

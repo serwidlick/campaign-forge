@@ -119,7 +119,8 @@ test("the GM reads how each result came about", () => {
   assert.match(note({ result: null, ready: false }), /Ayla’s app needs/);
   assert.match(note({ result: null, gone: true }), /no longer/);
   const result = { total: 9, typed: true };
-  assert.equal(note({ result, gone: true }), "typed");
+  assert.equal(note({ result }), "typed");
+  assert.match(note({ result, gone: true }), /^typed, no longer theirs/);
   assert.equal(
     note({ result: { total: 9, typed: false, rolls: [6], modifier: 3 } }),
     "rolled in the app: 6 + 3",

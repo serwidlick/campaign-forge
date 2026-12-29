@@ -114,6 +114,8 @@ pub enum RollAction {
 pub struct Asked {
     #[serde(default)]
     pub character: Option<String>,
+    /// With a character: whom the GM saw playing it. If that has changed,
+    /// nothing is asked.
     #[serde(default)]
     pub person: Option<String>,
     /// The combatant's row, and the initiative it has now.
@@ -175,20 +177,23 @@ impl RollHub {
     /// what was asked for it before.
     fn ask(&self, request: Request) -> Result<(), String> {
         self.change(|s| {
-            if let Some(encounter) = &request.encounter {
-                let asked = |t: &Target| request.targets.iter().any(|new| new.row == t.row);
-                for old in &mut s.requests {
-                    if old.encounter.as_ref() == Some(encounter) {
-                        old.targets.retain(|t| !asked(t));
-                    }
-                }
-                s.requests.retain(|r| !r.targets.is_empty());
-            }
-            if s.requests.len() >= MAX_OPEN {
+            let replaced = |old: &Request, t: &Target| {
+                old.encounter.is_some()
+                    && old.encounter == request.encounter
+                    && request.targets.iter().any(|new| new.row == t.row)
+            };
+            let left = |r: &&Request| r.targets.iter().any(|t| !replaced(r, t));
+            // Counted first: a refused request must not cost anyone an answer.
+            if s.requests.iter().filter(left).count() >= MAX_OPEN {
                 let full = format!("{MAX_OPEN} roll requests are open. Close one first.");
-                // The replaced rows are gone all the same.
-                return (true, Err(full));
+                return (false, Err(full));
             }
+            for old in &mut s.requests {
+                let gone: Vec<bool> = old.targets.iter().map(|t| replaced(old, t)).collect();
+                let mut gone = gone.into_iter();
+                old.targets.retain(|_| !gone.next().unwrap_or(false));
+            }
+            s.requests.retain(|r| !r.targets.is_empty());
             s.requests.push(request);
             (true, Ok(()))
         })
@@ -400,6 +405,18 @@ impl RollHub {
                         None => c.person == old.person,
                     })
                     .ok_or_else(|| format!("Nobody at the table can roll for {}.", old.name))?;
+                // Initiative is for the character, whoever plays it. Any
+                // other wording was written for the person who was asked.
+                let initiative = self
+                    .requests()
+                    .iter()
+                    .any(|r| r.id == request && r.encounter.is_some());
+                if who.person != old.person && !initiative {
+                    return Err(format!(
+                        "{} Make a new request to ask them.",
+                        plays_now(&who)
+                    ));
+                }
                 self.again(&request, &target, &who)?;
             }
             RollAction::Ask {
@@ -442,6 +459,10 @@ impl RollHub {
         }
         Ok(())
     }
+}
+
+fn plays_now(who: &Candidate) -> String {
+    format!("{} plays {} now.", who.person_name, who.name)
 }
 
 fn find<'a>(s: &'a mut State, request: &str, target: &str) -> Option<&'a mut Target> {
@@ -574,7 +595,12 @@ pub fn candidates(
         .filter(|p| here.iter().any(|e| e.key == p.key))
         .collect();
     let mut found = Vec::new();
-    for page in state.list_elements().map_err(|e| e.to_string())? {
+    // While a page has a conflict copy, the table withholds it from players.
+    // Read the folder again first: that is what notices the copy going.
+    state.refresh_table().map_err(|e| e.to_string())?;
+    let pages = state.table_entries().map_err(|e| e.to_string())?;
+    for page in pages.into_iter().filter(|p| !p.duplicate) {
+        let page = page.summary;
         let owner = people
             .iter()
             .find(|p| share::owns_character(&page.meta, &p.viewer()));
@@ -627,6 +653,9 @@ fn targets(
             None => c.character.is_none() && Some(&c.person) == asked.person.as_ref(),
         });
         let who = found.ok_or(LEFT)?.clone();
+        if asked.person.as_ref().is_some_and(|p| *p != who.person) {
+            return Err(format!("{} Check the list and ask again.", plays_now(&who)));
+        }
         let page = match &who.character {
             Some(id) => Some(state.read_element(id).map_err(|_| LEFT)?),
             None => None,

@@ -85,6 +85,7 @@ async function app(table, viewport) {
   await tab.exposeFunction("hostSave", table.save);
   await mount(tab, "tests/browser/player-note-fixture.jsx", {
     "@/lib/table-games.css?url": 'export default ""',
+    "@/lib/table-rolls.css?url": 'export default ""',
     "@/lib/table-safety.css?url": 'export default ""',
     "@/lib/platform": `export * from "@/lib/../lib/platform";
       export const isMobile = true;`,

@@ -276,6 +276,21 @@ fn open_requests_and_answers_are_bounded() {
     hub.close("1");
     one_more().unwrap();
 
+    // Refused, asking for a row again leaves the answer it has.
+    hub.close("x");
+    let initiative = |id: &str, who: &[&str]| {
+        let mut r = request(id, "d20", who.iter().map(|c| target("cy", c)).collect());
+        r.encounter = Some("ambush".into());
+        r
+    };
+    hub.ask(initiative("fight", &["Eli", "Fay"])).unwrap();
+    assert_eq!(send(&hub, "cy", ("fight", "t-Eli"), &uuid(), PLAIN), None);
+    assert!(hub.ask(initiative("more", &["Eli"])).is_err());
+    assert_eq!(total(&hub, ("fight", "t-Eli")), Some(4));
+    // Replacing the whole request leaves no more open than before.
+    hub.ask(initiative("more", &["Eli", "Fay"])).unwrap();
+    assert!(hub.target("fight", "t-Eli").is_none());
+
     let errors = (0..40)
         .filter(|n| send(&hub, "ana", AYLA, &uuid(), Reply::Typed { total: *n }).is_some())
         .count();

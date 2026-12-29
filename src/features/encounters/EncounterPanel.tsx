@@ -42,7 +42,7 @@ import {
   type RollAction,
 } from "@/lib/types";
 import { CanReveal } from "@/features/secrets/CanReveal";
-import { useCampaignStore } from "@/stores/campaign-store";
+import { savedToDisk, useCampaignStore } from "@/stores/campaign-store";
 import { useTableStore } from "@/stores/table-store";
 
 import {
@@ -196,8 +196,10 @@ export function EncounterPanel({ element }: { element: Element }) {
     rollsApi.act(action).catch((err) => setRollError(errorMessage(err)));
   }
 
-  /** Tells the host which totals are in the encounter now: they stand. */
-  function used(rolls: RowRoll[]) {
+  /** Tells the host which totals are in the encounter now: they stand. Only
+   *  once they are saved, since the host then forgets the answers. */
+  async function used(rolls: RowRoll[]) {
+    if (!(await savedToDisk(element.id))) return;
     for (const request of new Set(rolls.map((r) => r.request))) {
       act({
         do: "use",
@@ -225,7 +227,7 @@ export function EncounterPanel({ element }: { element: Element }) {
         fitting.flatMap((roll) => asInitiative(roll) ?? []),
       );
     }, "immediate");
-    used(fitting);
+    void used(fitting);
   }
 
   /** One roll, also over a value typed since. The order stays. */
@@ -237,7 +239,7 @@ export function EncounterPanel({ element }: { element: Element }) {
       (d) => patchCombatant(d, it.row, { initiative: it.total }),
       "immediate",
     );
-    used([roll]);
+    void used([roll]);
   }
 
   function closeRequests() {

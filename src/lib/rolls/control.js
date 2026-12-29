@@ -39,8 +39,12 @@ export class RollControl {
   online = false;
   /** **Not now**: only a small button is left. */
   folded = false;
-  /** What a screen reader is told; changes when there is news. */
+  /** What a screen reader is told, until what it is about is gone. */
   news = "";
+  /** Counts the news: the same words twice are told twice. */
+  told = 0;
+  /** The request or shared result the news is about. */
+  #about = null;
   /** @type {Map<string, object>} by target id, in the host's order */
   #items = new Map();
 
@@ -125,7 +129,13 @@ export class RollControl {
         pending: null,
         error: null,
       };
-      if (roll.answered && !item.roll.answered) this.#tell(roll);
+      if (roll.answered && !item.roll.answered)
+        this.#tell(
+          roll.target,
+          roll.result
+            ? `${roll.name ?? "You"}: ${roll.result.total}.`
+            : "Sent to the GM.",
+        );
       item.roll = roll;
       // Used while it was being corrected: it stands.
       if (roll.fixed) item.typing = false;
@@ -138,16 +148,18 @@ export class RollControl {
       ...r,
       shown: before.get(r.id)?.shown ?? false,
     }));
+    if (!next.has(this.#about) && !shared.some((r) => r.id === this.#about))
+      this.news = "";
     if (this.#resend) {
       this.#resend = false;
       for (const item of next.values()) if (item.pending) this.#transmit(item);
     }
   }
 
-  #tell(roll) {
-    this.news = roll.result
-      ? `${roll.name ?? "You"}: ${roll.result.total}.`
-      : "Sent to the GM.";
+  #tell(about, news) {
+    this.#about = about;
+    this.news = news;
+    this.told += 1;
   }
 
   /** Puts up what has arrived, unless the table is paused. */
@@ -164,14 +176,16 @@ export class RollControl {
       roll.shown = true;
       if (this.#putAway.has(roll.id)) continue;
       // Results come up by themselves, but not over a card put away.
-      this.news = `${roll.name}, ${roll.label}: ${roll.total}.`;
+      this.#tell(roll.id, `${roll.name}, ${roll.label}: ${roll.total}.`);
     }
     if (!asked) return;
     this.folded = false;
-    this.news =
+    this.#tell(
+      asked.target,
       "The GM asks for a roll: " +
-      (asked.initiative ? "initiative" : asked.label) +
-      (asked.name ? ` for ${asked.name}.` : ".");
+        (asked.initiative ? "initiative" : asked.label) +
+        (asked.name ? ` for ${asked.name}.` : "."),
+    );
     this.#buzz("notice");
   }
 

@@ -221,6 +221,21 @@ test("others' results come up quietly, and old ones not at all", () => {
   assert.deepEqual([control.shared, buzzes], [[], []]);
 });
 
+test("news goes with its request, and the same words are told again", () => {
+  const { control } = seated();
+  control.receive(frame([roll()]));
+  const { news, told } = control;
+  // Asked again in one frame: a new card, in the same words.
+  control.receive(frame([roll({ target: "t2" })]));
+  assert.equal(control.news, news);
+  assert.equal(control.told, told + 1);
+  control.receive(frame([roll({ target: "t2", ...rolled(17) })]));
+  assert.equal(control.news, "Ayla: 17.");
+  // Closed, or the device is somebody else's now.
+  control.receive({ epoch: 5, ...frame() });
+  assert.equal(control.news, "");
+});
+
 test("a result says how it came about, when there is more to say", () => {
   const d20 = { total: 17, typed: false, rolls: [14], modifier: 3 };
   assert.equal(workings(d20), "14 + 3");

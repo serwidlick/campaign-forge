@@ -16,18 +16,21 @@ export function candidateLabel(c: RollCandidate): string {
     : c.name;
 }
 
+const GONE = "no longer theirs to roll";
+
 /** Why there is no result, or how it came about. */
 export function targetNote(target: RollTarget): string {
   const { result } = target;
   if (result) {
     const how = workings(result);
-    return result.typed
+    const came = result.typed
       ? "typed"
       : how
         ? `rolled in the app: ${how}`
         : "rolled in the app";
+    return target.gone ? `${came}, ${GONE}` : came;
   }
-  if (target.gone) return "no longer theirs to roll";
+  if (target.gone) return GONE;
   if (!target.ready) return `${target.name}’s app needs an update`;
   return "waiting";
 }

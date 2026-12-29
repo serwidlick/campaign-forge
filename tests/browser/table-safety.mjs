@@ -465,6 +465,7 @@ async function app(viewport, query) {
   await mount(tab, "tests/browser/table-safety-fixture.jsx", {
     // The harness serves one stylesheet, the app's own.
     "@/lib/table-games.css?url": 'export default ""',
+    "@/lib/table-rolls.css?url": 'export default ""',
     "@/lib/table-safety.css?url": 'export default "/table-safety.css"',
   });
   await tab.route("**/table-safety.css", (route) =>

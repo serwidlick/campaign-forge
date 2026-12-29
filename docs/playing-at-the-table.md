@@ -687,7 +687,7 @@ As the GM, ask for initiative from [the encounter](encounters.md#rolling-initiat
 3. Choose who sees the results: **Only me**, where each player still sees their own, **Everyone** or **Hidden from the player**.
 4. If you like, write the number they need. It never leaves the GMs' devices, and the results are marked **reached** or **missed**.
 
-Results come back to the Table panel, where you can **Ask again** or **Close** the request. You can have 20 requests open. They are never saved, so they are gone when hosting stops. If someone's app is too old to answer, the list says that it needs an update. If the GM's app is older, no cards appear.
+Results come back to the Table panel, where you can **Ask again** or **Close** the request. If a character has a different player by then, the app says who plays it now instead of sending them the old request. You can have 20 requests open. They are never saved, so they are gone when hosting stops. If someone's app is too old to answer, the list says that it needs an update. If the GM's app is older, no cards appear.
 
 ### Characters
 

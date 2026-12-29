@@ -42,7 +42,7 @@ export function RollDialog({
   person?: string;
   close: () => void;
 }) {
-  const { people, error: peopleError } = useRollPeople();
+  const { people, error: peopleError, reload } = useRollPeople();
   const open = useTableStore((s) => s.hostRolls?.length ?? 0);
   const [label, setLabel] = useState("");
   const [dice, setDice] = useState("d20");
@@ -78,14 +78,17 @@ export function RollDialog({
         dice,
         sees,
         needed: target,
-        who: chosen.map((c) =>
-          c.character ? { character: c.character } : { person: c.person },
+        // With the person, so that it can't reach whoever plays the
+        // character by now.
+        who: chosen.map(({ character, person }) =>
+          character ? { character, person } : { person },
         ),
       });
       setLabel("");
       setNeeded("");
     } catch (err) {
       setError(errorMessage(err));
+      reload();
     } finally {
       setBusy(false);
     }

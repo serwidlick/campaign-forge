@@ -27,6 +27,8 @@ struct Sent {
     /// The file's version, kept only to skip the work for unchanged files.
     file: String,
     summary: [u8; 32],
+    /// Its name now.
+    name: String,
     /// What they would read on opening the page.
     page: String,
 }
@@ -42,6 +44,7 @@ impl PlayerView {
             let summary = serde_json::to_vec(&shared.summary).expect("serializable summary");
             let summary = Sha256::digest(summary).into();
             let id = shared.summary.meta.id.clone();
+            let name = shared.summary.meta.name.clone();
             let before = self.0.remove(&id);
             let same = before.as_ref().is_some_and(|b| b.summary == summary);
             let page = match before {
@@ -65,6 +68,7 @@ impl PlayerView {
                 Sent {
                     file: shared.version,
                     summary,
+                    name,
                     page,
                 },
             );
@@ -418,7 +422,9 @@ async fn live<R: tauri::Runtime>(
         let rolls_now = if who.gm {
             share::rolls::for_gm(&requests)
         } else {
-            share::rolls::for_player(&requests, &who.roster_key, |id| view.0.contains_key(id))
+            share::rolls::for_player(&requests, &who.roster_key, |id| {
+                view.0.get(id).map(|page| page.name.as_str())
+            })
         };
         let rolls_frame =
             (reset || previous_rolls.as_ref() != Some(&rolls_now)).then(|| rolls_now.clone());
