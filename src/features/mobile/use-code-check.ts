@@ -25,6 +25,8 @@ export function useCodeCheck(
   // Only the first answer is about the code.
   const [unchecked, setUnchecked] = useState(() => given);
   const [read, setRead] = useState(false);
+  // It was for this seat. The next may come without a join, after a restart.
+  useEffect(() => codeGiven(false), []);
   if (unchecked && listed) setUnchecked(false);
   const wrong = unchecked && listed === false;
   useEffect(() => {

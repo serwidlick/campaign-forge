@@ -71,6 +71,19 @@ If the computer changes network while you host, the table stays open and the pan
 
 The table is announced on the local network with mDNS, the same mechanism printers use, so players see it under **Rooms on this network** and can join it with one tap, no code. Untick **Broadcast this table on the network** (before **Start hosting**, or any time in the Table panel) to take it off those lists and require the code again: players then join by address and code, and anyone already seated (phones on `forge.local` included) stays. While you [connect a screen](#pair-each-screen), an unlisted table still announces its name so that TVs can find it. Players’ lists leave it out. A device you remove needs the code to come back either way; while the table is broadcast anyone else on the network can still join with one tap, so untick Broadcast to keep someone out. Nothing leaves the network. A device that gets the code wrong five times is turned away for a minute before it may try again, and the hosting machine logs it.
 
+### After a crash
+
+If the app or the computer goes down while you host, open the campaign again. It says **Your table closed unexpectedly** with the time. Hosting never starts by itself:
+
+- **Resume table** brings the table back with the same join code, the same broadcast choice and, when it is free, the same port. Paired devices and the guests who were seated sit back down by themselves, usually within 20 seconds, on the page they had open and with their unsaved typing. If a note or sheet says it was not saved, press **Retry** there. If the port was taken, the panel says so, and anyone in a browser has to scan the new QR code.
+- **Don't resume** drops the offer. If you host again, the table has a new code. Paired devices still come back by themselves, and guests join as usual.
+
+Chat, minigames, unsent messages, what you were showing and an active pause do not come back. **If the game was paused, check with the table before going on.** TVs and projectors need pairing again.
+
+Players' devices know the table by a key in your computer's credential store. If Campaign Forge can't use that store, as on a Linux desktop without a keyring, the offer says that players have to join again by hand. The join code stays the same.
+
+A device you took off the table is not let back in by itself, not even when you host the same campaign again within 12 hours. It can still join by hand under the usual rules. The offer lasts 12 hours, and **Stop hosting** or quitting normally leaves nothing to resume.
+
 ### Keep the computer awake
 
 If the hosting computer goes to sleep, every player loses the table until it wakes. **Keep this computer awake while hosting**, in the Table panel, stops it from sleeping by itself for as long as the table runs. It is on by default, and each computer remembers its own choice. The display may still turn off.
@@ -560,7 +573,7 @@ A browser can't listen for broadcasts itself, so the table's web page lists the 
 
 The player view then fills the window. **Home** gathers what matters now, and **What do we know?** lists everything shared with you: kinds down the side with counts, a searchable list, and a reader. On a phone its tab reads **Known**. Maps show their shared pins, routes and territories; documents show their PDF. You can write your own notes, which go into the GM's folder (see [Notes](#notes)). **Leave table** at the bottom of the sidebar takes you back.
 
-If the GM's machine goes quiet, the banner says the connection was lost and the app keeps trying until you leave or the GM is back.
+If the GM's machine goes quiet, the banner says the connection was lost and the app keeps trying until you leave or the GM is back. If the GM's app was restarted, you sit back down by yourself. If that is not possible, the join form opens with your name filled in and says why.
 
 ### Searching
 

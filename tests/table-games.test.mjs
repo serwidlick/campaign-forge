@@ -628,3 +628,44 @@ test("play again opens a fresh room and invites everyone from the last one", () 
   assert.equal(games.openRoom, "r2");
   assert.equal(games.again("nowhere"), null);
 });
+
+test("a game that ended with a restart of the host leaves the lobby, not a dead board", () => {
+  const sent = [];
+  let up = true;
+  const games = new TableGames({
+    send: (command) => up && Boolean(sent.push(command)),
+  });
+  let view;
+  games.attach({
+    addEventListener() {},
+    removeEventListener() {},
+    setState: (next) => (view = next),
+  });
+  const rules = { enabled: true, games: ["battleships", "pairs", "liars"] };
+  for (const game of rules.games) {
+    const playing = { game, seats: [ME, BO], phase: "playing", turn: 0 };
+    games.receive(frame([room(playing)], rules));
+    games.open("r1");
+    assert.equal(view.open.game, game);
+    assert.equal(games.attention.turns, 1);
+
+    // While the host is down the board says so when it is used.
+    up = false;
+    games.connected(false);
+    assert.equal(view.online, false);
+    assert.equal(games.move("r1", { cell: 3 }), null);
+    assert.match(view.error, /cannot be reached/);
+
+    // The new host knows no rooms.
+    up = true;
+    games.connected(true);
+    games.receive(frame([], rules));
+    assert.equal(view.open, null);
+    assert.equal(view.mine, null);
+    assert.equal(view.error, null);
+    assert.equal(games.attention.turns, 0);
+    assert.ok(games.create(game), "another can be started");
+    assert.equal(sent.at(-1).t, "gameCreate");
+  }
+  games.dispose();
+});

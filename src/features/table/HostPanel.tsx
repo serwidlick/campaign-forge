@@ -206,6 +206,28 @@ export function HostPanel({
                   {hosting.announceError}). Players can still join by address.
                 </p>
               )}
+              {hosting.portChanged && (
+                <p role="status" className="mt-3 text-xs text-amber-300/90">
+                  The table is back on another port, so the old address no
+                  longer works. Anyone playing in a browser has to scan the new
+                  QR code below. Players in the app join with the new address
+                  {hosting.broadcast ? ", or under Rooms" : ""}.
+                </p>
+              )}
+              {hosting.resumable === false && (
+                <p className="mt-3 text-xs text-amber-300/90">
+                  This table can’t be resumed after a crash: Campaign Forge
+                  could not save what it needs for that. Hosting still works.
+                </p>
+              )}
+              {hosting.resumable !== false &&
+                hosting.playersReturn === false && (
+                  <p className="mt-3 text-xs text-amber-300/90">
+                    After a crash, everyone would have to join again by hand:
+                    Campaign Forge can’t use this computer’s credential store,
+                    so players’ devices would not recognise the table.
+                  </p>
+                )}
               <BroadcastToggle />
               <KeepAwakeToggle />
             </section>

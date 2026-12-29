@@ -2,14 +2,20 @@
 //! the operating system's credential store (on a phone, where there is no
 //! such store, in the app's private data directory). Joining a table proves
 //! the device by signing a one-time challenge; the GM pairs the device with
-//! a player once and never needs a code from it again. Nothing here touches
-//! the network or any server.
+//! a player once and never needs a code from it again. A machine that hosts
+//! has a second, separate key for proving which host it is. Nothing here
+//! touches the network or any server.
 
 use base64::prelude::*;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use rand_core::{OsRng, RngCore};
 
-/// A fresh device key from 32 bytes of the operating system's randomness.
+/// Accounts in the key store. A joining device signs whatever nonce a table
+/// sends it, so the key that proves a host must never be the device's.
+const DEVICE_KEY: &str = "device-key";
+const HOST_KEY: &str = "host-key";
+
+/// A fresh key from 32 bytes of the operating system's randomness.
 fn new_signing_key() -> SigningKey {
     let mut seed = [0u8; 32];
     OsRng.fill_bytes(&mut seed);
@@ -18,34 +24,33 @@ fn new_signing_key() -> SigningKey {
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-/// Where the key's seed is kept: the OS credential store on desktop.
+/// Where the keys' seeds are kept: the OS credential store on desktop.
 #[cfg(desktop)]
 mod store {
     use keyring::{Entry, Error as KeyringError};
 
     const SERVICE: &str = "dev.campaignforge.app";
-    const ACCOUNT: &str = "device-key";
 
-    fn entry() -> Result<Entry, String> {
-        Entry::new(SERVICE, ACCOUNT).map_err(|e| format!("credential store unavailable: {e}"))
+    fn entry(account: &str) -> Result<Entry, String> {
+        Entry::new(SERVICE, account).map_err(|e| format!("credential store unavailable: {e}"))
     }
 
-    pub fn read() -> Result<Option<String>, String> {
-        match entry()?.get_password() {
+    pub fn read(account: &str) -> Result<Option<String>, String> {
+        match entry(account)?.get_password() {
             Ok(stored) => Ok(Some(stored)),
             Err(KeyringError::NoEntry) => Ok(None),
-            Err(e) => Err(format!("could not read the device key: {e}")),
+            Err(e) => Err(format!("could not read the {account}: {e}")),
         }
     }
 
-    pub fn write(value: &str) -> Result<(), String> {
-        entry()?
+    pub fn write(account: &str, value: &str) -> Result<(), String> {
+        entry(account)?
             .set_password(value)
-            .map_err(|e| format!("could not store the device key: {e}"))
+            .map_err(|e| format!("could not store the {account}: {e}"))
     }
 }
 
-/// Where the key's seed is kept on a phone: a file in the app's private
+/// Where a key's seed is kept on a phone: a file in the app's private
 /// data directory, which the OS keeps from other apps. The directory is
 /// handed in at startup, before any table is joined.
 #[cfg(mobile)]
@@ -59,27 +64,27 @@ mod store {
         let _ = DIR.set(dir);
     }
 
-    fn file() -> Result<PathBuf, String> {
+    fn file(account: &str) -> Result<PathBuf, String> {
         DIR.get()
-            .map(|dir| dir.join("device-key"))
+            .map(|dir| dir.join(account))
             .ok_or_else(|| "the device key store is not set up yet".to_owned())
     }
 
-    pub fn read() -> Result<Option<String>, String> {
-        match std::fs::read_to_string(file()?) {
+    pub fn read(account: &str) -> Result<Option<String>, String> {
+        match std::fs::read_to_string(file(account)?) {
             Ok(stored) => Ok(Some(stored)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(format!("could not read the device key: {e}")),
+            Err(e) => Err(format!("could not read the {account}: {e}")),
         }
     }
 
-    pub fn write(value: &str) -> Result<(), String> {
-        let path = file()?;
+    pub fn write(account: &str, value: &str) -> Result<(), String> {
+        let path = file(account)?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("could not create the app's data directory: {e}"))?;
         }
-        std::fs::write(&path, value).map_err(|e| format!("could not store the device key: {e}"))
+        std::fs::write(&path, value).map_err(|e| format!("could not store the {account}: {e}"))
     }
 }
 
@@ -89,6 +94,56 @@ pub fn use_file_store(dir: std::path::PathBuf) {
     store::configure(dir);
 }
 
+/// The key kept under `account`, created and stored on first call.
+fn load_or_create(account: &str) -> Result<SigningKey, String> {
+    match store::read(account)? {
+        Some(stored) => {
+            let seed: [u8; 32] = BASE64_STANDARD
+                .decode(stored.trim())
+                .map_err(|_| format!("stored {account} is not valid base64"))?
+                .try_into()
+                .map_err(|_| format!("stored {account} has the wrong length"))?;
+            Ok(SigningKey::from_bytes(&seed))
+        }
+        None => {
+            let signing = new_signing_key();
+            store::write(account, &BASE64_STANDARD.encode(signing.to_bytes()))?;
+            Ok(signing)
+        }
+    }
+}
+
+/// Proves which machine is hosting, whatever its address. Kept apart from
+/// the [`DeviceKey`]: a hostile table chooses what a joining device signs.
+#[derive(Clone)]
+pub struct HostKey {
+    signing: SigningKey,
+}
+
+impl HostKey {
+    /// This machine's host key, created and stored on first call.
+    pub fn load_or_create() -> Result<HostKey, String> {
+        load_or_create(HOST_KEY).map(|signing| HostKey { signing })
+    }
+
+    /// A key nobody will meet again: for a machine whose key store cannot be
+    /// used, which can still host but cannot be recognised later.
+    pub fn temporary() -> HostKey {
+        HostKey {
+            signing: new_signing_key(),
+        }
+    }
+
+    pub fn public_key(&self) -> [u8; 32] {
+        self.signing.verifying_key().to_bytes()
+    }
+
+    pub fn sign_b64(&self, message: &[u8]) -> String {
+        BASE64_STANDARD.encode(self.signing.sign(message).to_bytes())
+    }
+}
+
+#[derive(Clone)]
 pub struct DeviceKey {
     signing: SigningKey,
 }
@@ -96,23 +151,13 @@ pub struct DeviceKey {
 impl DeviceKey {
     /// The device's key, created and stored on first call.
     pub fn load_or_create() -> Result<DeviceKey, String> {
-        match store::read()? {
-            Some(stored) => {
-                let bytes = BASE64_STANDARD
-                    .decode(stored.trim())
-                    .map_err(|_| "stored device key is not valid base64".to_owned())?;
-                let seed: [u8; 32] = bytes
-                    .try_into()
-                    .map_err(|_| "stored device key has the wrong length".to_owned())?;
-                Ok(DeviceKey {
-                    signing: SigningKey::from_bytes(&seed),
-                })
-            }
-            None => {
-                let signing = new_signing_key();
-                store::write(&BASE64_STANDARD.encode(signing.to_bytes()))?;
-                Ok(DeviceKey { signing })
-            }
+        load_or_create(DEVICE_KEY).map(|signing| DeviceKey { signing })
+    }
+
+    #[cfg(test)]
+    pub fn temporary() -> DeviceKey {
+        DeviceKey {
+            signing: new_signing_key(),
         }
     }
 
@@ -219,9 +264,7 @@ mod tests {
 
     #[test]
     fn signatures_verify_and_fingerprints_match() {
-        let key = DeviceKey {
-            signing: new_signing_key(),
-        };
+        let key = DeviceKey::temporary();
         let sig = key.sign_b64(b"nonce-123");
         assert_eq!(
             verify(&key.public_key_b64(), b"nonce-123", &sig),

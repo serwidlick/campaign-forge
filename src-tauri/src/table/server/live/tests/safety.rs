@@ -535,6 +535,8 @@ async fn the_agreed_list_goes_to_paired_players_and_those_with_the_code() {
                     nonce,
                 }),
                 gm_only: false,
+                rejoin: false,
+                paired: false,
             }),
         )
         .await

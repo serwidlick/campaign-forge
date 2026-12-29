@@ -24,24 +24,47 @@ table.join = async (address, name) => ({
     name: "The Salt Road",
     version: 1,
     players: [],
+    run: "one",
+    table: "salt",
     searchV1: new URLSearchParams(location.search).has("search"),
   },
 });
 table.search = async (query) => window.searchHost(query);
 table.leave = async () => {};
 table.discoverStop = async () => {};
+table.updateNote = async (id, input) => {
+  if (window.away) throw Error("lost the GM");
+  window.saved = input;
+  return { ...list.find((e) => e.id === id), ...input, version: "2" };
+};
 table.fetchElement = async (id) => {
+  if (window.away) throw Error("lost the GM");
   const element = list.find((e) => e.id === id);
   return element && { body: "What the party knows.", ...element };
 };
-window.share = (elements) => {
+// The host was restarted: it knows the table, and seats the player again
+// once `window.held` lets it.
+table.hostInfo = async () => ({ run: "two", table: "salt" });
+table.rejoin = async () => {
+  await window.held;
+  const { session } = useTableStore.getState();
+  return {
+    session: {
+      ...session,
+      gm: window.madeGm ?? session.gm,
+      info: { ...session.info, run: "two" },
+    },
+  };
+};
+window.lose = () => waiting.shift().reject("TABLE_UNAUTHORIZED");
+window.share = (elements, reset = true) => {
   list = elements;
   const frame = {
     version: 1,
     gm: false,
     spotlightSeq: 0,
     delta: {
-      reset: true,
+      reset,
       removed: [],
       upserts: elements,
       versions: Object.fromEntries(elements.map((e) => [e.id, e.version])),

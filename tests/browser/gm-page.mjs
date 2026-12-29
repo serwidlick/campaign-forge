@@ -4,6 +4,7 @@
 // opens the last campaign. The host is made up. Run it alone with
 // `node tests/browser/gm-page.mjs`.
 import assert from "node:assert/strict";
+import { generateKeyPairSync, sign } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { launchBrowser, mount } from "./harness.mjs";
 
@@ -70,17 +71,48 @@ const seated = async (page) => {
   assert.equal(await page.getByRole("alert").count(), 0);
 };
 
+/** What a host with `key` answers to `/api/host-proof`: see proof.rs. */
+function prove(key, { table, run }, nonce) {
+  const said = `campaign-forge host-proof v1\n${table}\n${run}\n`;
+  const message = Buffer.concat([Buffer.from(said), Buffer.from(nonce, "hex")]);
+  const { x } = key.publicKey.export({ format: "jwk" });
+  return {
+    ...{ table, run },
+    publicKey: Buffer.from(x, "base64url").toString("base64"),
+    signature: sign(null, message, key.privateKey).toString("base64"),
+  };
+}
+
 async function inBrowser(browser) {
   const { context, page, errors } = await open(browser);
   // The table: who is seated, and whether this browser is a GM's.
-  const table = { gm: true, up: true, seats: new Set(), joins: 0 };
+  const table = {
+    gm: true,
+    up: true,
+    seats: new Set(),
+    joins: 0,
+    key: generateKeyPairSync("ed25519"),
+    run: "one",
+    told: [],
+  };
   await page.route(origin + "/api/**", (route) => {
     if (!table.up) return route.abort();
     const request = route.request();
     const { pathname } = new URL(request.url());
     const refuse = (status, error) =>
       route.fulfill({ status, json: { error } });
-    if (pathname === "/api/table") return route.fulfill({ json: INFO });
+    const info = { ...INFO, table: "salt", run: table.run };
+    if (pathname === "/api/host-proof")
+      return route.fulfill({
+        json: prove(
+          table.key,
+          info,
+          new URL(request.url()).searchParams.get("nonce"),
+        ),
+      });
+    if (pathname !== "/api/table" || request.headers().authorization)
+      table.told.push(pathname);
+    if (pathname === "/api/table") return route.fulfill({ json: info });
     if (pathname === "/api/challenge")
       return route.fulfill({ json: { nonce: "once" } });
     if (pathname === "/api/join") {
@@ -93,7 +125,7 @@ async function inBrowser(browser) {
       return route.fulfill({
         json: {
           token,
-          info: INFO,
+          info,
           name: "Dana",
           playerId: "dana",
           recognized: true,
@@ -117,6 +149,7 @@ async function inBrowser(browser) {
     window.WebSocket = class {
       protocol = "table.ws.v1";
       constructor() {
+        window.dropSocket = () => this.onclose?.({ code: 1006 });
         setTimeout(() => this.onopen?.());
       }
       send(data) {
@@ -154,8 +187,42 @@ async function inBrowser(browser) {
   await seated(page);
   assert.equal(table.joins, 1, "a lost connection keeps the seat");
 
-  // The host was restarted and knows nobody: the page sits down again.
+  // Another computer answers at this address. It learns nothing about this
+  // browser, however often the page is opened there.
+  const own = table.key;
+  table.key = generateKeyPairSync("ed25519");
+  const seats = [...table.seats];
   table.seats.clear();
+  table.told.length = 0;
+  for (let i = 0; i < 2; i++) {
+    await page.reload();
+    await page.getByText(/same GM's computer/).waitFor();
+  }
+  assert.deepEqual(table.told, []);
+  // Back at the GM's own computer, the seat is still this browser's.
+  table.key = own;
+  table.seats.add(seats[0]);
+  await page.reload();
+  await seated(page);
+  assert.equal(table.joins, 1, "the seat outlives another computer");
+
+  // The same with the page open: it loses its table and waits, and opening
+  // it again does not sign in there either.
+  table.key = generateKeyPairSync("ed25519");
+  table.run = "elsewhere";
+  table.seats.clear();
+  await page.evaluate(() => window.dropSocket());
+  await page.getByText(/same GM's computer/).waitFor();
+  table.told.length = 0;
+  await page.reload();
+  await page.getByText(/same GM's computer/).waitFor();
+  assert.deepEqual(table.told, []);
+  assert.equal(table.joins, 1);
+
+  // The GM's own host was restarted and knows nobody: the page sits down
+  // again.
+  table.key = own;
+  table.run = "two";
   await page.reload();
   await seated(page);
   assert.equal(table.joins, 2, "a seat that is gone is replaced");
