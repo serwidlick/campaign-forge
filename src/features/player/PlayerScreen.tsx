@@ -784,7 +784,11 @@ export function PlayerScreen({
               {home}
             </div>
           ) : theoryArea ? (
-            theoryArea
+            /* The board ends in buttons and does not scroll: the bubbles get a
+               strip of their own under it. */
+            <div className="flex min-h-0 flex-1 flex-col bg-ink-950 pb-18 [html[data-keyboard]_&]:pb-0">
+              {theoryArea}
+            </div>
           ) : selectedId ? (
             /* Phone, reading: the reader fills the screen, with a way back. */
             <main

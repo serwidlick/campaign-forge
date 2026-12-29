@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import App from "@/App";
 import { table } from "@/lib/tauri";
 import { useTableStore } from "@/stores/table-store";
+import { fakeHost } from "../theories-host.mjs";
 
 // The whole Android player app, seated at a table. Only the network is
 // mocked: the test hands over the host's frames.
@@ -37,6 +38,17 @@ table.updateNote = async (_, { name, body }) => {
   note = { ...note, name, body, version: note.version + "1" };
   window.frame({ delta: { reset: false, removed: [], upserts: [note] } });
   return note;
+};
+// The party's board of theories, once the test turns it on.
+const theories = fakeHost();
+table.theories = async (board, edit) =>
+  structuredClone(theories.answer(board, edit));
+window.theories = (cards) => {
+  theories.change(() => ({ cards, threads: [] }));
+  window.frame({
+    plugins: [{ id: "theories", name: "Theories" }],
+    theories: theories.frame(),
+  });
 };
 table.discoverStop = async () => {};
 table.reportPresence = async () => {};

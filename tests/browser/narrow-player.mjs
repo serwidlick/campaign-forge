@@ -258,6 +258,55 @@ async function bubblesOffTheTabs() {
   await tab.close();
 }
 
+/** Theories has buttons at its very bottom, as a list and as a board. */
+async function bubblesOffTheTheories() {
+  const { tab, bubbles } = await app(SLIM);
+  await tab.evaluate(
+    (cards) => window.theories(cards),
+    Array.from({ length: 12 }, (_, i) => ({
+      id: "card" + i,
+      text: "Guess " + i,
+      x: 4600 + (i % 3) * 300,
+      y: 4600 + Math.floor(i / 3) * 200,
+      by: "Bo",
+    })),
+  );
+  await tab.getByRole("button", { name: "Open theories" }).click();
+
+  const free = async (buttons, what) => {
+    await tab.waitForTimeout(700);
+    await shot(tab, "app-theories-" + what.replaceAll(" ", "-"));
+    const round = await Promise.all(
+      (await bubbles.all()).map((bubble) => bubble.boundingBox()),
+    );
+    assert.ok(await bubbles.first().isVisible(), "the bubbles are away");
+    for (const button of await buttons.all()) {
+      const at = await button.boundingBox();
+      const name = await button.innerText();
+      for (const b of round)
+        assert.ok(
+          at.x + at.width <= b.x ||
+            b.x + b.width <= at.x ||
+            at.y + at.height <= b.y ||
+            b.y + b.height <= at.y,
+          `a bubble covers "${name}" at ${at.x},${at.y}, ${what}`,
+        );
+    }
+  };
+  const last = tab.getByRole("listitem", { name: "Guess 11" });
+  await last.evaluate((end) => {
+    for (let box = end; box; box = box.parentElement) box.scrollTop = 1e6;
+  });
+  await free(last.getByRole("button"), "at the end of the list");
+
+  await tab.getByRole("button", { name: "Board", exact: true }).click();
+  await free(tab.getByRole("button", { name: /^Zoom|Show every/ }), "zooming");
+  await tab.getByRole("button", { name: /Guess 0/ }).click();
+  const actions = tab.getByRole("toolbar", { name: "Actions for Guess 0" });
+  await free(actions.getByRole("button"), "with a card selected");
+  await tab.close();
+}
+
 /** What MainActivity.kt does: a page of `room` above the keyboard, marked, or
  *  the whole `screen` again. The page draws under the status bar. */
 async function keyboard(tab, room, screen) {
@@ -375,7 +424,11 @@ try {
   // First, by itself: the others build the app in this process, and a busy
   // computer then answers the page's requests too late.
   await noticeAfterRejoining();
-  await Promise.all([bubblesOffTheTabs(), typingAboveTheKeyboard()]);
+  await Promise.all([
+    bubblesOffTheTabs(),
+    bubblesOffTheTheories(),
+    typingAboveTheKeyboard(),
+  ]);
   assert.deepEqual(failures, []);
   console.log("narrow player: ok");
 } finally {
