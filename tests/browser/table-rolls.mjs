@@ -156,6 +156,27 @@ async function walk(tab, name, openNote) {
     await button(tab, "Not now").evaluate((n) => n === document.activeElement),
     "the focus did not follow Not now",
   );
+  // A tap takes the number that is there, so typing replaces it.
+  await modifier.evaluate((n) => n.blur());
+  const field = await modifier.boundingBox();
+  const tap = () => tab.mouse.click(field.x + 6, field.y + field.height / 2);
+  await tap();
+  await tab.keyboard.type("1");
+  assert.equal(await modifier.inputValue(), "1", "a tap left the old number");
+  // Drawn again under someone typing, it neither takes that nor moves on.
+  await modifier.evaluate((n) => (n.kept = true));
+  await frame(tab, rolls([roll({ sees: "everyone" })]));
+  await tab.waitForFunction(() => !document.activeElement.kept);
+  assert.ok(await typing(), "the focus was lost");
+  await tab.keyboard.type("2");
+  assert.equal(await modifier.inputValue(), "12", "a redraw broke the typing");
+  // A second tap only places the cursor.
+  await tap();
+  assert.ok(
+    await modifier.evaluate((n) => n.selectionStart === n.selectionEnd),
+    "a tap while typing took everything",
+  );
+  await frame(tab, rolls([roll()]));
   await modifier.fill("4");
   await button(tab, "Advantage").click();
   assert.equal(
@@ -306,6 +327,18 @@ async function walk(tab, name, openNote) {
     rollAcks: [{ submission: last.submission, error: "The GM has used it." }],
   });
   await card(tab).getByText("The GM has used it.").waitFor();
+  // Corrected, the text for screen readers says the new total.
+  const told = card(tab).locator("xpath=..").getByRole("status");
+  for (const total of [17, 18]) {
+    await frame(
+      tab,
+      rolls([
+        { ...pair[0], answered: true, result: { total, typed: true } },
+        pair[1],
+      ]),
+    );
+    await told.getByText(`Ayla: ${total}.`).waitFor({ state: "attached" });
+  }
 
   // Closed by the GM, everything goes.
   await frame(tab, rolls());

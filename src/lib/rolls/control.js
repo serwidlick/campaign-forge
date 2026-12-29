@@ -136,7 +136,11 @@ export class RollControl {
         pending: null,
         error: null,
       };
-      if (roll.answered && !item.roll.answered)
+      const had = item.roll;
+      if (
+        roll.answered &&
+        (!had.answered || had.result?.total !== roll.result?.total)
+      )
         this.#tell(
           roll.target,
           roll.result
@@ -159,6 +163,9 @@ export class RollControl {
     const was = before.get(this.#about);
     if (about ? was && about.name !== was.name : !next.has(this.#about))
       this.news = "";
+    for (const r of this.shared)
+      if (before.has(r.id) && before.get(r.id).total !== r.total)
+        this.#tellShared(r);
     if (this.#resend) {
       this.#resend = false;
       for (const item of next.values()) if (item.pending) this.#transmit(item);
@@ -169,6 +176,10 @@ export class RollControl {
     this.#about = about;
     this.news = news;
     this.told += 1;
+  }
+
+  #tellShared({ id, name, label, total }) {
+    this.#tell(id, `${name}, ${label}: ${total}.`);
   }
 
   /** Puts up what has arrived, unless the table is paused. */
@@ -185,7 +196,7 @@ export class RollControl {
       roll.shown = true;
       if (this.#putAway.has(roll.id)) continue;
       // Results come up by themselves, but not over a card put away.
-      this.#tell(roll.id, `${roll.name}, ${roll.label}: ${roll.total}.`);
+      this.#tellShared(roll);
     }
     if (!asked) return;
     this.folded = false;

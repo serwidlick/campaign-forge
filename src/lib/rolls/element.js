@@ -225,6 +225,8 @@ export class TableRollsElement extends Base {
       const refocus = held.node.contains(document.activeElement);
       const { textContent: label, dataset } = document.activeElement ?? {};
       const field = refocus && dataset.cfrField;
+      const { selectionStart: from, selectionEnd: to } =
+        document.activeElement ?? {};
       fill(held.node, this.#item(item));
       if (!refocus) return;
       const controls = [
@@ -238,6 +240,9 @@ export class TableRollsElement extends Base {
         controls[0] ??
         held.node;
       next.focus({ preventScroll: true });
+      // Someone typing goes on where they were.
+      if (field && next.dataset.cfrField === field)
+        next.setSelectionRange(from, to);
     });
   }
 
@@ -313,6 +318,16 @@ export class TableRollsElement extends Base {
       },
     });
     modifier.value = item.modifier;
+    // The first tap takes the number, so typing replaces it. Not for every
+    // focus: a redraw gives that back to someone in the middle of a number.
+    let first = false;
+    modifier.addEventListener("pointerdown", () => {
+      first = document.activeElement !== modifier;
+    });
+    modifier.addEventListener("click", () => {
+      if (first) modifier.select();
+      first = false;
+    });
     const step = (by) => {
       modifier.value = c.step(target, by);
       name();

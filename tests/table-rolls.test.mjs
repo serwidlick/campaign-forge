@@ -254,6 +254,28 @@ test("news names nobody whom this device may no longer be told of", () => {
   assert.equal(control.news, "");
 });
 
+test("news says a corrected total, and only when it changed", () => {
+  const { control } = seated();
+  control.receive(frame([roll()]));
+  control.receive(frame([roll(typed(17))]));
+  assert.equal(control.news, "Ayla: 17.");
+  control.receive(frame([roll(typed(18))]));
+  assert.equal(control.news, "Ayla: 18.");
+  const { told } = control;
+  control.receive(frame([roll(typed(18))]));
+  assert.equal(control.told, told, "the same total is not told twice");
+  // Somebody else's, which everyone sees.
+  const shared = (total) => ({ id: "s", label: "Luck", name: "Bo", total });
+  control.receive(frame([], [shared(12)]));
+  control.receive(frame([], [shared(13)]));
+  assert.equal(control.news, "Bo, Luck: 13.");
+  assert.equal(control.shared[0].total, 13);
+  control.putAwayShared();
+  const { told: before } = control;
+  control.receive(frame([], [shared(14)]));
+  assert.equal(control.told, before, "a result put away is told again");
+});
+
 test("news goes with its request, and the same words are told again", () => {
   const { control } = seated();
   control.receive(frame([roll()]));
