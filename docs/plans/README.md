@@ -23,11 +23,11 @@ The [roadmap](../../ROADMAP.md) lists what version 0.8.0 has and what comes next
 
 Three plans keep a table on the local network running when something goes wrong. Build them in this order. The third needs the first step of the recovery plan, now built, which gives the host an identity that clients can check.
 
-| Plan                                              | Implementation status                                      | Next work                                                                              |
-| ------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| [Recover after a host restart](table-recovery.md) | Implemented. **Resume table** and seated devices return.   | End the app from Task Manager with real devices seated and time their return.          |
-| [Keep devices awake](keep-devices-awake.md)       | Proposed. Only TV displays keep their screen on.           | Keep a Windows host awake and add the Android player setting. The two are independent. |
-| [Follow network changes](network-changes.md)      | Partly built. The panel, QR code and phone page handle it. | Try it on two real networks. Then let the app find the table again.                    |
+| Plan                                              | Implementation status                                                                                                             | Next work                                                                     |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| [Recover after a host restart](table-recovery.md) | Implemented. **Resume table** and seated devices return.                                                                          | End the app from Task Manager with real devices seated and time their return. |
+| [Keep devices awake](keep-devices-awake.md)       | Built and checked on an Android phone. The hosting computer stays awake, and so does a seated Android player's phone if they ask. | Run the checks by hand: Windows sleep and battery, macOS and Linux.           |
+| [Follow network changes](network-changes.md)      | Partly built. The panel, QR code and phone page handle it.                                                                        | Try it on two real networks. Then let the app find the table again.           |
 
 ## Combat on players' devices
 

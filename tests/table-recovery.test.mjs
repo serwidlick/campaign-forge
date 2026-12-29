@@ -183,18 +183,23 @@ test("a table that went down is offered for its own campaign only", async () => 
   assert.deepEqual(store.getState().gone, gone);
 
   // A failure leaves the offer, with the reason.
-  table.resumeHosting = async () => {
+  const awake = [];
+  table.resumeHosting = async (keepAwake) => {
+    awake.push(keepAwake);
     throw "no free port";
   };
   assert.equal(await store.getState().resumeHosting(), false);
   assert.equal(store.getState().error, "no free port");
   assert.deepEqual(store.getState().gone, gone);
-  table.resumeHosting = async () => ({
-    code: "123456",
-    players: [],
-    roster: [],
-  });
+  table.resumeHosting = async (keepAwake) => {
+    awake.push(keepAwake);
+    return { code: "123456", players: [], roster: [] };
+  };
+  // Whether this computer may sleep meanwhile is the GM's own choice, as for
+  // a new table.
+  await store.getState().setKeepAwake(false);
   assert.equal(await store.getState().resumeHosting(), true);
+  assert.deepEqual(awake, [true, false]);
   assert.equal(store.getState().hosting.code, "123456");
   assert.equal(store.getState().gone, null);
   store.setState({ hosting: null });

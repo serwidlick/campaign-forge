@@ -84,6 +84,14 @@ Players' devices know the table by a key in your computer's credential store. If
 
 A device you took off the table is not let back in by itself, not even when you host the same campaign again within 12 hours. It can still join by hand under the usual rules. The offer lasts 12 hours, and **Stop hosting** or quitting normally leaves nothing to resume.
 
+### Keep the computer awake
+
+If the hosting computer goes to sleep, every player loses the table until it wakes. **Keep this computer awake while hosting**, in the Table panel, stops it from sleeping by itself for as long as the table runs. It is on by default, and each computer remembers its own choice. The display may still turn off.
+
+- **On a laptop, plug in.** Many Windows laptops ignore the request on battery and sleep a few minutes after their usual time. The panel says **Plug in to keep the table running** while you are on battery.
+- **Closing the lid or choosing Sleep** still puts the computer to sleep. Once you wake it, it stays awake again for as long as you host.
+- If the panel says the computer did not accept the request, turn off automatic sleep in the system's power settings before you play.
+
 ## Controlling TVs and projectors
 
 Connect up to eight TVs or projectors on the same network. Use the installed app on a computer or compatible Android TV, or open a browser on the display. You can show different clues on different screens or send the same handout to everyone. Control them on the host or from an [authorised GM device](#running-the-table-from-a-second-machine). Opening a page in your editor or using **Show to players** leaves the screens alone.
@@ -710,7 +718,7 @@ The GM's machine passes every message on, so it holds them while the table runs,
 
 ### Minigames
 
-While the GM sorts their notes or sets up a scene, players can play a quick game with each other. The GM switches this on in the host panel under **Minigames**, and chooses which games are offered: Noughts & Crosses, Connect Four, Reversi (two players each), Dots & Boxes (two to four), Pig (two to six, one die, first to 50) and Minesweeper (one player). Each game says how many players it takes. Off, players see nothing of this.
+While the GM sorts their notes or sets up a scene, players can play a quick game with each other. The GM switches this on in the host panel under **Minigames**, and chooses which games are offered: Noughts & Crosses, Connect Four, Reversi, Battleships (two players each), Dots & Boxes and Pairs (two to four), Pig (two to six, one die, first to 50), Liar's Dice (two to six) and Minesweeper (one player). Each game says how many players it takes. Off, players see nothing of this.
 
 When the games are on, players get a **Games** button in the banner at the top of their table view (in the phone browser, in the header). It opens the lobby over the table: the games open right now, with who is seated and whose move it is, and the games on offer. **New game** opens a room with you in the first seat; others press **Join** and the game starts when the seats are full, or the opener presses **Start now** once enough people are in. Anyone can press **Watch** to look at a game they are not in; a room says how many are watching. A badge on the Games button counts the games waiting for your move.
 
@@ -839,6 +847,8 @@ When the GM shows something while you are on another screen, a card offers it. *
 Android’s Back goes one step at a time, from a page to its tab and then to Home. On Home it leaves the app.
 
 Tablets have the same player view as the desktop app. There, use **Join your GM’s table** on the welcome page.
+
+**Keep the screen on.** A phone that has gone to sleep can't show you a turn or a roll request. To keep it awake while you sit at a table, switch on **Keep the screen on at the table** in the Android app. On a phone, tap the faces at the top and scroll down to it. On a tablet, it is under the gear beside **Leave table**. It is off until you do, because it uses more battery over a long evening; the phone remembers your choice. Even when it is on, the screen may sleep once you leave, while another app is in front, or when the GM's table has been out of reach for five minutes. A web page can't do this: in a phone's browser, set a longer screen timeout in the phone's own settings, or use the Android app.
 
 To install the app, open the [download page](https://serwidlick.github.io/campaign-forge/), download the arm64 APK and open it on a compatible device. Allow installation from that source and local network access when Android asks. To update, install the new APK over the existing app.
 

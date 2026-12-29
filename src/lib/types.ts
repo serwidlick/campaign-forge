@@ -1200,6 +1200,8 @@ export interface HostStatus {
   playersReturn?: boolean;
   /** Resumed on another port than before, so browsers need the new address. */
   portChanged?: boolean;
+  /** Whether the hosting computer is kept from sleeping. */
+  awake?: { state: "on" | "off" | "unavailable"; onBattery: boolean };
 }
 
 /** A table that went down while hosting (`src-tauri/src/table/recovery.rs`). */
@@ -1442,6 +1444,11 @@ export interface GameRoom {
   /** Whose move, by seat, while playing. */
   turn?: number;
   outcome?: GameOutcome;
+  /** Seats the game waits for while nobody has the turn (not yet ready
+   *  in Battleships). */
+  awaits?: number[];
+  /** Seats out of a game still under way (no dice left in Liar's Dice). */
+  out?: number[];
   /** The board, once started; its shape is the game's own. */
   state?: unknown;
   /** Sockets looking at this room right now. */

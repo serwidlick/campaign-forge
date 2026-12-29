@@ -37,11 +37,15 @@ The GM removed the device or the player, the player reinstalled the app or clear
 
 The GM's machine stopped answering without ending the table: it went to sleep, changed network, or the app crashed. The player's app keeps trying. Leave it open: once the GM presses **Resume table**, it [sits back down by itself](playing-at-the-table.md#after-a-crash). You can also press **Leave table** and join again once the GM is back.
 
+If the GM's computer went to sleep, check **Keep this computer awake while hosting** in its Table panel and plug the laptop in: on battery, many go to sleep anyway. Closing the lid always ends in sleep unless the system's own settings say otherwise. See [Keep the computer awake](playing-at-the-table.md#keep-the-computer-awake).
+
 If the GM moved to another network, such as a phone hotspot, the player's device has to join that network too. Then:
 
 - **In the app**, press **Leave table** and join again. The app keeps trying the address it joined with and does not look for the new one yet.
 - **In a browser at `forge.local`**, wait. The page reconnects when the name points to the new address.
 - **In a browser at a number address**, such as `192.168.1.20`, scan the new code or open `forge.local`. The page says so after 30 seconds. The browser counts as a new device there, so the GM may have to pair it again.
+
+If it is only one phone that keeps dropping out, its screen probably locked. In the Android app, switch on [**Keep the screen on at the table**](playing-at-the-table.md#phones-and-tablets). In a browser, set a longer screen timeout on the phone.
 
 ## My table closed when the app or computer crashed
 

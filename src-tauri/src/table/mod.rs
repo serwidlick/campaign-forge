@@ -61,6 +61,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
 use tokio::sync::watch;
 
+use crate::awake::{AwakeStatus, KeepAwake};
 use crate::identity::HostKey;
 use crate::storage::{AppState, Element, SaveElementInput};
 
@@ -111,6 +112,8 @@ struct Host {
     recognizable: bool,
     /// Resumed, but on another port than before.
     port_changed: bool,
+    /// Held while hosting; dropping it lets the computer sleep again.
+    awake: KeepAwake,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -154,6 +157,8 @@ pub struct HostStatus {
     pub players_return: bool,
     /// Resumed on another port: browsers have to open the new address.
     pub port_changed: bool,
+    /// Whether this computer is kept from sleeping while it hosts.
+    pub awake: AwakeStatus,
 }
 
 /// A table that went down while hosting, for the GM to resume or not.
@@ -197,6 +202,7 @@ impl Host {
             resumable: self.recovery.is_kept(),
             players_return: self.recognizable,
             port_changed: self.port_changed,
+            awake: self.awake.status(),
         }
     }
 }
@@ -264,23 +270,27 @@ async fn announce_to_screens(
 
 /// Starts hosting. `broadcast` (on unless said otherwise) lists the table
 /// on the network from the start; off, only `forge.local` is announced.
+/// `keep_awake` (likewise) keeps this computer from sleeping meanwhile.
 #[tauri::command]
 pub async fn table_start_hosting(
     app: AppHandle,
     table: State<'_, TableState>,
     broadcast: Option<bool>,
+    keep_awake: Option<bool>,
 ) -> CommandResult<HostStatus> {
-    host_table(app, table, Hosting::Fresh(broadcast.unwrap_or(true))).await
+    let how = Hosting::Fresh(broadcast.unwrap_or(true));
+    host_table(app, table, how, keep_awake.unwrap_or(true)).await
 }
 
 /// Hosts the table that went down, with its code, listing choice and guests,
-/// and its port when that is free.
+/// and its port when that is free. `keep_awake` as for a new one.
 #[tauri::command]
 pub async fn table_resume_hosting(
     app: AppHandle,
     table: State<'_, TableState>,
+    keep_awake: Option<bool>,
 ) -> CommandResult<HostStatus> {
-    host_table(app, table, Hosting::Resumed).await
+    host_table(app, table, Hosting::Resumed, keep_awake.unwrap_or(true)).await
 }
 
 /// The open campaign's table that went down while hosting, if there is one.
@@ -344,6 +354,7 @@ async fn host_table(
     app: AppHandle,
     table: State<'_, TableState>,
     how: Hosting,
+    keep_awake: bool,
 ) -> CommandResult<HostStatus> {
     let meta = app
         .state::<AppState>()
@@ -426,13 +437,13 @@ async fn host_table(
         recovery: running.recovery,
         recognizable: running.recognizable,
         port_changed: port.is_some_and(|port| port != running.port),
+        awake: ask_awake(keep_awake).await,
     };
     // From the start, so a table with only paired devices can be resumed.
     host.recovery.begin();
-    let status = host.status();
     let announcing = announce_to_screens(app.clone(), host.screen.clone(), host.stop.subscribe());
     let stop = host.stop.subscribe();
-    *lock(&table.host)? = Some(host);
+    let status = table.open(host)?;
     tauri::async_runtime::spawn(announcing);
     tauri::async_runtime::spawn(network::follow(
         app.clone(),
@@ -443,6 +454,13 @@ async fn host_table(
     Ok(status)
 }
 
+/// On Linux this waits for D-Bus, so never on the window's own thread.
+async fn ask_awake(on: bool) -> KeepAwake {
+    tauri::async_runtime::spawn_blocking(move || KeepAwake::new(on))
+        .await
+        .unwrap_or_else(|_| KeepAwake::unavailable())
+}
+
 #[tauri::command]
 pub fn table_stop_hosting(table: State<'_, TableState>) -> CommandResult<()> {
     // Dropping the host stops the server and unregisters the service.
@@ -451,6 +469,12 @@ pub fn table_stop_hosting(table: State<'_, TableState>) -> CommandResult<()> {
 }
 
 impl TableState {
+    fn open(&self, host: Host) -> CommandResult<HostStatus> {
+        let status = host.status();
+        *lock(&self.host)? = Some(host);
+        Ok(status)
+    }
+
     /// Called when the app is quitting: tell waiting players the table
     /// closed and give the server a moment to deliver that before the
     /// process goes away.
@@ -675,6 +699,22 @@ pub fn table_set_broadcast(table: State<'_, TableState>, on: bool) -> CommandRes
     host.broadcast = on;
     host.easy.set(on);
     host.recovery.set_listed(on);
+    Ok(host.status())
+}
+
+/// Keeps this computer awake while it hosts, or lets it sleep.
+/// The hosting window only: not in the `/api/gm/call` dispatcher.
+#[tauri::command]
+pub async fn table_set_keep_awake(
+    table: State<'_, TableState>,
+    on: bool,
+) -> CommandResult<HostStatus> {
+    let awake = ask_awake(on).await;
+    let mut guard = lock(&table.host)?;
+    let host = guard
+        .as_mut()
+        .ok_or_else(|| "not hosting a table".to_owned())?;
+    host.awake = awake;
     Ok(host.status())
 }
 
@@ -922,10 +962,7 @@ pub fn table_game_rules(
     let state = app.state::<AppState>();
     if state.current_campaign().is_some() {
         let mut extra = crate::storage::Extra::new();
-        extra.insert(
-            server::games::RULES_KEY.to_owned(),
-            serde_json::to_value(&rules).unwrap_or_default(),
-        );
+        extra.insert(server::games::RULES_KEY.to_owned(), rules.saved());
         state
             .update_campaign(None, None, Some(extra))
             .map_err(|e| e.to_string())?;

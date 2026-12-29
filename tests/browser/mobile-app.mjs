@@ -53,6 +53,7 @@ export async function app(size, address, before) {
       onmessage: null,
       postMessage: (mode) => window.modes.push(mode),
     };
+    window.campaignForgeAwake = { postMessage() {} };
     // MainActivity.kt: Back is ours between "lobby" and "exit".
     window.goBack = () => {
       if (window.modes.at(-1) !== "lobby") return "left the app";

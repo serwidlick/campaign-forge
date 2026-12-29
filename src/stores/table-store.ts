@@ -55,6 +55,9 @@ interface TableState {
   /** The open campaign's table that went down while hosting, until the GM
    *  resumes it or says no. */
   gone: GoneTable | null;
+  /** This computer's own choice: stay awake while it hosts. */
+  keepAwake: boolean;
+  setKeepAwake: (on: boolean) => Promise<void>;
 
   // ---- Player side ----
   found: FoundTable[];
@@ -183,6 +186,16 @@ function loadBackupReminder() {
     return localStorage.getItem(REMINDER_KEY) === "1";
   } catch {
     return false;
+  }
+}
+
+const AWAKE_KEY = "cf.keepAwakeWhileHosting";
+
+function loadKeepAwake() {
+  try {
+    return localStorage.getItem(AWAKE_KEY) !== "0";
+  } catch {
+    return true;
   }
 }
 
@@ -591,6 +604,21 @@ export const useTableStore = create<TableState>((set, get) => {
         // Keep the preference for this session if local storage is unavailable.
       }
     },
+    keepAwake: loadKeepAwake(),
+    async setKeepAwake(on) {
+      set({ keepAwake: on });
+      try {
+        localStorage.setItem(AWAKE_KEY, on ? "1" : "0");
+      } catch {
+        // Keep the choice for this session if local storage is unavailable.
+      }
+      if (!get().hosting || get().session) return;
+      try {
+        set({ hosting: await table.setKeepAwake(on) });
+      } catch (err) {
+        set({ error: errorMessage(err) });
+      }
+    },
     found: [],
     gone: null,
     pickedRoom: null,
@@ -633,7 +661,7 @@ export const useTableStore = create<TableState>((set, get) => {
       set({ hostBusy: true, error: null });
       try {
         if (backup === "save" && !(await backUp())) return;
-        const hosting = await table.startHosting(broadcast);
+        const hosting = await table.startHosting(broadcast, get().keepAwake);
         set({ hosting, gone: null });
         setHostSafety(hosting.safety ?? null);
       } catch (err) {
@@ -665,7 +693,7 @@ export const useTableStore = create<TableState>((set, get) => {
       try {
         // No backup reminder: this table is already under way, and players
         // are waiting for it.
-        const hosting = await table.resumeHosting();
+        const hosting = await table.resumeHosting(get().keepAwake);
         set({ hosting, gone: null });
         setHostSafety(hosting.safety ?? null);
         return true;

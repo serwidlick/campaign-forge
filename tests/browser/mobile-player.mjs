@@ -391,6 +391,22 @@ try {
 
   // ---- What others do meanwhile ---------------------------------------------
 
+  // The phone sleeps as usual until its player says otherwise.
+  await button(/^At the table/).click();
+  const screenOn = tab.getByRole("switch", { name: /^Keep the screen on/ });
+  await screenOn.scrollIntoViewIfNeeded();
+  assert.equal(await screenOn.getAttribute("aria-checked"), "false");
+  await screenOn.click();
+  assert.equal(await screenOn.getAttribute("aria-checked"), "true");
+  assert.equal(
+    await tab.evaluate(() => localStorage.getItem("cf.keepScreenOn")),
+    "1",
+  );
+  await fits("the table sheet");
+  await shoot("keep-screen-on");
+  assert.equal(await back(), "handled");
+  await tab.waitForTimeout(350);
+
   // A game on top of a chat: nobody has seen what is said there.
   await button(/^At the table/).click();
   await button(/^Everyone/).click();

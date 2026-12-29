@@ -624,6 +624,67 @@ async fn stopping_and_quitting_leave_nothing_to_resume() {
 }
 
 #[tokio::test]
+async fn a_resumed_table_lets_the_computer_sleep_once_it_ends() {
+    let system = crate::awake::fake::System::default();
+    for quit in [false, true] {
+        let night = Night::begin().await.restart(true, |_| {}).await;
+        let state = night.table.app.state::<TableState>();
+        let mut host = state.host.lock().unwrap().take().unwrap();
+        host.awake = system.keep_awake(true);
+        let status = state.open(host).unwrap();
+        assert_eq!(status.awake.state, crate::awake::AwakeState::On);
+        assert!(status.resumable);
+        assert_eq!(system.held(), 1);
+        if quit {
+            state.shutdown();
+        } else {
+            crate::table::table_stop_hosting(night.table.app.state()).unwrap();
+        }
+        assert_eq!(system.held(), 0);
+        assert!(!night.file.exists());
+        drop(state);
+        night.close().await;
+    }
+}
+
+#[tokio::test]
+async fn a_player_who_returns_is_told_that_their_game_is_gone() {
+    let mira = DeviceKey::temporary();
+    for game in ["battleships", "pairs", "liars"] {
+        let night = Night::begin().await;
+        let session = night.sit(&mira, "Mira").await;
+        let person = night.person(&mira);
+        let playing = async {
+            session.next_event().await.unwrap();
+            let games = &night.table.served.games;
+            while games
+                .create(&person, game, std::time::Instant::now(), 0)
+                .is_err()
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            loop {
+                let seen = session.next_event().await.unwrap().games;
+                if seen.is_some_and(|games| games.rooms.len() == 1) {
+                    break;
+                }
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(10), playing)
+            .await
+            .expect("a game under way");
+        let night = night.restart(true, |_| {}).await;
+        let back = come_back(&session, &mira).await.unwrap();
+        // An empty list, not silence: that would leave the old board up.
+        let first = back.next_event().await.unwrap();
+        let picture = first.games.expect("the games, from the first frame");
+        assert!(picture.rooms.is_empty());
+        assert!(picture.rules.enabled);
+        night.close().await;
+    }
+}
+
+#[tokio::test]
 async fn a_resumed_table_follows_the_network_until_it_is_stopped() {
     use crate::table::discovery::LanAddress;
     use crate::table::network::{Pace, follow};

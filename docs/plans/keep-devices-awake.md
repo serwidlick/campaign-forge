@@ -1,10 +1,10 @@
 # Keep devices awake at the table
 
-**Proposed · 27 December 2026 · Second of three [local table reliability](README.md#local-table-reliability) plans**
+**Built, checked on an Android phone, not yet on computers · 28 December 2026 · Second of three [local table reliability](README.md#local-table-reliability) plans**
 
-The GM talks through a long negotiation without touching the laptop. It stays awake, so the table does. A player's phone lies face up beside their dice with the character sheet still showing.
+The GM talks through a long negotiation without touching the laptop. It stays awake, so the table does. A player's phone lies face up beside their dice with the character sheet still showing, because they asked it to.
 
-## What happens today
+## Before this plan
 
 - Nothing asks the operating system to stay awake while hosting. When the computer sleeps, every player sees "trying to reconnect". The [troubleshooting guide](../troubleshooting.md#a-player-is-stuck-on-trying-to-reconnect) lists it as a cause.
 - [`MainActivity.kt`](../../src-tauri/gen/android/app/src/main/java/dev/campaignforge/app/MainActivity.kt) keeps the screen on only when the app is a TV display. A seated player's phone follows its normal timeout.
@@ -17,7 +17,7 @@ The GM talks through a long negotiation without touching the laptop. It stays aw
 | GM's computer, plugged in  | Stays awake while hosting. Its display may still turn off.                                                                                                |
 | GM's laptop on battery     | Stays awake where the system allows. Many Windows laptops stop honouring the request on battery, so the panel says **Plug in to keep the table running**. |
 | Lid closed or Sleep chosen | The computer sleeps. The app does not try to override the user.                                                                                           |
-| Player in the Android app  | Screen stays on while seated and the app is in front. The player can turn this off.                                                                       |
+| Player in the Android app  | If the player asks for it, the screen stays on while they are seated and the app is in front.                                                             |
 | Player in a browser        | Not possible on the usual unencrypted table. The help text suggests a longer screen timeout or the Android app.                                           |
 | TV display                 | Unchanged.                                                                                                                                                |
 
@@ -36,7 +36,7 @@ Add `src-tauri/src/awake.rs` with one type, `KeepAwake`, that holds the request 
 | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Windows | `PowerCreateRequest` and `PowerSetRequest` with `PowerRequestSystemRequired`. The request belongs to a handle, unlike `SetThreadExecutionState`, which belongs to a thread. Add the features to the existing `windows-sys` dependency. |
 | macOS   | An IOKit power assertion that prevents idle sleep but lets the display turn off.                                                                                                                                                       |
-| Linux   | A `systemd-logind` idle and sleep inhibitor held for as long as the table runs. Without logind, report that it is unavailable.                                                                                                         |
+| Linux   | The desktop's session manager where there is one (GNOME and its relatives), otherwise a `systemd-logind` sleep inhibitor. Without either, report that it is unavailable. See [As built](#as-built).                                    |
 
 Before writing the macOS and Linux parts, check whether a maintained crate covers them at a reasonable size. Windows goes first either way, since it needs no new dependency.
 
@@ -48,13 +48,23 @@ The setting **Keep this computer awake while hosting** sits in the Table panel a
 
 Add a second message channel, `campaignForgeAwake`, that accepts `on` and `off` from the same trusted origins. Do not add a mode to `campaignForgeDisplay`: that channel also controls full-screen mode and the Back button.
 
-`MainActivity` keeps both answers and sets `keepScreenOn` to `display || seated`. Leaving a table must not switch off a TV's lock, and leaving display mode must not switch off a player's.
+`MainActivity` keeps both answers and holds the window's `FLAG_KEEP_SCREEN_ON` while either is true. The WebView's own `keepScreenOn` will not do: Chromium uses it for its own screen locks, and clears it when one ends. Leaving a table must not switch off a TV's lock, and leaving display mode must not switch off a player's.
 
-The frontend sends `on` when a player is seated and connected. It sends `off` when they leave, turn the setting off, or have been disconnected for five minutes. That last rule stops a phone burning its battery overnight at a table that is gone. Send `off` on startup too, as [`main.tsx`](../../src/main.tsx) already does for display mode.
+The frontend sends `on` when a player who switched the setting on is seated and connected. It sends `off` when they leave, turn the setting off, or have been disconnected for five minutes. That last rule stops a phone burning its battery overnight at a table that is gone. Send `off` on startup too, as [`main.tsx`](../../src/main.tsx) already does for display mode.
 
-The setting **Keep the screen on at the table** goes in the player's own menu, on by default, saved on the device. Say beside it that it uses more battery. Android clears the flag itself when the app goes to the background.
+The setting **Keep the screen on at the table** goes in the player's own menu, off by default, saved on the device. Say beside it that it uses more battery. Android clears the flag itself when the app goes to the background.
 
 The iOS build is still being set up on another branch. When it lands, use the same `on` and `off` messages there.
+
+## As built
+
+- **Crates.** [keepawake](https://crates.io/crates/keepawake) is maintained, but on Linux it only asks logind, and it brings a builder macro along. The macOS part is four IOKit calls and the Linux part two D-Bus calls, so `awake.rs` makes them itself with `core-foundation` and `zbus` 5, which Tauri, the opener plugin and keyring already build.
+- **Linux asks GNOME first.** GNOME decides about idle sleep from its own session manager, and before systemd 257 a logind lock does not stop a suspend asked for by the same user. A logind lock alone would report `on` and still let such a computer sleep.
+- **The logind lock covers `sleep` only.** KDE reads an `idle` lock as "keep the display on".
+- **Known limit.** From systemd 257 a logind lock may also refuse a **Sleep** the user chose, on desktops that use it. GNOME is not affected.
+- **Windows is asked again when the display comes on.** It drops the request when the user chooses to sleep, so a request made once would be gone after a dinner break while the panel still said it was on. The display coming on means somebody is there. A resume alone does not: a laptop can wake by itself in a bag. macOS and Linux keep their locks through a sleep.
+- **The player's setting** is in the **At the table** sheet on a phone. On a tablet it is under a gear beside **Leave table**, since the shared player view had no menu. It shows only where `campaignForgeAwake` exists.
+- **Both settings** are in `localStorage`, like the backup reminder in the same panel.
 
 ## Order of work
 
@@ -72,6 +82,10 @@ Steps 1 and 2 are independent and can ship separately.
 - **Windows by hand:** `powercfg /requests` lists the app while hosting and not afterwards. Set sleep to one minute and leave the machine alone for ten with a player seated, once plugged in and once on battery. Record what the battery run does.
 - **On the connected Android phone:** set the screen timeout to 30 seconds. Check it stays on while seated, times out after leaving, and times out while another app is in front.
 
-## Decision for the GM
+The automated tests are in place. On 28 December 2026 a Pixel 8a with a 30-second timeout stayed on while seated, and slept about 30 seconds after leaving or switching the setting off. Both settings worked in the running apps.
 
-**Should player screens stay on by default?** This plan says yes, because turn alerts and roll requests depend on it. The cost is battery on a long evening. The alternative is to ask each player once, on their first join.
+**Still to check by hand:** the Windows sleep and battery runs, a phone with another app in front, and any run on macOS or Linux, where the code has only been compiled.
+
+## Decided
+
+**Player screens do not stay on by default** (28 December 2026). Each player switches it on for their own phone. Until they do, the phone sleeps as usual and shows no turn alert or roll request while it does. The hosting computer's setting is on by default.

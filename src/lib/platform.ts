@@ -13,6 +13,8 @@ declare global {
       postMessage(mode: "pairing" | "display" | "lobby" | "exit"): void;
       onmessage: (() => void) | null;
     };
+    /** Available only on Android: keeps a seated player's screen on. */
+    campaignForgeAwake?: { postMessage(message: "on" | "off"): void };
   }
 }
 

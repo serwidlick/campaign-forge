@@ -1011,17 +1011,18 @@ export const stash = {
 
 export const table = {
   /** Starts hosting; `broadcast` lists the table on the network from the
-   *  start (on unless said otherwise). */
-  startHosting(broadcast = true) {
-    return ipc<HostStatus>("table_start_hosting", { broadcast });
+   *  start (on unless said otherwise), and `keepAwake` keeps this computer
+   *  from sleeping meanwhile. */
+  startHosting(broadcast = true, keepAwake = true) {
+    return ipc<HostStatus>("table_start_hosting", { broadcast, keepAwake });
   },
   /** The open campaign's table, if it went down while hosting. */
   goneTable() {
     return ipc<GoneTable | null>("table_gone");
   },
   /** Hosts that table again, with the same code and guests. */
-  resumeHosting() {
-    return ipc<HostStatus>("table_resume_hosting");
+  resumeHosting(keepAwake = true) {
+    return ipc<HostStatus>("table_resume_hosting", { keepAwake });
   },
   /** The GM would rather not: it is not offered again. */
   forgetGoneTable() {
@@ -1201,6 +1202,10 @@ export const table = {
    *  Never sent over the table, so a GM's device cannot do it. */
   setBroadcast(on: boolean) {
     return ipc<HostStatus>("table_set_broadcast", { on });
+  },
+  /** The hosting machine only: whether it may go to sleep by itself. */
+  setKeepAwake(on: boolean) {
+    return ipc<HostStatus>("table_set_keep_awake", { on });
   },
   /** Hosting: whether players may message each other. */
   setMessageRules(playersMayMessage: boolean) {
