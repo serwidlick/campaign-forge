@@ -473,6 +473,12 @@ async function shortWindow() {
   await tab.getByRole("dialog").locator("button[type=submit]").click();
 
   // The lists to choose from, under a field that opens the keyboard.
+  const inReach = (node) => {
+    const { left, top, width, height } = node.getBoundingClientRect();
+    return [4, height / 2, height - 4].every((y) =>
+      node.contains(document.elementFromPoint(left + width / 2, top + y)),
+    );
+  };
   const choose = async (what) => {
     const dialog = tab.getByRole("dialog");
     await dialog.waitFor();
@@ -482,18 +488,25 @@ async function shortWindow() {
     await tab.waitForTimeout(300);
     await shot(tab, "low-" + what);
     const row = dialog.locator("li button").first();
-    const seen = await row.evaluate((node) => {
-      const { left, top, width, height } = node.getBoundingClientRect();
-      const hit = document.elementFromPoint(left + width / 2, top + height / 2);
-      return node.contains(hit);
-    });
-    assert.ok(seen, `${what}: nothing to choose in a low window`);
+    assert.ok(
+      await row.evaluate(inReach),
+      `${what}: nothing to choose in a low window`,
+    );
     await row.click();
     await dialog.waitFor({ state: "detached" });
     await tab.setViewportSize({ width: 915, height: 412 });
   };
   await tab.getByRole("button", { name: "Pin a page" }).click();
   await choose("pin");
+  // The board had no height while it was added.
+  const pinned = tab.getByRole("button", { name: "Character: Ash Rowan" });
+  await pinned.waitFor();
+  await tab.waitForTimeout(300);
+  await shot(tab, "low-pinned");
+  assert.ok(
+    await pinned.evaluate(inReach),
+    "a card added above the keyboard is cut off when that closes",
+  );
   await tab
     .getByRole("button", { name: /^Connect/ })
     .first()

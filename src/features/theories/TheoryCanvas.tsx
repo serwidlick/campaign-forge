@@ -2,6 +2,7 @@ import { Maximize, Tag, Trash2, ZoomIn, ZoomOut } from "lucide-react";
 import {
   memo,
   useEffect,
+  useEffectEvent,
   useId,
   useImperativeHandle,
   useMemo,
@@ -179,6 +180,23 @@ export function TheoryCanvas({
       choose(key);
     },
   }));
+  // A keyboard can leave the board no height at all. A card added then lies
+  // across its edge, so look again once the board has its room back.
+  const shown = useRef<string | null>(null);
+  const lookAtShown = useEffectEvent(() => {
+    const at = board.cards.find((c) => c.key === shown.current);
+    if (at) look(at);
+  });
+  useEffect(() => {
+    let height = 0;
+    const resized = new ResizeObserver(() => {
+      const now = size().height;
+      if (now > height) lookAtShown();
+      height = now;
+    });
+    resized.observe(frame.current!);
+    return () => resized.disconnect();
+  }, [frame, size]);
   useEffect(() => {
     // Once it is on the board, and any dialog has given focus back.
     const key = focusNext.current;
@@ -186,8 +204,8 @@ export function TheoryCanvas({
     if (!node) return;
     focusNext.current = null;
     node.focus({ preventScroll: true });
-    const at = board.cards.find((c) => c.key === key);
-    if (at) look(at);
+    shown.current = key;
+    lookAtShown();
   });
 
   // ---- Pointers -------------------------------------------------------------
@@ -200,6 +218,8 @@ export function TheoryCanvas({
   function onPointerDown(event: PointerEvent) {
     if (event.button !== 0) return;
     const start = at(event);
+    // From here on the player decides what is in view.
+    shown.current = null;
     if (fingers.current.size === 0) dragged.current = false;
     fingers.current.set(event.pointerId, start);
     if (fingers.current.size > 1) {
