@@ -507,6 +507,23 @@ async function shortWindow() {
     await pinned.evaluate(inReach),
     "a card added above the keyboard is cut off when that closes",
   );
+  // Moving on with the keys lets go of it: the board does not go back there.
+  for (let i = 0; i < 4; i++)
+    await tab.getByRole("button", { name: "Zoom in" }).press("Enter");
+  const mayor = tab.getByRole("button", { name: "Written card: The mayor" });
+  await mayor.focus();
+  await tab.waitForTimeout(300);
+  assert.ok(await mayor.evaluate(inReach), "the focused card is not in view");
+  assert.ok(!(await pinned.evaluate(inReach)), "both cards still fit");
+  for (const height of [390, 412]) {
+    await tab.setViewportSize({ width: 915, height });
+    await tab.waitForTimeout(300);
+  }
+  await shot(tab, "low-moved-on");
+  assert.ok(
+    await mayor.evaluate(inReach),
+    "the board jumped back to the card added before",
+  );
   await tab
     .getByRole("button", { name: /^Connect/ })
     .first()

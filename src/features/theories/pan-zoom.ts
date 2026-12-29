@@ -120,14 +120,27 @@ export function usePanZoom(cards: readonly Point[], fitZoom: number) {
     const box = frame.current?.getBoundingClientRect();
     return { width: box?.width ?? 0, height: box?.height ?? 0 };
   }, []);
+  /** The card to have in view, until something else moves the board. */
+  const kept = useRef<Point | null>(null);
   const fit = useCallback(() => {
+    kept.current = null;
     const now = size();
     if (now.width > 0 && now.height > 0)
       setView(fitView(latest.current, now, fitZoom));
   }, [size, fitZoom]);
-  const change = useCallback(
-    (next: (view: View) => View) => setView((v) => v && next(v)),
-    [],
+  const change = useCallback((next: (view: View) => View) => {
+    kept.current = null;
+    setView((v) => v && next(v));
+  }, []);
+  /** Brings a card into view. A keyboard can leave the board no height at
+   *  all, so this looks again when the board has its room back. */
+  const keep = useCallback(
+    (at: Point) => {
+      const now = size();
+      change((v) => reveal(v, at, now));
+      kept.current = at;
+    },
+    [size, change],
   );
   const zoom = useCallback(
     (factor: number) => {
@@ -140,10 +153,16 @@ export function usePanZoom(cards: readonly Point[], fitZoom: number) {
   useEffect(() => {
     const node = frame.current;
     if (!node) return;
+    let height = 0;
     const observer = new ResizeObserver(() => {
+      const now = size();
+      const at = now.height > height ? kept.current : null;
+      height = now.height;
+      // Not where a card was that has been moved or removed since.
+      const there = latest.current.some((c) => c.x === at?.x && c.y === at.y);
       setView((v) => {
-        const now = size();
-        if (v || now.width === 0 || now.height === 0) return v;
+        if (v) return at && there ? reveal(v, at, now) : v;
+        if (now.width === 0 || now.height === 0) return v;
         return fitView(latest.current, now, fitZoom);
       });
     });
@@ -163,5 +182,5 @@ export function usePanZoom(cards: readonly Point[], fitZoom: number) {
     };
   }, [size, change, fitZoom]);
 
-  return { frame, view, change, size, fit, zoom };
+  return { frame, view, change, keep, size, fit, zoom };
 }
