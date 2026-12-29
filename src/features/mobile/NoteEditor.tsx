@@ -89,7 +89,9 @@ export function NoteEditor({
           )}
         </div>
       )}
-      <main className="flex min-h-0 flex-1 flex-col px-6 pt-2">
+      {/* It scrolls above the keyboard of a phone held sideways, where the
+          title and a line of text don't fit together. */}
+      <main className="flex min-h-10 flex-1 flex-col overflow-y-auto px-6 pt-2">
         <input
           aria-label="Title"
           value={draft.name}
@@ -104,7 +106,7 @@ export function NoteEditor({
           value={draft.body}
           placeholder="Write what you want to remember"
           onChange={(event) => update({ body: event.target.value })}
-          className="mt-3 min-h-0 w-full flex-1 resize-none bg-transparent pb-4 font-serif text-[17px] leading-[1.65] text-ink-200 placeholder:text-ink-400"
+          className="mt-3 min-h-11 w-full flex-1 resize-none bg-transparent pb-4 font-serif text-[17px] leading-[1.65] text-ink-200 placeholder:text-ink-400"
         />
       </main>
       <SwitchRow

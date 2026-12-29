@@ -580,8 +580,10 @@ export function PlayerScreen({
     />
   );
 
+  // Positioned, or the marks' hidden words would lie down the page as far as
+  // the list is long, and the window itself could scroll.
   const list = (
-    <ul className="flex-1 overflow-y-auto py-1">
+    <ul className="relative flex-1 overflow-y-auto py-1 max-md:pb-18">
       {visible.length === 0 && (
         <li className="px-4 py-6 text-center text-sm text-ink-500">
           {emptyList}
@@ -1064,8 +1066,8 @@ function PlayerElementView({
       : null;
 
   return (
-    <div className="flex h-full flex-col">
-      <header className="flex items-start gap-4 border-b border-ink-800 px-4 py-4 md:px-6">
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex items-start gap-4 border-b border-ink-800 px-4 py-4 md:px-6 [html[data-keyboard]_&]:hidden">
         <Portrait
           path={portraitOf(element)}
           name={element.name}
@@ -1112,7 +1114,7 @@ function PlayerElementView({
         <PinToTheories source={source} pageId={element.id} />
       </header>
 
-      <div className="flex-1 overflow-y-auto px-4 py-5 md:px-8 md:py-6">
+      <div className="flex-1 overflow-y-auto px-4 pt-5 pb-18 md:px-8 md:py-6">
         <div className="mx-auto max-w-3xl space-y-6">
           {statblock && <StatBlockView name={element.name} sb={statblock} />}
           {encounterShown && (

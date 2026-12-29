@@ -52,7 +52,7 @@ export function TheoryDialog({
         event.preventDefault();
         onClose();
       }}
-      className="m-auto max-h-[90dvh] w-[min(92vw,28rem)] flex-col gap-3 overflow-hidden rounded-xl border border-ink-700 bg-ink-900 p-4 text-ink-200 shadow-xl backdrop:bg-black/60 open:flex"
+      className="m-auto max-h-[90dvh] w-[min(92vw,28rem)] flex-col gap-3 overflow-y-auto rounded-xl border border-ink-700 bg-ink-900 p-4 text-ink-200 shadow-xl backdrop:bg-black/60 open:flex"
     >
       <header className="flex items-center justify-between gap-2">
         <h2 id={heading} className="text-base font-semibold text-ink-100">

@@ -452,6 +452,26 @@ async function androidBack() {
   await context.close();
 }
 
+/** A phone held sideways has little room above its keyboard. */
+async function shortWindow() {
+  const tab = await open({ width: 915, height: 412 });
+  await tab.getByRole("button", { name: "Theories", exact: true }).click();
+  await tab.getByRole("button", { name: "Start a board" }).click();
+  await tab.getByRole("button", { name: "Write a card" }).click();
+  await tab.setViewportSize({ width: 915, height: 135 });
+  await tab.keyboard.type("The mayor");
+  // By hand: a click here would scroll even what a finger can't.
+  await tab.mouse.move(457, 40);
+  await tab.mouse.wheel(0, 600);
+  await tab.waitForTimeout(300);
+  const save = await tab
+    .getByRole("dialog")
+    .locator("button[type=submit]")
+    .boundingBox();
+  assert.ok(save.y + save.height <= 135, "the save button is out of reach");
+  await tab.context().close();
+}
+
 async function gm() {
   const tab = await open({ width: 1000, height: 700 }, "?gm");
   const ash = tab.getByRole("button", { name: "Character: Ash Rowan" });
@@ -708,6 +728,7 @@ try {
     phone,
     remote,
     androidBack,
+    shortWindow,
     gm,
     gmWindow,
     browserPage,
