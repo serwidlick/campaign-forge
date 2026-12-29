@@ -11,13 +11,11 @@ fn target(person: &str, character: &str) -> Target {
         path: None,
         name: character.into(),
         modifier: 0,
-        written: 0,
         ready: true,
         gone: false,
         used: false,
         result: None,
         shown: None,
-        answers: 0,
         seen: Vec::new(),
     }
 }
@@ -72,13 +70,7 @@ fn a_submission_counts_once_and_a_roll_is_final() {
     let again = hub.answer("ana", AYLA, id, PLAIN, Instant::now(), &mut || 7);
     assert_eq!(again.error, None, "a device that missed the reply is told");
     assert_eq!(total(&hub, AYLA), Some(4));
-    for reply in [
-        PLAIN,
-        Reply::Typed {
-            total: 20,
-            after: 0,
-        },
-    ] {
+    for reply in [PLAIN, Reply::Typed { total: 20 }] {
         assert!(send(&hub, "ana", AYLA, &uuid(), reply).is_some());
     }
     assert_eq!(total(&hub, AYLA), Some(4));
@@ -102,20 +94,15 @@ fn only_the_person_asked_can_answer() {
 #[test]
 fn a_typed_total_can_be_corrected_until_it_is_used() {
     let hub = asked("d20");
-    let typed = |total, after| Reply::Typed { total, after };
+    let typed = |n| Reply::Typed { total: n };
     let first = uuid();
-    assert_eq!(send(&hub, "ana", AYLA, &first, typed(71, 0)), None);
+    assert_eq!(send(&hub, "ana", AYLA, &first, typed(71)), None);
     let shown = hub.target("r", "t-Ayla").unwrap().shown;
-    assert_eq!(send(&hub, "ana", AYLA, &uuid(), typed(17, 1)), None);
+    assert_eq!(send(&hub, "ana", AYLA, &uuid(), typed(17)), None);
     // The first, arriving again, doesn't undo the correction.
-    assert_eq!(send(&hub, "ana", AYLA, &first, typed(71, 0)), None);
+    assert_eq!(send(&hub, "ana", AYLA, &first, typed(71)), None);
     assert_eq!(total(&hub, AYLA), Some(17));
     assert_eq!(hub.target("r", "t-Ayla").unwrap().shown, shown);
-    // Typed on another device before that, and only arriving now.
-    for after in [0, 1] {
-        assert!(send(&hub, "ana", AYLA, &uuid(), typed(12, after)).is_some());
-    }
-    assert_eq!(total(&hub, AYLA), Some(17));
     assert!(send(&hub, "ana", AYLA, &uuid(), PLAIN).is_some());
 
     let used = |total| {
@@ -130,61 +117,19 @@ fn a_typed_total_can_be_corrected_until_it_is_used() {
     used(71);
     assert!(!hub.target("r", "t-Ayla").unwrap().used, "it had changed");
     used(17);
-    assert!(send(&hub, "ana", AYLA, &uuid(), typed(18, 2)).is_some());
+    assert!(send(&hub, "ana", AYLA, &uuid(), typed(18)).is_some());
     assert_eq!(total(&hub, AYLA), Some(17));
 }
 
 #[test]
 fn totals_and_modifiers_have_sensible_limits() {
     for (dice, reply, allowed) in [
-        (
-            "d20",
-            Reply::Typed {
-                total: 1019,
-                after: 0,
-            },
-            true,
-        ),
-        (
-            "d20",
-            Reply::Typed {
-                total: 1020,
-                after: 0,
-            },
-            false,
-        ),
-        (
-            "d20",
-            Reply::Typed {
-                total: -998,
-                after: 0,
-            },
-            true,
-        ),
-        (
-            "d20",
-            Reply::Typed {
-                total: -999,
-                after: 0,
-            },
-            false,
-        ),
-        (
-            "20d1000",
-            Reply::Typed {
-                total: 20_999,
-                after: 0,
-            },
-            true,
-        ),
-        (
-            "d20",
-            Reply::Typed {
-                total: i64::MIN,
-                after: 0,
-            },
-            false,
-        ),
+        ("d20", Reply::Typed { total: 1019 }, true),
+        ("d20", Reply::Typed { total: 1020 }, false),
+        ("d20", Reply::Typed { total: -998 }, true),
+        ("d20", Reply::Typed { total: -999 }, false),
+        ("20d1000", Reply::Typed { total: 20_999 }, true),
+        ("d20", Reply::Typed { total: i64::MIN }, false),
         (
             "d20",
             Reply::Roll {
@@ -247,19 +192,7 @@ fn a_hidden_roll_cannot_be_typed() {
     let mut hidden = request("r", "d20", vec![target("ana", "Ayla")]);
     hidden.sees = Sees::Hidden;
     hub.ask(hidden).unwrap();
-    assert!(
-        send(
-            &hub,
-            "ana",
-            AYLA,
-            &uuid(),
-            Reply::Typed {
-                total: 20,
-                after: 0
-            }
-        )
-        .is_some()
-    );
+    assert!(send(&hub, "ana", AYLA, &uuid(), Reply::Typed { total: 20 }).is_some());
     assert_eq!(send(&hub, "ana", AYLA, &uuid(), PLAIN), None);
 }
 
@@ -275,42 +208,24 @@ fn asking_again_refuses_late_answers_to_the_first() {
     };
     let first = uuid();
     assert_eq!(send(&hub, "ana", AYLA, &first, PLAIN), None);
-    hub.again("r", "t-Ayla", &who, 2).unwrap();
+    hub.again("r", "t-Ayla", &who).unwrap();
     assert!(send(&hub, "ana", AYLA, &first, PLAIN).is_some());
     let fresh = hub.requests()[0].targets[0].clone();
     assert_ne!(fresh.id, "t-Ayla");
-    assert_eq!((fresh.result, fresh.modifier), (None, 2));
+    assert_eq!(fresh.result, None);
     assert_eq!(send(&hub, "ana", ("r", &fresh.id), &uuid(), PLAIN), None);
-    assert!(hub.again("r", "t-Ayla", &who, 2).is_err());
+    assert!(hub.again("r", "t-Ayla", &who).is_err());
 }
 
 #[test]
 fn a_character_that_changed_hands_keeps_its_result_and_takes_no_more() {
     let hub = asked("d20");
     assert_eq!(
-        send(
-            &hub,
-            "ana",
-            AYLA,
-            &uuid(),
-            Reply::Typed { total: 9, after: 0 }
-        ),
+        send(&hub, "ana", AYLA, &uuid(), Reply::Typed { total: 9 }),
         None
     );
     hub.reconcile(|t| (t.person != "ana").then_some(false));
-    assert!(
-        send(
-            &hub,
-            "ana",
-            AYLA,
-            &uuid(),
-            Reply::Typed {
-                total: 19,
-                after: 0
-            }
-        )
-        .is_some()
-    );
+    assert!(send(&hub, "ana", AYLA, &uuid(), Reply::Typed { total: 19 }).is_some());
     assert_eq!(total(&hub, AYLA), Some(9));
     let borin = hub.target("r", "t-Borin").unwrap();
     assert!(!borin.gone && !borin.ready);
@@ -347,19 +262,6 @@ fn initiative_is_done_once_used_and_asking_twice_replaces() {
     );
     assert_eq!(rows("two"), None);
     assert!(rows("three").is_some());
-    // Nothing but used answers is left once the rest is asked for again.
-    ask("four", &["Cora", "Dain"]);
-    assert_eq!(send(&hub, "ana", ("four", "t-Cora"), &uuid(), PLAIN), None);
-    hub.use_rolls(
-        "four",
-        &[UsedRoll {
-            target: "t-Cora".into(),
-            total: 4,
-        }],
-    );
-    assert!(rows("four").is_some());
-    ask("five", &["Dain"]);
-    assert_eq!(rows("four"), None);
 }
 
 #[test]
@@ -390,19 +292,7 @@ fn open_requests_and_answers_are_bounded() {
     assert!(hub.target("fight", "t-Eli").is_none());
 
     let errors = (0..40)
-        .filter(|n| {
-            send(
-                &hub,
-                "ana",
-                AYLA,
-                &uuid(),
-                Reply::Typed {
-                    total: *n,
-                    after: *n as u32,
-                },
-            )
-            .is_some()
-        })
+        .filter(|n| send(&hub, "ana", AYLA, &uuid(), Reply::Typed { total: *n }).is_some())
         .count();
     assert_eq!(errors, 20);
     assert_eq!(send(&hub, "bo", ("r", "t-Borin"), &uuid(), PLAIN), None);

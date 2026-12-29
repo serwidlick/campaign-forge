@@ -123,7 +123,7 @@ test("a typed total can be corrected until the GM uses it", () => {
   assert.deepEqual(sent, []);
   control.draft("t1", { total: " 71 " });
   control.submit("t1");
-  assert.deepEqual(sent[0].reply, { how: "typed", total: 71, after: 0 });
+  assert.deepEqual(sent[0].reply, { how: "typed", total: 71 });
   control.receive({
     rollAcks: [{ submission: sent[0].submission }],
     ...frame([roll(typed(71))]),
@@ -219,39 +219,6 @@ test("others' results come up quietly, and old ones not at all", () => {
   control.putAwayShared();
   control.receive(frame([], [shared("before", 1), shared("now", 13)]));
   assert.deepEqual([control.shared, buzzes], [[], []]);
-});
-
-test("a total held up on this device gives way to a newer one", () => {
-  const { control, sent } = seated();
-  control.receive(frame([roll()]));
-  control.type("t1");
-  control.draft("t1", { total: "12" });
-  control.connected(false);
-  control.submit("t1");
-  control.connected(true);
-  const newer = roll({ ...typed(17), answers: 1 });
-  control.receive(frame([newer]));
-  // The host decides, and hears what this was typed after.
-  const { submission, reply } = sent.at(-1);
-  assert.equal(reply.after, 0);
-  control.receive({ rollAcks: [{ submission, error: "Answered since." }] });
-  const [item] = control.items;
-  assert.equal(item.typing, false, "the newer answer shows");
-  assert.equal(item.error, "Answered since.");
-  control.type("t1");
-  assert.equal(item.total, "17");
-  control.draft("t1", { total: "18" });
-  control.submit("t1");
-  assert.deepEqual(sent.at(-1).reply, { how: "typed", total: 18, after: 1 });
-});
-
-test("news names nobody whom this device may no longer be told of", () => {
-  const { control } = seated();
-  const shared = (name) => ({ id: "s", label: "Luck", name, total: 9 });
-  control.receive(frame([], [shared("Ayla")]));
-  assert.match(control.news, /Ayla/);
-  control.receive(frame([], [shared("Ana")]));
-  assert.equal(control.news, "");
 });
 
 test("news goes with its request, and the same words are told again", () => {

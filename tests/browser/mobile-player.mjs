@@ -599,7 +599,7 @@ try {
   await button("Send").click();
   await eventually(() => window.sent.some((c) => c.t === "rollAnswer"));
   const [answer] = await sent("rollAnswer");
-  assert.deepEqual(answer.reply, { how: "typed", total: 17, after: 0 });
+  assert.deepEqual(answer.reply, { how: "typed", total: 17 });
   await keyboard(false);
   // The same card over a page that lies on the tabs.
   await tab.evaluate(() => window.show("bell"));
