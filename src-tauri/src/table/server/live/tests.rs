@@ -817,6 +817,7 @@ async fn a_paired_device_can_rejoin_a_full_table_without_taking_another_seat() {
                 device: Some(proof),
                 gm_only: false,
                 rejoin: false,
+                paired: false,
             }),
         )
         .await
@@ -1716,6 +1717,7 @@ async fn a_broadcast_table_seats_a_new_device_without_the_code() {
                 device,
                 gm_only: false,
                 rejoin: false,
+                paired: false,
             }),
         )
         .await

@@ -49,7 +49,7 @@ function prove(key, { table, run }, nonce) {
 }
 
 /** A phone at the table, and the host it is talking to. */
-async function phone() {
+async function phone(joined = { name: "Tam", playerId: "tam" }) {
   const host = {
     run: "one",
     table: "salt",
@@ -59,7 +59,7 @@ async function phone() {
     joins: [],
     saves: [],
   };
-  host.answer = () => ({ name: "Tam", playerId: "tam" });
+  host.answer = () => joined;
   const info = () => ({
     name: "The Salt Road",
     liveProtocol: "table.ws.v1",
@@ -75,10 +75,11 @@ async function phone() {
       queue.length
         ? Promise.resolve(queue.shift())
         : new Promise((resolve, reject) => waiting.push({ resolve, reject }));
-    window.share = (upserts, reset = true) => {
+    window.share = (upserts, reset = true, extra = {}) => {
       const frame = {
         ...{ version: 1, gm: false, spotlightSeq: 0 },
         delta: { reset, removed: [], upserts },
+        ...extra,
       };
       if (waiting.length) waiting.shift().resolve(frame);
       else queue.push(frame);
@@ -171,6 +172,7 @@ async function sameSeat() {
   );
   assert.equal(host.joins.length, 1);
   assert.equal(host.joins[0].rejoin, true);
+  assert.equal(host.joins[0].paired, true);
   assert.equal(host.joins[0].code, undefined);
   assert.ok(host.joins[0].device.signature);
   await tab.evaluate((list) => window.share(list), [NOTE]);
@@ -217,6 +219,37 @@ async function notLetBack() {
   assert.equal(host.joins.length, 1);
   await shot(tab, "phone-refused");
   await tab.close();
+}
+
+/** The host hears whether this browser was paired when it lost its seat: also
+ *  when the GM paired it after it sat down, and after a reload. */
+async function pairedSince() {
+  for (const [playerId, reload] of [
+    [null, false],
+    ["tam", false],
+    ["tam", true],
+  ]) {
+    const { tab, host } = await phone({ name: "Tam", playerId: null });
+    if (playerId) {
+      await tab.evaluate(
+        ([list, playerId]) => window.share(list, true, { playerId }),
+        [[NOTE], playerId],
+      );
+      await tab.waitForTimeout(300);
+    }
+    host.answer = () => ({
+      error: "the GM removed this device from its player",
+    });
+    if (reload) {
+      host.run = "two";
+      host.seat = "second";
+      await tab.reload();
+    } else await restart(tab, host);
+    await tab.getByText(/removed this device from its player/).waitFor();
+    assert.equal(host.joins.length, 1);
+    assert.equal(host.joins[0].paired, Boolean(playerId));
+    await tab.close();
+  }
 }
 
 /** Another computer answers at the address and says it is the same table. It
@@ -442,7 +475,7 @@ async function resumeCard() {
 
 try {
   await Promise.all([sameSeat(), somebodyElse(), notLetBack(), phoneFight()]);
-  await Promise.all([impostor(), twice()]);
+  await Promise.all([impostor(), twice(), pairedSince()]);
   // Bundling the app's screens in this process would starve pages loading.
   await resumeCard();
   await appDraft();

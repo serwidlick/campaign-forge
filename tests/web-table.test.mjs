@@ -41,6 +41,8 @@ globalThis.fetch = async (path, init = {}) => {
   }
   if (url.pathname === "/api/join") {
     host.joins.push(JSON.parse(init.body));
+    if (host.refuses)
+      return Response.json({ error: host.refuses }, { status: 403 });
     if (host.startsAgain) info.run = "later";
     return Response.json({ token: run, info, name: "Ada", gm: true });
   }
@@ -50,6 +52,7 @@ globalThis.fetch = async (path, init = {}) => {
 async function seated(key = generateKeyPairSync("ed25519")) {
   kept.clear();
   Object.assign(host, { key, run: "one", table: "salt", startsAgain: false });
+  host.refuses = null;
   Object.assign(host, { asked: [], joins: [] });
   const { web } = await loadModule("src/lib/web-table.ts");
   await web.join("Ada");
@@ -67,6 +70,14 @@ test("a GM's browser page comes back to the same host, twice", async () => {
   }
   assert.equal(host.asked[0].path, "/api/host-proof");
   assert.equal(host.asked[0].token, null);
+});
+
+test("a GM's browser that is no longer paired is told so", async () => {
+  const web = await seated();
+  Object.assign(host, { run: "two", refuses: "only for the GM's own devices" });
+  assert.deepEqual(await web.rejoin(), { refused: host.refuses });
+  assert.equal(host.joins.length, 1);
+  assert.equal(host.joins[0].gmOnly, true);
 });
 
 test("another computer at the address learns nothing from the return", async () => {

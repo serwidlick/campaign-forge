@@ -2285,11 +2285,16 @@
             sessionStorage.setItem("cf.token", joined.token);
             sessionStorage.setItem("cf.name", who);
             sessionStorage.setItem("cf.seat", JSON.stringify(state.seat));
-            if (state.playerId) {
+          } catch (e) {}
+          keepPlayerId();
+        }
+
+        /** Whose seat this is, for after a reload. */
+        function keepPlayerId() {
+          try {
+            if (state.playerId)
               sessionStorage.setItem("cf.playerId", state.playerId);
-            } else {
-              sessionStorage.removeItem("cf.playerId");
-            }
+            else sessionStorage.removeItem("cf.playerId");
           } catch (e) {}
         }
 
@@ -3151,6 +3156,7 @@
             name: state.name,
             device: device,
             rejoin: true,
+            paired: Boolean(state.playerId),
           });
           const body = await answer.json();
           if (!answer.ok) return { refused: body.error || "the table said no" };
@@ -3284,6 +3290,7 @@
                   playerId !== state.playerId || playerName !== state.name;
                 if (identityChanged) {
                   updateNoteIdentity(playerId, playerName);
+                  keepPlayerId();
                   $("player-name").textContent = playerName
                     ? " · " + playerName
                     : "";

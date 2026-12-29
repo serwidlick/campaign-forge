@@ -165,6 +165,17 @@ async fn answer<T: serde::de::DeserializeOwned>(
     resp.json().await.map_err(unreachable)
 }
 
+/// What a device asks for a seat as.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Seat {
+    New,
+    /// Its seat from before the host was restarted, and whether it was
+    /// paired with a player then.
+    Back {
+        paired: bool,
+    },
+}
+
 /// Asks for a seat, proving `key` by signing the nonce the table hands out.
 pub(super) async fn take_seat(
     http: &reqwest::Client,
@@ -172,7 +183,7 @@ pub(super) async fn take_seat(
     key: &DeviceKey,
     name: &str,
     code: Option<&str>,
-    rejoin: bool,
+    seat: Seat,
 ) -> Result<JoinResponse, NoSeat> {
     let challenge: Challenge = answer(http.get(format!("{base}/api/challenge"))).await?;
     let device = serde_json::json!({
@@ -191,7 +202,8 @@ pub(super) async fn take_seat(
             "name": name,
             "code": code,
             "device": device,
-            "rejoin": rejoin,
+            "rejoin": seat != Seat::New,
+            "paired": seat == Seat::Back { paired: true },
         }),
     ))
     .await?;
@@ -258,7 +270,7 @@ impl Session {
         };
 
         let key = key()?;
-        let joined = take_seat(&http, &base, &key, player_name, code, false)
+        let joined = take_seat(&http, &base, &key, player_name, code, Seat::New)
             .await
             .map_err(NoSeat::why)?;
         let host_key = proven
@@ -295,12 +307,18 @@ impl Session {
     /// Sits down again at a table that was started again, as whoever the
     /// host says this device is now. Nothing about this device is sent
     /// until the host has proved the key it had when this session began.
-    pub async fn rejoin(&self) -> Result<Session, NoSeat> {
+    /// `paired` comes from the page: the GM may have paired this device
+    /// after it sat down, which only the live frames say.
+    pub async fn rejoin(&self, paired: bool) -> Result<Session, NoSeat> {
         let key = DeviceKey::load_or_create().map_err(NoSeat::Refused)?;
-        self.rejoin_with(&key).await
+        self.rejoin_with(&key, paired).await
     }
 
-    pub(super) async fn rejoin_with(&self, key: &DeviceKey) -> Result<Session, NoSeat> {
+    pub(super) async fn rejoin_with(
+        &self,
+        key: &DeviceKey,
+        paired: bool,
+    ) -> Result<Session, NoSeat> {
         let (Some(host), Some(table)) = (&self.host_key, &self.info.table) else {
             return Err(NoSeat::Refused(UNPROVEN.to_owned()));
         };
@@ -314,7 +332,8 @@ impl Session {
         // a seat this app could not use.
         let info: TableInfo = answer(self.http.get(format!("{}/api/table", self.base))).await?;
         require_live_host(&info).map_err(NoSeat::Refused)?;
-        let joined = take_seat(&self.http, &self.base, key, &self.player_name, None, true).await?;
+        let seat = Seat::Back { paired };
+        let joined = take_seat(&self.http, &self.base, key, &self.player_name, None, seat).await?;
         if joined.info.run.as_ref() != Some(&proof.run) || joined.info.table.as_ref() != Some(table)
         {
             // Started yet again in between: the next try sees the new run.

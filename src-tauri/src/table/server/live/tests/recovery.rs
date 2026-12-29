@@ -3,7 +3,7 @@
 use super::*;
 use crate::identity::{DeviceKey, HostKey};
 use crate::table::TableState;
-use crate::table::client::{NoSeat, Session, take_seat};
+use crate::table::client::{NoSeat, Seat, Session, take_seat};
 use crate::table::recognized_as;
 use crate::table::recovery::{FILE_NAME, SavedTable, Start, decline, fresh, read};
 
@@ -184,7 +184,7 @@ impl Night {
             move || Ok(key),
             &self.line.address(),
             name,
-            Some("123456"),
+            Some(&self.table.served.code),
             Vec::new(),
         )
         .await
@@ -193,6 +193,19 @@ impl Night {
 
     /// Pairs a seated device from the host panel, as a GM when asked.
     fn pair(&self, key: &DeviceKey, gm: bool) -> String {
+        self.pair_as(key, None);
+        let campaign = self.table.app.state::<AppState>();
+        if gm {
+            set_gm(&campaign, &key.fingerprint(), true);
+        }
+        players::find_by_device(&players::load(&campaign), &key.fingerprint())
+            .unwrap()
+            .id
+            .clone()
+    }
+
+    /// Pairs a seated device with a player on the list, or as a new one.
+    fn pair_as(&self, key: &DeviceKey, player: Option<&str>) {
         let seat = {
             let seats = self.table.served.players.lock().unwrap();
             seats
@@ -208,16 +221,8 @@ impl Night {
         };
         let state = self.table.app.state::<TableState>();
         state
-            .bind_device(self.table.app.handle(), &seat, None, None)
+            .bind_device(self.table.app.handle(), &seat, player, None)
             .unwrap();
-        let campaign = self.table.app.state::<AppState>();
-        if gm {
-            set_gm(&campaign, &key.fingerprint(), true);
-        }
-        players::find_by_device(&players::load(&campaign), &key.fingerprint())
-            .unwrap()
-            .id
-            .clone()
     }
 
     fn person(&self, key: &DeviceKey) -> String {
@@ -235,7 +240,8 @@ impl Night {
 
     /// Asks for a seat back without the client's own checks.
     async fn ask(&self, key: &DeviceKey, name: &str) -> Result<JoinResponse, NoSeat> {
-        take_seat(&self.table.http, &self.table.origin, key, name, None, true).await
+        let seat = Seat::Back { paired: false };
+        take_seat(&self.table.http, &self.table.origin, key, name, None, seat).await
     }
 
     async fn close(self) {
@@ -273,13 +279,17 @@ async fn until_unknown(session: &Session) {
 /// Asks for the seat back as the app does, trying again when nobody answers.
 /// The first try may go out on a kept connection that the crash has cut.
 async fn come_back(session: &Session, key: &DeviceKey) -> Result<Session, NoSeat> {
+    come_back_as(session, key, false).await
+}
+
+async fn come_back_as(session: &Session, key: &DeviceKey, paired: bool) -> Result<Session, NoSeat> {
     for _ in 0..5 {
-        match session.rejoin_with(key).await {
+        match session.rejoin_with(key, paired).await {
             Err(NoSeat::Unreachable(_)) => {}
             answer => return answer,
         }
     }
-    session.rejoin_with(key).await
+    session.rejoin_with(key, paired).await
 }
 
 fn refused<T>(result: Result<T, NoSeat>) -> String {
@@ -448,6 +458,88 @@ async fn a_removed_device_is_not_let_back_before_or_after_a_restart() {
         night.close().await;
     }
     night.close().await;
+}
+
+/// Forgets every device of the players, or removes the players: what the
+/// panel's **forget** and **Unpair**, and its **Remove**, save.
+fn unpair(state: &AppState, remove: bool) {
+    let mut registry = players::load(state);
+    if remove {
+        registry.clear();
+    }
+    for player in &mut registry {
+        player.devices.clear();
+    }
+    players::save(state, &registry).unwrap();
+}
+
+#[tokio::test]
+async fn a_device_whose_pairing_is_gone_is_joined_by_hand_and_paired_again() {
+    let mira = DeviceKey::temporary();
+    for remove in [false, true] {
+        for broadcast in [false, true] {
+            // Before the crash or after it, resumed or hosted afresh.
+            for (before, resume) in [(true, true), (false, true), (false, false)] {
+                let case = format!("{remove} {broadcast} {before} {resume}");
+                let night = Night::begin().await;
+                let session = night.sit(&mira, "Mira").await;
+                let id = night.pair(&mira, false);
+                if before {
+                    unpair(&night.table.app.state::<AppState>(), remove);
+                }
+                let night = night
+                    .restart(resume, |state| {
+                        if !before {
+                            unpair(state, remove)
+                        }
+                    })
+                    .await;
+                night.table.served.easy.set(broadcast);
+                let answer = come_back_as(&session, &mira, true).await;
+                assert_eq!(refused(answer), UNPAIRED, "{case}");
+                assert!(night.table.served.players.lock().unwrap().is_empty());
+
+                // By hand. A player who is still on the list keeps the name
+                // to themselves until the GM pairs the device with them.
+                let name = if remove { "Mira" } else { "Nell" };
+                let session = night.sit(&mira, name).await;
+                assert_eq!(session.player_id, None, "{case}");
+                if !remove {
+                    night.pair_as(&mira, Some(&id));
+                } else {
+                    night.pair(&mira, false);
+                }
+                let night = night.restart(true, |_| {}).await;
+                let back = come_back_as(&session, &mira, true).await.unwrap();
+                assert_eq!(back.player_name, "Mira", "{case}");
+                assert_eq!(back.player_id.as_ref() == Some(&id), !remove, "{case}");
+                night.close().await;
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_older_app_whose_pairing_is_gone_meets_the_usual_rules() {
+    let mira = DeviceKey::temporary();
+    for (remove, broadcast, answer) in [
+        (false, false, Some("enter the join code")),
+        (true, false, Some("enter the join code")),
+        (false, true, Some("a paired player's name")),
+        (true, true, None),
+    ] {
+        let night = Night::begin().await;
+        let session = night.sit(&mira, "Mira").await;
+        night.pair(&mira, false);
+        let night = night.restart(true, |state| unpair(state, remove)).await;
+        night.table.served.easy.set(broadcast);
+        let back = come_back(&session, &mira).await;
+        match answer {
+            Some(why) => assert!(refused(back).contains(why)),
+            None => assert_eq!(back.unwrap().player_id, None),
+        }
+        night.close().await;
+    }
 }
 
 #[tokio::test]

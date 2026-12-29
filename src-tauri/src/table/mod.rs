@@ -1143,9 +1143,9 @@ pub struct Rejoined {
 /// Sits down again at the joined table after its host was restarted. Fails
 /// only when the host cannot be reached, which is worth trying again.
 #[tauri::command]
-pub async fn table_rejoin(table: State<'_, TableState>) -> CommandResult<Rejoined> {
+pub async fn table_rejoin(table: State<'_, TableState>, paired: bool) -> CommandResult<Rejoined> {
     let old = session(&table)?;
-    let back = match old.rejoin().await {
+    let back = match old.rejoin(paired).await {
         Ok(back) => back,
         Err(client::NoSeat::Refused(why)) => {
             return Ok(Rejoined {

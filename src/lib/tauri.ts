@@ -1096,9 +1096,10 @@ export const table = {
     return ipc<TableInfo>("table_host_info");
   },
   /** Asks a restarted host for this seat back, once it has proved it is the
-   *  same one. Throws only when it cannot be reached. */
-  rejoin() {
-    return ipc<Rejoined<TableSession>>("table_rejoin");
+   *  same one. `paired`: this device was paired with a player until now.
+   *  Throws only when it cannot be reached. */
+  rejoin(paired: boolean) {
+    return ipc<Rejoined<TableSession>>("table_rejoin", { paired });
   },
   /** GM: pair a connected device with an existing player (id) or a new one (name). */
   bindDevice(token: string, playerId: string | null, name: string | null) {

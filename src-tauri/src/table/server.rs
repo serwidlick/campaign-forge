@@ -568,6 +568,10 @@ pub struct JoinRequest {
     /// again. The device key is the whole claim: see `Recovery`.
     #[serde(default)]
     pub rejoin: bool,
+    /// With `rejoin`: the device was paired with a player when it lost its
+    /// seat, so it is not to come back as a guest. Older clients leave it out.
+    #[serde(default)]
+    pub paired: bool,
     /// The GM page asking: only a device already paired with a GM may sit
     /// down, and the code buys nothing.
     #[serde(default)]
@@ -576,6 +580,11 @@ pub struct JoinRequest {
 
 /// Why a device the GM took off the table is not let back by itself.
 pub const SENT_AWAY: &str = "the GM took this device off the table, so it has to be joined by hand";
+
+/// Why a device that was paired when it lost its seat, and no longer is, is
+/// not let back by itself.
+pub const UNPAIRED: &str =
+    "the GM removed this device from its player, so it has to be joined by hand";
 
 /// Why the GM page turns a device away.
 pub const NOT_A_GM_DEVICE: &str = "This page is only for the GM's own devices. Open the table's main page in this browser, sit down with the code, then have the GM pair it and press Make GM.";
@@ -1912,6 +1921,10 @@ async fn join<R: tauri::Runtime>(
         Some(d) if req.rejoin => {
             if s.recovery.is_removed(&d.fingerprint) {
                 return Err(ApiError(StatusCode::FORBIDDEN, SENT_AWAY.to_owned()));
+            }
+            // A broadcast table would otherwise seat it as a guest.
+            if req.paired && known.is_none() {
+                return Err(ApiError(StatusCode::FORBIDDEN, UNPAIRED.to_owned()));
             }
             s.recovery
                 .returning(&d.fingerprint)

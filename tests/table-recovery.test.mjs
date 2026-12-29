@@ -53,8 +53,9 @@ async function sit(t, session = seated("one")) {
   table.leave = async () => void calls.left++;
   table.join = async () => session;
   table.hostInfo = async () => info("two");
-  table.rejoin = async () => {
+  table.rejoin = async (paired) => {
     calls.rejoin++;
+    calls.paired = paired;
     return { session: seated("two") };
   };
   await store.getState().join(session.address, session.playerName, "123456");
@@ -107,6 +108,22 @@ test("the same person comes back to the same page with their drafts", async (t) 
   assert.ok(save.queued());
   assert.equal(await save.flush(), true);
   assert.deepEqual(sent, ["half a note"]);
+});
+
+test("the host is told whether the device was paired when it lost its seat", async (t) => {
+  const guest = seated("one", { playerId: null });
+  for (const [session, change, paired] of [
+    [seated("one"), {}, true],
+    [guest, {}, false],
+    // Paired by the GM since they sat down.
+    [guest, { playerId: "mira" }, true],
+  ]) {
+    const host = await sit(t, session);
+    await host.send(frame(change));
+    await host.lose();
+    assert.equal(host.calls.rejoin, 1);
+    assert.equal(host.calls.paired, paired);
+  }
 });
 
 test("somebody else, or another role, starts afresh without the drafts", async (t) => {

@@ -417,7 +417,7 @@ export const useTableStore = create<TableState>((set, get) => {
     const back = await returnToTable({
       seat: before?.info,
       host: () => table.hostInfo(),
-      rejoin: () => table.rejoin(),
+      rejoin: () => table.rejoin(Boolean(before?.playerId)),
       current: () => generation === loopGeneration,
     });
     if (back.outcome === "leave") {
