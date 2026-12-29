@@ -4,6 +4,9 @@ import { useEffect } from "react";
 
 /** A keyboard takes at least this much of the screen. */
 const KEYBOARD_PX = 150;
+/** Less than this above it, and a screen's header and what is being typed
+ *  don't fit together: a phone held sideways. */
+const LOW_PX = 240;
 
 /** Keys that move the focus. Typing and Back don't. */
 const MOVES = /^(Tab|Arrow(Up|Down|Left|Right))$/;
@@ -21,11 +24,16 @@ export function usePhoneLook() {
     const viewport = window.visualViewport;
     let width = 0;
     let tallest = 0;
+    let last = 0;
+    let upright = false;
     const measure = () => {
       if (!viewport || viewport.scale > 1.01) return;
       if (window.innerWidth !== width) {
+        // Turned with the keyboard open: what was its width is its height.
+        const portrait = screen.width < screen.height;
+        tallest = portrait === upright ? 0 : width;
+        upright = portrait;
         width = window.innerWidth;
-        tallest = 0;
       }
       const { height, offsetTop } = viewport;
       tallest = Math.max(tallest, height);
@@ -33,8 +41,15 @@ export function usePhoneLook() {
       root.style.setProperty("--phone-height", `${height}px`);
       root.style.setProperty("--phone-shift", `${offsetTop}px`);
       root.style.setProperty("--phone-keyboard", `${covered}px`);
-      if (tallest - height > KEYBOARD_PX) root.dataset.keyboard = "";
-      else delete root.dataset.keyboard;
+      const keyboard = tallest - height > KEYBOARD_PX;
+      root.toggleAttribute("data-keyboard", keyboard);
+      root.toggleAttribute("data-low", keyboard && height < LOW_PX);
+      if (height === last) return;
+      last = height;
+      // The browser stops at the caret, with half of the field cut off.
+      const field = document.activeElement;
+      if (field?.matches("[data-low] input"))
+        field.scrollIntoView({ block: "nearest" });
     };
     const onKey = ({ key }: KeyboardEvent) => {
       if (MOVES.test(key)) root.dataset.keys = "";
@@ -52,6 +67,7 @@ export function usePhoneLook() {
       viewport?.removeEventListener("scroll", measure);
       delete root.dataset.phone;
       delete root.dataset.keyboard;
+      delete root.dataset.low;
       delete root.dataset.keys;
       for (const name of ["height", "shift", "keyboard"])
         root.style.removeProperty(`--phone-${name}`);

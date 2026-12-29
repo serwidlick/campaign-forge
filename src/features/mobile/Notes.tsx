@@ -65,7 +65,7 @@ export function Notes() {
         <button
           type="button"
           onClick={() => setWriting(true)}
-          className="absolute right-4 bottom-[calc(var(--phone-nav)+20px)] flex h-[60px] items-center gap-2.5 rounded-[20px] bg-ember-500 pr-6 pl-5 font-bold text-ink-950 shadow-[0_8px_24px_rgba(0,0,0,0.4)]"
+          className="phone-spare absolute right-4 bottom-[calc(var(--phone-nav)+20px)] flex h-[60px] items-center gap-2.5 rounded-[20px] bg-ember-500 pr-6 pl-5 font-bold text-ink-950 shadow-[0_8px_24px_rgba(0,0,0,0.4)]"
         >
           <Plus size={24} aria-hidden /> New note
         </button>

@@ -549,7 +549,8 @@ export function MobileTable() {
   );
 }
 
-/** One screen of the pile. What is covered stays as it was, out of reach. */
+/** One screen of the pile. What is covered stays as it was, out of reach, and
+ *  clipped: what sticks out of it would let the page slide for the keyboard. */
 function Layer({
   covered,
   blocked,
@@ -573,7 +574,7 @@ function Layer({
       ref={ref}
       tabIndex={-1}
       inert={covered || blocked}
-      className={`absolute inset-0 flex flex-col bg-ink-950 ${covered ? "invisible" : ""}`}
+      className={`absolute inset-0 flex flex-col bg-ink-950 ${covered ? "invisible overflow-clip" : ""}`}
     >
       {children}
     </div>

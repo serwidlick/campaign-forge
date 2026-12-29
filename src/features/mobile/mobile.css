@@ -146,6 +146,133 @@ html[data-keyboard] .phone-submit {
   padding-bottom: 12px;
 }
 
+/* Sideways the keyboard leaves some hundred pixels, status bar included. The
+   line being typed has them, with the buttons it needs beside it. */
+html[data-low] .phone {
+  --phone-top: env(safe-area-inset-top);
+  --phone-bottom: 0px;
+}
+
+html[data-low] .phone-spare {
+  display: none;
+}
+
+/* Room for what floats above the tabs can be more than there is. */
+html[data-low] .phone-body main {
+  padding-block: 0 4px;
+}
+
+/* Under a line along the top a chat may have less than a pixel of messages:
+   the end of the last one is not to show in it. */
+html[data-low] .phone-notice ~ .phone-body main {
+  padding-bottom: 2px;
+}
+
+/* A line along the top has the room of the header. */
+html[data-low] .phone-notice {
+  max-height: calc(env(safe-area-inset-top) + 50px);
+  overflow-y: auto;
+}
+
+html[data-low] .phone-notice ~ .phone-body {
+  --phone-top: 0px;
+}
+
+html[data-low]
+  .phone-notice
+  ~ .phone-body
+  > :not(:has(> .phone-composer, > .phone-search))
+  > header {
+  display: none;
+}
+
+html[data-low] .phone-body > :has(> .phone-composer, > .phone-search) {
+  display: grid;
+  padding-top: var(--phone-top);
+}
+
+html[data-low] .phone-body > :has(> .phone-composer) {
+  grid-template:
+    "words words" minmax(0, 1fr)
+    "header line" auto / auto minmax(0, 1fr);
+}
+
+html[data-low] .phone-body > :has(> .phone-search) {
+  grid-template:
+    "line header" auto
+    "words words" minmax(0, 1fr) / minmax(0, 1fr) auto;
+}
+
+html[data-low] :is(.phone-composer, .phone-search) {
+  grid-area: line;
+  padding-block: 2px;
+}
+
+html[data-low] :has(> .phone-composer, > .phone-search) > header {
+  grid-area: header;
+  padding-block: 2px;
+}
+
+html[data-low] :has(> .phone-composer) > header {
+  align-items: end;
+  padding-right: 0;
+  background: var(--color-ink-900);
+}
+
+html[data-low] :has(> .phone-search) > header > :first-child {
+  display: none;
+}
+
+html[data-low] :has(> .phone-composer, > .phone-search) > main {
+  grid-area: words;
+}
+
+/* Two lines of a long message, or one under a line along the top. */
+html[data-low] .phone-composer textarea {
+  max-height: 78px;
+}
+
+html[data-low] .phone-notice ~ .phone-body .phone-composer textarea {
+  max-height: 52px;
+}
+
+/* A form's button goes from below its fields to beside them. */
+html[data-low] .phone-sheet {
+  max-height: calc(var(--phone-height, 100dvh) - env(safe-area-inset-top));
+}
+
+html[data-low] .phone-sheet form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 12px;
+}
+
+html[data-low] .phone-sheet form > * {
+  grid-column: 1;
+}
+
+html[data-low] .phone-sheet form > :last-child {
+  position: sticky;
+  bottom: 12px;
+  grid-row: 1 / span 9;
+  grid-column: 2;
+  align-self: end;
+  margin: 0;
+  padding-block: 0;
+}
+
+/* Both marks, to win from what a sheet does upright. */
+html[data-keyboard][data-low] .phone-sheet:has(form) {
+  padding-bottom: 12px;
+  scroll-padding-block: 30px 4px;
+}
+
+html[data-low] .cfs-dialog:not([data-panel="paused"]) {
+  max-height: calc(var(--phone-height, 100dvh) - env(safe-area-inset-top));
+  padding-block: 16px 12px;
+  scroll-padding-block: 4px;
+}
+
 @media (max-height: 560px) {
   .phone-spotlight {
     display: none;
