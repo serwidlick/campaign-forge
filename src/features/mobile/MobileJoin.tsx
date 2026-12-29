@@ -230,11 +230,16 @@ function JoinSheet({
   const join = useTableStore((s) => s.join);
   const joining = useTableStore((s) => s.joining);
   const error = useTableStore((s) => s.error);
-  const [address, setAddress] = useState("");
+  // Sent back here without leaving: the table may not be in the list.
+  const [address, setAddress] = useState(
+    () => useTableStore.getState().lostSeat?.address ?? "",
+  );
   const [name, setName] = useState(rememberedName);
   const [code, setCode] = useState("");
   // What the player still has to give, as the sheet opens.
-  const [first] = useState(() => (!room ? "address" : name ? "code" : "name"));
+  const [first] = useState(() =>
+    !room && !address ? "address" : name ? "code" : "name",
+  );
   const [device, setDevice] = useState<DeviceIdentity | null>(null);
   useEffect(() => {
     deviceIdentity()

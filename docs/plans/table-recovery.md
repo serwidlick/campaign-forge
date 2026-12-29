@@ -1,10 +1,12 @@
 # Recover a table after a host restart
 
-**Proposed · 27 December 2026 · First of three [local table reliability](README.md#local-table-reliability) plans**
+**Implemented, not yet checked by hand on real devices · 27 December 2026 · First of three [local table reliability](README.md#local-table-reliability) plans**
 
 Ninety minutes into a session the GM's laptop crashes. They reopen the campaign, see **Your table closed unexpectedly at 20:14** and press **Resume table**. Every phone still showing "trying to reconnect" sits back down by itself, under the same name, with the same half-written note. Nobody reads out a code.
 
-## What happens today
+> **Status.** All four steps are built and covered by Rust, loopback, store and browser tests. The by-hand check at the end of [Tests](#tests) has not been done, so there are no measured return times yet. The section below describes the app before this plan.
+
+## What happened before
 
 - [`table_start_hosting`](../../src-tauri/src/table/mod.rs) makes a new code and the [server](../../src-tauri/src/table/server.rs) starts with no seats. Every old seat token gets a 401.
 - The [table store](../../src/stores/table-store.ts) and the [phone page](../../src-tauri/web/player.html) treat that 401 as final: "Your table session has ended." The player returns to the join form.
@@ -53,7 +55,7 @@ Write `table-session.json` in the app's data directory, not in the campaign fold
 
 It holds no seat tokens, messages, campaign text or safety state. Paired devices are left out because `campaign.json` already lists them.
 
-Replace the file atomically when a guest joins or leaves, somebody is removed or the listing switch changes. Coalesce changes within a second, except a removal, which is written before the command returns. Delete it on **Stop hosting**, on a normal quit and when the GM declines to resume. Ignore it after 12 hours, for another campaign, or if it cannot be read. A failure to write it must never stop hosting: show "This table can't be resumed after a crash" in the panel.
+Replace the file atomically when a guest joins or leaves, somebody is removed or the listing switch changes. Coalesce changes within a second, except a removal, which is written before the command returns. Delete it on **Stop hosting**, on a normal quit and when the GM declines to resume. Whenever it goes, move the removed devices to `table-removed.json` until that campaign is hosted again or 12 hours have passed. Ignore the file after 12 hours, for another campaign, or if it cannot be read. A failure to write it must never stop hosting: show "This table can't be resumed after a crash" in the panel.
 
 Update "Something else" in the [troubleshooting guide](../troubleshooting.md#something-else), which lists everything the app writes outside the campaign folder.
 
@@ -78,7 +80,9 @@ On a 401, fetch `/api/table` before giving up.
 
 Do not reuse `attach` or `detach` for this. They clear the page list, chat, theories and the GM screen. Add a `reseat` step that swaps the Rust session underneath and keeps the open page and its drafts. The first frame on every socket is already a full snapshot. If the person or role differs after rejoining, fall back to the full `attach`.
 
-On the phone page, put the same decision in a small module under `src/lib/` that the host serves, so both clients share one tested function. The page is on the host's own address, so it relies on that rather than checking the host key.
+On the phone page, put the same decision in a small module under `src/lib/` that the host serves, so both clients share one tested function. The page checks the host's proof too: after a [network change](network-changes.md), another computer may answer at the address it was opened at.
+
+Where the credential store cannot be used, the host key lasts only for one run and nobody can come back by themselves. The key is not written anywhere less protected. The session file keeps the `table` ID, so the resume card can say when players have to join again by hand, and the panel says so while hosting.
 
 An older host sends no `run`. Clients then behave as they do now. An older client ignores the new fields and shows its join form.
 
@@ -96,6 +100,6 @@ An older host sends no `run`. Clients then behave as they do now. An older clien
 - **Frontend:** a sheet edit and a note in progress survive `reseat`. A changed identity does not inherit them. A same-`run` 401 never triggers a rejoin.
 - **By hand:** end the app from Task Manager with the Android phone, a phone browser and a second computer seated. Time how long each takes to return after **Resume table**.
 
-## Decision for the GM
+## Decided: a crash keeps the join code
 
-**Should a crash keep the old join code?** This plan says yes, so latecomers can use the code already on the whiteboard. A fresh start still makes a new one.
+**A resumed table keeps its old join code** (decided 28 December 2026), so latecomers can use the code already on the whiteboard. A fresh start still makes a new one.

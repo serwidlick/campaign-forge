@@ -28,7 +28,7 @@ Players [answer on their own device](playing-at-the-table.md#rolls-the-gm-asks-f
 
 Each answer waits beside its row, marked **rolled in the app** or **typed**. Nothing changes until you press **Use rolls and sort**. If you typed a value after asking, yours stays and the roll is shown beside it. **Use** takes that one roll instead, and **Ask again** throws it away and sends a new card.
 
-Once the fight is running, late answers go in one at a time with **Use**, and the order stays until you sort it. **Close** stops asking and forgets the rolls you haven't used. If hosting stops, unused rolls are lost and you need to ask again.
+Once the fight is running, late answers go in one at a time with **Use**, and the order stays until you sort it. **Close** stops asking and forgets the rolls you haven't used. If hosting stops or the app crashes, unused rolls are lost and you need to ask again, also after **Resume table**.
 
 Click a combatant's name to open its sheet or stat block, Ctrl+click to open it beside the encounter.
 

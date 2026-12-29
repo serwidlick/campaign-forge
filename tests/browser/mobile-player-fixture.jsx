@@ -24,10 +24,30 @@ window.frame = (change) => {
   else queue.push(frame);
 };
 window.drop = () => waiting.shift().reject(Error("offline"));
+// The host answers again without knowing this seat. `window.host` is what it
+// says about itself then, and `window.rejoin` what it says to this phone.
+window.lose = () => waiting.shift().reject("TABLE_UNAUTHORIZED");
+window.host = { run: "two", table: "ashen" };
+table.hostInfo = async () => window.host;
+table.rejoin = async () => {
+  const { session } = useTableStore.getState();
+  const answer = window.rejoin ?? {};
+  if (answer.refused) return answer;
+  setTimeout(() => window.back(), 0);
+  return {
+    session: {
+      ...session,
+      ...answer,
+      info: { ...session.info, ...window.host },
+    },
+  };
+};
 let seq = 0;
 window.show = (id) => window.frame({ spotlight: id, spotlightSeq: ++seq });
 
 const info = {
+  run: "one",
+  table: "ashen",
   name: "The Ashen Reach",
   version: 1,
   system: "D&D 5e",
@@ -173,6 +193,7 @@ const bodies = {
   n2: "Not the tide. Somebody has to be down there.",
 };
 table.fetchElement = async (id) => {
+  if (window.failure) throw Error(window.failure);
   const element = elements.find((e) => e.id === id);
   return element
     ? { slug: id, body: bodies[id] ?? "", ...structuredClone(element) }
@@ -251,6 +272,7 @@ function patched(sheet, { changes }) {
   return out;
 }
 const saveNote = (id, input) => {
+  if (window.failure) throw Error(window.failure);
   const { body, ...rest } = input;
   // The host ends every file with a newline (storage/frontmatter.rs).
   if (body !== undefined)

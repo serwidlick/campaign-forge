@@ -1194,8 +1194,25 @@ export interface HostStatus {
   safety?: HostSafety;
   /** The open roll requests. Absent from hosts older than them. */
   rolls?: RollRequest[];
+  /** Whether the table could be resumed after a crash. Absent from hosts
+   *  older than resuming. */
+  resumable?: boolean;
+  /** False when players would have to join again by hand after that, because
+   *  this computer has nowhere safe to keep the key they know it by. */
+  playersReturn?: boolean;
+  /** Resumed on another port than before, so browsers need the new address. */
+  portChanged?: boolean;
   /** Whether the hosting computer is kept from sleeping. */
   awake?: { state: "on" | "off" | "unavailable"; onBattery: boolean };
+}
+
+/** A table that went down while hosting (`src-tauri/src/table/recovery.rs`). */
+export interface GoneTable {
+  startedAt: string;
+  /** When it was last known to be running. */
+  lastSeen: string;
+  /** False when players' devices will not recognise it once resumed. */
+  playersReturn?: boolean;
 }
 
 export interface FoundTable {
@@ -1230,6 +1247,10 @@ export interface TableInfo {
   players: PlayerName[];
   /** Broadcast: a new device may sit down without the code. */
   open?: boolean;
+  /** New each time hosting starts. Missing on older hosts. */
+  run?: string | null;
+  /** The same for as long as this host serves this campaign. */
+  table?: string | null;
 }
 
 export interface PlayerName {
