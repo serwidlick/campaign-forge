@@ -1007,9 +1007,10 @@ export const stash = {
 
 export const table = {
   /** Starts hosting; `broadcast` lists the table on the network from the
-   *  start (on unless said otherwise). */
-  startHosting(broadcast = true) {
-    return ipc<HostStatus>("table_start_hosting", { broadcast });
+   *  start (on unless said otherwise), and `keepAwake` keeps this computer
+   *  from sleeping meanwhile. */
+  startHosting(broadcast = true, keepAwake = true) {
+    return ipc<HostStatus>("table_start_hosting", { broadcast, keepAwake });
   },
   stopHosting() {
     return ipc<void>("table_stop_hosting");
@@ -1175,6 +1176,10 @@ export const table = {
    *  Never sent over the table, so a GM's device cannot do it. */
   setBroadcast(on: boolean) {
     return ipc<HostStatus>("table_set_broadcast", { on });
+  },
+  /** The hosting machine only: whether it may go to sleep by itself. */
+  setKeepAwake(on: boolean) {
+    return ipc<HostStatus>("table_set_keep_awake", { on });
   },
   /** Hosting: whether players may message each other. */
   setMessageRules(playersMayMessage: boolean) {

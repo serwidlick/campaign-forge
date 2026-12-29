@@ -1,4 +1,5 @@
 use super::*;
+mod awake;
 mod captures;
 mod chat_plugin;
 mod clocks;
@@ -637,6 +638,7 @@ impl Table {
             announce_error: None,
             broadcast: false,
             easy: self.served.easy.clone(),
+            awake: crate::awake::KeepAwake::new(false),
         };
         *self
             .app

@@ -28,6 +28,7 @@ async function app(viewport, platform) {
       onmessage: null,
       postMessage: (mode) => window.modes.push(mode),
     };
+    window.campaignForgeAwake = { postMessage() {} };
     // MainActivity.kt: Back is ours between "lobby" and "exit".
     window.goBack = () => {
       if (window.modes.at(-1) !== "lobby") return "left the app";
@@ -70,6 +71,29 @@ try {
   await atHome(phone);
   await phone.waitForFunction(() => window.modes.at(-1) === "exit");
   assert.equal(await back(phone), "left the app");
+
+  // So does the gear menu, on Home and over a page.
+  const gear = phone.getByRole("button", { name: "Settings for this device" });
+  const setting = phone.getByRole("switch", { name: /Keep the screen on/ });
+  await gear.click();
+  await setting.waitFor();
+  assert.equal(await back(phone), "handled");
+  await setting.waitFor({ state: "detached" });
+  await phone
+    .getByRole("navigation")
+    .getByRole("button", { name: /Known/ })
+    .click();
+  await listed.click();
+  await body(phone).waitFor();
+  await gear.click();
+  await setting.waitFor();
+  assert.equal(await back(phone), "handled");
+  await setting.waitFor({ state: "detached" });
+  assert.ok(await body(phone).isVisible(), "the page is still open");
+  await back(phone);
+  await listed.waitFor();
+  await back(phone);
+  await atHome(phone);
 
   // The games lie over a page: they go first, and the page is still there.
   await phone

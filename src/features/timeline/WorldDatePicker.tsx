@@ -1,4 +1,5 @@
 import { X } from "lucide-react";
+import { useState } from "react";
 
 import {
   daysInMonth,
@@ -21,14 +22,25 @@ export function WorldDatePicker({
   onChange,
   clearable = true,
   label,
+  blankBase,
+  onYearCommit,
 }: {
   calendar: Calendar;
   value: WorldDate | null;
   onChange: (next: WorldDate | null) => void;
   clearable?: boolean;
   label?: string;
+  /** What the first choice in an empty picker is added to. */
+  blankBase?: WorldDate;
+  /**
+   * Keeps the typed year here until the field is left or Enter is pressed,
+   * then hands it over as typed. Without it, every keystroke is a change.
+   */
+  onYearCommit?: (text: string, unreadable: boolean) => void;
 }) {
+  const [draft, setDraft] = useState<string | null>(null);
   const current: WorldDate = value ??
+    blankBase ??
     calendar.today ?? { year: 1, month: 1, day: 1 };
   const maxDay = daysInMonth(calendar, current.month);
   const era = eraFor(calendar, current.year);
@@ -37,6 +49,12 @@ export function WorldDatePicker({
     const next = { ...current, ...patch };
     next.day = Math.min(next.day, daysInMonth(calendar, next.month));
     onChange(next);
+  }
+
+  function commitYear(input: HTMLInputElement) {
+    if (draft === null) return;
+    setDraft(null);
+    onYearCommit?.(input.value, input.validity.badInput);
   }
 
   return (
@@ -71,11 +89,17 @@ export function WorldDatePicker({
         </select>
         <input
           type="number"
-          value={value ? current.year : ""}
+          value={draft ?? (value ? current.year : "")}
           placeholder="Year"
           onChange={(e) => {
+            if (onYearCommit) return setDraft(e.target.value);
             const year = Number(e.target.value);
             if (Number.isInteger(year)) update({ year });
+          }}
+          onBlur={(e) => commitYear(e.currentTarget)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") commitYear(e.currentTarget);
+            if (e.key === "Escape") setDraft(null);
           }}
           className={`${FIELD} w-24`}
           aria-label="Year"

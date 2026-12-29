@@ -1,3 +1,4 @@
+mod awake;
 mod commands;
 mod identity;
 #[cfg(desktop)]
@@ -168,6 +169,7 @@ pub fn run() {
             table::table_spotlight,
             table::table_remove_person,
             table::table_set_broadcast,
+            table::table_set_keep_awake,
             table::table_discover,
             table::table_discover_stop,
             table::table_screen_request,

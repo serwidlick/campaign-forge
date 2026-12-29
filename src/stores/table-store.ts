@@ -50,6 +50,9 @@ interface TableState {
   hostBusy: boolean;
   remindBeforeHosting: boolean;
   setBackupReminder: (enabled: boolean) => void;
+  /** This computer's own choice: stay awake while it hosts. */
+  keepAwake: boolean;
+  setKeepAwake: (on: boolean) => Promise<void>;
 
   // ---- Player side ----
   found: FoundTable[];
@@ -172,6 +175,16 @@ function loadBackupReminder() {
     return localStorage.getItem(REMINDER_KEY) === "1";
   } catch {
     return false;
+  }
+}
+
+const AWAKE_KEY = "cf.keepAwakeWhileHosting";
+
+function loadKeepAwake() {
+  try {
+    return localStorage.getItem(AWAKE_KEY) !== "0";
+  } catch {
+    return true;
   }
 }
 
@@ -541,6 +554,21 @@ export const useTableStore = create<TableState>((set, get) => {
         // Keep the preference for this session if local storage is unavailable.
       }
     },
+    keepAwake: loadKeepAwake(),
+    async setKeepAwake(on) {
+      set({ keepAwake: on });
+      try {
+        localStorage.setItem(AWAKE_KEY, on ? "1" : "0");
+      } catch {
+        // Keep the choice for this session if local storage is unavailable.
+      }
+      if (!get().hosting || get().session) return;
+      try {
+        set({ hosting: await table.setKeepAwake(on) });
+      } catch (err) {
+        set({ error: errorMessage(err) });
+      }
+    },
     found: [],
     pickedRoom: null,
     session: null,
@@ -581,7 +609,7 @@ export const useTableStore = create<TableState>((set, get) => {
       set({ hostBusy: true, error: null });
       try {
         if (backup === "save" && !(await backUp())) return;
-        const hosting = await table.startHosting(broadcast);
+        const hosting = await table.startHosting(broadcast, get().keepAwake);
         set({ hosting, hostRolls: hosting.rolls ?? null });
         setHostSafety(hosting.safety ?? null);
       } catch (err) {

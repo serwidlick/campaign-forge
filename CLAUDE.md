@@ -26,7 +26,7 @@ A local-first desktop campaign manager for tabletop game masters (world bible, m
 - **Link by ID, never by title.** Every element has a stable `id` in its frontmatter. Renames must not break links.
 - **Markdown must round-trip.** If the editor cannot represent something, preserve it rather than drop it.
 - **A TV gets changes, not new pictures.** Whatever changes in a running scene goes through `Session::update_picture` (`src-tauri/src/table/server/screen/pieces.rs`). A new kind of layer follows the steps in `docs/architecture.md`, "Changing a picture that a TV shows".
-- **No network calls** except the opt-in AI agent (user's own API key) and the LAN table (`src-tauri/src/table/`: the GM hosts an HTTP API for players on the same network; what it serves is decided only by `table/share.rs`).
+- **No new network calls.** The app contacts only: the opt-in AI agent (Anthropic, user's own API key); the LAN table (`src-tauri/src/table/`: the GM hosts an HTTP API for players on the same network; what it serves is decided only by `table/share.rs`); the desktop update check and download (GitHub Releases, `plugins.updater` in `tauri.conf.json`); the YouTube importer, when the GM uses it (`storage/scenes/clips/youtube.rs`); and an image address the GM drags onto a map (`import_map_image_from_url`).
 
 ## Conventional Commits
 

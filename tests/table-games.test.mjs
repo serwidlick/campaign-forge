@@ -3,7 +3,9 @@ import { test } from "node:test";
 
 import { TableGames } from "../src/lib/games/controller.js";
 import {
+  holdsSeat,
   invitable,
+  isOut,
   nameOf,
   outcomeText,
   playerCount,
@@ -184,6 +186,59 @@ test("what a person may do with a room", () => {
     "a watcher may not",
   );
   assert.equal(roomActions(over, NOUGHTS, BO).leave, false);
+});
+
+test("a game with no turn says whom it waits for", () => {
+  // Battleships while both sides set up: no turn, Bo is ready, Me is not.
+  const setup = room({
+    game: "battleships",
+    seats: [ME, BO],
+    phase: "playing",
+    awaits: [0],
+  });
+  assert.equal(yourTurn(setup, ME), true);
+  assert.equal(yourTurn(setup, BO), false);
+  assert.equal(yourTurn(setup, CY), false, "watching");
+  assert.equal(roomStatus(setup, null, ROSTER, ME), "Waiting for you");
+  assert.equal(roomStatus(setup, null, ROSTER, BO), "Waiting for Me");
+  const both = { ...setup, awaits: [0, 1] };
+  assert.equal(roomStatus(both, null, ROSTER, CY), "Waiting for Me and Bo");
+  assert.equal(
+    roomStatus({ ...setup, awaits: [] }, null, ROSTER, ME),
+    "Playing",
+  );
+  // The badge on the Games button counts it.
+  const games = new TableGames({ send: () => true });
+  games.receive(frame([setup]));
+  assert.equal(games.attention.turns, 1);
+  games.receive(frame([{ ...setup, awaits: [1] }]));
+  assert.equal(games.attention.turns, 0);
+});
+
+test("a seat out of a game that goes on is free to play elsewhere", () => {
+  const liars = room({
+    game: "liars",
+    seats: [ME, BO, CY],
+    phase: "playing",
+    turn: 1,
+    out: [0],
+  });
+  assert.equal(isOut(liars, ME), true);
+  assert.equal(isOut(liars, BO), false);
+  assert.equal(isOut(liars, "player:nobody"), false);
+  assert.equal(holdsSeat(liars, ME), false);
+  assert.equal(holdsSeat(liars, BO), true);
+  // Nothing to give up, and the game is not theirs to end.
+  assert.equal(roomActions(liars, null, ME).leave, false);
+  assert.equal(roomActions(liars, null, BO).leave, true);
+  // Once it is over nobody is out any more.
+  assert.equal(isOut({ ...liars, phase: "over" }, ME), false);
+  // The controller no longer counts it as their game, so New game works.
+  const games = new TableGames({ send: () => true });
+  games.receive(frame([liars]));
+  assert.equal(games.view().mine, null);
+  games.receive(frame([{ ...liars, out: [] }]));
+  assert.equal(games.view().mine.id, "r1");
 });
 
 test("the lobby lists your games first, then waiting, playing, over", () => {

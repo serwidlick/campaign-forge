@@ -1,0 +1,14 @@
+# Workflow actions are pinned to commit SHAs, so nothing moves under a
+# release. Dependabot proposes the new SHA and version comment instead.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: development
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]

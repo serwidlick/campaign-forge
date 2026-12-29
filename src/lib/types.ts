@@ -1194,6 +1194,8 @@ export interface HostStatus {
   safety?: HostSafety;
   /** The open roll requests. Absent from hosts older than them. */
   rolls?: RollRequest[];
+  /** Whether the hosting computer is kept from sleeping. */
+  awake?: { state: "on" | "off" | "unavailable"; onBattery: boolean };
 }
 
 export interface FoundTable {
@@ -1535,6 +1537,11 @@ export interface GameRoom {
   /** Whose move, by seat, while playing. */
   turn?: number;
   outcome?: GameOutcome;
+  /** Seats the game waits for while nobody has the turn (not yet ready
+   *  in Battleships). */
+  awaits?: number[];
+  /** Seats out of a game still under way (no dice left in Liar's Dice). */
+  out?: number[];
   /** The board, once started; its shape is the game's own. */
   state?: unknown;
   /** Sockets looking at this room right now. */
