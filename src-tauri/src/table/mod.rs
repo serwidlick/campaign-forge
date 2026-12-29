@@ -810,10 +810,7 @@ pub fn table_game_rules(
     let state = app.state::<AppState>();
     if state.current_campaign().is_some() {
         let mut extra = crate::storage::Extra::new();
-        extra.insert(
-            server::games::RULES_KEY.to_owned(),
-            serde_json::to_value(&rules).unwrap_or_default(),
-        );
+        extra.insert(server::games::RULES_KEY.to_owned(), rules.saved());
         state
             .update_campaign(None, None, Some(extra))
             .map_err(|e| e.to_string())?;

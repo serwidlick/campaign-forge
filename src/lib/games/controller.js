@@ -32,7 +32,14 @@
  */
 
 import { GAME_INVITES, registerGameCardActions } from "./card.js";
-import { gameOf, INVITED, roomOf, seatIndex, yourTurn } from "./lobby.js";
+import {
+  gameOf,
+  holdsSeat,
+  INVITED,
+  roomOf,
+  seatIndex,
+  yourTurn,
+} from "./lobby.js";
 import { mayMessage, messagingRefused } from "../presence/messages.js";
 
 /** How long an answer to a command is waited for before it is given up. */
@@ -491,9 +498,7 @@ export class TableGames {
     const you = this.#you;
     const rooms = frame?.rooms ?? [];
     const open = this.#open ? roomOf(frame, this.#open) : null;
-    const mine = rooms.find(
-      (r) => r.phase !== "over" && seatIndex(r, you) >= 0,
-    );
+    const mine = rooms.find((r) => holdsSeat(r, you));
     return {
       you,
       online: this.#online,

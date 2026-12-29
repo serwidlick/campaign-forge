@@ -348,7 +348,7 @@ async fn live<R: tauri::Runtime>(
         let games_frame = if who.gm {
             None
         } else {
-            s.games.frame_since(&mut games_seen)
+            s.games.frame_since(&who.roster_key, &mut games_seen)
         };
         // A player hears which plugins are on for players: all of them on a
         // new identity, then again whenever the GM changes the set.
