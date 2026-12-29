@@ -367,6 +367,44 @@ async fn a_request_reaches_only_the_player_the_gm_picked() {
 }
 
 #[tokio::test]
+async fn an_answer_held_up_on_one_device_does_not_undo_a_newer_one() {
+    let table = plain_table().await;
+    table.host();
+    let ayla = table.character("Ayla", "Ana");
+    let (mut phone, token, epoch) = table.roller("Ana").await;
+    table
+        .roll(json!({"do": "ask", "label": "Dexterity", "dice": "d20+2",
+            "who": [{"character": ayla.meta.id}]}))
+        .unwrap();
+    let roll = asked(&mut phone).await;
+    assert_eq!((roll.modifier, roll.answers), (5, 0));
+    let mut tablet = connect(&table.origin, &table.http, None, &token, true).await;
+    asked(&mut tablet).await;
+    let typed = |total: i32, after: u32| json!({"how": "typed", "total": total, "after": after});
+    command(&mut tablet, answer(epoch, &roll, &id(), typed(17, 0))).await;
+    assert_eq!(told(&mut tablet).await.0, None);
+    // Sent before the phone had heard of it.
+    command(&mut phone, answer(epoch, &roll, &id(), typed(12, 0))).await;
+    let error = told(&mut phone).await.0.unwrap();
+    assert!(error.contains("another device"), "{error}");
+    let held = || table.requests()[0].targets[0].clone();
+    assert_eq!(held().result.unwrap().total, 17);
+    command(&mut phone, answer(epoch, &roll, &id(), typed(12, 1))).await;
+    assert_eq!(told(&mut phone).await.0, None);
+    assert_eq!(held().result.unwrap().total, 12);
+
+    // Asked again, the card starts from the sheet as it is now.
+    table.rewrite(&ayla, "Ayla", |extra| {
+        extra["sheet"]["abilities"]["dex"] = json!(10);
+    });
+    table
+        .roll(json!({"do": "again", "request": roll.request, "target": roll.target}))
+        .unwrap();
+    assert_eq!((held().modifier, held().answers), (2, 0));
+    table.close().await;
+}
+
+#[tokio::test]
 async fn a_character_with_a_conflict_copy_cannot_be_asked_for() {
     let table = plain_table().await;
     table.host();
