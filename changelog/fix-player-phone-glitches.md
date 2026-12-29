@@ -7,4 +7,4 @@
 
 ### For developers
 
-- While the Android keyboard is up, `MainActivity.kt` makes the WebView shorter, so `innerHeight` and `dvh` leave the keyboard out, and marks `<html>` with `data-keyboard`. The phone's screens still measure the keyboard themselves. A page with a bar along the bottom keeps the player bubbles off it with `--table-presence-inset-bottom`.
+- While the Android keyboard is up, `MainActivity.kt` makes the WebView shorter, so `innerHeight` and `dvh` leave the keyboard out, and marks `<html>` with `data-keyboard`. The phone's screens still measure the keyboard themselves. A page with a bar along the bottom keeps the player bubbles off it with `--table-presence-inset-bottom` (#228).
