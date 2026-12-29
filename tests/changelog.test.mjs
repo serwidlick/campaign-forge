@@ -53,6 +53,14 @@ test("changes wait in changelog/, not in CHANGELOG.md", () => {
     /^## Unreleased/im,
     "Move what is under Unreleased to changelog/<branch name>.md",
   );
+  // A merge can drop the Unreleased heading and keep a line that was under it.
+  // No release would pick that line up.
+  const [intro] = file.split(/^## /m);
+  assert.doesNotMatch(
+    intro,
+    /^(?:[-*+] |#{3,} )/m,
+    "Move what is above the first version to changelog/<branch name>.md",
+  );
 });
 
 test("entries are joined under one heading each, in the usual order", () => {
