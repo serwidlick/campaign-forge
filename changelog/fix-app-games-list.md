@@ -1,0 +1,4 @@
+### Fixed
+
+- The Campaign Forge app lists the **minigames** the GM offers again, so a player can start or join one there. It said "The GM is not offering any game", while the page in a browser showed them all.
+- On a phone, going back after joining a game from an invitation no longer ends on an older games screen that had stopped working.
