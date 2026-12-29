@@ -1558,6 +1558,48 @@ async fn a_stray_frame_still_ends_the_socket() {
     table.close().await;
 }
 
+/// Stopping drops the host's spotlight channel right after it raises the stop
+/// signal, so a socket can wake to both at once. Several sockets, because
+/// which of the two it looks at first is random.
+#[tokio::test]
+async fn stopping_tells_every_device_that_the_table_closed() {
+    let mut table = plain_table().await;
+    let mut sockets = Vec::new();
+    for n in 0..8 {
+        let seat = table.seat(&format!("Player {n}")).await;
+        let mut socket = connect(&table.origin, &table.http, None, &seat.token, true).await;
+        receive(&mut socket).await;
+        sockets.push(socket);
+    }
+    table.host();
+    // The app has one sender of the spotlight, and the host owns it.
+    table._spotlight = watch::channel(Spotlight::default()).0;
+
+    crate::table::table_stop_hosting(table.app.state()).unwrap();
+
+    let mut missed = 0;
+    for socket in &mut sockets {
+        let told = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                match socket.next().await {
+                    Some(Ok(Frame::Text(text))) if text != "heartbeat" => {
+                        if serde_json::from_str::<TableChange>(&text).unwrap().closed {
+                            return true;
+                        }
+                    }
+                    Some(Ok(_)) => {}
+                    None | Some(Err(_)) => return false,
+                }
+            }
+        })
+        .await
+        .expect("the socket ends when the table stops");
+        missed += usize::from(!told);
+    }
+    assert_eq!(missed, 0, "devices never told that the table closed");
+    table.close().await;
+}
+
 #[tokio::test]
 async fn a_spotlight_for_one_person_and_removing_a_person_reach_the_right_sockets() {
     let table = plain_table().await;
