@@ -629,7 +629,9 @@ impl TableState {
             (d, p.name.clone(), p.playback_revision)
         };
         let state = app.state::<AppState>();
-        if revision != Some(PLAYBACK_REVISION)
+        let player_app = device.player_app;
+        if !player_app
+            && revision != Some(PLAYBACK_REVISION)
             && player_id.is_some_and(|id| {
                 players::find_by_id(&players::load(&state), id).is_some_and(|p| p.gm)
             })
@@ -645,6 +647,7 @@ impl TableState {
                 public_key: device.public_key,
                 label: device.label,
                 added_at: String::new(),
+                player_app,
             },
         )
         .map_err(|e| e.to_string())?;
@@ -655,7 +658,7 @@ impl TableState {
         {
             p.player_id = Some(record.id.clone());
             p.name = record.name.clone();
-            p.gm = record.gm;
+            p.gm = record.gm && !player_app;
             // A new person on this seat: commands sent as the old one are
             // refused from now on.
             p.epoch += 1;

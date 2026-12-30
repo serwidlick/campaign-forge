@@ -469,7 +469,9 @@ impl AppState {
     }
 
     /// GM edits must match the version of each setting that was actually edited.
-    pub fn patch_campaign(&self, patch: CampaignPatch) -> Result<CampaignMeta, StorageError> {
+    pub fn patch_campaign(&self, mut patch: CampaignPatch) -> Result<CampaignMeta, StorageError> {
+        use crate::table::players;
+
         let system = if patch.clear_system {
             Some(None)
         } else {
@@ -481,12 +483,19 @@ impl AppState {
                     "the open campaign changed".into(),
                 ));
             }
-            for key in patch.extra.keys() {
+            for (key, next) in &mut patch.extra {
                 let original = current.extra.get(key).unwrap_or(&serde_json::Value::Null);
-                if patch.expected.get(key) != Some(original) {
+                let unchanged = patch.expected.get(key).is_some_and(|expected| {
+                    expected == original
+                        || (key == "players" && players::same_players(expected, original))
+                });
+                if !unchanged {
                     return Err(StorageError::InvalidInput(format!(
                         "{key} changed elsewhere. Reopen the settings and try again."
                     )));
+                }
+                if key == "players" {
+                    players::accept_edit(original, next)?;
                 }
             }
             Ok((patch.extra, ()))
@@ -1919,6 +1928,7 @@ mod tests {
             public_key: "test".into(),
             label: String::new(),
             added_at: String::new(),
+            player_app: false,
         };
         let mira = players::bind_device(&state, None, "Mira", device("A")).unwrap();
         let stale = state.current_campaign().unwrap().extra["players"].clone();
@@ -1957,6 +1967,111 @@ mod tests {
                 Some(("Mira".into(), false))
             );
         }
+    }
+
+    #[test]
+    fn a_player_sitting_down_does_not_refuse_an_edit_to_the_players() {
+        use crate::table::players::{self, PlayerDevice};
+        use serde_json::json;
+
+        let root = TempRoot::new("players-seen");
+        let state = AppState::default();
+        let campaign = state
+            .create_campaign(root.path(), "Seen".into(), None)
+            .unwrap();
+        let device = |fingerprint: &str| PlayerDevice {
+            fingerprint: fingerprint.into(),
+            public_key: "test".into(),
+            label: String::new(),
+            added_at: String::new(),
+            player_app: false,
+        };
+        let listed = || state.current_campaign().unwrap().extra["players"].clone();
+        let save = |expected: &serde_json::Value, players: &serde_json::Value| {
+            state.patch_campaign(
+                serde_json::from_value(json!({
+                    "campaignId": campaign.id,
+                    "expected": {"players": expected}, "extra": {"players": players},
+                }))
+                .unwrap(),
+            )
+        };
+        let mira = players::bind_device(&state, None, "Mira", device("A")).unwrap();
+        // What the GM's window read some days before Mira came back.
+        let mut shown = listed();
+        shown[0]["lastSeen"] = json!("2026-01-01T00:00:00Z");
+        players::save(
+            &state,
+            &serde_json::from_value::<Vec<_>>(shown.clone()).unwrap(),
+        )
+        .unwrap();
+        players::touch(&state, &mira.id).unwrap();
+        let seen = listed()[0]["lastSeen"].clone();
+        assert_ne!(seen, shown[0]["lastSeen"]);
+
+        let mut promoted = shown.clone();
+        promoted[0]["gm"] = json!(true);
+        save(&shown, &promoted).unwrap();
+        assert_eq!(listed()[0]["gm"], true);
+        // The older list does not turn the clock back.
+        assert_eq!(listed()[0]["lastSeen"], seen);
+
+        // Another GM's change to the same players is still protected.
+        let mut other = listed();
+        other[0]["gm"] = json!(false);
+        save(&listed(), &other).unwrap();
+        assert!(save(&promoted, &json!([])).is_err());
+        let before = listed();
+        players::bind_device(&state, Some(&mira.id), "Mira", device("B")).unwrap();
+        assert!(save(&before, &promoted).is_err());
+        assert_eq!(listed()[0]["devices"].as_array().unwrap().len(), 2);
+        assert_eq!(listed()[0]["gm"], false);
+    }
+
+    #[test]
+    fn a_player_with_only_the_phone_app_cannot_be_made_a_gm() {
+        use crate::table::players::{self, PlayerDevice};
+        use serde_json::json;
+
+        let root = TempRoot::new("players-app");
+        let state = AppState::default();
+        let campaign = state
+            .create_campaign(root.path(), "App".into(), None)
+            .unwrap();
+        let device = |fingerprint: &str| PlayerDevice {
+            fingerprint: fingerprint.into(),
+            public_key: "test".into(),
+            label: String::new(),
+            added_at: String::new(),
+            player_app: false,
+        };
+        let listed = || state.current_campaign().unwrap().extra["players"].clone();
+        let set_gm = |shown: serde_json::Value, gm: bool| {
+            let mut next = shown.clone();
+            next[0]["gm"] = json!(gm);
+            state.patch_campaign(
+                serde_json::from_value(json!({
+                    "campaignId": campaign.id,
+                    "expected": {"players": shown}, "extra": {"players": next},
+                }))
+                .unwrap(),
+            )
+        };
+        let mira = players::bind_device(&state, None, "Mira", device("phone")).unwrap();
+        // A window that has not heard yet that this device is the app.
+        let shown = listed();
+        players::mark_player_app(&state, "phone").unwrap();
+        let refusal = set_gm(shown, true).unwrap_err().to_string();
+        assert!(refusal.contains("phone app"), "{refusal}");
+        assert_eq!(listed()[0]["gm"], false);
+
+        players::bind_device(&state, Some(&mira.id), "Mira", device("laptop")).unwrap();
+        set_gm(listed(), true).unwrap();
+        assert_eq!(listed()[0]["gm"], true);
+        assert_eq!(listed()[0]["devices"][0]["playerApp"], true);
+        assert!(listed()[0]["devices"][1].get("playerApp").is_none());
+        set_gm(listed(), false).unwrap();
+        assert_eq!(listed()[0]["gm"], false);
     }
 
     #[test]

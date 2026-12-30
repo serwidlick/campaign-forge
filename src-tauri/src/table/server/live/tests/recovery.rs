@@ -244,6 +244,29 @@ impl Night {
         take_seat(&self.table.http, &self.table.origin, key, name, None, seat).await
     }
 
+    /// Asks for a seat as the phone app does: a new one, or after a restart
+    /// the one it had when it was paired.
+    async fn ask_as_app(&self, key: &DeviceKey, back: bool) -> reqwest::Response {
+        let base = &self.table.origin;
+        let http = &self.table.http;
+        let challenge = http.get(format!("{base}/api/challenge")).send().await;
+        let challenge: Value = challenge.unwrap().json().await.unwrap();
+        let nonce = challenge["nonce"].as_str().unwrap();
+        http.post(format!("{base}/api/join"))
+            .json(&json!({
+                "name": "Robin", "liveProtocol": LIVE_PROTOCOL, "rejoin": back, "paired": back,
+                "code": if back { None } else { Some(&self.table.served.code) },
+                "device": {
+                    "label": "phone", "nonce": nonce, "playerApp": true,
+                    "publicKey": key.public_key_b64(),
+                    "signature": key.sign_b64(nonce.as_bytes()),
+                }
+            }))
+            .send()
+            .await
+            .unwrap()
+    }
+
     async fn close(self) {
         self.line.cut().await;
         self.table.close().await;
@@ -397,6 +420,46 @@ async fn a_gm_whose_role_was_taken_back_meanwhile_returns_as_a_player() {
     let back = come_back(&session, &gm).await.unwrap();
     assert!(!back.gm && back.player_id.is_some());
     assert!(!back.next_event().await.unwrap().gm);
+    night.close().await;
+}
+
+#[tokio::test]
+async fn a_gms_phone_app_returns_as_a_player_and_their_computer_as_the_gm() {
+    let (phone, computer) = (DeviceKey::temporary(), DeviceKey::temporary());
+    let night = Night::begin().await;
+    night.ask_as_app(&phone, false).await;
+    let robin = night.pair(&phone, false);
+    night.sit(&computer, "Robin's computer").await;
+    night.pair_as(&computer, Some(&robin));
+    set_gm(
+        &night.table.app.state::<AppState>(),
+        &computer.fingerprint(),
+        true,
+    );
+    let session = night.sit(&computer, "Robin").await;
+    assert!(session.gm);
+
+    let night = night.restart(true, |_| {}).await;
+    assert!(come_back_as(&session, &computer, true).await.unwrap().gm);
+    let answer = night.ask_as_app(&phone, true).await;
+    let seat: JoinResponse = answer.error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(seat.player_id.as_ref(), Some(&robin));
+    assert!(seat.recognized && !seat.gm);
+    assert!(authorize(&night.table.served, &seat.token, true).is_ok_and(|who| !who.gm));
+
+    // Without its pairing it is turned away, though Robin is still a GM.
+    let night = night
+        .restart(true, |state| {
+            let mut registry = players::load(state);
+            registry[0]
+                .devices
+                .retain(|d| d.fingerprint != phone.fingerprint());
+            players::save(state, &registry).unwrap();
+        })
+        .await;
+    let answer = night.ask_as_app(&phone, true).await;
+    assert_eq!(answer.status(), StatusCode::FORBIDDEN);
+    assert!(answer.text().await.unwrap().contains(UNPAIRED));
     night.close().await;
 }
 

@@ -310,6 +310,7 @@ fn the_preview_answers_as_that_player_or_as_anyone() {
         public_key: "k".into(),
         label: "l".into(),
         added_at: String::new(),
+        player_app: false,
     };
     let tam = players::bind_device(&state, None, "Tam", device).unwrap();
     let only = json!({"shared": true, "audience": [tam.id]});

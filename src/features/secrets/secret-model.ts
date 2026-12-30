@@ -8,6 +8,7 @@ import {
   bySessionNumber,
   readSession,
 } from "@/features/sessions/session-model";
+import { isGm } from "@/features/table/players-model";
 import type { ElementSummary, Learners, PlayerRecord } from "@/lib/types";
 
 export const SECRET = "secret";
@@ -235,7 +236,7 @@ export function likelySession(elements: ElementSummary[]): string | null {
 
 /** The people a secret can be recorded for: the registry without its GMs. */
 export function learnersIn(players: PlayerRecord[]): PlayerRecord[] {
-  return players.filter((p) => !p.gm);
+  return players.filter((p) => !isGm(p));
 }
 
 export function whoLabel(by: Learners | null, players: PlayerRecord[]): string {

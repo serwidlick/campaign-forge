@@ -99,6 +99,14 @@ test("GM standing needs a paired record that agrees with the roster", () => {
   assert.deepEqual(gmToolsFor(gil, revoked), ["remove"]);
 });
 
+test("someone with only the phone app cannot be made GM", () => {
+  const players = [{ id: "ava", gm: false, playerApp: true }];
+  assert.deepEqual(gmToolsFor(ava, hostTools({ players })), [
+    "show-to",
+    "remove",
+  ]);
+});
+
 test("Show to needs a shared element open", () => {
   assert.deepEqual(gmToolsFor(ava, hostTools({ element: null })), [
     "make-gm",

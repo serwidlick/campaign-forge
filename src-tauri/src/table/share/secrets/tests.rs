@@ -434,6 +434,37 @@ fn the_preview_is_what_each_of_them_receives() {
 }
 
 #[test]
+fn the_preview_leaves_out_gms_but_not_someone_with_only_the_phone_app() {
+    let f = Fixture::new();
+    let device = |fingerprint: &str, player_app| players::PlayerDevice {
+        fingerprint: fingerprint.into(),
+        public_key: String::new(),
+        label: String::new(),
+        added_at: String::new(),
+        player_app,
+    };
+    let mut registry = players::load(&f.state);
+    for player in &mut registry {
+        player.gm = true;
+        player.devices = vec![device(&player.id, player.id == MIRA)];
+    }
+    players::save(&f.state, &registry).unwrap();
+    let to = || {
+        let shown = preview(&f.state, &f.id, &json!("party")).unwrap();
+        shown
+            .copies
+            .into_iter()
+            .flat_map(|c| c.to)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(to(), ["party", MIRA]);
+    // Her laptop makes her a GM again.
+    registry[0].devices.push(device("laptop", false));
+    players::save(&f.state, &registry).unwrap();
+    assert_eq!(to(), ["party"]);
+}
+
+#[test]
 fn the_table_keeps_no_private_text_of_a_secret() {
     let f = Fixture::new();
     let kept = || {
