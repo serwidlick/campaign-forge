@@ -1,7 +1,7 @@
 //! Roll requests over real sockets: who hears of what, and whose answers
 //! count.
 use super::*;
-use crate::table::server::rolls::RollAction;
+use crate::table::server::rolls::{RollAction, may_answer, reconcile};
 use crate::table::{SaveElementInput, TableState};
 use share::rolls::{MyRoll, Request, RollsFrame};
 
@@ -481,6 +481,122 @@ async fn a_second_gm_can_ask_and_a_player_cannot() {
     assert!(ask(&gm).await.unwrap().status().is_success());
     assert_eq!(asked(&mut ana).await.label, "Insight");
     table.close().await;
+}
+
+#[tokio::test]
+async fn a_gms_phone_app_is_asked_as_a_player_and_keeps_its_card() {
+    use ed25519_dalek::SigningKey;
+    let table = plain_table().await;
+    table.host();
+    let state = table.app.state::<AppState>();
+    let device = |seed: u8| {
+        let key = SigningKey::from_bytes(&[seed; 32]).verifying_key();
+        players::PlayerDevice {
+            fingerprint: identity::fingerprint_of(&key),
+            public_key: BASE64_STANDARD.encode(key.to_bytes()),
+            label: "device".into(),
+            added_at: String::new(),
+            player_app: false,
+        }
+    };
+    let (phone, laptop) = (51, 52);
+    let dana = players::bind_device(&state, None, "Dana", device(phone)).unwrap();
+    // Marked as a GM by an earlier version.
+    set_gm(&table, &dana.id, true);
+    let sit = async |seed, app| {
+        let answer = join_with_key(&table, seed, app, false).await;
+        let seat: JoinResponse = answer.error_for_status().unwrap().json().await.unwrap();
+        table.watch(&seat.token, app, |r| here(r, "Dana")).await
+    };
+    let doran = table.character("Doran", "Dana");
+    let ask = json!({"do": "ask", "label": "Stealth", "who": [{"character": doran.meta.id}]});
+
+    let (mut socket, first) = sit(phone, true).await;
+    assert!(!first.gm);
+    table.roll(ask).unwrap();
+    let roll = asked(&mut socket).await;
+
+    // Their laptop, a GM's, comes to the table: the card stays the phone's.
+    players::bind_device(&state, Some(&dana.id), "Dana", device(laptop)).unwrap();
+    let (_laptop, first) = sit(laptop, false).await;
+    assert!(first.gm && first.rolls.unwrap().gm.is_some());
+    let target = &table.requests()[0].targets[0];
+    assert!(!target.gone && target.ready);
+
+    // The phone sleeps, comes back with a new seat, and answers.
+    drop(socket);
+    let (mut socket, first) = sit(phone, true).await;
+    let rolls = first.rolls.unwrap();
+    assert!(rolls.gm.is_none());
+    assert_eq!(rolls.mine, [roll.clone()]);
+    let typed = json!({"how": "typed", "total": 20});
+    command(
+        &mut socket,
+        answer(first.epoch.unwrap(), &roll, &id(), typed),
+    )
+    .await;
+    assert_eq!(told(&mut socket).await.0, None);
+    assert!(table.requests()[0].targets[0].result.is_some());
+    table.close().await;
+}
+
+#[tokio::test]
+async fn a_change_of_role_takes_away_the_cards_of_the_old_one() {
+    let table = plain_table().await;
+    table.host();
+    let ayla = table.character("Ayla", "Ana");
+    let token = table.sit_to_roll("Ana", true).await;
+    let ana_id = table.pair(&token, "Ana", false);
+    // The desktop app, which becomes the GM's screen when its player does.
+    let (mut ana, first) = table.watch(&token, false, |r| here(r, "Ana")).await;
+    let epoch = first.epoch.unwrap();
+    let ask = json!({"do": "ask", "label": "Stealth", "needed": 4321,
+        "who": [{"character": ayla.meta.id}]});
+    table.roll(ask.clone()).unwrap();
+    let roll = asked(&mut ana).await;
+    let typed = json!({"how": "typed", "total": 20});
+
+    // A GM has no card, and the one they had can't be answered any more.
+    set_gm(&table, &ana_id, true);
+    let gm = frame_until(&mut ana, |f| f.gm).await.rolls.unwrap();
+    assert!(gm.mine.is_empty() && gm.gm.is_some());
+    command(&mut ana, answer(epoch, &roll, &id(), typed.clone())).await;
+    assert!(told(&mut ana).await.0.is_some());
+    assert!(table.roll(ask.clone()).is_err(), "a GM is not asked");
+
+    // A player again: nothing of the GM's list, and a new card arrives.
+    set_gm(&table, &ana_id, false);
+    let player = frame_until(&mut ana, |f| !f.gm).await;
+    assert_eq!(player.rolls, Some(RollsFrame::default()));
+    table.roll(ask).unwrap();
+    let frame = frame_until(&mut ana, |f| {
+        f.rolls.as_ref().is_some_and(|r| !r.mine.is_empty())
+    })
+    .await;
+    assert!(
+        !serde_json::to_string(&frame.rolls)
+            .unwrap()
+            .contains("4321")
+    );
+    let roll = frame.rolls.unwrap().mine.remove(0);
+
+    // Taken out of the players: the request closes and their seat ends.
+    players::save(&table.app.state::<AppState>(), &[]).unwrap();
+    assert!(may_answer(&table.served, &token, &roll.request, &roll.target).is_none());
+    reconcile(
+        &table.app.state::<AppState>(),
+        &table.served.players,
+        &table.served.rolls,
+    );
+    assert!(table.requests()[1].targets[0].gone);
+    table.close().await;
+}
+
+fn set_gm(table: &Table, player: &str, gm: bool) {
+    let state = table.app.state::<AppState>();
+    let mut registry = players::load(&state);
+    registry.iter_mut().find(|p| p.id == player).unwrap().gm = gm;
+    players::save(&state, &registry).unwrap();
 }
 
 #[tokio::test]

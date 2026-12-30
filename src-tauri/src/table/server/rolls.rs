@@ -531,7 +531,8 @@ fn roll(
 
 // ---- Who can be asked ------------------------------------------------------
 
-/// Somebody with a seat who is not a GM.
+/// Somebody with a seat that is not a GM's. A GM's phone app counts: it only
+/// has the player view.
 struct Person {
     key: String,
     name: String,
@@ -553,8 +554,9 @@ fn people(state: &AppState, seats: &Players) -> Vec<Person> {
     let registry = players::load(state);
     let mut found: Vec<(Person, bool)> = Vec::new();
     for seat in unpoisoned(seats).values() {
+        let player_app = seat.device.as_ref().is_some_and(|d| d.player_app);
         let gm = match &seat.player_id {
-            Some(id) => players::find_by_id(&registry, id).is_none_or(|r| r.gm),
+            Some(id) => players::find_by_id(&registry, id).is_none_or(|r| r.gm && !player_app),
             None => seat.gm,
         };
         if gm {

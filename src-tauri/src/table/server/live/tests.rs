@@ -2058,6 +2058,7 @@ async fn join_with_key(table: &Table, seed: u8, app: bool, gm_only: bool) -> req
         .json(&json!({
             "name": "Dana", "code": table.served.code, "liveProtocol": LIVE_PROTOCOL,
             "playbackRevision": crate::table::PLAYBACK_REVISION, "gmOnly": gm_only,
+            "rollsV1": true,
             "device": {
                 "label": "device", "nonce": nonce, "playerApp": app,
                 "publicKey": BASE64_STANDARD.encode(key.verifying_key().to_bytes()),
