@@ -135,7 +135,9 @@ export class TableGames {
       );
     };
     on("game-invite", ({ key, reply }) => this.invite(key, null, reply));
-    on("game-join", ({ room, reply }) => this.joinInvite(room, reply));
+    on("game-join", ({ room, game, reply }) =>
+      this.joinInvite(room, reply, game),
+    );
     this.#publish();
   }
 
@@ -270,12 +272,15 @@ export class TableGames {
   // ---- Actions -------------------------------------------------------------
 
   /** Whether `game` has no board here (it is from a newer host). Then no
-   *  seat in it is asked for, and this says why. */
+   *  seat in it is asked for, and this says why: to `reply` where there is
+   *  one, since the board in view may be of a game that works. */
   #refuseWithoutBoard(game, reply = null) {
     if (!game || canDraw(game)) return false;
-    this.#error = NO_BOARD;
-    reply?.(NO_BOARD);
-    this.#publish();
+    if (reply) reply(NO_BOARD);
+    else {
+      this.#error = NO_BOARD;
+      this.#publish();
+    }
     return true;
   }
 
@@ -341,10 +346,11 @@ export class TableGames {
   }
 
   /** Takes up an invitation: joins the room and, once the host agrees,
-   *  asks the page to show the games. */
-  joinInvite(room, reply = null) {
-    const game = roomOf(this.#frame, room)?.game;
-    if (this.#refuseWithoutBoard(game, reply)) return null;
+   *  asks the page to show the games. `game` is the one the invitation
+   *  names, for a device that is not told of the rooms. */
+  joinInvite(room, reply = null, game = null) {
+    const known = roomOf(this.#frame, room)?.game ?? game;
+    if (this.#refuseWithoutBoard(known, reply)) return null;
     return this.#command(
       { t: "gameJoin", room },
       { opens: true, show: true, reply },

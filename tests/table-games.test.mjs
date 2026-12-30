@@ -606,6 +606,37 @@ test("nobody is sat down at a game this copy has no board for", () => {
   games.dispose();
 });
 
+test("an invitation to a game without a board is refused where it was pressed", () => {
+  const sent = [];
+  const games = new TableGames({ send: (c) => (sent.push(c), true) });
+  const bubbles = new EventTarget();
+  games.bindPresence(bubbles);
+  const press = (room, game) => {
+    let said = null;
+    const detail = { room, game, reply: (text) => (said = text) };
+    bubbles.dispatchEvent(
+      Object.assign(new Event("table-presence:game-join"), { detail }),
+    );
+    return said;
+  };
+  // A device that is told of no rooms, such as a GM's, goes by the invitation.
+  assert.match(press("r1", "chess") ?? "", /newer version/);
+  assert.deepEqual(sent, []);
+  // Someone looking at a game that works is not told that it does not.
+  games.receive(
+    frame([
+      room({ id: "r1", game: "chess", seats: [BO], creator: BO }),
+      room({ id: "r2", game: "noughts", seats: [BO], creator: BO }),
+    ]),
+  );
+  games.open("r2");
+  assert.match(press("r1", "chess") ?? "", /newer version/);
+  assert.equal(games.view().error, null);
+  assert.equal(press("r2", "noughts"), null);
+  assert.equal(sent.at(-1).t, "gameJoin");
+  games.dispose();
+});
+
 test("taking up an invitation joins the room and asks the page to show the games", () => {
   const sent = [];
   const games = new TableGames({ send: (c) => (sent.push(c), true) });

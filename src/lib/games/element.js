@@ -299,6 +299,9 @@ export class TableGames extends HTMLElement {
         ),
       ),
       seats,
+      can.join && !canDraw(room.game)
+        ? el("p", { class: "muted" }, NO_BOARD)
+        : null,
       el(
         "div",
         { class: "room-foot" },

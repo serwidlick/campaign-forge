@@ -94,6 +94,8 @@ const opened = (name) => page.locator(".room-card", { hasText: name });
 assert.equal(await button("Join", opened("Noughts")).count(), 1);
 assert.equal(await button("Join", opened("Chess")).count(), 0);
 assert.equal(await button("Watch", opened("Chess")).count(), 1);
+assert.equal(await opened("Chess").getByText(NOTE).count(), 1);
+assert.equal(await opened("Noughts").getByText(NOTE).count(), 0);
 if (process.env.SCREENSHOT)
   await page.screenshot({ path: `${process.env.SCREENSHOT}-list.png` });
 
