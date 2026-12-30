@@ -63,6 +63,14 @@ async function sideways() {
       `cut off sideways, ${where}: ${what}, ${Math.round(top)} to ${Math.round(bottom)}`,
     );
   };
+  /** The line with the caret, at the end of a long text, is in its box. For a
+   *  key the browser sees to that itself, so this is asked before one. */
+  const atCaret = async (where, area) => {
+    const under = await area.evaluate(
+      (el) => el.scrollHeight - el.scrollTop - el.clientHeight,
+    );
+    assert.ok(under <= 16, `the line being written is out of sight, ${where}`);
+  };
   /** Types with the keyboard up. The field and `buttons` are in reach. */
   const type = async (
     tab,
@@ -78,6 +86,8 @@ async function sideways() {
     await tab.waitForTimeout(200);
     await tab.setViewportSize(to);
     await tab.waitForTimeout(300);
+    if (await field.evaluate((el) => el.matches("textarea")))
+      await atCaret(where, field);
     await tab.keyboard.insertText(text);
     await tab.waitForTimeout(200);
     if (process.env.PHONE_SHOTS)
@@ -176,6 +186,8 @@ async function sideways() {
       window.edit("fight", { status: "running", turn: 1 }),
     );
     await tab.locator(".phone-notice").waitFor();
+    await tab.waitForTimeout(300);
+    await atCaret("under a line along the top", words);
     await type(tab, "chat-notice", words, " of it", reach);
     const sliver = await mine.evaluate((el) => {
       const { left: x, width } = el.getBoundingClientRect();
