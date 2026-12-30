@@ -32,6 +32,7 @@
  */
 
 import { GAME_INVITES, registerGameCardActions } from "./card.js";
+import { NO_BOARD, canDraw } from "./catalogue.js";
 import {
   gameOf,
   holdsSeat,
@@ -268,12 +269,24 @@ export class TableGames {
 
   // ---- Actions -------------------------------------------------------------
 
+  /** Whether `game` has no board here (it is from a newer host). Then no
+   *  seat in it is asked for, and this says why. */
+  #refuseWithoutBoard(game, reply = null) {
+    if (!game || canDraw(game)) return false;
+    this.#error = NO_BOARD;
+    reply?.(NO_BOARD);
+    this.#publish();
+    return true;
+  }
+
   /** Opens a room for `game` with this person in its first seat. */
   create(game) {
+    if (this.#refuseWithoutBoard(game)) return null;
     return this.#command({ t: "gameCreate", game }, { opens: true });
   }
 
   join(room) {
+    if (this.#refuseWithoutBoard(roomOf(this.#frame, room)?.game)) return null;
     return this.#command({ t: "gameJoin", room }, { opens: true });
   }
 
@@ -330,6 +343,8 @@ export class TableGames {
   /** Takes up an invitation: joins the room and, once the host agrees,
    *  asks the page to show the games. */
   joinInvite(room, reply = null) {
+    const game = roomOf(this.#frame, room)?.game;
+    if (this.#refuseWithoutBoard(game, reply)) return null;
     return this.#command(
       { t: "gameJoin", room },
       { opens: true, show: true, reply },
@@ -341,7 +356,8 @@ export class TableGames {
    *  one. The old room is cleared. */
   again(room) {
     const old = roomOf(this.#frame, room);
-    if (!old) return null;
+    // Before the old room is cleared, which could not be taken back.
+    if (!old || this.#refuseWithoutBoard(old.game)) return null;
     const others = old.seats.filter((key) => key !== this.#you);
     this.close(room);
     return this.#command(
