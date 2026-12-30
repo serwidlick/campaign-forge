@@ -278,6 +278,8 @@ async function sideways() {
     chat(),
     join(),
     narrow("small", { width: 320, height: 568 }, 220, true),
+    // Just enough for a field and the buttons that stay below it.
+    narrow("tight", { width: 320, height: 568 }, 210, true),
     narrow("split", { width: 450, height: 411 }, left, false),
   ]);
 }

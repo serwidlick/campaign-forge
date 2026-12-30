@@ -279,7 +279,7 @@ html[data-low] .phone-sheet {
   }
 
   html[data-keyboard][data-low] .phone-sheet:has(form) {
-    scroll-padding-block: 30px clamp(4px, var(--past), 92px);
+    scroll-padding-block: 30px clamp(4px, 80px + var(--past), 92px);
   }
 
   html[data-low] .phone-submit {
