@@ -190,7 +190,8 @@ export function Tools({ over = false }: { over?: boolean }) {
         <button
           type="button"
           onClick={safety.press}
-          className="flex h-12 shrink-0 items-center"
+          aria-label={safety.paused ? "Paused" : "Pause"}
+          className="flex h-12 min-w-12 shrink-0 items-center justify-center"
         >
           <span
             className={`flex h-10 items-center gap-1.5 rounded-[20px] pr-3.5 pl-[11px] text-sm font-medium ${
@@ -202,7 +203,9 @@ export function Tools({ over = false }: { over?: boolean }) {
             }`}
           >
             <Hand size={18} aria-hidden />
-            {safety.paused ? "Paused" : "Pause"}
+            <span className="phone-wide">
+              {safety.paused ? "Paused" : "Pause"}
+            </span>
           </span>
         </button>
       )}
@@ -210,7 +213,7 @@ export function Tools({ over = false }: { over?: boolean }) {
         type="button"
         onClick={openTable}
         aria-label={label.join(", ")}
-        className="relative flex h-12 w-14 shrink-0 items-center justify-center"
+        className="phone-wide relative flex h-12 w-14 shrink-0 items-center justify-center"
       >
         {faces.map((person, i) => (
           <Face

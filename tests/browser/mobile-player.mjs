@@ -28,8 +28,8 @@ const small = (tab) =>
  *  typed is in the rest, with the buttons it needs. */
 async function sideways() {
   const [size, left, bar] = [{ width: 844, height: 411 }, 135, 28];
-  const open = async (address, before) => {
-    const tab = await app(size, address, before);
+  const open = async (address, before, screen = size) => {
+    const tab = await app(screen, address, before);
     const device = await tab.context().newCDPSession(tab);
     await device.send("Emulation.setSafeAreaInsetsOverride", {
       insets: { top: bar },
@@ -51,7 +51,7 @@ async function sideways() {
     });
   const low = { ...size, height: left };
   /** In sight from top to bottom, not cut off by what it scrolls in. */
-  const whole = async (what, where, node) => {
+  const whole = async (what, where, node, end = left) => {
     const { top, bottom, seen } = await node.evaluate((el) => {
       const { left: x, width, top, bottom } = el.getBoundingClientRect();
       const at = (y) => document.elementFromPoint(x + width / 2, y);
@@ -59,17 +59,24 @@ async function sideways() {
       return { top, bottom, seen: rows.every((y) => el.contains(at(y))) };
     });
     assert.ok(
-      seen && top >= bar && bottom <= left + 1,
+      seen && top >= bar && bottom <= end + 1,
       `cut off sideways, ${where}: ${what}, ${Math.round(top)} to ${Math.round(bottom)}`,
     );
   };
   /** Types with the keyboard up. The field and `buttons` are in reach. */
-  const type = async (tab, where, field, text, buttons, from = size) => {
+  const type = async (
+    tab,
+    where,
+    field,
+    text,
+    buttons,
+    { from = size, to = low } = {},
+  ) => {
     await settle(tab);
     await tab.setViewportSize(from);
     await field.focus();
     await tab.waitForTimeout(200);
-    await tab.setViewportSize(low);
+    await tab.setViewportSize(to);
     await tab.waitForTimeout(300);
     await tab.keyboard.insertText(text);
     await tab.waitForTimeout(200);
@@ -77,10 +84,10 @@ async function sideways() {
       await tab.screenshot({
         path: path.join(process.env.PHONE_SHOTS, `sideways-${where}.png`),
       });
-    await whole("the field", where, field);
+    await whole("the field", where, field, to.height);
     for (const name of buttons) {
       const button = tab.getByRole("button", { name, exact: true }).last();
-      await whole(name, where, button);
+      await whole(name, where, button, to.height);
     }
     assert.equal(
       await slack(tab),
@@ -179,7 +186,7 @@ async function sideways() {
     // Turned with the keyboard open, which never lets go of the room.
     const upright = { width: 411, height: 500 };
     await tab.setViewportSize({ width: 411, height: 844 });
-    await type(tab, "chat-turned", words, ".", reach, upright);
+    await type(tab, "chat-turned", words, ".", reach, { from: upright });
     await closeKeyboard(tab);
     await tab.getByRole("heading", { name: "Everyone" }).waitFor();
 
@@ -189,18 +196,19 @@ async function sideways() {
     await tab.context().close();
   };
 
+  const nearby = () => {
+    window.rooms = [
+      {
+        id: "r1",
+        name: "The Ashen Reach",
+        system: null,
+        addresses: ["192.168.1.20:51234"],
+        endpoints: [],
+      },
+    ];
+  };
   const join = async () => {
-    const { tab, press } = await open("", () => {
-      window.rooms = [
-        {
-          id: "r1",
-          name: "The Ashen Reach",
-          system: null,
-          addresses: ["192.168.1.20:51234"],
-          endpoints: [],
-        },
-      ];
-    });
+    const { tab, press } = await open("", nearby);
     await press("Type the GM’s address");
     const address = tab.getByLabel("The GM’s address");
     await type(tab, "join-address", address, "192.168.1.20", ["Sit down"]);
@@ -212,11 +220,54 @@ async function sideways() {
     await type(tab, "join-name", name, "Priya", buttons);
     // On to the next field with the keyboard still open.
     const code = tab.getByLabel("Code from the GM");
-    await type(tab, "join-code", code, "417205", buttons, low);
+    await type(tab, "join-code", code, "417205", buttons, { from: low });
     await tab.context().close();
   };
 
-  await Promise.all([table(), board(), chat(), join()]);
+  // As low, but with no room beside a field: a small phone held upright, and
+  // half of a screen that is split sideways. There the button may be further
+  // down, and what is typed can still be read, about ten letters of it.
+  const narrow = async (where, from, height, inReach) => {
+    const windows = { from, to: { ...from, height } };
+    const read = async (tab, name, field, text, buttons) => {
+      await type(tab, `${where}-${name}`, field, text, buttons, windows);
+      const [room, needed] = await field.evaluate((el) => [
+        el.clientWidth,
+        el.scrollWidth,
+      ]);
+      assert.ok(
+        needed <= room && room >= 96,
+        `no room for the words, ${where}-${name}: ${needed} in ${room}`,
+      );
+    };
+    const lobby = await open("", nearby, from);
+    await lobby.press(/The Ashen Reach/);
+    const code = lobby.tab.getByLabel("Code from the GM");
+    const buttons = ["Skip the code and sit down", "Sit down"];
+    await read(lobby.tab, "code", code, "417205", inReach ? buttons : []);
+    await lobby.tab.context().close();
+
+    const { tab, press } = await open("?seated", undefined, from);
+    await press(/^Known/);
+    const search = tab.getByLabel("Search everything shared");
+    await read(tab, "known", search, "bell", ["Clear search", "Pause"]);
+    await tab.setViewportSize(from);
+    await press(/^Notes/);
+    await press("New note");
+    const about = tab.getByLabel("What is it about?");
+    const start = inReach ? ["Start writing"] : [];
+    await read(tab, "new-note", about, "The ferry", start);
+    await tab.context().close();
+  };
+
+  await Promise.all([
+    table(),
+    board(),
+    chat(),
+    join(),
+    narrow("small", { width: 320, height: 568 }, 220, true),
+    narrow("split", { width: 450, height: 411 }, left, false),
+  ]);
 }
 
 try {

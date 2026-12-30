@@ -236,35 +236,64 @@ html[data-low] .phone-notice ~ .phone-body .phone-composer textarea {
   max-height: 52px;
 }
 
-/* A form's button goes from below its fields to beside them. */
 html[data-low] .phone-sheet {
   max-height: calc(var(--phone-height, 100dvh) - env(safe-area-inset-top));
 }
 
-html[data-low] .phone-sheet form {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: 12px;
+/* A form's button goes from below its fields to beside them. */
+@media (min-width: 480px) {
+  html[data-low] .phone-sheet form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 12px;
+  }
+
+  html[data-low] .phone-sheet form > * {
+    grid-column: 1;
+  }
+
+  html[data-low] .phone-sheet form > :last-child {
+    position: sticky;
+    bottom: 12px;
+    grid-row: 1 / span 9;
+    grid-column: 2;
+    align-self: end;
+    margin: 0;
+    padding-block: 0;
+  }
+
+  /* Both marks, to win from what a sheet does upright. */
+  html[data-keyboard][data-low] .phone-sheet:has(form) {
+    padding-bottom: 12px;
+    scroll-padding-block: 30px 4px;
+  }
 }
 
-html[data-low] .phone-sheet form > * {
-  grid-column: 1;
-}
+/* Low and narrow, as in half of a split screen: beside a button there is no
+   room for six digits, so it stays below. It takes 80 pixels there, and a
+   field with its label 102. In less than that together it would cover the
+   field: then it doesn't stick, and is a swipe further down. */
+@media (max-width: 479.98px) {
+  html[data-low] .phone-sheet {
+    --past: calc((var(--phone-height) - env(safe-area-inset-top) - 182px) * 99);
+  }
 
-html[data-low] .phone-sheet form > :last-child {
-  position: sticky;
-  bottom: 12px;
-  grid-row: 1 / span 9;
-  grid-column: 2;
-  align-self: end;
-  margin: 0;
-  padding-block: 0;
-}
+  html[data-keyboard][data-low] .phone-sheet:has(form) {
+    scroll-padding-block: 30px clamp(4px, var(--past), 92px);
+  }
 
-/* Both marks, to win from what a sheet does upright. */
-html[data-keyboard][data-low] .phone-sheet:has(form) {
-  padding-bottom: 12px;
-  scroll-padding-block: 30px 4px;
+  html[data-low] .phone-submit {
+    bottom: min(0px, var(--past));
+  }
+
+  /* The search needs the room of the word and the faces beside it. */
+  html[data-low] :has(> .phone-search) > header {
+    padding-left: 0;
+  }
+
+  html[data-low] :has(> .phone-search) > header .phone-wide {
+    display: none;
+  }
 }
 
 html[data-low] .cfs-dialog:not([data-panel="paused"]) {
