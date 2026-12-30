@@ -72,7 +72,9 @@ export function gmToolsFor(entry, tools) {
       )
     : null;
   if (record) {
-    if (entry.role === "player" && record.gm !== true) out.push("make-gm");
+    // The phone app has no GM view, so it is not offered there.
+    const could = record.gm !== true && record.playerApp !== true;
+    if (entry.role === "player" && could) out.push("make-gm");
     if (entry.role === "gm" && record.gm === true) out.push("revoke-gm");
   }
   // Not reachable through /api/gm/call: the hosting window only.

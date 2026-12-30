@@ -10,8 +10,9 @@ export interface GmTools {
   host: boolean;
   /** This window is a GM's device at someone else's table. */
   remote: boolean;
-  /** The campaign's paired players. */
-  players: { id: string; gm: boolean }[];
+  /** The campaign's paired players. `playerApp`: the phone app is all they
+   *  have, so they cannot be made a GM. */
+  players: { id: string; gm: boolean; playerApp?: boolean }[];
   /** Open here and shared: what Show to shows. */
   element: { id: string; name: string } | null;
   /** The host knows roll requests. */

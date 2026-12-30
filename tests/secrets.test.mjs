@@ -75,12 +75,18 @@ test("what a player does not know yet", () => {
   assert.deepEqual(names(model.notKnownYet(all, "mira")), ["nobody"]);
   assert.deepEqual(names(model.notKnownYet(all, "tam")), ["mira", "nobody"]);
   assert.deepEqual(names(model.notKnownYet(all, null)), ["nobody"]);
+  // Someone who only has the phone app is a player, whatever was set before.
+  const app = { playerApp: true };
   assert.deepEqual(
-    model.learnersIn([
-      { id: "a", gm: true },
-      { id: "b", gm: false },
-    ]),
-    [{ id: "b", gm: false }],
+    names(
+      model.learnersIn([
+        { id: "gm", gm: true, devices: [] },
+        { id: "gm with the app too", gm: true, devices: [app, {}] },
+        { id: "app only", gm: true, devices: [app] },
+        { id: "player", gm: false, devices: [] },
+      ]),
+    ),
+    ["app only", "player"],
   );
 });
 

@@ -1,4 +1,4 @@
-import { applyDelta, livePlayerName } from "@/lib/table-live.js";
+import { applyDelta, livePlayerName, pairedPlayers } from "@/lib/table-live.js";
 import { create } from "zustand";
 
 import { ownsCharacter } from "@/features/player/player-model";
@@ -318,6 +318,12 @@ export const useTableStore = create<TableState>((set, get) => {
             next,
           );
           const { gm } = next;
+          const players = pairedPlayers(
+            session.info.players,
+            playerId,
+            playerName,
+            next,
+          );
           if (gm !== session.gm && !gm && !inTauri) {
             // The browser's GM page has no player view to fall back to.
             await detach(REVOKED_NOTICE);
@@ -326,12 +332,14 @@ export const useTableStore = create<TableState>((set, get) => {
           if (
             playerId !== session.playerId ||
             playerName !== session.playerName ||
+            players !== session.info.players ||
             gm !== session.gm
           ) {
-            set({ session: { ...session, playerId, playerName, gm } });
+            const info = { ...session.info, players };
+            set({ session: { ...session, playerId, playerName, gm, info } });
           }
           if (gm !== session.gm) {
-            // The phone app has no GM screen to load the campaign into.
+            // A phone app's seat is never a GM's; no campaign to load.
             if (gm) {
               if (!isMobile) await enterGm();
             } else {

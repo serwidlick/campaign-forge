@@ -1,5 +1,6 @@
 import type {
   ElementSummary,
+  PlayerName,
   RosterEntry,
   TableChange,
   TableCommand,
@@ -25,6 +26,14 @@ export function livePlayerName(
   playerId: string | null,
   frame: TableChange,
 ): string;
+/** The paired players this device can name, with anyone paired since it
+ *  joined. The same list when there is nobody to add. */
+export function pairedPlayers(
+  players: PlayerName[],
+  playerId: string | null,
+  playerName: string,
+  frame: TableChange,
+): PlayerName[];
 
 /** Background colours for roster icons; each meets 4.5:1 with white text. */
 export const ROSTER_PALETTE: readonly string[];
