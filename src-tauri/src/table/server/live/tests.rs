@@ -278,6 +278,7 @@ async fn exercise_table(secure: bool) {
             public_key: "test-key".into(),
             label: "test".into(),
             added_at: String::new(),
+            player_app: false,
         },
     )
     .unwrap();
@@ -289,6 +290,7 @@ async fn exercise_table(secure: bool) {
             fingerprint: "test-device".into(),
             public_key: "test-key".into(),
             label: "test".into(),
+            player_app: false,
         });
         assert_ne!(seat.connection_id, joined.token);
     }
@@ -606,6 +608,7 @@ impl Table {
                 public_key: "key".into(),
                 label: "label".into(),
                 added_at: String::new(),
+                player_app: false,
             },
         )
         .unwrap();
@@ -629,6 +632,7 @@ impl Table {
                 fingerprint,
                 public_key: "key".into(),
                 label: "label".into(),
+                player_app: false,
             });
             seat.epoch += 1;
         }
@@ -705,6 +709,7 @@ async fn playback_mismatch_spares_active_gm_seats_and_ordinary_players() {
             public_key: public_key.clone(),
             label: "device".into(),
             added_at: String::new(),
+            player_app: false,
         },
     )
     .unwrap();
@@ -788,6 +793,7 @@ async fn a_paired_device_can_rejoin_a_full_table_without_taking_another_seat() {
         public_key: BASE64_STANDARD.encode(key.verifying_key().to_bytes()),
         label: "device".into(),
         added_at: String::new(),
+        player_app: false,
     };
     let record = players::bind_device(&campaign, None, "Ava", device(&first_key)).unwrap();
     players::bind_device(&campaign, Some(&record.id), "Ava", device(&second_key)).unwrap();
@@ -804,6 +810,7 @@ async fn a_paired_device_can_rejoin_a_full_table_without_taking_another_seat() {
             label: "device".into(),
             signature: BASE64_STANDARD.encode(key.sign(nonce.as_bytes()).to_bytes()),
             nonce,
+            player_app: false,
         };
         let Json(joined) = join(
             State(table.served.clone()),
@@ -1745,6 +1752,7 @@ async fn a_broadcast_table_seats_a_new_device_without_the_code() {
                 label: "device".into(),
                 signature: BASE64_STANDARD.encode(key.sign(nonce.as_bytes()).to_bytes()),
                 nonce,
+                player_app: false,
             }
         });
         join(
@@ -2024,6 +2032,82 @@ async fn a_device_paired_mid_socket_is_told_its_plugins_again() {
         .unwrap();
     let after = frame_until(&mut socket, |f| f.changes.is_some()).await;
     assert!(after.plugins.is_none());
+    table.close().await;
+}
+
+/// Joins with a device key, saying whether it is the phone app.
+async fn join_with_key(table: &Table, seed: u8, app: bool, gm_only: bool) -> reqwest::Response {
+    use ed25519_dalek::{Signer, SigningKey};
+    let key = SigningKey::from_bytes(&[seed; 32]);
+    let nonce = uuid::Uuid::new_v4().to_string();
+    table
+        .served
+        .nonces
+        .lock()
+        .unwrap()
+        .insert(nonce.clone(), Instant::now());
+    table
+        .http
+        .post(format!("{}/api/join", table.origin))
+        .json(&json!({
+            "name": "Dana", "code": table.served.code, "liveProtocol": LIVE_PROTOCOL,
+            "playbackRevision": crate::table::PLAYBACK_REVISION, "gmOnly": gm_only,
+            "device": {
+                "label": "device", "nonce": nonce, "playerApp": app,
+                "publicKey": BASE64_STANDARD.encode(key.verifying_key().to_bytes()),
+                "signature": BASE64_STANDARD.encode(key.sign(nonce.as_bytes()).to_bytes()),
+            }
+        }))
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn the_phone_app_never_sits_down_as_a_gm() {
+    use ed25519_dalek::SigningKey;
+    let table = plain_table().await;
+    let state = table.app.state::<AppState>();
+    let device = |seed: u8| {
+        let key = SigningKey::from_bytes(&[seed; 32]).verifying_key();
+        players::PlayerDevice {
+            fingerprint: identity::fingerprint_of(&key),
+            public_key: BASE64_STANDARD.encode(key.to_bytes()),
+            label: "device".into(),
+            added_at: String::new(),
+            // Paired before the app said what it is.
+            player_app: false,
+        }
+    };
+    let (phone, laptop) = (41, 42);
+    let dana = players::bind_device(&state, None, "Dana", device(phone)).unwrap();
+    let mut registry = players::load(&state);
+    registry[0].gm = true;
+    players::save(&state, &registry).unwrap();
+    let join = async |seed, app| -> JoinResponse {
+        let answer = join_with_key(&table, seed, app, false).await;
+        answer.error_for_status().unwrap().json().await.unwrap()
+    };
+
+    let seat = join(phone, true).await;
+    assert!(seat.recognized && !seat.gm);
+    assert!(authorize(&table.served, &seat.token, true).is_ok_and(|who| !who.gm));
+    let mut socket = connect(&table.origin, &table.http, None, &seat.token, false).await;
+    let first = receive(&mut socket).await;
+    assert!(!first.gm && first.changes.is_none() && first.delta.is_some());
+    assert_eq!(
+        join_with_key(&table, phone, true, true).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    // The host remembers what the device is, and shows no GM who isn't one.
+    let known = players::load(&state).remove(0);
+    assert!(known.devices[0].player_app && known.gm && !known.is_gm());
+
+    // Dana's laptop is still a GM's, and does not carry the phone with it.
+    players::bind_device(&state, Some(&dana.id), "Dana", device(laptop)).unwrap();
+    assert!(players::load(&state)[0].is_gm());
+    assert!(join(laptop, false).await.gm);
+    assert!(!join(phone, true).await.gm);
     table.close().await;
 }
 

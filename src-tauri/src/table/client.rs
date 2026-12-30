@@ -26,6 +26,9 @@ use super::share::search::TextMatch;
 /// Error text the frontend recognises as "the table closed".
 pub const CLOSED_ERROR: &str = "TABLE_CLOSED";
 
+/// The phone app: it only has the player view, so it never sits down as a GM.
+const PLAYER_APP: bool = cfg!(any(target_os = "android", target_os = "ios"));
+
 /// Why this device does not sit down by itself at a host it cannot recognise.
 const UNPROVEN: &str = "this could not be shown to be the same GM's computer";
 
@@ -191,8 +194,9 @@ pub(super) async fn take_seat(
         "label": device_label(),
         "nonce": challenge.nonce,
         "signature": key.sign_b64(challenge.nonce.as_bytes()),
+        "playerApp": PLAYER_APP,
     });
-    let joined: JoinResponse = answer(http.post(format!("{base}/api/join")).json(
+    let mut joined: JoinResponse = answer(http.post(format!("{base}/api/join")).json(
         &serde_json::json!({
             "liveProtocol": super::server::LIVE_PROTOCOL,
             "playbackRevision": super::PLAYBACK_REVISION,
@@ -208,6 +212,8 @@ pub(super) async fn take_seat(
     ))
     .await?;
     require_live_host(&joined.info).map_err(NoSeat::Refused)?;
+    // A host from before `playerApp` still says yes to a GM's phone.
+    joined.gm &= !PLAYER_APP;
     Ok(joined)
 }
 
@@ -268,7 +274,6 @@ impl Session {
             Some(_) => host_proof(&http, &base).await.unwrap_or(None),
             None => None,
         };
-
         let key = key()?;
         let joined = take_seat(&http, &base, &key, player_name, code, Seat::New)
             .await
@@ -794,7 +799,7 @@ impl Session {
         {
             return Err("unsupported table protocol".into());
         }
-        let hello = serde_json::json!({ "ticket": ticket.ticket, "player": cfg!(any(target_os="android", target_os="ios")) });
+        let hello = serde_json::json!({ "ticket": ticket.ticket, "player": PLAYER_APP });
         socket
             .send(Message::Text(hello.to_string().into()))
             .await

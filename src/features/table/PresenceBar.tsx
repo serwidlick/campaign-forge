@@ -35,7 +35,7 @@ import {
   useTableStore,
 } from "@/stores/table-store";
 
-import { playersOf, withGm } from "./players-model";
+import { onlyPlayerApp, playersOf, withGm } from "./players-model";
 import {
   PresenceContext,
   type ConnectPresence,
@@ -191,7 +191,11 @@ function useGmTools(): GmTools | null {
     return {
       host,
       remote,
-      players: playersOf(campaign).map((p) => ({ id: p.id, gm: p.gm })),
+      players: playersOf(campaign).map((p) => ({
+        id: p.id,
+        gm: p.gm,
+        playerApp: onlyPlayerApp(p),
+      })),
       element:
         elementId !== null && elementName !== null
           ? { id: elementId, name: elementName }

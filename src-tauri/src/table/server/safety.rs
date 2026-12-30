@@ -134,7 +134,9 @@ pub(super) fn people_who_can_pause<'a>(
     seats
         .filter(|p| p.safety_v1 && p.presence.sockets > 0)
         .filter(|p| match &p.player_id {
-            Some(id) => !players::find_by_id(registry, id).is_some_and(|r| r.gm),
+            Some(id) => {
+                !players::find_by_id(registry, id).is_some_and(players::PlayerRecord::is_gm)
+            }
             None => true,
         })
         .map(Player::person_key)

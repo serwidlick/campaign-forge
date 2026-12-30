@@ -143,7 +143,7 @@ pub fn build_roster(
                 }) else {
                     continue;
                 };
-                let role = if record.gm {
+                let role = if record.is_gm() {
                     RosterRole::Gm
                 } else {
                     RosterRole::Player
@@ -301,6 +301,7 @@ mod tests {
                     public_key: "key".to_owned(),
                     label: "label".to_owned(),
                     added_at: String::new(),
+                    player_app: false,
                 })
                 .collect(),
             last_seen: None,

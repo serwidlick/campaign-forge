@@ -154,7 +154,7 @@ pub fn preview(state: &AppState, id: &str, by: &Value) -> Result<Preview, Storag
         add("party", None);
     }
     for player in players::load(state) {
-        if !player.gm && by.covers(Some(&player.id)) {
+        if !player.is_gm() && by.covers(Some(&player.id)) {
             let viewer = Viewer {
                 name: &player.name,
                 player_id: Some(&player.id),

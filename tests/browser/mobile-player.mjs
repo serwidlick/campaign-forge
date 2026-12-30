@@ -898,6 +898,38 @@ try {
   assert.equal(await refused.count(), 0, "a tap gives no code");
   await leaveTable();
 
+  // ---- The GM's app was restarted -----------------------------------------
+
+  // Its owner is a GM elsewhere, and an older host says so to the phone too.
+  // It stays the player's, on the screen that was open.
+  await button(/The Ashen Reach/).click();
+  await heading("The party").waitFor();
+  await go("Character");
+  await tab.locator(".phone").evaluate((el) => (el.dataset.same = "yes"));
+  await tab.evaluate(() => {
+    window.rejoin = { gm: true };
+    window.lose();
+  });
+  await eventually(() => {
+    const { session, connection } = window.table.getState();
+    return session?.info.run === "two" && connection === "connected";
+  });
+  const seat = () => tab.evaluate(() => window.table.getState().session);
+  assert.equal((await seat()).gm, false);
+  assert.equal(await tab.locator('.phone[data-same="yes"]').count(), 1);
+  // Its pairing is gone: back to the start, which says why.
+  await tab.evaluate(() => {
+    window.host = { run: "three", table: "ashen" };
+    window.rejoin = { refused: "the GM removed this device from its player" };
+    window.lose();
+  });
+  await heading("Find your table").waitFor();
+  await tab.getByText(/the GM removed this device from its player/).waitFor();
+  await button("Type the GM’s address").click();
+  const typed = tab.getByLabel("The GM’s address");
+  assert.equal(await typed.inputValue(), "192.168.1.20:51234");
+  assert.equal(await back(), "handled");
+
   // ---- Held sideways -------------------------------------------------------
 
   await sideways();

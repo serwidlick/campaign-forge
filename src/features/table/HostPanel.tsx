@@ -27,6 +27,7 @@ import type {
 import {
   playersOf,
   shortFingerprint,
+  onlyPlayerApp,
   withGm,
   withoutDevice,
 } from "./players-model";
@@ -454,6 +455,8 @@ function ConnectionRow({
             r.devices.some((d) => d.fingerprint === fingerprint)),
       )
     : undefined;
+  // The phone app stays a player's, also when its owner is a GM elsewhere.
+  const gm = paired?.gm === true && !p.device?.playerApp;
   async function bind(playerId: string | null, name: string | null) {
     setBusy(true);
     try {
@@ -517,12 +520,12 @@ function ConnectionRow({
         <span className="flex items-center gap-1.5">
           <span
             className={`rounded-full border px-2 py-0.5 text-[11px] ${
-              paired.gm
+              gm
                 ? "border-ember-500/40 bg-ember-500/10 text-ember-200"
                 : "border-green-500/40 bg-green-500/10 text-green-200"
             }`}
           >
-            {paired.gm ? "GM" : "paired"} · {paired.name}
+            {gm ? "GM" : "paired"} · {paired.name}
           </span>
           {p.device && (
             <button
@@ -623,23 +626,25 @@ function PlayersSection({
                     last at the table {ago(p.lastSeen)}
                   </span>
                 )}
-                <button
-                  type="button"
-                  onClick={() => onSetGm(p.id, !p.gm)}
-                  aria-pressed={p.gm}
-                  className={`text-xs ${
-                    p.gm
-                      ? "text-ember-300 hover:text-ink-300"
-                      : "text-ink-500 hover:text-ember-300"
-                  }`}
-                  title={
-                    p.gm
-                      ? "Their devices go back to the player view the moment you click"
-                      : "Their devices get your whole campaign, editable, at the table: for your own laptop while this machine keeps the files"
-                  }
-                >
-                  {p.gm ? "Revoke GM" : "Make GM"}
-                </button>
+                {(p.gm || !onlyPlayerApp(p)) && (
+                  <button
+                    type="button"
+                    onClick={() => onSetGm(p.id, !p.gm)}
+                    aria-pressed={p.gm}
+                    className={`text-xs ${
+                      p.gm
+                        ? "text-ember-300 hover:text-ink-300"
+                        : "text-ink-500 hover:text-ember-300"
+                    }`}
+                    title={
+                      p.gm
+                        ? "Their devices go back to the player view the moment you click"
+                        : "Their computers and browsers get your whole campaign, editable, at the table: for your own laptop while this machine keeps the files"
+                    }
+                  >
+                    {p.gm ? "Revoke GM" : "Make GM"}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => onRemovePlayer(p.id)}
@@ -654,6 +659,7 @@ function PlayersSection({
                   <li key={d.fingerprint} className="flex items-center gap-2">
                     <span className="text-ink-400">{d.label || "device"}</span>
                     <span className="font-mono">{d.fingerprint}</span>
+                    {d.playerApp && <span>Phone app, player view only</span>}
                     <button
                       type="button"
                       onClick={() => onRemoveDevice(p.id, d.fingerprint)}

@@ -404,7 +404,7 @@ async function serveFixture(page, route, url) {
     return route.fulfill({ json: { ticket: "test" } });
   if (path === "/table-live.js")
     return js(`
-    export const livePlayerName=n=>n,applyDelta=(old,delta)=>delta.upserts;
+    export const livePlayerName=n=>n,pairedPlayers=p=>p,applyDelta=(old,delta)=>delta.upserts;
     export function tableSocket() {
       let first=true;
       const frame = {delta:{reset:true,removed:[],upserts:[${JSON.stringify(fixture)}]}};

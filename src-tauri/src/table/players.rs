@@ -10,11 +10,13 @@
 //!         publicKey: <base64 Ed25519>
 //!         label: MIRA-LAPTOP
 //!         addedAt: 2026-11-04T20:00:00Z
+//!         playerApp: true    the phone app, which never gets the GM view
 //!     lastSeen: 2026-11-04T20:05:00Z
 //!     gm: false              true hands their devices the GM view over the table
 //! ```
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::storage::{AppState, Extra, StorageError};
 
@@ -27,6 +29,10 @@ pub struct PlayerDevice {
     pub label: String,
     #[serde(default)]
     pub added_at: String,
+    /// The phone app, which only has the player view. Its owner can be a GM
+    /// on a computer or in a browser, never on this device.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub player_app: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -168,6 +174,16 @@ pub fn add(state: &AppState, id: &str, name: &str) -> Result<PlayerRecord, Stora
 }
 
 impl PlayerRecord {
+    /// Whether this player is a GM anywhere. Not when the phone app is all
+    /// they have, even if an older version marked them as one.
+    pub fn is_gm(&self) -> bool {
+        self.gm && !self.only_player_app()
+    }
+
+    fn only_player_app(&self) -> bool {
+        !self.devices.is_empty() && self.devices.iter().all(|d| d.player_app)
+    }
+
     /// Whether a device was ever paired with this player. A name the GM only
     /// wrote down does not keep its owner from joining under it.
     pub fn has_joined(&self) -> bool {
@@ -226,6 +242,76 @@ fn pair(
         }
     };
     Ok(record)
+}
+
+/// Remembers that a paired device is the phone app.
+pub fn mark_player_app(state: &AppState, fingerprint: &str) -> Result<(), StorageError> {
+    edit(state, |players| {
+        for device in players.iter_mut().flat_map(|p| &mut p.devices) {
+            device.player_app |= device.fingerprint == fingerprint;
+        }
+        Ok(())
+    })
+}
+
+/// The registry without what the host notes down by itself when a device
+/// joins. A GM's window is not told of those, and never edits them.
+fn without_host_notes(players: &Value) -> Value {
+    let mut players = players.clone();
+    for player in players.as_array_mut().into_iter().flatten() {
+        if let Some(player) = player.as_object_mut() {
+            player.remove("lastSeen");
+        }
+        for device in devices_mut(player) {
+            device.remove("playerApp");
+        }
+    }
+    players
+}
+
+fn devices_mut(player: &mut Value) -> impl Iterator<Item = &mut serde_json::Map<String, Value>> {
+    player
+        .get_mut("devices")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object_mut)
+}
+
+/// Whether a GM's edit was based on the players as they are now.
+pub(crate) fn same_players(expected: &Value, current: &Value) -> bool {
+    without_host_notes(expected) == without_host_notes(current)
+}
+
+/// Checks a GM's edit to the players and puts the host's own notes, which
+/// the edit may have older copies of, back into it.
+pub(crate) fn accept_edit(current: &Value, next: &mut Value) -> Result<(), StorageError> {
+    let known = Vec::<PlayerRecord>::deserialize(current).unwrap_or_default();
+    for player in next.as_array_mut().into_iter().flatten() {
+        let id = player.get("id").and_then(Value::as_str);
+        let Some(record) = id.and_then(|id| find_by_id(&known, id)) else {
+            continue;
+        };
+        if let Some(player) = player.as_object_mut() {
+            player.insert("lastSeen".into(), serde_json::json!(record.last_seen));
+        }
+        for device in devices_mut(player) {
+            let noted = record.devices.iter().any(|d| {
+                d.player_app && device.get("fingerprint") == Some(&Value::from(&*d.fingerprint))
+            });
+            if noted {
+                device.insert("playerApp".into(), true.into());
+            }
+        }
+        let edited = PlayerRecord::deserialize(&*player)?;
+        if edited.gm && !record.gm && edited.only_player_app() {
+            return Err(StorageError::InvalidInput(format!(
+                "{} only uses the phone app, which has no GM view. Pair their computer or browser first.",
+                edited.name
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Records that a known player was at the table just now.
