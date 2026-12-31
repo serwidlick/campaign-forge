@@ -582,6 +582,9 @@ struct Person {
     player_id: Option<String>,
     /// One of their devices can answer: of those connected, if any are.
     ready: bool,
+    connected: bool,
+    /// When the last of those devices to leave did.
+    closed: Option<Instant>,
 }
 
 impl Person {
@@ -595,37 +598,46 @@ impl Person {
 
 fn people(state: &AppState, seats: &Players) -> Vec<Person> {
     let registry = players::load(state);
-    let mut found: Vec<(Person, bool)> = Vec::new();
+    let mut found: Vec<Person> = Vec::new();
     for seat in unpoisoned(seats).values() {
-        let player_app = seat.device.as_ref().is_some_and(|d| d.player_app);
-        let gm = match &seat.player_id {
-            Some(id) => players::find_by_id(&registry, id).is_none_or(|r| r.gm && !player_app),
-            None => seat.gm,
+        let asked = match (&seat.player_id, &seat.device) {
+            // An unpaired device keeps its seat until it next asks for
+            // something, but it is no longer this person's.
+            (Some(id), Some(device)) => players::find_by_id(&registry, id).is_some_and(|r| {
+                (!r.gm || device.player_app)
+                    && r.devices
+                        .iter()
+                        .any(|d| d.fingerprint == device.fingerprint)
+            }),
+            (Some(_), None) => false,
+            (None, _) => !seat.gm,
         };
-        if gm {
+        if !asked {
             continue;
         }
         let key = seat.person_key();
         let connected = seat.presence.sockets > 0;
-        match found.iter_mut().find(|(p, _)| p.key == key) {
-            None => found.push((
-                Person {
-                    key,
-                    name: seat.name.clone(),
-                    player_id: seat.player_id.clone(),
-                    ready: seat.rolls_v1,
-                },
+        let closed = seat.presence.last_closed;
+        let Some(person) = found.iter_mut().find(|p| p.key == key) else {
+            found.push(Person {
+                key,
+                name: seat.name.clone(),
+                player_id: seat.player_id.clone(),
+                ready: seat.rolls_v1,
                 connected,
-            )),
-            Some((person, on)) if *on == connected => person.ready |= seat.rolls_v1,
-            Some((person, on)) if connected => {
-                person.ready = seat.rolls_v1;
-                *on = true;
-            }
-            Some(_) => {}
+                closed,
+            });
+            continue;
+        };
+        person.closed = person.closed.max(closed);
+        if person.connected == connected {
+            person.ready |= seat.rolls_v1;
+        } else if connected {
+            person.ready = seat.rolls_v1;
+            person.connected = true;
         }
     }
-    found.into_iter().map(|(person, _)| person).collect()
+    found
 }
 
 /// Everyone who can be asked, characters first, each by name.
@@ -634,10 +646,18 @@ pub fn candidates(
     seats: &Players,
     roster: &RosterHub,
 ) -> Result<Vec<Candidate>, String> {
-    let here = roster.current();
+    let listed = roster.current();
+    // The roster counts every device, also a GM's laptop, which can't answer.
+    // So those that can are held to its grace period here.
+    let (now, grace) = (roster.now(), roster.grace());
+    let here = |p: &Person| {
+        p.connected
+            || p.closed
+                .is_some_and(|at| now.saturating_duration_since(at) < grace)
+    };
     let people: Vec<Person> = people(state, seats)
         .into_iter()
-        .filter(|p| here.iter().any(|e| e.key == p.key))
+        .filter(|p| here(p) && listed.iter().any(|e| e.key == p.key))
         .collect();
     let mut found = Vec::new();
     // While a page has a conflict copy, the table withholds it from players.
@@ -750,7 +770,8 @@ fn holds(state: &AppState, people: &[Person], target: &Target) -> Option<bool> {
 }
 
 /// Closes requests whose character changed hands or whose person is now
-/// someone else. Cheap while nothing is being asked.
+/// someone else. A device that is only asleep or out of reach keeps its
+/// card. Cheap while nothing is being asked.
 pub(super) fn reconcile(state: &AppState, seats: &Players, hub: &RollHub) {
     if !hub.has_open() {
         return;

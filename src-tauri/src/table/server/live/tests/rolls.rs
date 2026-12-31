@@ -630,6 +630,129 @@ async fn a_change_of_role_takes_away_the_cards_of_the_old_one() {
     table.close().await;
 }
 
+/// Dana, a GM who has the phone app as well, sat down on each device asked for.
+struct Dana<'a> {
+    table: &'a Table,
+    id: String,
+    ask: Value,
+}
+
+const DANAS_PHONE: u8 = 61;
+const DANAS_LAPTOP: u8 = 62;
+
+impl<'a> Dana<'a> {
+    fn new(table: &'a Table) -> Self {
+        let state = table.app.state::<AppState>();
+        let bind = |id: Option<&str>, seed: u8| {
+            let key = ed25519_dalek::SigningKey::from_bytes(&[seed; 32]).verifying_key();
+            let device = players::PlayerDevice {
+                fingerprint: identity::fingerprint_of(&key),
+                public_key: BASE64_STANDARD.encode(key.to_bytes()),
+                label: "device".into(),
+                added_at: String::new(),
+                player_app: seed == DANAS_PHONE,
+            };
+            players::bind_device(&state, id, "Dana", device).unwrap().id
+        };
+        let id = bind(None, DANAS_PHONE);
+        bind(Some(&id), DANAS_LAPTOP);
+        set_gm(table, &id, true);
+        let doran = table.character("Doran", "Dana");
+        let who = json!([{"character": doran.meta.id}]);
+        let ask = json!({"do": "ask", "label": "Stealth", "sees": "everyone", "who": who});
+        Self { table, id, ask }
+    }
+
+    /// A socket of `seed`'s device, on the player page with `player`.
+    async fn sit(&self, seed: u8, player: bool) -> (ClientSocket, TableChange, String) {
+        let answer = join_with_key(self.table, seed, seed == DANAS_PHONE, false).await;
+        let seat: JoinResponse = answer.error_for_status().unwrap().json().await.unwrap();
+        let here = |r: &[share::RosterEntry]| here(r, "Dana");
+        let (socket, first) = self.table.watch(&seat.token, player, here).await;
+        (socket, first, seat.token)
+    }
+
+    fn offered(&self) -> bool {
+        let state = self.table.app.state::<AppState>();
+        let people = self.table.app.state::<TableState>().roll_people(&state);
+        people.unwrap().iter().any(|c| c.person_name == "Dana")
+    }
+}
+
+#[tokio::test]
+async fn a_gm_whose_phone_app_is_gone_is_not_asked() {
+    let table = plain_table().await;
+    table.host();
+    let dana = Dana::new(&table);
+    let (mut laptop, ..) = dana.sit(DANAS_LAPTOP, false).await;
+    assert!(!dana.offered(), "only the laptop is here");
+    let (mut phone, _, token) = dana.sit(DANAS_PHONE, true).await;
+    assert!(dana.offered());
+    table.roll(dana.ask.clone()).unwrap();
+    asked(&mut phone).await;
+
+    // The phone sleeps for longer than the roster waits: its card stays, and
+    // nothing new is asked of it.
+    drop(phone);
+    let closed = async || {
+        while table.served.players.lock().unwrap()[&token]
+            .presence
+            .sockets
+            > 0
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), closed())
+        .await
+        .unwrap();
+    assert!(dana.offered(), "it may be back in a moment");
+    table.served.roster.advance(Duration::from_secs(61));
+    assert!(!dana.offered());
+    assert!(table.roll(dana.ask.clone()).is_err());
+    let check = || {
+        let state = table.app.state::<AppState>();
+        reconcile(&state, &table.served.players, &table.served.rolls);
+        table.requests()[0].targets[0].gone
+    };
+    assert!(!check(), "a sleeping phone lost its card");
+
+    // Unpaired, while the laptop stays: nobody is left to answer.
+    let state = table.app.state::<AppState>();
+    let mut registry = players::load(&state);
+    let record = registry.iter_mut().find(|p| p.id == dana.id).unwrap();
+    record.devices.retain(|d| !d.player_app);
+    players::save(&state, &registry).unwrap();
+    assert!(check(), "the request waits for a phone that is not theirs");
+    drain(&mut laptop).await;
+    table.close().await;
+}
+
+#[tokio::test]
+async fn a_gm_at_the_player_page_gets_results_but_no_card() {
+    let table = plain_table().await;
+    table.host();
+    let dana = Dana::new(&table);
+    let (mut phone, first, _) = dana.sit(DANAS_PHONE, true).await;
+    let (mut page, at_page, token) = dana.sit(DANAS_LAPTOP, true).await;
+    assert_eq!(at_page.rolls, Some(RollsFrame::default()));
+    drain(&mut page).await;
+    table.roll(dana.ask.clone()).unwrap();
+    let roll = asked(&mut phone).await;
+    silent(&mut page).await;
+    assert!(may_answer(&table.served, &token, &roll.request, &roll.target).is_none());
+
+    let typed = json!({"how": "typed", "total": 20});
+    let sent = answer(first.epoch.unwrap(), &roll, &id(), typed);
+    command(&mut phone, sent).await;
+    assert_eq!(told(&mut phone).await.0, None);
+    let told = frame_until(&mut page, |f| f.rolls.is_some()).await;
+    let told = told.rolls.unwrap();
+    assert!(told.mine.is_empty() && told.gm.is_none());
+    assert_eq!(told.shared[0].total, 20);
+    table.close().await;
+}
+
 fn set_gm(table: &Table, player: &str, gm: bool) {
     let state = table.app.state::<AppState>();
     let mut registry = players::load(&state);
