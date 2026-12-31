@@ -23,7 +23,7 @@ use self::dice::Dice;
 use super::rate::Rate;
 use super::safety::unpoisoned;
 use super::{CSS, JS, Players, RosterHub, Router, Served, authorize, players, served, share};
-use crate::storage::{AppState, Element, looks_like_uuid};
+use crate::storage::{AppState, ElementMeta, looks_like_uuid};
 use share::Viewer;
 use share::rolls::{Mode, Request, RollResult, Sees, Target};
 
@@ -83,6 +83,17 @@ pub struct Candidate {
     pub person_name: String,
     /// Their app can answer a request.
     pub ready: bool,
+    /// The character's page as it was when it was found to be theirs. Read
+    /// again, it could be somebody else's by then, and the modifier would
+    /// tell of a sheet they no longer see.
+    #[serde(skip)]
+    pub(super) page: Option<Page>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Page {
+    path: String,
+    extra: crate::storage::Extra,
 }
 
 /// What a GM does with requests.
@@ -433,6 +444,7 @@ impl RollHub {
                 // somebody by now.
                 if old.character.is_none() {
                     who.character = None;
+                    who.page = None;
                     who.name.clone_from(&who.person_name);
                 }
                 // Initiative is for the character, whoever plays it. Any
@@ -445,12 +457,8 @@ impl RollHub {
                         plays_now(&who)
                     ));
                 }
-                let page = match &who.character {
-                    Some(id) => Some(state.read_element(id).map_err(|_| LEFT)?),
-                    None => None,
-                };
                 let dice = Dice::parse(&open.dice).ok_or("That request is closed.")?;
-                let modifier = starts_at(page.as_ref(), &open.label, dice, old.written);
+                let modifier = starts_at(who.page.as_ref(), &open.label, dice, old.written);
                 self.again(&request, &target, &who, modifier)?;
             }
             RollAction::Ask {
@@ -502,9 +510,9 @@ fn finished(request: &Request) -> bool {
 
 /// What a card starts with: what the GM wrote with the dice, and what the
 /// character's sheet adds as it is now.
-fn starts_at(page: Option<&Element>, label: &str, dice: Dice, written: i32) -> i32 {
+fn starts_at(page: Option<&Page>, label: &str, dice: Dice, written: i32) -> i32 {
     let from_sheet = match page {
-        Some(page) if dice.is_d20() => share::rolls::sheet_modifier(&page.meta.extra, label),
+        Some(page) if dice.is_d20() => share::rolls::sheet_modifier(&page.extra, label),
         _ => 0,
     };
     (written + from_sheet).clamp(-(MAX_MODIFIER as i32), MAX_MODIFIER as i32)
@@ -676,7 +684,7 @@ pub fn candidates(
             .iter()
             .find(|p| share::owns_character(&page.meta, &p.viewer()));
         if let Some(person) = owner {
-            found.push(candidate(person, Some((page.meta.id, page.meta.name))));
+            found.push(candidate(person, Some(page.meta)));
         }
     }
     let without: Vec<_> = people
@@ -689,11 +697,17 @@ pub fn candidates(
     Ok(found)
 }
 
-fn candidate(person: &Person, character: Option<(String, String)>) -> Candidate {
+fn candidate(person: &Person, character: Option<ElementMeta>) -> Candidate {
     let person_name = share::roster::display_name(&person.name);
-    let (character, name) = match character {
-        Some((id, name)) => (Some(id), name),
-        None => (None, person_name.clone()),
+    let (character, name, page) = match character {
+        Some(ElementMeta {
+            id,
+            name,
+            path,
+            extra,
+            ..
+        }) => (Some(id), name, Some(Page { path, extra })),
+        None => (None, person_name.clone(), None),
     };
     Candidate {
         character,
@@ -701,6 +715,7 @@ fn candidate(person: &Person, character: Option<(String, String)>) -> Candidate 
         person: person.key.clone(),
         person_name,
         ready: person.ready,
+        page,
     }
 }
 
@@ -727,11 +742,7 @@ fn targets(
         if asked.person.as_ref().is_some_and(|p| *p != who.person) {
             return Err(format!("{} Check the list and ask again.", plays_now(&who)));
         }
-        let page = match &who.character {
-            Some(id) => Some(state.read_element(id).map_err(|_| LEFT)?),
-            None => None,
-        };
-        let modifier = starts_at(page.as_ref(), label, dice, dice.modifier);
+        let modifier = starts_at(who.page.as_ref(), label, dice, dice.modifier);
         targets.push(Target {
             id: uuid::Uuid::new_v4().to_string(),
             row: asked.row,
@@ -739,7 +750,7 @@ fn targets(
             person: who.person,
             person_name: who.person_name,
             character: who.character,
-            path: page.map(|p| p.meta.path),
+            path: who.page.map(|p| p.path),
             name: who.name,
             modifier,
             written: dice.modifier,
