@@ -602,6 +602,25 @@ html[data-keyboard] .phone-rolls:not(:focus-within) {
   }
 }
 
+/* Sideways above the keyboard, half of what is left holds no field: the card
+   has all of it, and Not now is a swipe further down. */
+html[data-low] .phone-rolls {
+  padding-bottom: 0 !important;
+}
+
+html[data-low] .phone-rolls table-rolls .cfr-card {
+  max-height: calc(var(--phone-height, 100dvh) - env(safe-area-inset-top));
+}
+
+html[data-low] .phone-rolls .cfr-foot {
+  position: static;
+}
+
+/* The page has only the status bar's strip then, and must not slide. */
+html[data-low] .phone-body:has(+ .phone-rolls:focus-within) {
+  overflow: clip;
+}
+
 .phone-rolls table-rolls :is(.cfr-btn, .cfr-input) {
   min-width: 48px;
   min-height: 48px;
