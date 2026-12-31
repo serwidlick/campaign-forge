@@ -314,8 +314,43 @@ async function sideways() {
     await tab.context().close();
   };
 
+  // Two rolls at once, typing for the one further down.
+  const rolls = async () => {
+    const { tab, press } = await open("?seated");
+    const mine = ["Bram Ashdown", "Cora Vane"].map((name, at) => ({
+      request: "r1",
+      target: "t" + at,
+      initiative: false,
+      label: "Stealth",
+      name,
+      dice: "d20",
+      sees: "player",
+      modifier: 2,
+      answered: false,
+      fixed: false,
+      result: null,
+    }));
+    await tab.evaluate((mine) => {
+      window.frame({ rolls: { mine, shared: [] } });
+    }, mine);
+    const modifier = tab.getByLabel("Modifier", { exact: true }).last();
+    await modifier.waitFor();
+    const high = { to: { ...size, height: 200 } };
+    const roll = ["Roll for me", "Type my total"];
+    await type(tab, "roll-modifier", modifier, "1", roll);
+    await type(tab, "roll-modifier-high", modifier, "", roll, high);
+    await closeKeyboard(tab);
+    await press("Type my total");
+    const total = tab.getByLabel("Your total, with the modifier in it");
+    await type(tab, "roll-total", total, "17", ["Send", "Back"]);
+    await type(tab, "roll-total-high", total, "", ["Send", "Back"], high);
+    await closeKeyboard(tab);
+    await tab.context().close();
+  };
+
   await Promise.all([
     table(),
+    rolls(),
     board(),
     chat(),
     join(),
