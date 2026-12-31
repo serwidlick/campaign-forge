@@ -65,6 +65,267 @@ const small = (tab) =>
       ),
   );
 
+/** Every screen with a field but the note's, on a phone held sideways. The
+ *  keyboard leaves 135 pixels there, 28 of them the status bar's: what is
+ *  typed is in the rest, with the buttons it needs. */
+async function sideways() {
+  const [size, left, bar] = [{ width: 844, height: 411 }, 135, 28];
+  const open = async (address, before, screen = size) => {
+    const tab = await app(screen, address, before);
+    const device = await tab.context().newCDPSession(tab);
+    await device.send("Emulation.setSafeAreaInsetsOverride", {
+      insets: { top: bar },
+    });
+    const press = (name) =>
+      tab.getByRole("button", { name, exact: true }).last().click();
+    return { tab, press };
+  };
+  const settle = (tab) =>
+    tab.evaluate(() =>
+      Promise.all(document.getAnimations().map((a) => a.finished)),
+    );
+  /** How far the page can go up, and its header under the status bar. The
+   *  browser does that for whatever is typed below its edge. */
+  const slack = (tab) =>
+    tab.evaluate(() => {
+      const page = document.querySelector(".phone");
+      return page.scrollHeight - page.clientHeight;
+    });
+  const low = { ...size, height: left };
+  /** In sight from top to bottom, not cut off by what it scrolls in. */
+  const whole = async (what, where, node, end = left) => {
+    const { top, bottom, seen } = await node.evaluate((el) => {
+      const { left: x, width, top, bottom } = el.getBoundingClientRect();
+      const at = (y) => document.elementFromPoint(x + width / 2, y);
+      const rows = [top + 3, (top + bottom) / 2, bottom - 3];
+      return { top, bottom, seen: rows.every((y) => el.contains(at(y))) };
+    });
+    assert.ok(
+      seen && top >= bar && bottom <= end + 1,
+      `cut off sideways, ${where}: ${what}, ${Math.round(top)} to ${Math.round(bottom)}`,
+    );
+  };
+  /** The line with the caret, at the end of a long text, is in its box. For a
+   *  key the browser sees to that itself, so this is asked before one. */
+  const atCaret = async (where, area) => {
+    const under = await area.evaluate(
+      (el) => el.scrollHeight - el.scrollTop - el.clientHeight,
+    );
+    assert.ok(under <= 16, `the line being written is out of sight, ${where}`);
+  };
+  /** Types with the keyboard up. The field and `buttons` are in reach. */
+  const type = async (
+    tab,
+    where,
+    field,
+    text,
+    buttons,
+    { from = size, to = low } = {},
+  ) => {
+    await settle(tab);
+    await tab.setViewportSize(from);
+    await field.focus();
+    await tab.waitForTimeout(200);
+    await tab.setViewportSize(to);
+    await tab.waitForTimeout(300);
+    if (await field.evaluate((el) => el.matches("textarea")))
+      await atCaret(where, field);
+    await tab.keyboard.insertText(text);
+    await tab.waitForTimeout(200);
+    if (process.env.PHONE_SHOTS)
+      await tab.screenshot({
+        path: path.join(process.env.PHONE_SHOTS, `sideways-${where}.png`),
+      });
+    await whole("the field", where, field, to.height);
+    for (const name of buttons) {
+      const button = tab.getByRole("button", { name, exact: true }).last();
+      await whole(name, where, button, to.height);
+    }
+    assert.equal(
+      await slack(tab),
+      0,
+      `${where} can slide under the status bar`,
+    );
+  };
+  const closeKeyboard = (tab) => tab.setViewportSize(size);
+  const closeSheet = async (tab) => {
+    await tab.keyboard.press("Escape");
+    await tab.locator(".phone-sheet").waitFor({ state: "detached" });
+  };
+
+  const table = async () => {
+    const { tab, press } = await open("?seated");
+    const atTable = async (door) => {
+      await press(/^At the table/);
+      await press(door);
+    };
+    await press(/^Known/);
+    const search = tab.getByLabel("Search everything shared");
+    await type(tab, "known", search, "bell", ["Clear search", "Pause"]);
+    await closeKeyboard(tab);
+    await tab.getByRole("heading", { name: "What do we know?" }).waitFor();
+
+    await press(/^Notes/);
+    await press("New note");
+    const about = tab.getByLabel("What is it about?");
+    await type(tab, "new-note", about, "The ferry", ["Start writing"]);
+    await closeKeyboard(tab);
+    await closeSheet(tab);
+
+    await atTable(/^Party stash/);
+    const amount = tab.locator("main input").last();
+    await type(tab, "stash", amount, "2", ["Back"]);
+    await closeKeyboard(tab);
+    await press("Back");
+
+    await press(/^Character/);
+    await press("Pack");
+    await press(/^Change anything on the sheet/);
+    const most = tab.getByLabel("Maximum hit points");
+    await type(tab, "sheet", most, "1", ["Back"]);
+    await closeKeyboard(tab);
+    await tab.context().close();
+  };
+
+  // Its dialogs have the fields. Behind them the board stays where it is.
+  const board = async () => {
+    const { tab, press } = await open("?seated");
+    await press(/^At the table/);
+    await tab.evaluate(() => window.pinBoard());
+    await press(/^Theories/);
+    await press("Pin a page");
+    await settle(tab);
+    await tab.setViewportSize(low);
+    await tab.waitForTimeout(300);
+    assert.equal(
+      await slack(tab),
+      0,
+      "the board can slide under the status bar",
+    );
+    await tab.context().close();
+  };
+
+  const chat = async () => {
+    const { tab, press } = await open("?seated");
+    const reach = ["Back", "Pause the game", "Send"];
+    await press(/^At the table/);
+    await press(/^Everyone/);
+    const words = tab.getByLabel("Message everyone");
+    await type(tab, "chat", words, "On my way", reach);
+    // The newest message is what they answer.
+    const theirs = tab.getByText("Nim is NOT going in the water");
+    await whole("the newest message", "chat", theirs);
+    await press("Send");
+    const mine = tab.getByRole("log").getByText("On my way", { exact: true });
+    await mine.waitFor();
+    await tab.waitForTimeout(200);
+    await whole("the message just sent", "chat", mine);
+    const long = "There is a good deal more to say. ".repeat(10);
+    await tab.keyboard.insertText(long);
+    await type(tab, "chat-long", words, " at the end", reach);
+    // A line along the top takes its share.
+    await tab.evaluate(() =>
+      window.edit("fight", { status: "running", turn: 1 }),
+    );
+    await tab.locator(".phone-notice").waitFor();
+    await tab.waitForTimeout(300);
+    await atCaret("under a line along the top", words);
+    await type(tab, "chat-notice", words, " of it", reach);
+    const sliver = await mine.evaluate((el) => {
+      const { left: x, width } = el.getBoundingClientRect();
+      const { top } = el.closest("main").getBoundingClientRect();
+      return el.contains(document.elementFromPoint(x + width / 2, top + 0.5));
+    });
+    assert.ok(!sliver, "a sliver of a message shows under the line");
+    // Turned with the keyboard open, which never lets go of the room.
+    const upright = { width: 411, height: 500 };
+    await tab.setViewportSize({ width: 411, height: 844 });
+    await type(tab, "chat-turned", words, ".", reach, { from: upright });
+    await closeKeyboard(tab);
+    await tab.getByRole("heading", { name: "Everyone" }).waitFor();
+
+    // What the GM asks the table comes up by itself.
+    await tab.evaluate(() => window.frame({ safetyRound: { open: "r1" } }));
+    await type(tab, "round", tab.getByLabel("Entry 2"), "Spiders", []);
+    await tab.context().close();
+  };
+
+  const nearby = () => {
+    window.rooms = [
+      {
+        id: "r1",
+        name: "The Ashen Reach",
+        system: null,
+        addresses: ["192.168.1.20:51234"],
+        endpoints: [],
+      },
+    ];
+  };
+  const join = async () => {
+    const { tab, press } = await open("", nearby);
+    await press("Type the GM’s address");
+    const address = tab.getByLabel("The GM’s address");
+    await type(tab, "join-address", address, "192.168.1.20", ["Sit down"]);
+    await closeKeyboard(tab);
+    await closeSheet(tab);
+    await press(/The Ashen Reach/);
+    const buttons = ["Skip the code and sit down", "Sit down"];
+    const name = tab.getByLabel("Your name");
+    await type(tab, "join-name", name, "Priya", buttons);
+    // On to the next field with the keyboard still open.
+    const code = tab.getByLabel("Code from the GM");
+    await type(tab, "join-code", code, "417205", buttons, { from: low });
+    await tab.context().close();
+  };
+
+  // As low, but with no room beside a field: a small phone held upright, and
+  // half of a screen that is split sideways. There the button may be further
+  // down, and what is typed can still be read, about ten letters of it.
+  const narrow = async (where, from, height, inReach) => {
+    const windows = { from, to: { ...from, height } };
+    const read = async (tab, name, field, text, buttons) => {
+      await type(tab, `${where}-${name}`, field, text, buttons, windows);
+      const [room, needed] = await field.evaluate((el) => [
+        el.clientWidth,
+        el.scrollWidth,
+      ]);
+      assert.ok(
+        needed <= room && room >= 96,
+        `no room for the words, ${where}-${name}: ${needed} in ${room}`,
+      );
+    };
+    const lobby = await open("", nearby, from);
+    await lobby.press(/The Ashen Reach/);
+    const code = lobby.tab.getByLabel("Code from the GM");
+    const buttons = ["Skip the code and sit down", "Sit down"];
+    await read(lobby.tab, "code", code, "417205", inReach ? buttons : []);
+    await lobby.tab.context().close();
+
+    const { tab, press } = await open("?seated", undefined, from);
+    await press(/^Known/);
+    const search = tab.getByLabel("Search everything shared");
+    await read(tab, "known", search, "bell", ["Clear search", "Pause"]);
+    await tab.setViewportSize(from);
+    await press(/^Notes/);
+    await press("New note");
+    const about = tab.getByLabel("What is it about?");
+    const start = inReach ? ["Start writing"] : [];
+    await read(tab, "new-note", about, "The ferry", start);
+    await tab.context().close();
+  };
+
+  await Promise.all([
+    table(),
+    board(),
+    chat(),
+    join(),
+    narrow("small", { width: 320, height: 568 }, 220, true),
+    // Just enough for a field and the buttons that stay below it.
+    narrow("tight", { width: 320, height: 568 }, 210, true),
+    narrow("split", { width: 450, height: 411 }, left, false),
+  ]);
+}
+
 try {
   const tab = await app(phone, "", () => {
     window.rooms = [
@@ -742,6 +1003,10 @@ try {
   const typed = tab.getByLabel("The GM’s address");
   assert.equal(await typed.inputValue(), "192.168.1.20:51234");
   assert.equal(await back(), "handled");
+
+  // ---- Held sideways -------------------------------------------------------
+
+  await sideways();
 
   // ---- Tablets keep the shared player view --------------------------------
 

@@ -56,7 +56,7 @@ export function Theories({ active }: { active: boolean }) {
   return (
     <>
       <OverHeader title="Theories" />
-      <div className="phone-shared flex min-h-0 flex-1 flex-col pb-[var(--phone-bottom)]">
+      <div className="phone-shared relative flex min-h-0 flex-1 flex-col overflow-clip pb-[var(--phone-bottom)]">
         <PlayerTheories
           source={source}
           onOpen={open}

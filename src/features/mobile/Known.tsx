@@ -141,7 +141,7 @@ export function Known({
   return (
     <>
       <TabHeader title="What do we know?" />
-      <div className="shrink-0 px-4 pt-1">
+      <div className="phone-search shrink-0 px-4 pt-1">
         <label className="flex h-[52px] items-center gap-3 rounded-[26px] bg-ink-800 pl-[18px] text-ink-300 focus-within:ring-2 focus-within:ring-ember-500">
           <Search size={21} aria-hidden className="shrink-0" />
           <input
@@ -175,7 +175,7 @@ export function Known({
       </div>
       <nav
         aria-label="Kinds"
-        className="phone-chips flex shrink-0 gap-2 overflow-x-auto px-4 py-2"
+        className="phone-chips phone-spare flex shrink-0 gap-2 overflow-x-auto px-4 py-2"
       >
         {chips.map((chip) => {
           const on = chip.id === filter;

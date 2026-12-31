@@ -30,6 +30,7 @@ import { usePhoneApp } from "./phone";
 import type { PhonePresence } from "./phone-presence";
 import { ICON_BUTTON } from "./styles";
 import { PauseIcon } from "./ui";
+import { useCaretInView } from "./use-caret-in-view";
 import { useMinute } from "./use-minute";
 
 const STATUS = {
@@ -39,6 +40,8 @@ const STATUS = {
   failed: "Not sent",
   unsure: "May not have been sent",
 };
+/** Said even where there is hardly room for the message. */
+const WRONG = new Set([STATUS.failed, STATUS.unsure]);
 const TYPING_REFRESH_MS = 2_500;
 /** The host drops seen reports closer together than this. */
 const SEEN_SPACING_MS = 1_100;
@@ -93,7 +96,7 @@ export function Chat({
         >
           <ArrowLeft size={24} />
         </button>
-        <div className="min-w-0 flex-1">
+        <div className="phone-spare min-w-0 flex-1">
           <h1 className="m-0 truncate text-lg leading-tight font-bold">
             {name}
           </h1>
@@ -105,7 +108,7 @@ export function Chat({
             aria-pressed={muted}
             aria-label="Mute this chat"
             onClick={() => port.emit("mute", { cid: view.cid, on: !muted })}
-            className={`${ICON_BUTTON} ${muted ? "text-ember-300" : "text-ink-300"}`}
+            className={`phone-spare ${ICON_BUTTON} ${muted ? "text-ember-300" : "text-ink-300"}`}
           >
             {muted ? <BellOff size={22} /> : <Bell size={22} />}
           </button>
@@ -273,7 +276,7 @@ function Thread({
       </div>
       <p
         role="status"
-        className="min-h-5 pt-1.5 pl-3.5 text-[13px] text-ink-300"
+        className="phone-spare min-h-5 pt-1.5 pl-3.5 text-[13px] text-ink-300"
       >
         {typing && `${typing}…`}
       </p>
@@ -345,7 +348,11 @@ function Message({
         </span>
       )}
       {status && (
-        <span className="mt-0.5 mr-3 text-[13px] text-ink-300">{status}</span>
+        <span
+          className={`mt-0.5 mr-3 text-[13px] text-ink-300 ${WRONG.has(status) ? "" : "phone-spare"}`}
+        >
+          {status}
+        </span>
       )}
     </div>
   );
@@ -365,6 +372,7 @@ function Composer({
   const [text, setText] = useState("");
   const typing = useRef(0);
   const box = useRef<HTMLTextAreaElement>(null);
+  useCaretInView(box);
 
   const stop = useCallback(() => {
     if (!typing.current) return;
@@ -390,7 +398,7 @@ function Composer({
   return (
     <form
       onSubmit={submit}
-      className="shrink-0 bg-ink-900 px-3 pt-2 pb-[calc(var(--phone-bottom)+4px)]"
+      className="phone-composer shrink-0 bg-ink-900 px-3 pt-2 pb-[calc(var(--phone-bottom)+4px)]"
     >
       {blocked && (
         <p role="status" className="px-3 pb-2 text-sm text-ink-300">
