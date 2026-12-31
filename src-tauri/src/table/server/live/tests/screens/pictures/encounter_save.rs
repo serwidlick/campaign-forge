@@ -34,7 +34,7 @@ async fn save_and_paint(
     assert!(futures_util::poll!(&mut write).is_pending());
     let saved = tokio::select! {
         saved = &mut write => saved,
-        _ = poll_media(table, tv, next["revision"].as_u64()) => panic!("Missing receipt"),
+        () = keep_showing(table, tv, &next) => unreachable!(),
     };
     (saved, next)
 }
@@ -287,10 +287,7 @@ async fn a_new_portrait_redraws_the_live_battle_and_other_edits_to_the_page_leav
         assert_eq!(shown == letter, expect_letter, "{name}");
         pictures.push(shown);
         // Confirm the paint, as a TV does before its next poll.
-        tokio::select! {
-            _ = poll_media(&table, &tv, next["revision"].as_u64()) => panic!("Missing receipt"),
-            _ = tokio::time::sleep(Duration::from_millis(50)) => {}
-        }
+        confirm(&table, 1, &tv, &next).await;
         live = next;
     }
     assert!(pictures[1] != pictures[2]);

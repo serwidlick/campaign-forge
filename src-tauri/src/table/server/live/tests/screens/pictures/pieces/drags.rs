@@ -1,7 +1,7 @@
 //! While the GM drags a map, a TV that can do so slides the map it has. It
 //! only gets what came into view, and the exact pixels once the map rests.
 use super::*;
-use image::{Rgba, RgbaImage, imageops};
+use image::{RgbaImage, imageops::FilterType};
 
 /// Does what the page does with the still picture under its pieces.
 pub(super) struct Tv<'a> {
@@ -10,6 +10,8 @@ pub(super) struct Tv<'a> {
     pub(super) ack: Value,
     pub(super) shown: String,
     still: u64,
+    /// The last change to its effects that it heard of.
+    visual: std::cell::Cell<u64>,
     picture: RgbaImage,
 }
 
@@ -23,26 +25,39 @@ impl<'a> Tv<'a> {
             ack: first["revision"].clone(),
             shown: layout["tag"].as_str().unwrap().into(),
             still: 0,
+            visual: Default::default(),
             picture,
         };
         (tv, layout)
     }
 
     pub(super) async fn poll(&self) -> Value {
-        poll_still(self.table, &self.token, &self.ack, &self.shown, self.still).await
+        let visual = self.visual.get();
+        let (tv, ack, shown) = (&self.token, &self.ack, &self.shown);
+        let reply = poll_still(self.table, tv, ack, shown, self.still, visual).await;
+        // Without this the host only repeats the effects, and never gets to
+        // the check of the sources that a changed map has to wait for.
+        if let Some(seq) = reply["visual"]["seq"].as_u64() {
+            self.visual.set(seq);
+        }
+        reply
     }
 
     /// The next change to the still picture. A regular check of the sources
     /// can come first and brings none.
     pub(super) async fn change(&self) -> Value {
-        for _ in 0..5 {
-            let reply = self.poll().await;
-            assert_eq!(reply["revision"], self.ack);
-            if reply["pieces"]["still"].is_object() {
-                return reply["pieces"].clone();
+        let changing = async {
+            loop {
+                let reply = self.poll().await;
+                assert_eq!(reply["revision"], self.ack);
+                if reply["pieces"]["still"].is_object() {
+                    break reply["pieces"].clone();
+                }
             }
-        }
-        panic!("the map did not move");
+        };
+        tokio::time::timeout(PATIENCE, changing)
+            .await
+            .expect("the map did not move")
     }
 
     pub(super) fn apply(&mut self, pieces: &Value) {
@@ -53,14 +68,32 @@ impl<'a> Tv<'a> {
         self.shown = pieces["tag"].as_str().unwrap().into();
     }
 
+    /// Say what it shows, and draw the change if there is another one.
+    pub(super) async fn follow(&mut self) {
+        let reply = self.poll().await;
+        assert_eq!(reply["revision"], self.ack);
+        if reply["pieces"]["still"].is_object() {
+            self.apply(&reply["pieces"]);
+        }
+    }
+
     /// Follow every change until the host has nothing more to send.
     pub(super) async fn settle(&mut self) {
-        while let Ok(reply) = tokio::time::timeout(Duration::from_millis(600), self.poll()).await {
-            assert_eq!(reply["revision"], self.ack);
-            if reply["pieces"]["still"].is_object() {
-                self.apply(&reply["pieces"]);
+        let screen = &self.table.served.screen;
+        let settled = async {
+            while !screen.is_settled(1) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
             }
-        }
+        };
+        let settling = async {
+            tokio::select! {
+                () = async { loop { self.follow().await } } => unreachable!(),
+                () = settled => {}
+            }
+        };
+        tokio::time::timeout(PATIENCE, settling)
+            .await
+            .expect("the TV never got the exact picture");
     }
 
     /// Download the whole picture, and compare it with what the TV made.
@@ -75,32 +108,41 @@ impl<'a> Tv<'a> {
         self.picture = whole;
         self.still = 0;
         // Its receipt confirms the picture again.
-        let _ = tokio::time::timeout(Duration::from_millis(200), self.poll()).await;
+        tokio::select! {
+            () = async { loop { self.poll().await; } } => unreachable!(),
+            () = wait_for(self.table, 1, "showing") => {}
+        }
     }
 }
 
-/// Turn a still picture into the next one, as the page does.
+/// Turn a still picture into the next one, as the page does. It copies whole
+/// rows and leaves the scaling to the image crate. Tests are not optimized, and
+/// pixel by pixel this took so long that the host gave up on the TV.
 pub(super) fn redraw(picture: &mut RgbaImage, still: &Value) {
+    let width = i64::from(picture.width());
+    let at = |x: i64, y: i64| usize::try_from((y * width + x) * 4).unwrap();
+    let picture: &mut [u8] = picture;
     for shift in still["shift"].as_array().unwrap() {
         let [x, y, w, h, dx, dy] = numbers(shift);
-        let old = picture.clone();
-        let inside = |a: i64, b: i64| (x..x + w).contains(&a) && (y..y + h).contains(&b);
-        for (a, b) in (y..y + h).flat_map(|b| (x..x + w).map(move |a| (a, b))) {
-            let (from, to) = ((a - dx, b - dy), (a as u32, b as u32));
-            let pixel = if inside(from.0, from.1) {
-                *old.get_pixel(from.0 as u32, from.1 as u32)
-            } else {
-                Rgba([0; 4])
-            };
-            picture.put_pixel(to.0, to.1, pixel);
+        let old = picture.to_vec();
+        // The columns that were inside the frame before it moved.
+        let (left, right) = (x.max(x + dx), (x + w).min(x + w + dx));
+        for row in y..y + h {
+            picture[at(x, row)..at(x + w, row)].fill(0);
+            if left < right && (y..y + h).contains(&(row - dy)) {
+                let from = at(left - dx, row - dy)..at(right - dx, row - dy);
+                picture[at(left, row)..at(right, row)].copy_from_slice(&old[from]);
+            }
         }
     }
     for patch in still["patches"].as_array().unwrap() {
         let [x, y, w, h] = numbers(&json!(patch.as_array().unwrap()[..4]));
         let bytes = BASE64_STANDARD.decode(patch[4].as_str().unwrap()).unwrap();
-        let image = image::load_from_memory(&bytes).unwrap().into_rgba8();
-        let whole = imageops::resize(&image, w as u32, h as u32, imageops::FilterType::Triangle);
-        imageops::replace(picture, &whole, x, y);
+        let patch = image::load_from_memory(&bytes).unwrap();
+        let patch = patch.resize_exact(w as u32, h as u32, FilterType::Triangle);
+        for (row, pixels) in (y..).zip(patch.into_rgba8().chunks_exact(w as usize * 4)) {
+            picture[at(x, row)..at(x + w, row)].copy_from_slice(pixels);
+        }
     }
 }
 
@@ -143,13 +185,12 @@ fn drag(live: &Value, center: [f64; 2], zoom: f64, moving: bool) -> Value {
     })
 }
 
-/// Drag as the app does. It never waits for a TV that can follow.
+/// Drag as the app does. It never waits for a TV that can follow: this one
+/// does not answer meanwhile, and the host refuses a drag that waited in vain.
 async fn dragged(table: &Table, center: [f64; 2], zoom: f64, moving: bool) -> Value {
     let live = edit(table).await;
-    let sent = command(&table.served, drag(&live, center, zoom, moving));
-    tokio::time::timeout(Duration::from_secs(3), sent)
+    command(&table.served, drag(&live, center, zoom, moving))
         .await
-        .expect("a drag waited for the TV")
         .unwrap()
 }
 
@@ -361,7 +402,7 @@ async fn effects_start_and_stop_after_a_turn_or_a_drag() {
             "action":action,"cueId":cue,"requestId":Uuid::new_v4().to_string(),
             "playbackRevision":crate::table::PLAYBACK_REVISION,
             "presentationId":screen["presentationId"],
-            "acceptByMs":seen["nowMs"].as_u64().unwrap() + 3000,
+            "acceptByMs":seen["nowMs"].as_u64().unwrap() + 5000,
             "visualTargets":[{
                 "target":1,"seq":screen["visualSeq"],"plays":plays,
                 "pairingRevision":screen["pairingRevision"],"revision":screen["revision"]

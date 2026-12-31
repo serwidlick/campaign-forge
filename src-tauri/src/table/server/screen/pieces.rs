@@ -471,6 +471,32 @@ impl Session {
     }
 }
 
+#[cfg(test)]
+impl ScreenHub {
+    /// Whether the last change to this TV is one that its GM has to wait for,
+    /// and the TV has not said that it shows it.
+    pub(in super::super) fn awaits_screen(&self, target: usize) -> bool {
+        self.change(|displays, _| Ok(displays.slots[target - 1].awaits_change()))
+            .unwrap()
+    }
+
+    /// Whether a TV has said that it shows the last change, down to the exact
+    /// pixels, so that the host has nothing more to send.
+    pub(in super::super) fn is_settled(&self, target: usize) -> bool {
+        self.change(|displays, _| {
+            let screen = &displays.slots[target - 1];
+            let staged = screen
+                .item
+                .as_ref()
+                .and_then(|item| item.picture.as_ref()?.staged());
+            Ok(screen.held().zip(staged).is_some_and(|(held, staged)| {
+                held.sent.is_none() && held.still.shown.is_exact() && held.is_ready(staged)
+            }))
+        })
+        .unwrap()
+    }
+}
+
 impl ScreenHub {
     /// Pack what each TV lacks for this picture before taking the lock to
     /// show it. None for a TV that needs the whole picture.

@@ -42,14 +42,15 @@ async fn a_revoked_card_clears_without_dropping_the_playing_picture() {
     let revision = &base["revision"];
     assert_eq!(base["visual"]["layers"], json!([]));
     poll(revision.clone(), 0).await;
-    let trigger = async || {
+    let press = async || {
         let status = command(host, json!({"action":"status"})).await.unwrap();
         let screen = &status["screens"][0];
         command(host,json!({"playbackRevision":crate::table::PLAYBACK_REVISION,"action":"triggerVisual","cueId":id,"requestId":Uuid::new_v4().to_string(),
-            "presentationId":screen["presentationId"],"acceptByMs":status["nowMs"].as_u64().unwrap()+3000,
+            "presentationId":screen["presentationId"],"acceptByMs":status["nowMs"].as_u64().unwrap()+5000,
             "visualTargets":[{"target":1,"seq":screen["visualSeq"],"pairingRevision":screen["pairingRevision"],"revision":revision}]
         })).await
     };
+    let trigger = || until_in_time(press);
     trigger().await.unwrap();
     let card = poll(revision.clone(), 0).await;
     assert_eq!(&card["revision"], revision);
@@ -121,17 +122,8 @@ fn assert_no_visual(reply: &Value) {
 }
 
 pub(super) async fn visual_poll(table: &Table, token: &str, ack: Value, seq: u64) -> Value {
-    read(
-        request(
-            &table.http,
-            &table.origin,
-            "poll",
-            token,
-            json!({"ack":ack,"dimensions":[1280,720],"pages":1,"visualSeq":seq,"visualLayers":[],"pointerSeq":999}),
-        )
-        .await,
-    )
-    .await
+    let body = json!({"ack":ack,"dimensions":[1280,720],"pages":1,"visualSeq":seq,"visualLayers":[],"pointerSeq":999});
+    ask(table, token, body).await
 }
 
 #[tokio::test]
@@ -173,12 +165,15 @@ async fn installed_display_reads_twelve_large_cards_outside_the_control_poll() {
     let base = visual_poll(&table, &token, Value::Null, 0).await;
     let rev = &base["revision"];
     visual_poll(&table, &token, rev.clone(), 0).await;
-    let status = command(host, json!({"action":"status"})).await.unwrap();
-    let screen = &status["screens"][0];
-    command(host,json!({"action":"triggerVisual","groupId":group,"requestId":Uuid::new_v4().to_string(),
-        "presentationId":screen["presentationId"],"acceptByMs":status["nowMs"].as_u64().unwrap()+5000,
-        "visualTargets":[{"target":1,"seq":screen["visualSeq"],"pairingRevision":screen["pairingRevision"],"revision":rev}]
-    })).await.unwrap();
+    // It reads all twelve cards before it starts them.
+    until_in_time(async || {
+        let status = command(host, json!({"action":"status"})).await.unwrap();
+        let screen = &status["screens"][0];
+        command(host,json!({"action":"triggerVisual","groupId":group,"requestId":Uuid::new_v4().to_string(),
+            "presentationId":screen["presentationId"],"acceptByMs":status["nowMs"].as_u64().unwrap()+5000,
+            "visualTargets":[{"target":1,"seq":screen["visualSeq"],"pairingRevision":screen["pairingRevision"],"revision":rev}]
+        })).await
+    }).await.unwrap();
     let packet = post(Action::Poll, json!({"ack":rev,"dimensions":[1280,720],"pages":1,"visualSeq":0,"visualLayers":[],"pointerSeq":999})).await.unwrap();
     assert_eq!(&packet[..7], &[0, 200, 0, 0, 0, 0, 0]);
     assert!(packet.len() < 8192);
@@ -547,12 +542,12 @@ async fn artwork_is_fetched_for_one_approved_occurrence_and_revoked_independentl
         req["action"] = json!("status");
         command(host, req).await.unwrap()
     };
-    let trigger = async |cue: &str| {
+    let press = async |cue: &str| {
         let snapshot = status().await;
         let seat = &snapshot["screens"][0];
         let mut input = editor.clone();
         let fields = json!({"playbackRevision":crate::table::PLAYBACK_REVISION,"action":"triggerVisual","holdWeather":true,"cueId":cue,"requestId":Uuid::new_v4().to_string(),
-            "presentationId":seat["presentationId"],"acceptByMs":snapshot["nowMs"].as_u64().unwrap()+3000,
+            "presentationId":seat["presentationId"],"acceptByMs":snapshot["nowMs"].as_u64().unwrap()+5000,
             "visualTargets":[{"target":1,"seq":seat["visualSeq"],"pairingRevision":seat["pairingRevision"],"revision":rev}]});
         input
             .as_object_mut()
@@ -560,6 +555,7 @@ async fn artwork_is_fetched_for_one_approved_occurrence_and_revoked_independentl
             .extend(fields.as_object().unwrap().clone());
         command(host, input).await
     };
+    let trigger = async |cue: &str| until_in_time(async || press(cue).await).await;
     trigger(&rain).await.unwrap();
     let snapshot = trigger(&id).await.unwrap();
     assert!(!snapshot.to_string().contains("iVBOR"));

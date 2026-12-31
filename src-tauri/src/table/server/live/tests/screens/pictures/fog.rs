@@ -582,6 +582,7 @@ async fn successive_pin_edits_refresh_only_the_displayed_map_and_preserve_its_ca
 
     present(&table, &sample(), 1).await;
     let unrelated = paint(&table, 1, &first).await;
+    let keeping = keep_in_background(&table, &first, &unrelated);
     let mut scene = sample();
     let view = json!({"center":[0.25,0.35],"zoom":2.0});
     scene["items"][0] = json!({
@@ -600,7 +601,7 @@ async fn successive_pin_edits_refresh_only_the_displayed_map_and_preserve_its_ca
     let busy = state.scene_renders.try_acquire_many(2).unwrap();
     let mut changes = state.changes();
     let release = async {
-        tokio::time::timeout(Duration::from_secs(5), changes.changed())
+        tokio::time::timeout(PATIENCE, changes.changed())
             .await
             .unwrap()
             .unwrap();
@@ -687,6 +688,7 @@ async fn successive_pin_edits_refresh_only_the_displayed_map_and_preserve_its_ca
             .is_none()
     );
     assert_eq!(poll_media(&table, &second, None).await["state"], "blank");
+    drop(keeping);
     assert!(
         frame(&table, &first, &unrelated)
             .await
@@ -839,7 +841,7 @@ async fn only_apply_refreshes_the_confirmed_framing_and_concurrent_blank_wins() 
     let draft = draft(&saved, &begin(&table, &saved).await, json!([]));
     let mut changes = state.changes();
     let interrupt = async {
-        tokio::time::timeout(Duration::from_secs(6), changes.changed())
+        tokio::time::timeout(PATIENCE, changes.changed())
             .await
             .unwrap()
             .unwrap();

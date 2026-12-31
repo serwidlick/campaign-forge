@@ -1,17 +1,8 @@
 use super::*;
 
 async fn clock_poll(table: &Table, token: &str, ack: Option<u64>, seq: u64) -> Value {
-    read(
-        request(
-            &table.http,
-            &table.origin,
-            "poll",
-            token,
-            json!({"pages":1,"dimensions":[1280,720],"ack":ack,"countdownSeq":seq}),
-        )
-        .await,
-    )
-    .await
+    let body = json!({"pages":1,"dimensions":[1280,720],"ack":ack,"countdownSeq":seq});
+    ask(table, token, body).await
 }
 
 fn control(status: &Value, id: &str, op: &str) -> Value {
@@ -25,7 +16,7 @@ fn control(status: &Value, id: &str, op: &str) -> Value {
         "action":"countdown","epoch":status["epoch"],"revision":status["revision"],
         "presentationId":status["screens"][0]["presentationId"],
         "target":0,"countdown":{"op":op,"id":id,"targets":targets,
-            "acceptByMs":status["nowMs"].as_u64().unwrap()+4000}
+            "acceptByMs":status["nowMs"].as_u64().unwrap()+5000}
     })
 }
 

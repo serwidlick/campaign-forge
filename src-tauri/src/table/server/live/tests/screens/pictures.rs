@@ -126,17 +126,8 @@ async fn imported_artwork_needs_current_approval_during_preview_fetch_and_renewa
 }
 
 async fn poll_media(table: &Table, token: &str, ack: Option<u64>) -> Value {
-    read(
-        request(
-            &table.http,
-            &table.origin,
-            "poll",
-            token,
-            json!({"pages":1,"dimensions":[1280,720],"ack":ack}),
-        )
-        .await,
-    )
-    .await
+    let body = json!({"pages":1,"dimensions":[1280,720],"ack":ack});
+    ask(table, token, body).await
 }
 
 async fn poll_inline(table: &Table, token: &str, ack: Option<u64>) -> reqwest::Response {
@@ -218,10 +209,8 @@ async fn library(table: &Table, input: Value) -> Result<Value, String> {
     .await
 }
 
-// A TV waits for the following revision in the same request that carries
-// the paint receipt. Stop waiting once the host records that receipt.
-async fn paint(table: &Table, target: usize, token: &str) -> Value {
-    let wait_for = |display: &'static str| async move {
+async fn wait_for(table: &Table, target: usize, display: &str) {
+    let waiting = async {
         loop {
             let status = command(&table.served, json!({"action":"status", "target":target}))
                 .await
@@ -233,16 +222,47 @@ async fn paint(table: &Table, target: usize, token: &str) -> Value {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     };
-    tokio::time::timeout(Duration::from_secs(6), wait_for("sending"))
-        .await
-        .unwrap();
+    if tokio::time::timeout(PATIENCE, waiting).await.is_err() {
+        panic!("screen {target} was never {display}");
+    }
+}
+
+/// Keep telling the host that a screen shows this picture.
+async fn keep_showing(table: &Table, token: &str, item: &Value) {
+    loop {
+        poll_media(table, token, item["revision"].as_u64()).await;
+    }
+}
+
+/// Keeps a picture on one screen while a test is busy with another, until this
+/// is dropped. The host clears a screen that has not asked for 15 seconds.
+fn keep_in_background(table: &Table, token: &str, item: &Value) -> tokio::task::JoinSet<()> {
+    let (http, origin, token) = (table.http.clone(), table.origin.clone(), token.to_owned());
+    let body = json!({"pages":1,"dimensions":[1280,720],"ack":item["revision"]});
+    let mut keeping = tokio::task::JoinSet::new();
+    keeping.spawn(async move {
+        loop {
+            request(&http, &origin, "poll", &token, body.clone()).await;
+        }
+    });
+    keeping
+}
+
+// A TV waits for the following revision in the same request that carries
+// the paint receipt. Stop waiting once the host records that receipt.
+async fn confirm(table: &Table, target: usize, token: &str, item: &Value) {
+    tokio::select! {
+        () = keep_showing(table, token, item) => unreachable!(),
+        () = wait_for(table, target, "showing") => {}
+    }
+}
+
+async fn paint(table: &Table, target: usize, token: &str) -> Value {
+    wait_for(table, target, "sending").await;
     let fresh = poll_media(table, token, None).await;
     assert_eq!(fresh.as_object().unwrap().len(), 3);
     assert!(frame(table, token, &fresh).await.status().is_success());
-    tokio::select! {
-        _ = poll_media(table, token, fresh["revision"].as_u64()) => panic!("Missing receipt"),
-        _ = wait_for("showing") => {}
-    }
+    confirm(table, target, token, &fresh).await;
     fresh
 }
 

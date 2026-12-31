@@ -293,11 +293,9 @@ async fn watch_screen_uses_only_current_video_fragments_without_audio_or_preload
             }
         }
     };
-    let (moved, _) = tokio::time::timeout(Duration::from_secs(6), async {
-        tokio::join!(move_picture, receipt)
-    })
-    .await
-    .unwrap();
+    let (moved, _) = tokio::time::timeout(PATIENCE, async { tokio::join!(move_picture, receipt) })
+        .await
+        .unwrap();
     assert_ne!(moved.unwrap()["revision"], frame["revision"]);
     assert!(
         fetch_monitor(&frame["revision"], &track["id"], 1)

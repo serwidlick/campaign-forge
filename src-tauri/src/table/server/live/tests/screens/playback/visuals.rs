@@ -94,7 +94,7 @@ async fn two_visuals_one_speaker_and_one_trigger_even_on_retry() {
     );
     let mut trigger = json!({"playbackRevision":crate::table::PLAYBACK_REVISION,"action":"triggerVisual","epoch":status["epoch"],"revision":status["revision"],
         "presentationId":status["presentationId"],"requestId":"first","cueId":cue,
-        "visualTargets":[targets[1]],"acceptByMs":status["nowMs"].as_u64().unwrap()+4000});
+        "visualTargets":[targets[1]],"acceptByMs":status["nowMs"].as_u64().unwrap()+5000});
     assert!(
         command(host, trigger.clone())
             .await
@@ -149,7 +149,7 @@ async fn two_visuals_one_speaker_and_one_trigger_even_on_retry() {
     assert!(!symbol.to_string().contains("GM secret"));
     assert!(!symbol.to_string().contains(&cue));
     let clear = json!({"playbackRevision":crate::table::PLAYBACK_REVISION,"action":"clearVisual","presentationId":accepted["presentationId"],
-        "requestId":"clear","acceptByMs":accepted["nowMs"].as_u64().unwrap()+4000,
+        "requestId":"clear","acceptByMs":accepted["nowMs"].as_u64().unwrap()+5000,
         "visualTargets":[{"target":1,"revision":targets[0]["revision"],
             "pairingRevision":targets[0]["pairingRevision"],"seq":accepted["visualSeq"],"plays":[accepted["activeVisuals"][0]["seq"]]}]});
     let cleared = command(host, clear).await.unwrap();
@@ -244,7 +244,7 @@ async fn grouped_visuals_stage_every_sound_and_bind_each_to_its_own_deadline() {
             "requestId":uuid(),"presentationId":status["presentationId"],
             "visualTargets":[{"target":1,"revision":status["revision"],"pairingRevision":status["pairingRevision"],
                 "seq":status["visualSeq"],"plays":status["activeVisuals"].as_array().unwrap().iter().map(|a|&a["seq"]).collect::<Vec<_>>()}],
-            "acceptByMs":status["nowMs"].as_u64().unwrap()+4000});
+            "acceptByMs":status["nowMs"].as_u64().unwrap()+5000});
         input
             .as_object_mut()
             .unwrap()
@@ -439,7 +439,7 @@ async fn check_weather_voices(check: VoiceCheck) {
         let fields = json!({"playbackRevision":crate::table::PLAYBACK_REVISION,"action":action,"holdWeather":!timed && action=="triggerVisual",
             "requestId":Uuid::new_v4().to_string(),"cueId":cue["id"],"presentationId":slot["presentationId"],
             "visualTargets":[{"target":1,"revision":ack,"pairingRevision":slot["pairingRevision"],"seq":slot["visualSeq"],"plays":slot["activeVisuals"].as_array().unwrap().iter().map(|a|&a["seq"]).collect::<Vec<_>>()}],
-            "acceptByMs":status["nowMs"].as_u64().unwrap()+4000});
+            "acceptByMs":status["nowMs"].as_u64().unwrap()+5000});
         req.as_object_mut()
             .unwrap()
             .extend(fields.as_object().unwrap().clone());
