@@ -96,10 +96,10 @@ export function PlayerHome({
     : "Search names and tags";
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto">
       <div
         className={`mx-auto flex w-full max-w-5xl flex-col gap-4 ${
-          narrow ? "px-4 py-4" : "px-8 py-7"
+          narrow ? "px-4 pt-4 pb-18" : "px-8 py-7"
         }`}
       >
         <header className="flex flex-wrap items-end justify-between gap-3">

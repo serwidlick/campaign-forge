@@ -22,7 +22,9 @@
   /* A full-window layer that lets every click through except on the
      bubbles. The padding keeps them clear of the screen edges and of
      notches and home indicators. A page with a fixed top bar can set
-     --table-presence-inset-top to keep the bubbles below it.
+     --table-presence-inset-top to keep the bubbles below it. One with a bar
+     along the bottom says in --table-presence-inset-bottom how much of the
+     window's bottom it takes, safe area included.
      The padding is !important: a page reset such as Tailwind's
      "* { padding: 0 }" reaches the host element and, being outer-document
      CSS, would otherwise beat it. */
@@ -36,7 +38,13 @@
         var(--tp-gap)
     )
     calc(env(safe-area-inset-right, 0px) + var(--tp-gap))
-    calc(env(safe-area-inset-bottom, 0px) + var(--tp-gap))
+    calc(
+      max(
+          env(safe-area-inset-bottom, 0px),
+          var(--table-presence-inset-bottom, 0px)
+        ) +
+        var(--tp-gap)
+    )
     calc(env(safe-area-inset-left, 0px) + var(--tp-gap)) !important;
   pointer-events: none;
   font-family: inherit;
@@ -57,6 +65,9 @@
   left: 0;
   top: 0;
   will-change: transform;
+  /* A page short of room can set this to hidden for a while. An open card
+     stays. */
+  visibility: var(--table-presence-bubbles, visible);
 }
 
 /* ---- The group: just bubbles, no box ------------------------------------ */

@@ -7,7 +7,7 @@ import {
   Scroll,
   User,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 
 import { PLAYER_VIEWS, tabForView, type PlayerView } from "./player-views";
 
@@ -88,7 +88,10 @@ export function PlayerRail({
   return (
     <nav
       aria-label="Player areas"
-      className="flex w-[216px] shrink-0 flex-col gap-0.5 border-r border-ink-800 bg-ink-900 px-2 py-3"
+      // Above the keyboard of a tablet held sideways there is no room for all
+      // of it. Not with the theme menu inside: that opens past the rail and
+      // would be cut off.
+      className={`relative flex w-[216px] shrink-0 flex-col gap-0.5 border-r border-ink-800 bg-ink-900 px-2 py-3 ${children ? "" : "overflow-y-auto"}`}
     >
       <header className="px-2 pt-1 pb-3">
         <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-500">
@@ -145,6 +148,10 @@ export function PlayerRail({
   );
 }
 
+/** How much of the window's bottom the tabs and what is below them take: the
+ *  roster bubbles float over the page and stay above that. */
+const TABS_INSET = "--table-presence-inset-bottom";
+
 /** The phone's tab bar: the five areas that fit, Story folded into Known. */
 export function PlayerTabs({
   view,
@@ -157,10 +164,36 @@ export function PlayerTabs({
   onView: (view: PlayerView) => void;
 }) {
   const current = tabForView(view);
+  const bar = useRef<HTMLElement>(null);
+
+  useLayoutEffect(() => {
+    const node = bar.current;
+    if (!node) return;
+    const root = document.documentElement;
+    const measure = () => {
+      // Without a height the tabs are away, for the keyboard.
+      const taken = node.offsetHeight
+        ? root.clientHeight - node.getBoundingClientRect().top
+        : 0;
+      root.style.setProperty(TABS_INSET, Math.ceil(Math.max(0, taken)) + "px");
+    };
+    // At once, or the bubbles would jump off the tabs a moment later.
+    measure();
+    const resized = new ResizeObserver(measure);
+    resized.observe(node);
+    // The bar keeps its size but moves when the screen above it grows shorter.
+    if (node.parentElement) resized.observe(node.parentElement);
+    return () => {
+      resized.disconnect();
+      root.style.removeProperty(TABS_INSET);
+    };
+  }, []);
+
   return (
     <nav
+      ref={bar}
       aria-label="Player areas"
-      className="grid shrink-0 grid-cols-5 border-t border-ink-800 bg-ink-900 px-1 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))]"
+      className="grid shrink-0 grid-cols-5 [html[data-keyboard]_&]:hidden border-t border-ink-800 bg-ink-900 px-1 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))]"
     >
       {PLAYER_VIEWS.filter((v) => v.tab).map((v) => {
         const Icon = ICONS[v.id];

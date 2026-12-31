@@ -452,6 +452,86 @@ async function androidBack() {
   await context.close();
 }
 
+/** A phone held sideways has little room above its keyboard. */
+async function shortWindow() {
+  const tab = await open({ width: 915, height: 412 });
+  await tab.getByRole("button", { name: "Theories", exact: true }).click();
+  await tab.getByRole("button", { name: "Start a board" }).click();
+  await tab.getByRole("button", { name: "Write a card" }).click();
+  await tab.setViewportSize({ width: 915, height: 135 });
+  await tab.keyboard.type("The mayor");
+  // By hand: a click here would scroll even what a finger can't.
+  await tab.mouse.move(457, 40);
+  await tab.mouse.wheel(0, 600);
+  await tab.waitForTimeout(300);
+  const save = await tab
+    .getByRole("dialog")
+    .locator("button[type=submit]")
+    .boundingBox();
+  assert.ok(save.y + save.height <= 135, "the save button is out of reach");
+  await tab.setViewportSize({ width: 915, height: 412 });
+  await tab.getByRole("dialog").locator("button[type=submit]").click();
+
+  // The lists to choose from, under a field that opens the keyboard.
+  const inReach = (node) => {
+    const { left, top, width, height } = node.getBoundingClientRect();
+    return [4, height / 2, height - 4].every((y) =>
+      node.contains(document.elementFromPoint(left + width / 2, top + y)),
+    );
+  };
+  const choose = async (what) => {
+    const dialog = tab.getByRole("dialog");
+    await dialog.waitFor();
+    await tab.setViewportSize({ width: 915, height: 135 });
+    await tab.mouse.move(457, 40);
+    await tab.mouse.wheel(0, 90);
+    await tab.waitForTimeout(300);
+    await shot(tab, "low-" + what);
+    const row = dialog.locator("li button").first();
+    assert.ok(
+      await row.evaluate(inReach),
+      `${what}: nothing to choose in a low window`,
+    );
+    await row.click();
+    await dialog.waitFor({ state: "detached" });
+    await tab.setViewportSize({ width: 915, height: 412 });
+  };
+  await tab.getByRole("button", { name: "Pin a page" }).click();
+  await choose("pin");
+  // The board had no height while it was added.
+  const pinned = tab.getByRole("button", { name: "Character: Ash Rowan" });
+  await pinned.waitFor();
+  await tab.waitForTimeout(300);
+  await shot(tab, "low-pinned");
+  assert.ok(
+    await pinned.evaluate(inReach),
+    "a card added above the keyboard is cut off when that closes",
+  );
+  // Moving on with the keys lets go of it: the board does not go back there.
+  for (let i = 0; i < 4; i++)
+    await tab.getByRole("button", { name: "Zoom in" }).press("Enter");
+  const mayor = tab.getByRole("button", { name: "Written card: The mayor" });
+  await mayor.focus();
+  await tab.waitForTimeout(300);
+  assert.ok(await mayor.evaluate(inReach), "the focused card is not in view");
+  assert.ok(!(await pinned.evaluate(inReach)), "both cards still fit");
+  for (const height of [390, 412]) {
+    await tab.setViewportSize({ width: 915, height });
+    await tab.waitForTimeout(300);
+  }
+  await shot(tab, "low-moved-on");
+  assert.ok(
+    await mayor.evaluate(inReach),
+    "the board jumped back to the card added before",
+  );
+  await tab
+    .getByRole("button", { name: /^Connect/ })
+    .first()
+    .click();
+  await choose("connect");
+  await tab.context().close();
+}
+
 async function gm() {
   const tab = await open({ width: 1000, height: 700 }, "?gm");
   const ash = tab.getByRole("button", { name: "Character: Ash Rowan" });
@@ -708,6 +788,7 @@ try {
     phone,
     remote,
     androidBack,
+    shortWindow,
     gm,
     gmWindow,
     browserPage,

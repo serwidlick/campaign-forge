@@ -2415,6 +2415,8 @@
           stopSafety();
           stopTurns();
           stopTheories();
+          // What the bar says is about this seat, not the next one.
+          setNotice("");
           renderRoster();
           try {
             sessionStorage.removeItem("cf.token");
