@@ -156,7 +156,7 @@ async function app(size) {
   const tab = await open(size);
   await mount(tab, "tests/browser/narrow-player-fixture.jsx", {
     "@/lib/table-games.css?url": 'export default ""',
-    "@/lib/table-rolls.css?url": 'export default ""',
+    "@/lib/table-rolls.css?url": 'export default "/table-rolls.css"',
     "@/lib/table-safety.css?url": 'export default "/table-safety.css"',
     "@/lib/table-presence.css?url": 'export default "/table-presence.css"',
     "@/lib/platform": `export * from "@/lib/../lib/platform";
@@ -164,16 +164,19 @@ async function app(size) {
     // Told by the screen, which here is only as large as the window.
     "@/lib/use-phone": "export const usePhone = () => false;",
   });
-  await tab.route(/\/(table-(presence|safety)|site\/\w+)\.css$/, (route) => {
-    const { pathname } = new URL(route.request().url());
-    const name = pathname.startsWith("/site")
-      ? pathname
-      : "/src/lib" + pathname;
-    return route.fulfill({
-      contentType: "text/css",
-      body: read(name.slice(1)),
-    });
-  });
+  await tab.route(
+    /\/(table-(presence|rolls|safety)|site\/\w+)\.css$/,
+    (route) => {
+      const { pathname } = new URL(route.request().url());
+      const name = pathname.startsWith("/site")
+        ? pathname
+        : "/src/lib" + pathname;
+      return route.fulfill({
+        contentType: "text/css",
+        body: read(name.slice(1)),
+      });
+    },
+  );
   await tab.goto(origin);
   await tab.waitForFunction(() => window.frame);
   await tab.evaluate(
@@ -322,6 +325,20 @@ async function keyboard(tab, room, screen) {
   );
 }
 
+const ROLL = {
+  request: "r1",
+  target: "t1",
+  initiative: false,
+  label: "Stealth",
+  name: "Ayla",
+  dice: "d20",
+  modifier: 3,
+  sees: "player",
+  answered: false,
+  answers: 0,
+  fixed: false,
+};
+
 const STATUS_BAR = 28;
 const UPRIGHT = { width: 600, height: 960 };
 const SIDEWAYS = { width: 960, height: 600 };
@@ -388,6 +405,34 @@ async function typingAboveTheKeyboard() {
 
   await keyboard(tab, { ...UPRIGHT, height: 560 });
   await type(3, "upright");
+  // A roll the GM asks for waits below until the writing is done, and has the
+  // room to itself once it is answered.
+  await tab.evaluate(
+    (mine) => window.frame({ rolls: { mine: [mine], shared: [] } }),
+    ROLL,
+  );
+  const card = tab.locator("table-rolls .cfr-card:not([hidden])");
+  await card.waitFor({ state: "attached" });
+  const room = () =>
+    card.evaluate((card) => {
+      const bar = card.closest("table-rolls").parentElement;
+      return bar.getBoundingClientRect().height;
+    });
+  await type(1, "with a roll waiting");
+  assert.equal(await room(), 0, "the card takes room from the note");
+  await keyboard(tab, null, UPRIGHT);
+  await tab.waitForTimeout(200);
+  assert.ok((await room()) > 100, "the card is not back after the keyboard");
+  await shot(tab, "app-roll-after-typing");
+  await card.getByRole("textbox").first().click();
+  await keyboard(tab, { ...UPRIGHT, height: 560 });
+  await tab.waitForTimeout(200);
+  assert.ok((await room()) > 100, "the card hides from its own keyboard");
+  await shot(tab, "app-roll-typing");
+  await tab.evaluate(() => window.frame({ rolls: { mine: [], shared: [] } }));
+  await card.waitFor({ state: "detached" });
+  await field.click();
+  await tab.keyboard.press("Control+End");
   await type(15, "upright and long");
   // Turned, the page has another layout: the field is tapped again.
   const turn = async (screen) => {
