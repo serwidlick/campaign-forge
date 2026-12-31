@@ -611,10 +611,7 @@ async fn temporary_turn_checks_the_exact_source_and_only_announces_a_new_public_
         let mut intent = step(before, &initial["live"], 0, "next");
         intent["sceneChecks"] = json!(true);
         let receipt = async {
-            let status = || command(host, json!({"action":"status"}));
-            while status().await.unwrap()["display"] != "sending" {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
+            wait_for(&table, 1, "sending").await;
             let next = poll(before["revision"].clone(), 0).await;
             assert_eq!(next["visual"]["layers"], json!([]));
             poll(
@@ -625,7 +622,7 @@ async fn temporary_turn_checks_the_exact_source_and_only_announces_a_new_public_
         };
         let (reply, painted) = tokio::join!(
             command(host, intent),
-            tokio::time::timeout(Duration::from_secs(6), receipt)
+            tokio::time::timeout(PATIENCE, receipt)
         );
         (reply.unwrap(), painted.unwrap())
     };

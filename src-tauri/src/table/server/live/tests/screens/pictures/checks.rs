@@ -319,17 +319,7 @@ async fn battle_pans_preserve_the_linked_turn_highlight_and_never_replay_its_cue
     // Wait for the actual render before reporting a receipt. Keep visual
     // support on every poll so a transport reset cannot mimic a new cue.
     let paint_next = async |previous: &Value| {
-        tokio::time::timeout(Duration::from_secs(3), async {
-            loop {
-                let status = command(host, json!({"action":"status"})).await.unwrap();
-                if status["display"] == "sending" {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await
-        .unwrap();
+        wait_for(&table, 1, "sending").await;
         let next = poll(previous["revision"].clone()).await;
         assert_ne!(next["revision"], previous["revision"]);
         assert!(frame(&table, &tv, &next).await.status().is_success());

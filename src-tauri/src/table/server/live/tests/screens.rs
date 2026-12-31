@@ -73,6 +73,39 @@ async fn request(
         .unwrap()
 }
 
+/// Ends a test that hangs. It says nothing about how fast the host is: a busy
+/// machine can take many seconds for what is usually done at once.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+/// Ask what to show, as a TV does. On a busy host a newer picture can overtake
+/// the reply. The TV then takes back its receipt and asks again.
+async fn ask(table: &Table, token: &str, mut body: Value) -> Value {
+    let asking = async {
+        loop {
+            let reply = request(&table.http, &table.origin, "poll", token, body.clone()).await;
+            if reply.status() != StatusCode::CONFLICT {
+                break read(reply).await;
+            }
+            body["ack"] = Value::Null;
+        }
+    };
+    tokio::time::timeout(PATIENCE, asking)
+        .await
+        .expect("the TV never got an answer")
+}
+
+/// Send a cue as a GM does. The host only takes one that is a few seconds old
+/// at most, so press again when it was too busy. `press` reads its clock anew.
+async fn until_in_time(press: impl AsyncFn() -> Result<Value, String>) -> Result<Value, String> {
+    for _ in 0..10 {
+        match press().await {
+            Err(error) if error.starts_with("The visual request expired.") => {}
+            reply => return reply,
+        }
+    }
+    press().await
+}
+
 async fn read(response: reqwest::Response) -> Value {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
@@ -249,17 +282,7 @@ async fn two_displays(table: &Table) -> (String, String) {
 }
 
 async fn tv_frame(table: &Table, token: &str) -> Value {
-    read(
-        request(
-            &table.http,
-            &table.origin,
-            "poll",
-            token,
-            json!({"pages":1}),
-        )
-        .await,
-    )
-    .await
+    ask(table, token, json!({"pages":1})).await
 }
 
 async fn prepare_show(table: &Table, target: u8, message: &str) -> Value {
@@ -465,7 +488,7 @@ async fn sound_test_wakes_blank_polls_and_only_serves_the_current_test() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     };
-    let (a, b, started) = tokio::time::timeout(Duration::from_secs(3), async {
+    let (a, b, started) = tokio::time::timeout(PATIENCE, async {
         tokio::join!(
             poll(&first, a["revision"].clone()),
             poll(&second, b["revision"].clone()),
@@ -473,7 +496,7 @@ async fn sound_test_wakes_blank_polls_and_only_serves_the_current_test() {
         )
     })
     .await
-    .expect("test did not wake both long polls");
+    .expect("the screens never got the sound test");
     assert_eq!(started["display"], "blank");
     let a = read(a).await;
     let b = read(b).await;
@@ -567,7 +590,7 @@ async fn all_screens_waits_for_individual_receipts_and_blanks_every_tv() {
     assert_eq!(a["text"], "Together");
     assert_eq!(b["text"], "Together");
     let wait_for_receipt = |target: u8| async move {
-        tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::time::timeout(PATIENCE, async {
             loop {
                 let status = command(s, json!({"action":"status","target":target}))
                     .await

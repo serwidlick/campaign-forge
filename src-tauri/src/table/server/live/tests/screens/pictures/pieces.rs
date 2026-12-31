@@ -19,14 +19,26 @@ fn layout(png: &[u8]) -> Value {
 
 /// `shown` names the pieces on the TV, as a page that can draw them reports.
 async fn poll(table: &Table, tv: &str, ack: &Value, shown: &str) -> Value {
-    poll_still(table, tv, ack, shown, 0).await
+    poll_still(table, tv, ack, shown, 0, 0).await
 }
 
-async fn poll_still(table: &Table, tv: &str, ack: &Value, shown: &str, still: u64) -> Value {
+/// A TV that says what it shows never gets a conflict while it keeps its
+/// picture: it would lose its effects and start again from a whole picture.
+async fn poll_still(
+    table: &Table,
+    tv: &str,
+    ack: &Value,
+    shown: &str,
+    still: u64,
+    visual: u64,
+) -> Value {
     let body = json!({
         "pages":1,"dimensions":[1280,720],"ack":ack,"pieces":shown,"still":still,"pointerSeq":0,
-        "visualSeq":0,"visualLayers":[],"countdownSeq":0
+        "visualSeq":visual,"visualLayers":[],"countdownSeq":0
     });
+    if ack.is_null() {
+        return ask(table, tv, body).await;
+    }
     read(request(&table.http, &table.origin, "poll", tv, body).await).await
 }
 
@@ -50,29 +62,16 @@ async fn next_whole(table: &Table, tv: &str, before: &Value) -> Value {
     }
 }
 
-/// Keep telling the host that a screen shows this picture.
-async fn keep_showing(table: &Table, tv: &str, item: &Value) {
-    loop {
-        poll_media(table, tv, item["revision"].as_u64()).await;
-    }
-}
-
 /// Confirm a picture with its pieces, as a TV does after painting it.
-async fn show_pieces(table: &Table, target: u8, tv: &str) -> (Value, Value) {
+async fn show_pieces(table: &Table, target: usize, tv: &str) -> (Value, Value) {
     let fresh = poll(table, tv, &Value::Null, "").await;
     assert_eq!(fresh["state"], "present");
     assert!(fresh.get("pieces").is_none());
     let picture = layout(&download(table, tv, &fresh).await);
     let shown = picture["tag"].as_str().unwrap();
-    let confirmed = async {
-        let status = || command(&table.served, json!({"action":"status","target":target}));
-        while status().await.unwrap()["display"] != "showing" {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    };
     tokio::select! {
-        _ = poll(table, tv, &fresh["revision"], shown) => panic!("Missing receipt"),
-        _ = confirmed => {}
+        () = async { loop { poll(table, tv, &fresh["revision"], shown).await; } } => unreachable!(),
+        () = wait_for(table, target, "showing") => {}
     }
     (fresh, picture)
 }
@@ -122,16 +121,14 @@ async fn turns_and_moves_reach_a_confirmed_tv_without_a_new_picture() {
         .map(|place| place[0].as_u64().unwrap())
         .collect();
 
-    // Nobody has to wait for the TV between presses, even without a poll.
+    // Nobody has to wait for the TV between presses, even without a poll. The
+    // host refuses a turn that waited for a TV and got no answer.
     let mut live = edit(&table).await;
     let mut presses = 0;
     let id = &encounter.meta.id;
     for current in [1, 0, 1] {
         let next = turn(&live, &live["live"], "next");
-        live = tokio::time::timeout(Duration::from_secs(1), command(host, next.clone()))
-            .await
-            .expect("a turn waited for the TV")
-            .unwrap();
+        live = command(host, next.clone()).await.unwrap();
         // A new revision for the GM, whose tools and approvals follow it.
         presses += 1;
         assert_eq!(live["revision"], revision.as_u64().unwrap() + presses);
@@ -254,10 +251,8 @@ async fn a_turn_is_announced_with_its_pieces_and_a_save_takes_both_back() {
     // The encounter itself still has the first turn. Saving a move there
     // returns to it, so the announcement of the second one ends as well.
     encounter.meta.extra.get_mut("combatants").unwrap()[1]["pos"] = json!([40, 12]);
-    let write = encounter_save::save(&table, &gm.token, encounter);
-    tokio::time::timeout(Duration::from_secs(2), write)
-        .await
-        .expect("a move waited for the TV");
+    encounter_save::save(&table, &gm.token, encounter).await;
+    assert!(!host.screen.awaits_screen(1), "a move waited for the TV");
     let back = poll(
         &table,
         &tv,
