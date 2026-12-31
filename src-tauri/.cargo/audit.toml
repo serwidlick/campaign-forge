@@ -22,10 +22,4 @@ ignore = [
   "RUSTSEC-2026-0371",
   "RUSTSEC-2026-0370",
   "RUSTSEC-2026-0372",
-  # TEMPORARY, a real vulnerability (medium, denial of service, Linux only):
-  # a D-Bus message with an unknown header field can cut the app off from
-  # D-Bus. Fixed in zbus 6.9.0, but tauri-plugin-opener 2 and keyring 4 still
-  # need zbus 5. Remove once both accept zbus 6; the opener's move is
-  # https://github.com/tauri-apps/plugins-workspace/issues/3716
-  "RUSTSEC-2026-0724",
 ]

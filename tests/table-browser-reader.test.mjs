@@ -309,6 +309,32 @@ test("browser character shortcuts recheck current roster, assignment, and visibi
   assert.deepEqual(opened, ["scout"]);
 });
 
+test("a browser hands the games what the table says about invitations", () => {
+  const heard = [];
+  const page = runInNewContext(
+    `${scriptBetween("var games = null;", "function loadGames()")}
+    ({
+      feed: feedGames,
+      waiting: () => gamesBacklog.length,
+      load(games_) { games = games_; },
+    });`,
+    { state: {} },
+  );
+  const acks = [{ clientId: "invitation" }];
+  const messageRules = { chat: "off" };
+  // Nobody waits for an answer before the games are there, and every line of
+  // chat has one: they would fill the queue and cost the page its socket.
+  page.feed({ acks });
+  assert.equal(page.waiting(), 0);
+  page.feed({ messageRules });
+  assert.equal(page.waiting(), 1);
+  page.load({ receive: (frame) => heard.push(frame) });
+  page.feed({ acks });
+  assert.equal(heard.at(-1)?.acks, acks);
+  page.feed({ messageRules });
+  assert.equal(heard.at(-1)?.messageRules, messageRules);
+});
+
 test("a page at a number address says after a while that the GM may have moved", () => {
   const lose = (href) => {
     const { hostname, port, protocol } = new URL(href);

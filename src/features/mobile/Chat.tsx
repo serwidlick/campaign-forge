@@ -316,6 +316,7 @@ function Message({
             onClick={() =>
               port.emit("game-join", {
                 room: invite.room,
+                game: invite.game,
                 reply: (text: string) => say(text),
               })
             }

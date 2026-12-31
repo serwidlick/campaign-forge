@@ -58,6 +58,18 @@ const SAY_MS = 5000;
 /** Pages kept under the one being read, for the way back. */
 const DEEP = 12;
 
+type Pile = (Over & { key: number })[];
+
+/**
+ * The pile with one more screen on top. The games show on one screen at a time
+ * (`TableGames.attach`), so opening them again brings them up from below.
+ */
+function onTop(pile: Pile, over: Pile[number]): Pile {
+  const rest =
+    over.at === "games" ? pile.filter(({ at }) => at !== "games") : pile;
+  return [...rest.slice(-DEEP), over];
+}
+
 /** Reads pictures for as long as `key` stands (phone-source.ts). */
 function pictureReader(key: string) {
   const read = (path: string) => table.fetchAsset(path);
@@ -106,7 +118,7 @@ export function MobileTable() {
   const leaveSeat = useTableStore((s) => s.leave);
 
   const [tab, setTab] = useState<Tab>("home");
-  const [stack, setStack] = useState<(Over & { key: number })[]>([]);
+  const [stack, setStack] = useState<Pile>([]);
   const [filter, setFilter] = useState<string | null>(null);
   const [mapId, setMapId] = useState<string | null>(null);
   const [panel, setPanel] = useState<"table" | "alerts" | "theme" | null>(null);
@@ -239,10 +251,7 @@ export function MobileTable() {
     (over: Over) => {
       void leave(() =>
         slide("forward", () =>
-          setStack((all) => [
-            ...all.slice(-DEEP),
-            { ...over, key: ++keys.current },
-          ]),
+          setStack((all) => onTop(all, { ...over, key: ++keys.current })),
         ),
       );
     },
@@ -254,7 +263,7 @@ export function MobileTable() {
   if (gamesShow !== gamesSeen) {
     setGamesSeen(gamesShow);
     if (top?.at !== "games")
-      setStack((all) => [...all, { at: "games", key: -gamesShow }]);
+      setStack((all) => onTop(all, { at: "games", key: -gamesShow }));
   }
 
   const go = useCallback(

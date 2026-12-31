@@ -147,7 +147,7 @@ pub struct HostStatus {
     /// The minigame switches (the host panel's), the games the host knows,
     /// and every open room.
     pub game_rules: server::games::GameRules,
-    pub game_catalogue: &'static [server::games::GameInfo],
+    pub game_catalogue: std::borrow::Cow<'static, [server::games::GameInfo]>,
     pub game_rooms: Vec<server::games::RoomView>,
     /// The pause and Ask the table, with nothing about who.
     pub safety: server::safety::HostSafety,

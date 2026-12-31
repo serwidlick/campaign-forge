@@ -434,6 +434,15 @@ window.say = (id, n, from, text) =>
       ],
     },
   });
+/** The GM offers a game. */
+window.offer = (name) =>
+  window.frame({
+    games: {
+      rules: { enabled: true, games: ["offered"] },
+      catalogue: [{ id: "offered", name, blurb: "", min: 2, max: 4 }],
+      rooms: [],
+    },
+  });
 /** Another map, the newest. */
 window.addMap = (id, name) => {
   const map = elements.find((e) => e.type === "map");
