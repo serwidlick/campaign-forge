@@ -80,10 +80,11 @@ async function sideways() {
       tab.getByRole("button", { name, exact: true }).last().click();
     return { tab, press };
   };
+  /** One that is broken off, by its element going away, is over as well. */
   const settle = (tab) =>
-    tab.evaluate(() =>
-      Promise.all(document.getAnimations().map((a) => a.finished)),
-    );
+    tab.evaluate(async () => {
+      await Promise.allSettled(document.getAnimations().map((a) => a.finished));
+    });
   /** How far the page can go up, and its header under the status bar. The
    *  browser does that for whatever is typed below its edge. */
   const slack = (tab) =>
