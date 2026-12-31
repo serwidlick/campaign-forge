@@ -315,9 +315,8 @@ async function sideways() {
     await tab.context().close();
   };
 
-  // Two rolls at once, typing for the one further down.
-  const rolls = async () => {
-    const { tab, press } = await open("?seated");
+  /** Two rolls at once. Gives the modifier of the one further down. */
+  const ask = async (tab) => {
     const mine = ["Bram Ashdown", "Cora Vane"].map((name, at) => ({
       request: "r1",
       target: "t" + at,
@@ -336,8 +335,14 @@ async function sideways() {
     }, mine);
     const modifier = tab.getByLabel("Modifier", { exact: true }).last();
     await modifier.waitFor();
-    const high = { to: { ...size, height: 200 } };
-    const roll = ["Roll for me", "Type my total"];
+    return modifier;
+  };
+  const high = { to: { ...size, height: 200 } };
+  const roll = ["Roll for me", "Type my total"];
+
+  const rolls = async () => {
+    const { tab, press } = await open("?seated");
+    const modifier = await ask(tab);
     await type(tab, "roll-modifier", modifier, "1", roll);
     await type(tab, "roll-modifier-high", modifier, "", roll, high);
     await closeKeyboard(tab);
@@ -365,9 +370,31 @@ async function sideways() {
     await tab.context().close();
   };
 
+  // The GM asks while they read a handout, which has a bar of its own.
+  const handout = async () => {
+    const { tab, press } = await open("?seated");
+    await tab.evaluate(() =>
+      window.edit("inn", { type: "document", file: "menu.pdf" }),
+    );
+    await press(/^Known/);
+    await press(/^The Rusty Tankard/);
+    await press("Full screen");
+    const modifier = await ask(tab);
+    await type(tab, "handout-modifier", modifier, "1", roll);
+    await type(tab, "handout-modifier-high", modifier, "", roll, high);
+    await closeKeyboard(tab);
+    await press("Type my total");
+    const total = tab.getByLabel("Your total, with the modifier in it");
+    await type(tab, "handout-total", total, "17", ["Send", "Back"]);
+    await closeKeyboard(tab);
+    await press("Exit full screen");
+    await tab.context().close();
+  };
+
   await Promise.all([
     table(),
     rolls(),
+    handout(),
     board(),
     chat(),
     join(),

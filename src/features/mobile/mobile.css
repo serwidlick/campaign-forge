@@ -625,6 +625,12 @@ html[data-low] .phone-rolls .cfr-foot {
   position: static;
 }
 
+/* Over the bar of a handout that fills the screen, which has no room left. */
+html[data-low] .phone-rolls:focus-within {
+  position: relative;
+  z-index: 60;
+}
+
 /* The page has only the status bar's strip then, and must not slide. */
 html[data-low] .phone-body:has(+ .phone-rolls:focus-within) {
   overflow: clip;
