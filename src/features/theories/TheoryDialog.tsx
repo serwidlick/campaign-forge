@@ -24,6 +24,10 @@ const FIELD =
   "w-full rounded-md border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100 outline-none placeholder:text-ink-600 focus:border-ember-500";
 const ROW =
   "flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-sm text-ink-100 hover:bg-ink-800 focus-visible:bg-ink-800";
+/** Scrolls under its field. Above the keyboard of a phone held sideways
+ *  nothing would be left of it, so there the whole dialog scrolls. */
+const LIST =
+  "min-h-0 flex-1 overflow-y-auto [@media(max-height:20rem)]:flex-none";
 
 /** A native modal: it keeps focus inside, closes on Escape and gives focus
  *  back to what opened it. */
@@ -52,7 +56,7 @@ export function TheoryDialog({
         event.preventDefault();
         onClose();
       }}
-      className="m-auto max-h-[90dvh] w-[min(92vw,28rem)] flex-col gap-3 overflow-hidden rounded-xl border border-ink-700 bg-ink-900 p-4 text-ink-200 shadow-xl backdrop:bg-black/60 open:flex"
+      className="m-auto max-h-[90dvh] w-[min(92vw,28rem)] flex-col gap-3 overflow-y-auto rounded-xl border border-ink-700 bg-ink-900 p-4 text-ink-200 shadow-xl backdrop:bg-black/60 open:flex"
     >
       <header className="flex items-center justify-between gap-2">
         <h2 id={heading} className="text-base font-semibold text-ink-100">
@@ -209,7 +213,7 @@ export function PinDialog({
         onChange={(event) => setQuery(event.target.value)}
         className={FIELD}
       />
-      <ul className="min-h-0 flex-1 overflow-y-auto">
+      <ul className={LIST}>
         {names.map(({ id, name, what }) => (
           <li key={id}>
             <button type="button" className={ROW} onClick={() => onPin(id)}>
@@ -274,10 +278,7 @@ export function ConnectDialog({
               className={FIELD}
             />
           </label>
-          <ul
-            aria-label="Connect it to"
-            className="min-h-0 flex-1 overflow-y-auto"
-          >
+          <ul aria-label="Connect it to" className={LIST}>
             {cards.map((card) => (
               <li key={card.key}>
                 <button

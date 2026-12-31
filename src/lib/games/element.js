@@ -15,7 +15,7 @@
  * blocks the page, and a room left mid-game simply ends.
  */
 
-import { rendererOf } from "./catalogue.js";
+import { NO_BOARD, canDraw, rendererOf } from "./catalogue.js";
 import { el, fill, seatColour } from "./dom.js";
 import {
   INVITED,
@@ -174,17 +174,22 @@ export class TableGames extends HTMLElement {
                     el("span", { class: "players" }, playerCount(game)),
                   ),
                   el("p", { class: "blurb" }, game.blurb),
-                  el(
-                    "button",
-                    {
-                      type: "button",
-                      class: "action primary",
-                      disabled: offline || seatedElsewhere || s.busy,
-                      title: seatedElsewhere ? "Leave your game first" : null,
-                      onclick: () => this.#emit("create", { game: game.id }),
-                    },
-                    game.max === 1 ? "Play" : "New game",
-                  ),
+                  canDraw(game.id)
+                    ? el(
+                        "button",
+                        {
+                          type: "button",
+                          class: "action primary",
+                          disabled: offline || seatedElsewhere || s.busy,
+                          title: seatedElsewhere
+                            ? "Leave your game first"
+                            : null,
+                          onclick: () =>
+                            this.#emit("create", { game: game.id }),
+                        },
+                        game.max === 1 ? "Play" : "New game",
+                      )
+                    : el("p", { class: "muted" }, NO_BOARD),
                 ),
               ),
             ),
@@ -247,7 +252,7 @@ export class TableGames extends HTMLElement {
           label,
         ),
       );
-    if (can.join) action("Join", "join", true);
+    if (can.join && canDraw(room.game)) action("Join", "join", true);
     if (seated && room.phase !== "over") {
       buttons.push(
         el(
@@ -294,6 +299,9 @@ export class TableGames extends HTMLElement {
         ),
       ),
       seats,
+      can.join && !canDraw(room.game)
+        ? el("p", { class: "muted" }, NO_BOARD)
+        : null,
       el(
         "div",
         { class: "room-foot" },
@@ -471,7 +479,7 @@ export class TableGames extends HTMLElement {
           label,
         ),
       );
-    if (can.join) action("Join", "join", true);
+    if (can.join && canDraw(room.game)) action("Join", "join", true);
     if (can.start) action("Start now", "start", true);
     if (can.invite && (people.length > 0 || this.#inviteOpen)) {
       buttons.push(
@@ -491,7 +499,7 @@ export class TableGames extends HTMLElement {
         ),
       );
     }
-    if (room.phase === "over" && seated) {
+    if (room.phase === "over" && seated && canDraw(room.game)) {
       buttons.push(
         el(
           "button",
@@ -527,6 +535,7 @@ export class TableGames extends HTMLElement {
       s.error ? el("p", { class: "banner error" }, s.error) : null,
       seats,
       status,
+      canDraw(room.game) ? null : el("p", { class: "muted" }, NO_BOARD),
       this.#boardRoot,
       el("div", { class: "board-actions" }, buttons),
       this.#inviteOpen ? this.#invitePanel(room, people, s) : null,

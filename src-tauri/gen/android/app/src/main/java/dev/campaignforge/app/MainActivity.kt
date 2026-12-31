@@ -9,12 +9,14 @@ import android.graphics.Color
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
+import android.view.View
 import android.view.WindowManager
 import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -31,10 +33,13 @@ class MainActivity : TauriActivity() {
    */
   private var multicastLock: WifiManager.MulticastLock? = null
 
+  private var page: WebView? = null
+
   // Only the installed app's top-level window can request display mode.
   // WebView video fullscreen cannot put an HTML scene into immersive mode.
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
+    page = webView
     // Tell the page it is on a TV before it first paints: the ten-foot
     // layout and D-pad navigation key off this marker (src/lib/platform.ts).
     // The first page load comes after this call, so nothing reloads.
@@ -103,6 +108,7 @@ class MainActivity : TauriActivity() {
     // bar below the page and the gesture pill over it.
     enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT))
     super.onCreate(savedInstanceState)
+    makeRoomForKeyboard()
 
     // Both players and screens discover nearby tables from the welcome page.
     if (Build.VERSION.SDK_INT >= 37 && savedInstanceState == null &&
@@ -112,6 +118,26 @@ class MainActivity : TauriActivity() {
           Toast.makeText(this, R.string.table_network_permission, Toast.LENGTH_LONG).show()
         }
       }
+    }
+  }
+
+  /**
+   * The keyboard makes the page shorter. An edge-to-edge window keeps its
+   * size, and the page would slide up under the status bar instead. The page
+   * is told what is left of the insets, so it does not make room twice, and
+   * `data-keyboard` on <html> lets it leave that room to what is typed.
+   */
+  private fun makeRoomForKeyboard() {
+    val content = findViewById<View>(android.R.id.content)
+    // Seen below the page while the keyboard slides in: the default theme's
+    // background rather than a flash of white.
+    content.setBackgroundColor(Color.rgb(0x0e, 0x0f, 0x13))
+    ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
+      val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+      view.setPadding(0, 0, 0, keyboard)
+      page?.evaluateJavascript(
+        "document.documentElement.toggleAttribute('data-keyboard', ${keyboard > 0})", null)
+      insets.inset(0, 0, 0, keyboard)
     }
   }
 

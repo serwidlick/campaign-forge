@@ -6,6 +6,48 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { app, browser, failures, phone } from "./mobile-app.mjs";
 
+/** Held sideways, the keyboard leaves a note 135 pixels, status bar included.
+ *  The line being written is in them, and nothing slides under the clock. */
+async function sidewaysNote() {
+  const size = { width: 844, height: 411 };
+  const tab = await app(size, "?seated");
+  const device = await tab.context().newCDPSession(tab);
+  await device.send("Emulation.setSafeAreaInsetsOverride", {
+    insets: { top: 28 },
+  });
+  const button = (name) => tab.getByRole("button", { name }).last();
+  await button(/^Notes/).click();
+  await button("New note").click();
+  await tab.getByLabel("What is it about?").fill("The ferry");
+  await button("Start writing").click();
+  const words = tab.getByPlaceholder("Write what you want to remember");
+  await words.fill("A line.\n".repeat(14));
+  await words.press("Control+End");
+  await tab.setViewportSize({ ...size, height: 135 });
+  await tab.waitForTimeout(300);
+  await tab.keyboard.type("The last");
+  await tab.waitForTimeout(200);
+  if (process.env.PHONE_SHOTS)
+    await tab.screenshot({
+      path: path.join(process.env.PHONE_SHOTS, "note-sideways.png"),
+    });
+  const seen = await words.evaluate((node) => {
+    const line = parseFloat(getComputedStyle(node).lineHeight);
+    const end = node.getBoundingClientRect().top + node.scrollHeight;
+    const bottom = end - node.scrollTop - 16;
+    const back = document.querySelector('[aria-label="Back to my notes"]');
+    const at = (y) => document.elementFromPoint(60, y) === node;
+    return {
+      back: back.getBoundingClientRect().top,
+      // Its letters, not the space above and below them.
+      line: at(bottom - line + 6) && at(bottom - 6),
+    };
+  });
+  assert.ok(seen.back >= 28, "the note's buttons are under the status bar");
+  assert.ok(seen.line, "the line being written is out of sight, sideways");
+  await tab.context().close();
+}
+
 /** The controls on screen that are too small for a finger. */
 const small = (tab) =>
   tab.evaluate(() =>
@@ -554,6 +596,7 @@ try {
     (node) => node.scrollHeight - node.scrollTop - node.clientHeight,
   );
   assert.ok(under <= 16, "the line being written went out of sight");
+  await sidewaysNote();
   await words.fill("It was never on the list.");
   await keyboard(false);
   assert.equal(
@@ -687,6 +730,35 @@ try {
   );
   await tab.waitForTimeout(350);
   await back();
+  // The games open twice, from a chat over them and from the table sheet:
+  // there is one screen of them, and it still hears from the host.
+  const boards = tab.locator("table-games");
+  const toGames = async () => {
+    await button(/^At the table/)
+      .last()
+      .click();
+    await button(/^Games/).click();
+    await tab.waitForTimeout(350);
+  };
+  await toGames();
+  await button(/^At the table/)
+    .last()
+    .click();
+  await button(/^Everyone/).click();
+  await heading("Everyone").waitFor();
+  await tab.evaluate(() =>
+    window.table.setState((s) => ({ gamesShow: s.gamesShow + 1 })),
+  );
+  await heading("Games").waitFor();
+  await toGames();
+  assert.equal(await boards.count(), 1, "the games are open twice");
+  await tab.evaluate(() => window.offer("Pairs"));
+  await boards.getByText("Pairs").first().waitFor();
+  await back();
+  await heading("Everyone").waitFor();
+  await tab.waitForTimeout(350);
+  await back();
+  assert.equal(await boards.count(), 0, "older games were left below");
   // The map being read stays, whatever the GM does to another one.
   await go("Map");
   const reading = (name) =>

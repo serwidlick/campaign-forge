@@ -2415,6 +2415,8 @@
           stopSafety();
           stopTurns();
           stopTheories();
+          // What the bar says is about this seat, not the next one.
+          setNotice("");
           renderRoster();
           try {
             sessionStorage.removeItem("cf.token");
@@ -2524,10 +2526,17 @@
             roster: v.roster,
             games: v.games,
             gameAcks: v.gameAcks,
+            // Invitations are table messages: these say how they went, and
+            // to whom they may go.
+            acks: v.acks,
+            messageRules: v.messageRules,
           };
         }
         function feedGames(v) {
-          if (!v.games && !v.gameAcks && !v.roster && !v.you) return;
+          var news =
+            v.games || v.gameAcks || v.roster || v.you || v.messageRules;
+          // Before the games are loaded nobody waits for an answer.
+          if (!news && !(games && v.acks)) return;
           if (games) {
             games.receive(gamesFrame(v));
             return;

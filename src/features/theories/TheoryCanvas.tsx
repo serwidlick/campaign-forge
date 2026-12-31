@@ -97,7 +97,7 @@ export function TheoryCanvas({
   onOpen: (pageId: string) => void;
 }) {
   const hint = useId();
-  const { frame, view, change, size, fit, zoom } = usePanZoom(
+  const { frame, view, change, keep, size, fit, zoom } = usePanZoom(
     board.cards,
     isTv ? MAX_ZOOM : 1,
   );
@@ -187,7 +187,7 @@ export function TheoryCanvas({
     focusNext.current = null;
     node.focus({ preventScroll: true });
     const at = board.cards.find((c) => c.key === key);
-    if (at) look(at);
+    if (at) keep(at);
   });
 
   // ---- Pointers -------------------------------------------------------------
