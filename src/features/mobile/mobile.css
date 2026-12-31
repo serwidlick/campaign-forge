@@ -603,9 +603,18 @@ html[data-keyboard] .phone-rolls:not(:focus-within) {
 }
 
 /* Sideways above the keyboard, half of what is left holds no field: the card
-   has all of it, and Not now is a swipe further down. */
+   has all of it, and Not now is a swipe further down. It gives way to a line
+   along the top, which leaves enough for the field. */
 html[data-low] .phone-rolls {
+  flex-shrink: 1;
   padding-bottom: 0 !important;
+}
+
+html[data-low] .phone-rolls,
+html[data-low] .phone-rolls table-rolls {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 html[data-low] .phone-rolls table-rolls .cfr-card {

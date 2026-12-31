@@ -344,6 +344,22 @@ async function sideways() {
     const total = tab.getByLabel("Your total, with the modifier in it");
     await type(tab, "roll-total", total, "17", ["Send", "Back"]);
     await type(tab, "roll-total-high", total, "", ["Send", "Back"], high);
+    // A line along the top comes up while they type. It may be about safety,
+    // so it stays, and so does the number.
+    await type(tab, "roll-total-again", total, "", ["Send", "Back"]);
+    await tab.evaluate(() =>
+      window.edit("fight", { status: "running", turn: 1 }),
+    );
+    const line = tab.locator(".phone-notice");
+    await line.waitFor();
+    await tab.waitForTimeout(300);
+    await whole("the field", "under a line along the top", total);
+    await whole("Send", "under a line along the top", tab.getByText("Send"));
+    assert.ok((await line.boundingBox()).height > bar + 40, "the line is cut");
+    await type(tab, "roll-total-notice", total, "", ["Send", "Back"]);
+    await closeKeyboard(tab);
+    await press("Back");
+    await type(tab, "roll-modifier-notice", modifier, "", []);
     await closeKeyboard(tab);
     await tab.context().close();
   };
