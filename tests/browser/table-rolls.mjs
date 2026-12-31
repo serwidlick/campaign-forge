@@ -176,6 +176,30 @@ async function walk(tab, name, openNote) {
     await modifier.evaluate((n) => n.selectionStart === n.selectionEnd),
     "a tap while typing took everything",
   );
+  // The second of two, with its buttons behind Not now: the card scrolls under
+  // the press, so the click does not land on the field.
+  await modifier.evaluate((n) => n.blur());
+  await frame(tab, rolls([roll(), other]));
+  const second = tab.getByLabel("Modifier", { exact: true }).last();
+  await second.waitFor();
+  const scrolled = () => card(tab).evaluate((n) => n.scrollTop);
+  await second.evaluate((n) => {
+    const list = n.closest(".cfr-card");
+    const end = list.querySelector(".cfr-foot").getBoundingClientRect().top;
+    list.scrollTop += n.getBoundingClientRect().bottom - end + 4;
+  });
+  const start = await scrolled();
+  const edgeOf = await second.boundingBox();
+  await tab.mouse.click(edgeOf.x + 6, edgeOf.y + 6, { delay: 60 });
+  assert.ok((await scrolled()) > start + 20, "the card did not scroll");
+  await tab.keyboard.type("1");
+  assert.equal(
+    await second.inputValue(),
+    "1",
+    "a tap that scrolls the card left the old number",
+  );
+  // Only that press: the next click elsewhere leaves the field alone.
+  await second.evaluate((n) => n.blur());
   await frame(tab, rolls([roll()]));
   await modifier.fill("4");
   await button(tab, "Advantage").click();
@@ -671,6 +695,18 @@ async function gm() {
   assert.equal(await tab.getByText("Every roll is in.").count(), 0);
   assert.ok(await list.getByLabel(/Cora/).isChecked());
   assert.ok(!(await list.getByLabel(/Ayla/).isChecked()));
+  // Refused because a phone has left since: the list says who is left.
+  await tab.evaluate(() => {
+    window.gone = "Cora";
+    window.refuse = "Check the list and ask again.";
+  });
+  await sent();
+  await list.getByRole("button", { name: /^Ask 1/ }).click();
+  await list.getByText("Check the list and ask again.").waitFor();
+  await list.getByLabel(/Cora/).waitFor({ state: "detached" });
+  assert.ok(await list.getByText("Check the list and ask again.").isVisible());
+  await tab.evaluate(() => (window.gone = window.refuse = null));
+  assert.equal((await sent()).length, 1);
   await list.getByRole("button", { name: "Cancel" }).click();
   // Typed since asking: the GM's number stays, the roll beside it.
   const field = (name) =>

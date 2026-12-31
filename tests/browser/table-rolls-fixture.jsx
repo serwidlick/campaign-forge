@@ -112,12 +112,13 @@ if (params.has("gm")) {
     personName,
     ready,
   });
-  rolls.people = async () => [
-    who("p-ayla", "Ayla", "player:ana", "Ana"),
-    who("p-borin", "Borin", "player:bo", "Bo"),
-    who("p-cora", "Cora", "player:cy", "Cy", false),
-    who(null, "Dee", "guest:dee", "Dee"),
-  ];
+  rolls.people = async () =>
+    [
+      who("p-ayla", "Ayla", "player:ana", "Ana"),
+      who("p-borin", "Borin", "player:bo", "Bo"),
+      who("p-cora", "Cora", "player:cy", "Cy", false),
+      who(null, "Dee", "guest:dee", "Dee"),
+    ].filter((c) => c.name !== window.gone);
   rolls.act = async (action) => {
     window.sent.push(action);
     if (window.refuse) throw window.refuse;

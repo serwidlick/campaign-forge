@@ -320,13 +320,19 @@ export class TableRollsElement extends Base {
     modifier.value = item.modifier;
     // The first tap takes the number, so typing replaces it. Not for every
     // focus: a redraw gives that back to someone in the middle of a number.
+    // The card may scroll under the press, so the click can land beside it.
     let first = false;
+    const pressed = () => {
+      if (first && document.activeElement === modifier) modifier.select();
+      first = false;
+    };
     modifier.addEventListener("pointerdown", () => {
       first = document.activeElement !== modifier;
-    });
-    modifier.addEventListener("click", () => {
-      if (first) modifier.select();
-      first = false;
+      if (first)
+        document.addEventListener("click", pressed, {
+          capture: true,
+          once: true,
+        });
     });
     const step = (by) => {
       modifier.value = c.step(target, by);
