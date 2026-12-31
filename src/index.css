@@ -266,6 +266,13 @@ body {
   padding-left: env(safe-area-inset-left);
 }
 
+/* While the mobile app's keyboard is up (MainActivity.kt sets the mark) the
+   page is only as tall as what is left above it. That room is for the text:
+   the roster bubbles would sit on the line being typed. */
+html[data-keyboard] {
+  --table-presence-bubbles: hidden;
+}
+
 /* ---- Tiptap editor ---------------------------------------------------- */
 
 .tiptap {

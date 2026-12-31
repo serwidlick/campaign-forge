@@ -270,7 +270,7 @@ export class TablePresence extends HTMLElement {
 
   connectedCallback() {
     if (!this.#built) this.#build();
-    // The padding follows a bar or a roll request, which comes and goes.
+    // The padding follows the page's bars and roll requests, which come and go.
     this.#room ??= new ResizeObserver(() => this.#onResize());
     this.#room.observe(this);
     this.#narrow = window.matchMedia(NARROW);
