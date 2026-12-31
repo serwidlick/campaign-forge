@@ -602,6 +602,40 @@ html[data-keyboard] .phone-rolls:not(:focus-within) {
   }
 }
 
+/* Sideways above the keyboard, half of what is left holds no field: the card
+   has all of it, and Not now is a swipe further down. It gives way to a line
+   along the top, which leaves enough for the field. */
+html[data-low] .phone-rolls {
+  flex-shrink: 1;
+  padding-bottom: 0 !important;
+}
+
+html[data-low] .phone-rolls,
+html[data-low] .phone-rolls table-rolls {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+html[data-low] .phone-rolls table-rolls .cfr-card {
+  max-height: calc(var(--phone-height, 100dvh) - env(safe-area-inset-top));
+}
+
+html[data-low] .phone-rolls .cfr-foot {
+  position: static;
+}
+
+/* Over the bar of a handout that fills the screen, which has no room left. */
+html[data-low] .phone-rolls:focus-within {
+  position: relative;
+  z-index: 60;
+}
+
+/* The page has only the status bar's strip then, and must not slide. */
+html[data-low] .phone-body:has(+ .phone-rolls:focus-within) {
+  overflow: clip;
+}
+
 .phone-rolls table-rolls :is(.cfr-btn, .cfr-input) {
   min-width: 48px;
   min-height: 48px;

@@ -129,10 +129,10 @@ export class TableRollsElement extends Base {
     for (const part of [field.closest(".cfr-item"), field]) {
       const { top, bottom } = part.getBoundingClientRect();
       const card = this.#card.getBoundingClientRect();
-      // Not now lies over the end of the card.
+      // Not now lies over the end of the card, or is further down.
       const end = this.#foot.hidden
         ? card.bottom
-        : this.#foot.getBoundingClientRect().top;
+        : Math.min(card.bottom, this.#foot.getBoundingClientRect().top);
       const spare = end - card.top - (bottom - top);
       // More air than there is room for would push the other end out.
       const air = Math.max(0, Math.min(10, spare));

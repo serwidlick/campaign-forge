@@ -80,10 +80,11 @@ async function sideways() {
       tab.getByRole("button", { name, exact: true }).last().click();
     return { tab, press };
   };
+  /** One that is broken off, by its element going away, is over as well. */
   const settle = (tab) =>
-    tab.evaluate(() =>
-      Promise.all(document.getAnimations().map((a) => a.finished)),
-    );
+    tab.evaluate(async () => {
+      await Promise.allSettled(document.getAnimations().map((a) => a.finished));
+    });
   /** How far the page can go up, and its header under the status bar. The
    *  browser does that for whatever is typed below its edge. */
   const slack = (tab) =>
@@ -314,8 +315,86 @@ async function sideways() {
     await tab.context().close();
   };
 
+  /** Two rolls at once. Gives the modifier of the one further down. */
+  const ask = async (tab) => {
+    const mine = ["Bram Ashdown", "Cora Vane"].map((name, at) => ({
+      request: "r1",
+      target: "t" + at,
+      initiative: false,
+      label: "Stealth",
+      name,
+      dice: "d20",
+      sees: "player",
+      modifier: 2,
+      answered: false,
+      fixed: false,
+      result: null,
+    }));
+    await tab.evaluate((mine) => {
+      window.frame({ rolls: { mine, shared: [] } });
+    }, mine);
+    const modifier = tab.getByLabel("Modifier", { exact: true }).last();
+    await modifier.waitFor();
+    return modifier;
+  };
+  const high = { to: { ...size, height: 200 } };
+  const roll = ["Roll for me", "Type my total"];
+
+  const rolls = async () => {
+    const { tab, press } = await open("?seated");
+    const modifier = await ask(tab);
+    await type(tab, "roll-modifier", modifier, "1", roll);
+    await type(tab, "roll-modifier-high", modifier, "", roll, high);
+    await closeKeyboard(tab);
+    await press("Type my total");
+    const total = tab.getByLabel("Your total, with the modifier in it");
+    await type(tab, "roll-total", total, "17", ["Send", "Back"]);
+    await type(tab, "roll-total-high", total, "", ["Send", "Back"], high);
+    // A line along the top comes up while they type. It may be about safety,
+    // so it stays, and so does the number.
+    await type(tab, "roll-total-again", total, "", ["Send", "Back"]);
+    await tab.evaluate(() =>
+      window.edit("fight", { status: "running", turn: 1 }),
+    );
+    const line = tab.locator(".phone-notice");
+    await line.waitFor();
+    await tab.waitForTimeout(300);
+    await whole("the field", "under a line along the top", total);
+    await whole("Send", "under a line along the top", tab.getByText("Send"));
+    assert.ok((await line.boundingBox()).height > bar + 40, "the line is cut");
+    await type(tab, "roll-total-notice", total, "", ["Send", "Back"]);
+    await closeKeyboard(tab);
+    await press("Back");
+    await type(tab, "roll-modifier-notice", modifier, "", []);
+    await closeKeyboard(tab);
+    await tab.context().close();
+  };
+
+  // The GM asks while they read a handout, which has a bar of its own.
+  const handout = async () => {
+    const { tab, press } = await open("?seated");
+    await tab.evaluate(() =>
+      window.edit("inn", { type: "document", file: "menu.pdf" }),
+    );
+    await press(/^Known/);
+    await press(/^The Rusty Tankard/);
+    await press("Full screen");
+    const modifier = await ask(tab);
+    await type(tab, "handout-modifier", modifier, "1", roll);
+    await type(tab, "handout-modifier-high", modifier, "", roll, high);
+    await closeKeyboard(tab);
+    await press("Type my total");
+    const total = tab.getByLabel("Your total, with the modifier in it");
+    await type(tab, "handout-total", total, "17", ["Send", "Back"]);
+    await closeKeyboard(tab);
+    await press("Exit full screen");
+    await tab.context().close();
+  };
+
   await Promise.all([
     table(),
+    rolls(),
+    handout(),
     board(),
     chat(),
     join(),
