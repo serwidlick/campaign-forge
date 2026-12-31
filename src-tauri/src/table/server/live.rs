@@ -654,7 +654,7 @@ fn handle_command<R: tauri::Runtime>(
                         text: &format!("Come and play {}", info.name),
                         invite: Some(GameInvite {
                             room,
-                            game: info.id.to_owned(),
+                            game: info.id.to_string(),
                         }),
                     },
                     now,

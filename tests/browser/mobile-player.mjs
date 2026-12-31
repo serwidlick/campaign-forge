@@ -426,6 +426,35 @@ try {
   );
   await tab.waitForTimeout(350);
   await back();
+  // The games open twice, from a chat over them and from the table sheet:
+  // there is one screen of them, and it still hears from the host.
+  const boards = tab.locator("table-games");
+  const toGames = async () => {
+    await button(/^At the table/)
+      .last()
+      .click();
+    await button(/^Games/).click();
+    await tab.waitForTimeout(350);
+  };
+  await toGames();
+  await button(/^At the table/)
+    .last()
+    .click();
+  await button(/^Everyone/).click();
+  await heading("Everyone").waitFor();
+  await tab.evaluate(() =>
+    window.table.setState((s) => ({ gamesShow: s.gamesShow + 1 })),
+  );
+  await heading("Games").waitFor();
+  await toGames();
+  assert.equal(await boards.count(), 1, "the games are open twice");
+  await tab.evaluate(() => window.offer("Pairs"));
+  await boards.getByText("Pairs").first().waitFor();
+  await back();
+  await heading("Everyone").waitFor();
+  await tab.waitForTimeout(350);
+  await back();
+  assert.equal(await boards.count(), 0, "older games were left below");
   // The map being read stays, whatever the GM does to another one.
   await go("Map");
   const reading = (name) =>
