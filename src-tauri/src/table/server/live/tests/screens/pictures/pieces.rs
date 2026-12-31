@@ -22,6 +22,8 @@ async fn poll(table: &Table, tv: &str, ack: &Value, shown: &str) -> Value {
     poll_still(table, tv, ack, shown, 0, 0).await
 }
 
+/// A TV that says what it shows never gets a conflict while it keeps its
+/// picture: it would lose its effects and start again from a whole picture.
 async fn poll_still(
     table: &Table,
     tv: &str,
@@ -34,7 +36,10 @@ async fn poll_still(
         "pages":1,"dimensions":[1280,720],"ack":ack,"pieces":shown,"still":still,"pointerSeq":0,
         "visualSeq":visual,"visualLayers":[],"countdownSeq":0
     });
-    ask(table, tv, body).await
+    if ack.is_null() {
+        return ask(table, tv, body).await;
+    }
+    read(request(&table.http, &table.origin, "poll", tv, body).await).await
 }
 
 async fn download(table: &Table, tv: &str, item: &Value) -> Bytes {

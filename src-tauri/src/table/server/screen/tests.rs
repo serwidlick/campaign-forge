@@ -120,7 +120,10 @@ fn sound_test_checks_every_target_and_the_original_revision_before_starting() {
         "unsupported"
     );
     displays.slots[MAX_SCREENS - 1] = sound_screen(now, true);
+    let waiting = displays.slots.each_ref().map(|tv| tv.changed.subscribe());
     displays.apply("host", &cmd, 0, now).unwrap();
+    // The clip starts soon, so no screen may sit out its poll first.
+    assert!(waiting.iter().all(|poll| poll.has_changed().unwrap()));
     assert!(displays.apply("host", &cmd, 0, now).is_err());
     for (index, tv) in displays.slots.iter_mut().enumerate() {
         assert_eq!(tv.summary(index + 1).display, "blank");

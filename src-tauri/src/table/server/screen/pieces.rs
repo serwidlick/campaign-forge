@@ -480,8 +480,8 @@ impl ScreenHub {
             .unwrap()
     }
 
-    /// Whether a TV has said that it shows the last change, down to the exact
-    /// pixels, so that the host has nothing more to send.
+    /// Whether a TV has said that its still picture is exact, and has been sent
+    /// every sprite that goes on it. It may not have drawn the sprites yet.
     pub(in super::super) fn is_settled(&self, target: usize) -> bool {
         self.change(|displays, _| {
             let screen = &displays.slots[target - 1];

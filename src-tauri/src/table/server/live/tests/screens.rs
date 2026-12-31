@@ -78,14 +78,15 @@ async fn request(
 const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Ask what to show, as a TV does. On a busy host a newer picture can overtake
-/// the reply, and then the TV asks again.
-async fn ask(table: &Table, token: &str, body: Value) -> Value {
+/// the reply. The TV then takes back its receipt and asks again.
+async fn ask(table: &Table, token: &str, mut body: Value) -> Value {
     let asking = async {
         loop {
             let reply = request(&table.http, &table.origin, "poll", token, body.clone()).await;
             if reply.status() != StatusCode::CONFLICT {
                 break read(reply).await;
             }
+            body["ack"] = Value::Null;
         }
     };
     tokio::time::timeout(PATIENCE, asking)
@@ -495,7 +496,7 @@ async fn sound_test_wakes_blank_polls_and_only_serves_the_current_test() {
         )
     })
     .await
-    .expect("test did not wake both long polls");
+    .expect("the screens never got the sound test");
     assert_eq!(started["display"], "blank");
     let a = read(a).await;
     let b = read(b).await;
