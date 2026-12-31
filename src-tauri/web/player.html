@@ -364,8 +364,21 @@
         --table-presence-inset-top: 52px;
       }
       :root {
-        /* A field reached with the keyboard stops clear of the bar. */
-        scroll-padding-top: var(--table-presence-inset-top);
+        /* A field reached with the keyboard stops clear of the bar, and of a
+           roll request. */
+        scroll-padding: var(--table-presence-inset-top) 0
+          var(--table-rolls-inset, 0px);
+      }
+      /* Roll requests stay at the bottom, and the page ends above them. */
+      #table {
+        padding-bottom: var(--table-rolls-inset, 0px);
+      }
+      #table > table-rolls {
+        position: fixed;
+        z-index: 6;
+        right: 0;
+        bottom: 0;
+        left: 0;
       }
       header.bar {
         position: sticky;
@@ -2256,6 +2269,7 @@
                 {
                   mapFogV1: true,
                   safetyV1: true,
+                  rollsV1: true,
                   theoriesV1: true,
                   liveProtocol: LIVE_PROTOCOL,
                   playbackRevision: 3,
@@ -2414,6 +2428,7 @@
           feedStash({ delta: { reset: true } });
           stopSafety();
           stopTurns();
+          stopRolls();
           stopTheories();
           // What the bar says is about this seat, not the next one.
           setNotice("");
@@ -2854,6 +2869,53 @@
           unmountTurns = [];
         }
 
+        // ---- Roll requests --------------------------------------------------
+        // The card of the app (src/lib/table-rolls.js), loaded with the first
+        // rolls frame. A host that sends none takes no answers.
+        var rolls = null;
+        var rollsNode = null;
+        var rollsLoading = false;
+        var rollsWaiting = {};
+        function feedRolls(v) {
+          if (rolls) {
+            rolls.receive(v);
+            return;
+          }
+          if (v.epoch !== undefined) rollsWaiting.epoch = v.epoch;
+          if (v.safety) rollsWaiting.safety = v.safety;
+          if (v.rolls) rollsWaiting.rolls = v.rolls;
+          if (rollsWaiting.rolls) loadRolls(state.token);
+        }
+        function loadRolls(token) {
+          if (rollsLoading) return;
+          rollsLoading = true;
+          import("/table-rolls.js")
+            .then(function (module) {
+              if (rolls || !rollsWaiting.rolls || state.token !== token) return;
+              rolls = new module.TableRolls({
+                send: function (command) {
+                  return state.live ? state.live.send(command) : false;
+                },
+              });
+              rollsNode = module.mountTableRolls({ parent: $("table") });
+              rolls.attach(rollsNode);
+              rolls.connected(!state.offline);
+              rolls.receive(rollsWaiting);
+              rollsWaiting = {};
+            })
+            .catch(function () {})
+            .finally(function () {
+              rollsLoading = false;
+            });
+        }
+        function stopRolls() {
+          if (rolls) rolls.dispose();
+          if (rollsNode) rollsNode.remove();
+          rolls = null;
+          rollsNode = null;
+          rollsWaiting = {};
+        }
+
         // ---- Theories -----------------------------------------------------
         // The party's board as a list (src/lib/theories/page.js), served by
         // the host and loaded once the GM has it on for players. Until then
@@ -3288,6 +3350,8 @@
                 feedGames(v);
                 if (safety) safety.connected(true);
                 feedSafety(v);
+                if (rolls) rolls.connected(true);
+                feedRolls(v);
                 var playerId =
                   v.playerId === undefined ? state.playerId : v.playerId;
                 var playerName = module.livePlayerName(
@@ -3427,6 +3491,7 @@
               if (games) games.connected(false);
               if (safety) safety.connected(false);
               if (turns) turns.connected(false);
+              if (rolls) rolls.connected(false);
               if (theories) theories.connected(false);
             } finally {
               if (socket) socket.close();

@@ -14,6 +14,7 @@ import { useState } from "react";
 import { Button } from "@/components/Button";
 import { SafetyPanel } from "@/features/safety/SafetyPanel";
 import { isShared } from "@/features/player/player-model";
+import { RollsSection } from "@/features/rolls/RollsSection";
 import { inTauri } from "@/lib/platform";
 import { errorMessage, table } from "@/lib/tauri";
 import type {
@@ -378,6 +379,8 @@ export function HostPanel({
                 </p>
               )}
             </section>
+
+            <RollsSection />
 
             <MinigamesSection />
 

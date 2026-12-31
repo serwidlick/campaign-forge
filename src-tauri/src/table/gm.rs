@@ -263,6 +263,21 @@ pub async fn call<R: Runtime>(
             }
             ok(())
         }
+        "table_roll_people" => ok(app
+            .state::<TableState>()
+            .roll_people(&state)
+            .map_err(bad_request)?),
+        "table_roll" => {
+            #[derive(Deserialize)]
+            struct Roll {
+                action: super::server::rolls::RollAction,
+            }
+            let a: Roll = args(args_json)?;
+            app.state::<TableState>()
+                .roll(&state, a.action)
+                .map_err(bad_request)?;
+            ok(())
+        }
         "read_element" => {
             let a: Id = args(args_json)?;
             ok(state.read_element(&a.id).map_err(storage_error)?)

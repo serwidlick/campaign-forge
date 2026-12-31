@@ -34,6 +34,7 @@ async function gm(viewport, query = "", options) {
   await mount(tab, "tests/browser/relations-fixture.jsx", {
     "@/lib/table-games.css?url": 'export default ""',
     "@/lib/table-safety.css?url": 'export default ""',
+    "@/lib/table-rolls.css?url": 'export default ""',
   });
   await tab.goto(origin + "/" + query);
   await tab.waitForFunction(() => window.ready);
@@ -358,6 +359,7 @@ async function playerApp(viewport, query = "") {
   await mount(tab, "tests/browser/read-marks-fixture.jsx", {
     "@/lib/table-games.css?url": 'export default ""',
     "@/lib/table-safety.css?url": 'export default ""',
+    "@/lib/table-rolls.css?url": 'export default ""',
   });
   await tab.goto(origin + "/" + query);
   await tab.waitForFunction(() => window.share);

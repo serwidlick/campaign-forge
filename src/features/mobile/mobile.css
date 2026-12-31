@@ -552,6 +552,66 @@ html[data-low] .cfs-dialog:not([data-panel="paused"]) {
   text-underline-offset: 4px;
 }
 
+/* ---- Roll requests ------------------------------------------------------- */
+
+/* The card (src/lib/rolls/) lies below the screen it came up on, tabs and
+   all, and takes the room above the gesture pill over from it. */
+.phone-rolls {
+  flex-shrink: 0;
+  background: var(--color-ink-900);
+}
+
+.phone-rolls:has(:is(.cfr-card, .cfr-tab):not([hidden])) {
+  padding-bottom: var(--phone-bottom);
+}
+
+.phone-body:has(+ .phone-rolls :is(.cfr-card, .cfr-tab):not([hidden])) {
+  --phone-bottom: 8px;
+  --phone-nav: 72px;
+}
+
+html[data-keyboard]
+  .phone-body:has(+ .phone-rolls :is(.cfr-card, .cfr-tab):not([hidden])) {
+  --phone-nav: 0px;
+}
+
+/* Someone writing elsewhere keeps the room the keyboard left. Not hidden, or
+   the card could not take the focus. */
+html[data-keyboard] .phone-rolls:not(:focus-within) {
+  height: 0;
+  padding: 0 !important;
+  overflow: hidden;
+}
+
+.phone-rolls table-rolls {
+  --cfr-below: 4px;
+  font-size: 15px;
+}
+
+/* It comes up where the tabs were: a tap meant for one is not an answer. */
+.phone-rolls table-rolls .cfr-card {
+  max-height: calc(var(--phone-height, 100dvh) * 0.5);
+  padding: 12px 20px var(--cfr-below);
+  animation: phone-rolls-wait 500ms;
+}
+
+@keyframes phone-rolls-wait {
+  0%,
+  99% {
+    pointer-events: none;
+  }
+}
+
+.phone-rolls table-rolls :is(.cfr-btn, .cfr-input) {
+  min-width: 48px;
+  min-height: 48px;
+  border-radius: 24px;
+}
+
+.phone-rolls table-rolls .cfr-btn {
+  padding: 6px 12px;
+}
+
 /* ---- Safety tools -------------------------------------------------------- */
 
 /* The phone has its own Pause button, in every header. The dialogs behind it

@@ -393,6 +393,13 @@ export function insertBlock(
   return blockInserts.get(id)?.(markdown) ?? "loading";
 }
 
+/** Waits for the page's queued writes. False when its latest edit did not
+ *  reach the disk: the write failed or another version is in the way. */
+export async function savedToDisk(id: string): Promise<boolean> {
+  for (let write; (write = saveChains.get(id));) await write;
+  return !failedWrites.has(id) && !useCampaignStore.getState().conflicts[id];
+}
+
 export function flushOpenEditors() {
   return drainSaves(false);
 }

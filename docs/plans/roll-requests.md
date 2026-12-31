@@ -1,6 +1,10 @@
 # Initiative and roll requests
 
-**Proposed · 27 December 2026 · [Roadmap items 9 and 10](../../ROADMAP.md#daily-gm-tools)**
+**Implemented here · checks by hand pending · 27 December 2026 · [Roadmap items 9 and 10](../../ROADMAP.md#daily-gm-tools)**
+
+All five steps are built, with their Rust, loopback, frontend and browser tests. The [checks by hand](#tests) are still to do: timing four combatants against typing, a real Android phone, a screen reader and large text on a device. The guides are [Rolling initiative](../encounters.md#rolling-initiative) and [Rolls the GM asks for](../playing-at-the-table.md#rolls-the-gm-asks-for). The rest of this page is the plan as it was agreed.
+
+Two details the plan left open: **Use** on a single late roll fills in the value without sorting, and a shared result names the character only to players who can see that page, otherwise the person.
 
 The GM presses **Ask for initiative**. Each phone shows "Roll initiative for Ayla · d20 + 3". One player taps **Roll for me**. Another rolls a real die and types 17. The numbers appear beside the rows in the encounter. The GM presses **Use rolls and sort**, then **Start encounter**.
 
@@ -12,7 +16,7 @@ The GM presses **Ask for initiative**. Each phone shows "Roll initiative for Ayl
 
 ## Asking for rolls
 
-**Initiative.** In an encounter, **Ask for initiative** covers every combatant that is a character with an owner at the table. The GM sees who will be asked and can untick anyone. Rows that already have a value start unticked. **Roll for the rest** fills blank rows for creatures and one-offs on the GM's device, using `initiativeBonus` or 0. It works with no table running.
+**Initiative.** In an encounter, **Ask for initiative** covers every combatant that is a character with an owner at the table. The GM sees who will be asked and can untick anyone. Rows that already have a value, or a roll that is waiting or not used yet, start unticked. **Roll for the rest** fills blank rows for creatures and one-offs on the GM's device, using `initiativeBonus` or 0. It works with no table running.
 
 The encounter can still be private. The request shows only the character's own name and the words "Roll initiative". It never names the encounter, the other combatants or how many there are.
 

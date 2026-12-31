@@ -49,8 +49,8 @@ export function ResumeTable({ onResumed }: { onResumed: () => void }) {
           {gone.playersReturn === false
             ? "Resuming keeps the join code."
             : "Resuming keeps the join code, and seated players come back by themselves."}{" "}
-          Table chat, minigames, unsent messages, what you were showing and any
-          pause do not come back.
+          Table chat, minigames, roll requests, unsent messages, what you were
+          showing and any pause do not come back.
         </p>
         {gone.playersReturn === false && (
           <p className="text-xs text-ink-200">

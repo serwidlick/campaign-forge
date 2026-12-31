@@ -27,6 +27,7 @@ await mount(
   {
     "@/lib/table-games.css?url": stylesheet("table-games.css"),
     "@/lib/table-presence.css?url": stylesheet("table-presence.css"),
+    "@/lib/table-rolls.css?url": stylesheet("table-rolls.css"),
     "@/lib/table-safety.css?url": stylesheet("table-safety.css"),
     "@/lib/platform": `export * from "@/lib/../lib/platform";
       export const isMobile = true;

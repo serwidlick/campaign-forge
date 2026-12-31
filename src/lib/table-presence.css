@@ -24,7 +24,9 @@
      notches and home indicators. A page with a fixed top bar can set
      --table-presence-inset-top to keep the bubbles below it. One with a bar
      along the bottom says in --table-presence-inset-bottom how much of the
-     window's bottom it takes, safe area included.
+     window's bottom it takes, safe area included. A roll request along the
+     bottom says its height in --table-rolls-inset. A bar above a request
+     counts it already, so the larger of the two is what they take together.
      The padding is !important: a page reset such as Tailwind's
      "* { padding: 0 }" reaches the host element and, being outer-document
      CSS, would otherwise beat it. */
@@ -41,7 +43,8 @@
     calc(
       max(
           env(safe-area-inset-bottom, 0px),
-          var(--table-presence-inset-bottom, 0px)
+          var(--table-presence-inset-bottom, 0px),
+          var(--table-rolls-inset, 0px)
         ) +
         var(--tp-gap)
     )

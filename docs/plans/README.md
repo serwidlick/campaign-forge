@@ -36,7 +36,7 @@ Neither plan depends on the other. Both work better once player screens stay awa
 | Plan                                             | Implementation status                                                   | Next work                                                              |
 | ------------------------------------------------ | ----------------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | ["You're up" and "you're next"](turn-alerts.md)  | Available. A banner and a buzz on every page, in the app and on phones. | Run three rounds on the Android phone and in a phone browser.          |
-| [Initiative and roll requests](roll-requests.md) | Proposed. The GM types every initiative value.                          | Add **Roll for the rest**, then initiative requests, then other rolls. |
+| [Initiative and roll requests](roll-requests.md) | Implemented here. Rust, loopback and browser tests pass.                | Time it with four combatants on real phones and check a screen reader. |
 
 ## Engineering work
 

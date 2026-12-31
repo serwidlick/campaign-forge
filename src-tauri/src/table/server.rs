@@ -51,6 +51,8 @@ pub mod games;
 pub use games::GamesHub;
 pub mod messages;
 pub use messages::MessageHub;
+pub mod rolls;
+pub use rolls::RollHub;
 mod roster;
 pub(super) mod screen;
 mod search;
@@ -167,6 +169,9 @@ pub struct Player {
     pub(super) theories_v1: bool,
     /// Its app has the pause button and shows pauses.
     pub safety_v1: bool,
+    /// Its app can answer roll requests.
+    #[serde(skip)]
+    pub(super) rolls_v1: bool,
     /// Whoever joined on this device entered the join code.
     #[serde(skip)]
     pub(super) entered_code: bool,
@@ -562,6 +567,8 @@ pub struct JoinRequest {
     #[serde(default)]
     pub safety_v1: bool,
     #[serde(default)]
+    pub rolls_v1: bool,
+    #[serde(default)]
     pub live_protocol: Option<String>,
     #[serde(default)]
     pub name: String,
@@ -736,6 +743,13 @@ pub struct TableChange {
     /// Answers to this socket's `safetyAnswer` commands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub safety_acks: Option<Vec<safety_rounds::AnswerAck>>,
+    /// Roll requests as this device may see them, on a socket's first frame
+    /// and whenever that view changes. An app may answer only after one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rolls: Option<share::rolls::RollsFrame>,
+    /// Answers to this socket's `rollAnswer` commands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roll_acks: Option<Vec<rolls::RollAck>>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -784,6 +798,8 @@ struct ServerState<R: tauri::Runtime> {
     /// The pause, in memory only, and Ask the table's rounds.
     safety: Arc<SafetyHub>,
     safety_rounds: Arc<RoundHub>,
+    /// Roll requests and their results, in memory for the session.
+    rolls: Arc<RollHub>,
     /// The tables broadcasting on the network, for the phone page's rooms
     /// list (a browser cannot listen for them itself). None when
     /// mDNS is unavailable here.
@@ -898,6 +914,7 @@ pub struct Running {
     pub games: Arc<GamesHub>,
     pub safety: Arc<SafetyHub>,
     pub safety_rounds: Arc<RoundHub>,
+    pub rolls: Arc<RollHub>,
     pub easy: Arc<EasyJoin>,
     pub(super) recovery: Arc<Recovery>,
     /// Whether devices will know this host again after a restart.
@@ -972,6 +989,7 @@ pub async fn start(
     let games = Arc::new(GamesHub::new(game_rules));
     let safety = Arc::new(SafetyHub::default());
     let safety_rounds = Arc::new(RoundHub::default());
+    let rolls = Arc::new(RollHub::default());
     let easy = Arc::new(EasyJoin::default());
     for device in &resumable.start.removed {
         easy.turn_away(device);
@@ -1026,6 +1044,7 @@ pub async fn start(
         theories: Default::default(),
         safety: safety.clone(),
         safety_rounds: safety_rounds.clone(),
+        rolls: rolls.clone(),
         rooms: discovery::Browser::start().ok().map(Arc::new),
         easy: easy.clone(),
         easy_joins: Arc::default(),
@@ -1043,6 +1062,13 @@ pub async fn start(
         served.app.clone(),
         safety.clone(),
         safety_rounds.clone(),
+        stop_rx.clone(),
+    ));
+    tauri::async_runtime::spawn(rolls::run(
+        served.app.clone(),
+        players.clone(),
+        rolls.clone(),
+        roster.subscribe(),
         stop_rx.clone(),
     ));
     tauri::async_runtime::spawn(recovery::run(recovery.clone(), stop_rx.clone()));
@@ -1093,6 +1119,7 @@ pub async fn start(
         games,
         safety,
         safety_rounds,
+        rolls,
         easy,
         recovery,
         recognizable,
@@ -1273,6 +1300,7 @@ fn player_routes<R: tauri::Runtime>() -> Router<Served<R>> {
                 .patch(update_sheet)
                 .layer(DefaultBodyLimit::max(PAGE_LIMIT)),
         )
+        .merge(rolls::routes())
         .merge(theories::routes())
         .merge(stash::routes())
 }
@@ -2044,6 +2072,7 @@ async fn join<R: tauri::Runtime>(
         map_fog_v1: req.map_fog_v1,
         theories_v1: req.theories_v1,
         safety_v1: req.safety_v1,
+        rolls_v1: req.rolls_v1,
         entered_code,
         name: name.clone(),
         joined_at: stamp.clone(),
@@ -2658,6 +2687,7 @@ mod tests {
             map_fog_v1: false,
             theories_v1: false,
             safety_v1: false,
+            rolls_v1: false,
             entered_code: false,
             name: name.to_owned(),
             joined_at: when.clone(),

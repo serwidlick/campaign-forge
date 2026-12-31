@@ -156,6 +156,7 @@ async function app(size) {
   const tab = await open(size);
   await mount(tab, "tests/browser/narrow-player-fixture.jsx", {
     "@/lib/table-games.css?url": 'export default ""',
+    "@/lib/table-rolls.css?url": 'export default ""',
     "@/lib/table-safety.css?url": 'export default "/table-safety.css"',
     "@/lib/table-presence.css?url": 'export default "/table-presence.css"',
     "@/lib/platform": `export * from "@/lib/../lib/platform";

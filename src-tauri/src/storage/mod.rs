@@ -1246,6 +1246,11 @@ impl AppState {
         Ok(changes)
     }
 
+    /// Whether a page's file is still there, even if it can't be read now.
+    pub(crate) fn element_file_exists(&self, path: &str) -> bool {
+        self.root().is_ok_and(|root| root.join(path).is_file())
+    }
+
     /// The open campaign's folder, without holding the lock during file IO.
     fn root(&self) -> Result<PathBuf, StorageError> {
         let guard = self.lock()?;

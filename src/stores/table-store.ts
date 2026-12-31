@@ -17,12 +17,14 @@ import {
   setHapticsEnabled,
   tableStirred,
 } from "@/lib/table-presence.js";
+import { TableRolls } from "@/lib/table-rolls.js";
 import { ENDED, returnToTable } from "@/lib/table-return.js";
 import { TableSafety } from "@/lib/table-safety.js";
 import { TurnAlerts } from "@/lib/turn-alert.js";
 import {
   errorMessage,
   notifyFilesChanged,
+  rolls as rollsApi,
   safety as safetyApi,
   setRemoteGm,
   table,
@@ -34,6 +36,7 @@ import type {
   GoneTable,
   HostSafety,
   HostStatus,
+  RollRequest,
   RosterEntry,
   SharedPlugin,
   TableChange,
@@ -111,6 +114,11 @@ interface TableState {
   /** The same for a GM's window, hosting or joined: whether the table is
    *  paused, and rounds. Never who paused it. */
   hostSafety: HostSafety | null;
+  /** The joined table's roll requests, as a player answers them. */
+  rolls: TableRolls | null;
+  /** Every open request, in a GM's window. Null when there is no table or
+   *  its host is older than roll requests. */
+  hostRolls: RollRequest[] | null;
   /** The plugins the joined table's GM has switched on for players. */
   plugins: SharedPlugin[];
   /** The joined table's party stash, while the GM has it open to players. */
@@ -254,6 +262,7 @@ export const useTableStore = create<TableState>((set, get) => {
 
   /** A joined GM reads the same from the live socket. */
   function receiveAsGm(next: TableChange) {
+    if (next.rolls?.gm) set({ hostRolls: next.rolls.gm });
     const { safety, safetyRound } = next;
     if (!safety && !safetyRound) return;
     const now = get().hostSafety ?? NO_SAFETY;
@@ -269,7 +278,7 @@ export const useTableStore = create<TableState>((set, get) => {
   function exitGm() {
     setRemoteGm(false);
     useCampaignStore.getState().closeCampaign();
-    set({ hosting: null, hostSafety: null });
+    set({ hosting: null, hostSafety: null, hostRolls: null });
   }
 
   /** Consume the host's initial snapshot, then process live changes in order. */
@@ -352,10 +361,13 @@ export const useTableStore = create<TableState>((set, get) => {
         if (next.gm) {
           // A seat that has just become a GM's puts the player's tools away.
           get().safety?.dispose();
+          get().rolls?.dispose();
           receiveAsGm(next);
         } else {
           get().safety?.connected(true);
           get().safety?.receive(next);
+          get().rolls?.connected(true);
+          get().rolls?.receive(next);
         }
         if (next.delta) {
           set({ elements: applyDelta(get().elements, next.delta) });
@@ -426,6 +438,7 @@ export const useTableStore = create<TableState>((set, get) => {
         get().theories?.connected(false);
         get().safety?.connected(false);
         get().turns?.connected(false);
+        get().rolls?.connected(false);
         await sleep(RETRY_MS + Math.random() * 1000);
       }
     }
@@ -485,11 +498,13 @@ export const useTableStore = create<TableState>((set, get) => {
     get().theories?.dispose();
     get().safety?.dispose();
     get().turns?.dispose();
+    get().rolls?.dispose();
     set({
       chat: null,
       games: null,
       safety: null,
       turns: null,
+      rolls: null,
       gamesEnabled: false,
       gamesTurns: 0,
       plugins: [],
@@ -525,6 +540,7 @@ export const useTableStore = create<TableState>((set, get) => {
     get().theories?.dispose();
     get().safety?.dispose();
     get().turns?.dispose();
+    get().rolls?.dispose();
     // Seated as joined, so a pairing in the first frame is seen as one.
     const readMarks = new ReadMarks();
     if (!session.gm)
@@ -557,6 +573,10 @@ export const useTableStore = create<TableState>((set, get) => {
       }),
       turns: new TurnAlerts({ buzz: haptic, buzzing: setHapticsEnabled }),
       hostSafety: null,
+      rolls: new TableRolls({
+        send: (command: TableCommand) => table.liveSend(command),
+      }),
+      hostRolls: null,
       plugins: [],
       stash: null,
       readMarks,
@@ -587,6 +607,9 @@ export const useTableStore = create<TableState>((set, get) => {
   void safetyApi.onChange((safety) => {
     if (!get().session) setHostSafety(safety);
   });
+  void rollsApi.onChange((hostRolls) => {
+    if (get().hosting && !get().session) set({ hostRolls });
+  });
 
   return {
     chat: null,
@@ -597,6 +620,8 @@ export const useTableStore = create<TableState>((set, get) => {
     safety: null,
     turns: null,
     hostSafety: null,
+    rolls: null,
+    hostRolls: null,
     plugins: [],
     stash: null,
     readMarks: null,
@@ -652,6 +677,7 @@ export const useTableStore = create<TableState>((set, get) => {
         ]);
         set({ hosting });
         if (hosting?.safety && !session) setHostSafety(hosting.safety);
+        if (hosting?.rolls && !session) set({ hostRolls: hosting.rolls });
         if (session && !get().session) await attach(session);
       } catch {
         /* not running inside Tauri */
@@ -670,7 +696,7 @@ export const useTableStore = create<TableState>((set, get) => {
       try {
         if (backup === "save" && !(await backUp())) return;
         const hosting = await table.startHosting(broadcast, get().keepAwake);
-        set({ hosting, gone: null });
+        set({ hosting, hostRolls: hosting.rolls ?? null, gone: null });
         setHostSafety(hosting.safety ?? null);
       } catch (err) {
         set({ error: errorMessage(err) });
@@ -702,7 +728,7 @@ export const useTableStore = create<TableState>((set, get) => {
         // No backup reminder: this table is already under way, and players
         // are waiting for it.
         const hosting = await table.resumeHosting(get().keepAwake);
-        set({ hosting, gone: null });
+        set({ hosting, hostRolls: hosting.rolls ?? null, gone: null });
         setHostSafety(hosting.safety ?? null);
         return true;
       } catch (err) {
@@ -727,7 +753,7 @@ export const useTableStore = create<TableState>((set, get) => {
       set({ hostBusy: true });
       try {
         await table.stopHosting();
-        set({ hosting: null, hostSafety: null });
+        set({ hosting: null, hostSafety: null, hostRolls: null });
       } catch (err) {
         set({ error: errorMessage(err) });
       } finally {

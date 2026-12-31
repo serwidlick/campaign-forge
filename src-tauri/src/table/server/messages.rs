@@ -165,6 +165,15 @@ pub enum Command {
         submission: String,
         entries: Vec<String>,
     },
+    /// An answer to a roll request (`super::rolls`). `submission` as above.
+    #[serde(rename_all = "camelCase")]
+    RollAnswer {
+        epoch: u64,
+        request: String,
+        target: String,
+        submission: String,
+        reply: super::rolls::Reply,
+    },
 }
 
 impl Command {
@@ -184,7 +193,8 @@ impl Command {
             | Command::GameWatch { epoch, .. }
             | Command::SafetyPause { epoch }
             | Command::SafetyResume { epoch, .. }
-            | Command::SafetyAnswer { epoch, .. } => *epoch,
+            | Command::SafetyAnswer { epoch, .. }
+            | Command::RollAnswer { epoch, .. } => *epoch,
         }
     }
 }

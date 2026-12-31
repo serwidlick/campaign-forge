@@ -20,6 +20,7 @@ import {
 } from "@/features/player/player-views";
 import { useReadMarks } from "@/features/player/use-read-marks";
 import { hasPanel } from "@/features/plugins/surfaces";
+import { useTableRolls } from "@/features/rolls/use-table-rolls";
 import { StashLinks } from "@/features/stash/stash-links";
 import { useRemoteBack } from "@/features/table/use-remote-back";
 import { useTheories } from "@/features/theories/use-theories";
@@ -341,6 +342,10 @@ export function MobileTable() {
   const safetyHost = useRef<HTMLDivElement>(null);
   const safety = usePhoneSafety(safetyTools, safetyHost);
   const code = useCodeCheck(info, safety?.listed);
+  // What the GM asks to have rolled, in room of its own below every screen.
+  // Mounted after usePhoneLook, which makes way for the keyboard first.
+  const rollsBar = useRef<HTMLDivElement>(null);
+  useTableRolls(rollsBar);
 
   // ---- Whose turn it is --------------------------------------------------
 
@@ -540,6 +545,7 @@ export function MobileTable() {
               <YourTurn key={upKey} alert={alert} onClose={putAway} />
             )}
           </div>
+          <div ref={rollsBar} className="phone-rolls" />
           <div ref={safetyHost} />
         </div>
         {panel === "table" && (

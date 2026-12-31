@@ -97,6 +97,7 @@ struct Host {
     games: std::sync::Arc<server::GamesHub>,
     safety: std::sync::Arc<server::SafetyHub>,
     safety_rounds: std::sync::Arc<server::RoundHub>,
+    rolls: std::sync::Arc<server::RollHub>,
     /// The hosting window's own seen reports (their rate limit).
     host_seen: Mutex<server::messages::ChatView>,
     /// Kept alive while hosting; dropping it unregisters the service.
@@ -150,6 +151,8 @@ pub struct HostStatus {
     pub game_rooms: Vec<server::games::RoomView>,
     /// The pause and Ask the table, with nothing about who.
     pub safety: server::safety::HostSafety,
+    /// Roll requests and their results.
+    pub rolls: Vec<share::rolls::Request>,
     /// Whether the table could be resumed after a crash.
     pub resumable: bool,
     /// Whether players would then come back by themselves. Not when this
@@ -199,6 +202,7 @@ impl Host {
             game_catalogue: games.catalogue,
             game_rooms: games.rooms,
             safety: server::safety::host_view(&self.safety, &self.safety_rounds),
+            rolls: self.rolls.requests(),
             resumable: self.recovery.is_kept(),
             players_return: self.recognizable,
             port_changed: self.port_changed,
@@ -429,6 +433,7 @@ async fn host_table(
         games: running.games,
         safety: running.safety,
         safety_rounds: running.safety_rounds,
+        rolls: running.rolls,
         host_seen: Mutex::default(),
         registration,
         announce_error,
@@ -1067,6 +1072,57 @@ pub fn table_safety_round(
     action: RoundAction,
 ) -> CommandResult<()> {
     table.safety_round(&app.state::<AppState>(), action)
+}
+
+// ---- Roll requests -----------------------------------------------------------
+
+/// The parts of a hosted table that asking for rolls needs.
+type RollDesk = (
+    std::sync::Arc<server::RollHub>,
+    server::Players,
+    std::sync::Arc<server::RosterHub>,
+);
+
+impl TableState {
+    /// Taken out of the lock, so no page is read while it is held.
+    fn roll_desk(&self) -> CommandResult<RollDesk> {
+        let guard = hosting(self)?;
+        let host = guard.as_ref().expect("checked");
+        Ok((
+            host.rolls.clone(),
+            host.players.clone(),
+            host.roster.clone(),
+        ))
+    }
+
+    /// Who can be asked to roll, for the hosting window or a joined GM.
+    pub fn roll_people(&self, state: &AppState) -> CommandResult<Vec<server::rolls::Candidate>> {
+        let (_, players, roster) = self.roll_desk()?;
+        server::rolls::candidates(state, &players, &roster)
+    }
+
+    /// Runs one roll action, for the hosting window or a joined GM.
+    pub fn roll(&self, state: &AppState, action: server::rolls::RollAction) -> CommandResult<()> {
+        let (rolls, players, roster) = self.roll_desk()?;
+        rolls.act(state, &players, &roster, action)
+    }
+}
+
+#[tauri::command]
+pub fn table_roll_people(
+    app: AppHandle,
+    table: State<'_, TableState>,
+) -> CommandResult<Vec<server::rolls::Candidate>> {
+    table.roll_people(&app.state::<AppState>())
+}
+
+#[tauri::command]
+pub fn table_roll(
+    app: AppHandle,
+    table: State<'_, TableState>,
+    action: server::rolls::RollAction,
+) -> CommandResult<()> {
+    table.roll(&app.state::<AppState>(), action)
 }
 
 /// Whether players may message each other (the GM always may, and may

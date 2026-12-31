@@ -36,6 +36,10 @@ export async function launchScenes() {
    }, safety={
      resume:id=>window.resumeTable(id),
      onChange:async()=>()=>{}
+   }, rolls={
+     people:async()=>[],
+     act:async()=>{},
+     onChange:async()=>()=>{}
    }, sceneCommand=input=>window.project(input),
    checkSceneLayers=(campaignId,scene)=>sceneCommand({action:"checkScene",campaignId,scene}),
    errorMessage=e=>e.message||String(e),storage={

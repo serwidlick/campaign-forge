@@ -78,7 +78,7 @@ If the app or the computer goes down while you host, open the campaign again. It
 - **Resume table** brings the table back with the same join code, the same broadcast choice and, when it is free, the same port. Paired devices and the guests who were seated sit back down by themselves, usually within 20 seconds, on the page they had open and with their unsaved typing. If a note or sheet says it was not saved, press **Retry** there. If the port was taken, the panel says so, and anyone in a browser has to scan the new QR code.
 - **Don't resume** drops the offer. If you host again, the table has a new code. Paired devices still come back by themselves, and guests join as usual.
 
-Chat, minigames, unsent messages, what you were showing and an active pause do not come back. **If the game was paused, check with the table before going on.** TVs and projectors need pairing again.
+Chat, minigames, roll requests and results you haven't used, unsent messages, what you were showing and an active pause do not come back. **If the game was paused, check with the table before going on.** TVs and projectors need pairing again.
 
 Players' devices know the table by a key in your computer's credential store. If Campaign Forge can't use that store, as on a Linux desktop without a keyring, the offer says that players have to join again by hand. The join code stays the same.
 
@@ -670,6 +670,25 @@ Closing shows all entries in random order, with repeats removed. Reword each one
 
 The limits of Pause apply here too, and wording can give someone away. With one player, the GM knows who wrote everything. Someone who reloads the page or uses a second device can answer twice. A player who joins with an older app isn’t asked.
 
+### Rolls the GM asks for
+
+When the GM asks for a roll, a card comes up along the bottom of the app or the phone page. The page above it stays in reach, and anything you are typing keeps the keyboard. If you play two characters, there is a line for each.
+
+- **Roll for me** has the GM's computer roll. The modifier is filled in from a D&D 5e sheet, and starts at 0 for other systems. Change it if you need to. A single d20 also has **Advantage** and **Disadvantage**. The roll is final unless the GM asks again.
+- **Type my total** is for real dice. Include the modifier. You can **Change** the total until the GM uses it or closes the request.
+- **Not now** folds the card into a small button. The GM still sees that you haven't answered.
+
+The card says who will see the result. For a hidden roll the GM's computer always rolls, and you only see "Sent to the GM". If you lose the connection, your answer is sent when it returns and counts once. While the table is [paused](#pause-the-table), new requests wait until the GM resumes.
+
+As the GM, ask for initiative from [the encounter](encounters.md#rolling-initiative). For anything else, choose **Ask for a roll** in the Table panel or on a person's card:
+
+1. Type what it is for, such as Perception, and the dice if it isn't a d20.
+2. Tick who rolls.
+3. Choose who sees the results: **Only me**, where each player still sees their own, **Everyone** or **Hidden from the player**.
+4. If you like, write the number they need. It never leaves the GMs' devices, and the results are marked **reached** or **missed**.
+
+Results come back to the Table panel, where you can **Ask again** or **Close** the request. If a character has a different player by then, the app says who plays it now instead of sending them the old request. You can have 20 requests open. They are never saved, so they are gone when hosting stops. If someone's app is too old to answer, the list says that it needs an update. If the GM's app is older, no cards appear.
+
 ### Characters
 
 Open your own bubble and choose a name under **Characters** to go straight to one of your assigned sheets. The card lists the characters you can already open at the table. Press another player's bubble to find their shared characters. The app opens the read-only sheet, and the phone browser opens the character summary. In the GM workspace, a character shortcut opens the sheet in the World Bible.
@@ -843,6 +862,8 @@ At the table, five tabs run along the bottom:
 **Pause** and the faces of the people at the table are at the top of every screen. Tap the faces to see who is here, write to one person or to everyone, and open the games, the party stash, the dice tray, theories, turn alerts, the theme, and lines and veils. **Leave table** is there too. The phone has no floating bubbles: a number on the faces counts unread messages and games that wait for you.
 
 When the GM shows something while you are on another screen, a card offers it. **Look** opens it and **Not now** puts it away. When it is your turn, **You’re up** fills the screen. While you are typing it is a line at the top, so nothing moves under your fingers.
+
+When the GM asks you to roll, a card comes up below the tabs. While you are typing it waits until the keyboard is gone. See [Rolls the GM asks for](#rolls-the-gm-asks-for).
 
 Android’s Back goes one step at a time, from a page to its tab and then to Home. On Home it leaves the app.
 

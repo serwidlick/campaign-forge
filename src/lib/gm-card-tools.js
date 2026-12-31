@@ -1,6 +1,6 @@
 /**
- * The GM's tools on a person's card: Show to, Make GM or Revoke GM, and
- * Remove from table. They are header actions (presence/card-sections.js),
+ * The GM's tools on a person's card: Show to, Ask for a roll, Make GM or
+ * Revoke GM, and Remove from table. They are header actions (presence/card-sections.js),
  * registered by the app's own window; the host never serves this file, so
  * phones and the player page do not have it.
  *
@@ -12,6 +12,7 @@
  *     remote: false,  // this window is a GM's device at someone else's table
  *     players: [{ id, gm }],          // the campaign's paired players
  *     element: { id, name } | null,   // open here and shared: what Show to shows
+ *     rolls: true,                    // the host knows roll requests
  *   }
  *
  * No state, no tools. What each window may do follows what the host lets
@@ -23,6 +24,7 @@
  * element for the page to carry out:
  *
  *   gm-show    { key, name, element, everyone }
+ *   gm-roll    { key, name }
  *   gm-set-gm  { key, name, playerId, gm }
  *   gm-remove  { key, name, guest }
  *
@@ -59,6 +61,7 @@ export function gmToolsFor(entry, tools) {
   const out = [];
   // A GM already sees everything; Show to is for the people playing.
   if (tools.element && entry.role !== "gm") out.push("show-to");
+  if (tools.rolls === true && entry.role !== "gm") out.push("ask-roll");
   // Only paired players can hold GM standing: a guest has no record (and
   // no device key) to grant it to. Role and record agree once the roster
   // has caught up; until then, neither is offered.
@@ -82,6 +85,7 @@ export function gmToolsFor(entry, tools) {
 /** Action ids in the card registry, by tool. */
 export const GM_ACTION_IDS = {
   "show-to": "gm-show-to",
+  "ask-roll": "gm-ask-roll",
   "make-gm": "gm-make-gm",
   "revoke-gm": "gm-revoke-gm",
   remove: "gm-remove",
@@ -109,6 +113,15 @@ export function registerGmCardActions() {
     "M5 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0",
     "m17 8 5 5",
     "m22 8-5 5",
+  ]);
+
+  defineIcon("dices", [
+    "M4 10h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z",
+    "m17.92 14 3.5-3.5a2.24 2.24 0 0 0 0-3l-5-4.92a2.24 2.24 0 0 0-3 0L10 6",
+    "M6 18h.01",
+    "M10 14h.01",
+    "M15 6h.01",
+    "M18 9h.01",
   ]);
 
   const toolsOf = (ctx) => ctx.state(GM_TOOLS) ?? null;
@@ -147,6 +160,15 @@ export function registerGmCardActions() {
         element: choice?.value ?? null,
         everyone: choice?.id === "everyone",
       }),
+  });
+
+  // The page asks what to roll in a dialog of its own.
+  defineCardAction(GM_ACTION_IDS["ask-roll"], {
+    label: (entry) => `Ask ${entry.name} for a roll`,
+    icon: "dices",
+    when: applies("ask-roll"),
+    run: (entry, api) =>
+      api.emit("gm-roll", { key: entry.key, name: entry.name }),
   });
 
   defineCardAction(GM_ACTION_IDS["make-gm"], {

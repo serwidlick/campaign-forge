@@ -870,6 +870,139 @@ try {
     .locator(".phone-notice")
     .getByText(/resumed the game/)
     .waitFor();
+
+  // ---- Rolls the GM asks for ----------------------------------------------
+
+  const ask = (rolls) => tab.evaluate((r) => window.frame({ rolls: r }), rolls);
+  const wanted = {
+    request: "r1",
+    target: "t1",
+    initiative: true,
+    label: "Initiative",
+    name: "Bram Ashdown",
+    dice: "d20",
+    sees: "player",
+    modifier: 2,
+    answered: false,
+    fixed: false,
+    result: null,
+  };
+  const rollCard = tab.locator("table-rolls .cfr-card");
+  const nav = tab.getByRole("navigation", { name: "Main" });
+  const bottom = async (node) => {
+    const box = await node.boundingBox();
+    return Math.round(box.y + box.height);
+  };
+  await ask({ mine: [wanted], shared: [] });
+  await tab.getByText(/^Roll initiative for Bram Ashdown · d20/).waitFor();
+  // A tap that was on its way to a tab does not answer.
+  assert.equal(
+    await rollCard.evaluate((n) => getComputedStyle(n).pointerEvents),
+    "none",
+  );
+  await eventually(
+    (n) => getComputedStyle(n).pointerEvents === "auto",
+    await rollCard.elementHandle(),
+  );
+  await fits("a roll request");
+  await shoot("roll");
+  assert.ok((await bottom(nav)) <= (await rollCard.boundingBox()).y + 1);
+  assert.ok((await bottom(rollCard)) <= phone.height);
+  for (const name of ["Home", "Map", "Notes", "Character"]) {
+    await go(name);
+    assert.ok(await rollCard.isVisible(), `no card on ${name}`);
+    assert.ok((await bottom(nav)) <= (await rollCard.boundingBox()).y + 1);
+  }
+  // Writing something else, the keyboard's room is not shared with it.
+  const rollsBar = tab.locator(".phone-rolls");
+  await go("Known");
+  await tab.getByLabel("Search everything shared").focus();
+  await keyboard(true);
+  assert.equal((await rollsBar.boundingBox()).height, 0);
+  await keyboard(false);
+  // Typing the total, the card is on top of the keyboard, once.
+  await button("Type my total").click();
+  await keyboard(true);
+  const total = rollCard.getByRole("textbox").first();
+  assert.ok(await total.evaluate((n) => n === document.activeElement));
+  assert.ok((await bottom(total)) <= 500, "the keyboard covers the field");
+  assert.ok((await rollCard.boundingBox()).y > 100, "the card was moved twice");
+  await shoot("roll-typing");
+  await total.fill("17");
+  await button("Send").click();
+  await eventually(() => window.sent.some((c) => c.t === "rollAnswer"));
+  const [answer] = await sent("rollAnswer");
+  assert.deepEqual(answer.reply, { how: "typed", total: 17 });
+  await keyboard(false);
+  // The same card over a page that lies on the tabs.
+  await tab.evaluate(() => window.show("bell"));
+  await button("Look").click();
+  await heading("The Drowned Bell").waitFor();
+  assert.ok(await rollCard.isVisible());
+  await ask({ mine: [], shared: [] });
+  await rollCard.waitFor({ state: "hidden" });
+  assert.equal((await rollsBar.boundingBox()).height, 0);
+  // With more than fits, putting them away is still there to press.
+  await ask({
+    mine: [1, 2, 3].map((n) => ({ ...wanted, target: "many" + n })),
+    shared: [],
+  });
+  await tab.waitForTimeout(600);
+  assert.ok((await bottom(button("Not now"))) <= (await bottom(rollCard)));
+  await shoot("roll-many");
+  // Typing for one further down, its field is not behind that button.
+  await rollCard.getByRole("button", { name: "Type my total" }).nth(1).click();
+  await keyboard(true);
+  const second = rollCard.getByRole("textbox", { name: /Your total/ });
+  assert.ok(await second.evaluate((n) => n === document.activeElement));
+  await shoot("roll-many-typing");
+  assert.ok(
+    (await bottom(second)) <= (await button("Not now").boundingBox()).y,
+    "the field is behind Not now",
+  );
+  await keyboard(false);
+  await button("Not now").click();
+  await button("3 rolls waiting").waitFor();
+  await fits("rolls put away");
+  await ask({ mine: [], shared: [] });
+  // A pause comes first: a new card waits until the game goes on.
+  await safety({ id: "p2" });
+  await button("Keep reading").click();
+  const secret = {
+    ...wanted,
+    request: "r2",
+    target: "t2",
+    initiative: false,
+    label: "Insight",
+    sees: "hidden",
+  };
+  await ask({ mine: [secret], shared: [] });
+  await tab.waitForTimeout(300);
+  assert.ok(!(await rollCard.isVisible()), "a card came up in the pause");
+  await safety(null);
+  await tab.getByText(/^Insight for Bram Ashdown · d20/).waitFor();
+  // Hidden from the player: no typing, one press, and no number.
+  await rollCard.getByText("Only the GM sees the result.").waitFor();
+  assert.equal(await button("Type my total").count(), 0);
+  await tab.waitForTimeout(600);
+  await button("Roll for me").click();
+  await eventually(
+    () => window.sent.filter((c) => c.t === "rollAnswer").length === 2,
+  );
+  const hiddenAnswer = (await sent("rollAnswer"))[1];
+  await tab.evaluate((r) => window.frame(r), {
+    rollAcks: [{ submission: hiddenAnswer.submission }],
+    rolls: { mine: [{ ...secret, answered: true, fixed: true }], shared: [] },
+  });
+  await rollCard.getByText("Sent to the GM.").waitFor();
+  await fits("a hidden roll");
+  await shoot("roll-hidden");
+  await ask({ mine: [], shared: [] });
+  await rollCard.waitFor({ state: "hidden" });
+  await tab.waitForTimeout(350);
+  await back();
+  await go("Home");
+
   // The fight is over, or its turn would greet whoever sits down again.
   await tab.evaluate(() => window.edit("fight", { status: "done" }));
   await tab.evaluate(() => window.drop());

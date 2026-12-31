@@ -1194,6 +1194,8 @@ export interface HostStatus {
   gameRooms?: GameRoom[];
   /** The pause and Ask the table. Absent from hosts older than them. */
   safety?: HostSafety;
+  /** The open roll requests. Absent from hosts older than them. */
+  rolls?: RollRequest[];
   /** Whether the table could be resumed after a crash. Absent from hosts
    *  older than resuming. */
   resumable?: boolean;
@@ -1326,7 +1328,119 @@ export interface TableChange {
   safetyRound?: { open: string | null; review?: SafetyEntry[] };
   /** Answers to this socket's `safetyAnswer` commands. */
   safetyAcks?: { submission: string; error?: string }[];
+  /** This viewer's part of the roll requests: on the first frame and when
+   *  it changes. Hosts older than them never send it. */
+  rolls?: RollsFrame;
+  /** Answers to this socket's `rollAnswer` commands. */
+  rollAcks?: { submission: string; error?: string }[];
 }
+
+// ---- Roll requests -----------------------------------------------------------
+// Mirrors src-tauri/src/table/share/rolls.rs and table/server/rolls.rs.
+
+/** Who sees the results, besides the GM. */
+export type RollSees = "player" | "everyone" | "hidden";
+export type RollMode = "normal" | "advantage" | "disadvantage";
+
+export interface RollResult {
+  total: number;
+  /** Typed in from real dice, rather than rolled by the host. */
+  typed: boolean;
+  rolls?: number[];
+  /** The die that counted, with advantage or disadvantage. */
+  kept?: number;
+  modifier: number;
+  mode: RollMode;
+}
+
+/** A request as a GM's window has it. */
+export interface RollRequest {
+  id: string;
+  /** The encounter this is the initiative for. */
+  encounter: string | null;
+  label: string;
+  dice: string;
+  sees: RollSees;
+  /** The number the GM hopes to see reached. Players never get it. */
+  needed: number | null;
+  targets: RollTarget[];
+}
+
+export interface RollTarget {
+  id: string;
+  /** The combatant asked for, and the initiative it had then. */
+  row: string | null;
+  had: number | null;
+  person: string;
+  personName: string;
+  character: string | null;
+  name: string;
+  modifier: number;
+  /** Their app can answer. */
+  ready: boolean;
+  /** The character changed hands, or the device became someone else. */
+  gone: boolean;
+  used: boolean;
+  result: RollResult | null;
+}
+
+/** A request, as whoever was asked receives it. */
+export interface MyRoll {
+  request: string;
+  target: string;
+  initiative: boolean;
+  label: string;
+  name: string | null;
+  dice: string;
+  modifier: number;
+  sees: RollSees;
+  answered: boolean;
+  fixed: boolean;
+  result?: RollResult;
+}
+
+export interface SharedRoll {
+  id: string;
+  label: string;
+  name: string;
+  total: number;
+  typed: boolean;
+}
+
+export interface RollsFrame {
+  mine: MyRoll[];
+  shared: SharedRoll[];
+  /** Everything, on a GM's device only. */
+  gm?: RollRequest[];
+}
+
+/** Someone the GM can ask. */
+export interface RollCandidate {
+  character: string | null;
+  name: string;
+  person: string;
+  personName: string;
+  ready: boolean;
+}
+
+export type RollAction =
+  | {
+      do: "ask";
+      encounter?: string;
+      label?: string;
+      dice?: string;
+      sees?: RollSees;
+      needed?: number | null;
+      who: {
+        character?: string | null;
+        person?: string;
+        row?: string;
+        had?: number | null;
+      }[];
+    }
+  | { do: "again"; request: string; target: string }
+  | { do: "use"; request: string; rolls: { target: string; total: number }[] }
+  | { do: "close"; request: string };
 
 // ---- Safety ------------------------------------------------------------------
 // Mirrors src-tauri/src/storage/safety.rs, table/share/safety.rs and
@@ -1561,6 +1675,16 @@ export type TableCommand =
       round: string;
       submission: string;
       entries: string[];
+    }
+  | {
+      t: "rollAnswer";
+      epoch: number;
+      request: string;
+      target: string;
+      submission: string;
+      reply:
+        | { how: "typed"; total: number }
+        | { how: "roll"; modifier: number; mode: RollMode };
     };
 
 /**

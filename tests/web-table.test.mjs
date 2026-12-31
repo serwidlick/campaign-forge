@@ -67,6 +67,7 @@ test("a GM's browser page comes back to the same host, twice", async () => {
     const { session } = await web.rejoin();
     assert.equal(session.info.run, run);
     assert.equal(host.joins.at(-1).rejoin, true);
+    assert.equal(host.joins.at(-1).rollsV1, true);
   }
   assert.equal(host.asked[0].path, "/api/host-proof");
   assert.equal(host.asked[0].token, null);

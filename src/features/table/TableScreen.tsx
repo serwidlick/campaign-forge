@@ -7,6 +7,7 @@ import {
   PlayerPluginPanel,
 } from "@/features/plugins/PlayerPlugins";
 import { usePlayerPlugin } from "@/features/plugins/use-player-plugin";
+import { useTableRolls } from "@/features/rolls/use-table-rolls";
 import { StashLinks } from "@/features/stash/stash-links";
 import { remoteSource } from "@/features/player/player-model";
 import { readCalendar } from "@/features/timeline/calendar-model";
@@ -91,6 +92,11 @@ export function TableScreen() {
       node.remove();
     };
   }, [safety]);
+
+  // What the GM asks to have rolled comes up below everything else, in
+  // room of its own.
+  const rollsBar = useRef<HTMLDivElement | null>(null);
+  useTableRolls(rollsBar);
 
   const source = useMemo(
     () =>
@@ -196,6 +202,7 @@ export function TableScreen() {
             <PlayerPluginPanel plugin={plugin} onClose={closePlugin} />
           )}
         </div>
+        <div ref={rollsBar} className="relative z-[60] shrink-0" />
       </div>
     </StashLinks.Provider>
   );

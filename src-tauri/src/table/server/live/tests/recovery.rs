@@ -386,6 +386,17 @@ async fn everyone_comes_back_as_they_were_after_a_crash() {
             .values()
             .any(|p| p.name == "Tam" && p.entered_code)
     );
+    // They can all still be asked for a roll.
+    assert!(
+        night
+            .table
+            .served
+            .players
+            .lock()
+            .unwrap()
+            .values()
+            .all(|p| p.rolls_v1)
+    );
     // The saved entry was good for one return.
     assert!(refused(night.ask(&tam, "Tam").await).contains("enter the join code"));
     night.close().await;

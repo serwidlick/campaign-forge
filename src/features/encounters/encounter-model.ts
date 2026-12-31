@@ -13,7 +13,12 @@ import { rowId } from "@/lib/row-id";
 import { modifier, readSheet5e } from "@/features/templates/dnd5e-model";
 import { readStatBlock5e } from "@/features/templates/dnd5e-statblock";
 import { audienceOf } from "@/features/table/players-model";
-import { ELEMENT_KINDS, type ElementSummary } from "@/lib/types";
+import { randomInt } from "@/lib/dice.js";
+import {
+  characterRoleOf,
+  ELEMENT_KINDS,
+  type ElementSummary,
+} from "@/lib/types";
 
 export type EncounterStatus = "planned" | "running" | "done";
 
@@ -425,6 +430,63 @@ export function sortByInitiative(data: EncounterData): EncounterData {
     })
     .map(({ c }) => c);
   return follow({ ...data, combatants }, currentId(data));
+}
+
+/** Whether a player rolls for this page: a player character, or any
+ *  character whose sheet somebody owns. */
+function playedBySomeone(page: ElementSummary | undefined): boolean {
+  if (page?.type !== "character") return false;
+  const sheet = page.sheet as { owner?: unknown } | null | undefined;
+  return characterRoleOf(page) === "pc" || asString(sheet?.owner) !== null;
+}
+
+/** Rolls initiative for the creatures, NPCs and one-offs that have none.
+ *  The order stays: sorting is a step of its own. */
+export function rollForTheRest(
+  data: EncounterData,
+  elements: ElementSummary[],
+  d20: () => number = () => randomInt(20) + 1,
+): EncounterData {
+  const pages = new Map(elements.map((e) => [e.id, e]));
+  const blank = (c: Combatant) =>
+    c.initiative === null && !playedBySomeone(pages.get(c.element ?? ""));
+  if (!data.combatants.some(blank)) return data;
+  return {
+    ...data,
+    combatants: data.combatants.map((c) =>
+      blank(c) ? { ...c, initiative: d20() + (c.initiativeBonus ?? 0) } : c,
+    ),
+  };
+}
+
+/** An initiative a player rolled for the combatant `row`, which stood at
+ *  `had` when the GM asked. */
+export interface InitiativeRoll {
+  row: string;
+  had: number | null;
+  total: number;
+}
+
+/** Whether a roll can go in with the others: its row is still there, and
+ *  the GM has typed nothing in it since asking. */
+export function rollFits(data: EncounterData, roll: InitiativeRoll): boolean {
+  const row = data.combatants.find((c) => c.id === roll.row);
+  return row !== undefined && row.initiative === roll.had;
+}
+
+/** Puts in every roll that fits and sorts, as one edit. */
+export function putInRolls(
+  data: EncounterData,
+  rolls: InitiativeRoll[],
+): EncounterData {
+  const fitting = rolls.filter((roll) => rollFits(data, roll));
+  if (fitting.length === 0) return data;
+  return sortByInitiative(
+    fitting.reduce(
+      (d, { row, total }) => patchCombatant(d, row, { initiative: total }),
+      data,
+    ),
+  );
 }
 
 function firstActive(combatants: Combatant[]): number {

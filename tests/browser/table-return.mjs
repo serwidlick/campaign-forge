@@ -173,6 +173,7 @@ async function sameSeat() {
   assert.equal(host.joins.length, 1);
   assert.equal(host.joins[0].rejoin, true);
   assert.equal(host.joins[0].paired, true);
+  assert.equal(host.joins[0].rollsV1, true);
   assert.equal(host.joins[0].code, undefined);
   assert.ok(host.joins[0].device.signature);
   await tab.evaluate((list) => window.share(list), [NOTE]);
@@ -349,6 +350,7 @@ async function appFight() {
   const tab = await open({ width: 375, height: 740 });
   await mount(tab, "tests/browser/read-marks-fixture.jsx", {
     "@/lib/table-games.css?url": 'export default ""',
+    "@/lib/table-rolls.css?url": 'export default ""',
     "@/lib/table-safety.css?url": 'export default ""',
   });
   await tab.goto(origin);
@@ -368,6 +370,7 @@ async function appDraft() {
   const tab = await open({ width: 375, height: 740 });
   await mount(tab, "tests/browser/read-marks-fixture.jsx", {
     "@/lib/table-games.css?url": 'export default ""',
+    "@/lib/table-rolls.css?url": 'export default ""',
     "@/lib/table-safety.css?url": 'export default ""',
   });
   await tab.goto(origin);
@@ -409,6 +412,7 @@ async function phoneOfGm() {
   const tab = await open({ width: 375, height: 740 });
   await mount(tab, "tests/browser/read-marks-fixture.jsx", {
     "@/lib/table-games.css?url": 'export default ""',
+    "@/lib/table-rolls.css?url": 'export default ""',
     "@/lib/table-safety.css?url": 'export default ""',
     "@/lib/platform":
       "export const inTauri = true, isMobile = true, isTv = false;" +
@@ -443,6 +447,7 @@ async function resumeCard() {
   const tab = await open({ width: 1280, height: 720 });
   await mount(tab, "tests/browser/table-return-fixture.jsx", {
     "@/lib/table-games.css?url": 'export default ""',
+    "@/lib/table-rolls.css?url": 'export default ""',
     "@/lib/table-safety.css?url": 'export default ""',
   });
   await tab.goto(origin);

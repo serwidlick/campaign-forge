@@ -203,6 +203,7 @@ pub(super) async fn take_seat(
             "mapFogV1":true,
             "theoriesV1":true,
             "safetyV1": true,
+            "rollsV1": true,
             "name": name,
             "code": code,
             "device": device,
