@@ -272,6 +272,7 @@ fn asking_again_refuses_late_answers_to_the_first() {
         person: "ana".into(),
         person_name: "Ana".into(),
         ready: true,
+        page: None,
     };
     let first = uuid();
     assert_eq!(send(&hub, "ana", AYLA, &first, PLAIN), None);
