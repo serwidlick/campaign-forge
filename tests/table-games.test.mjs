@@ -572,6 +572,71 @@ test("invitations go out as message commands and answer on the card", () => {
   assert.equal(games.inviteRoom(), null);
 });
 
+test("nobody is sat down at a game this copy has no board for", () => {
+  // A newer host offers chess; this copy cannot draw it.
+  const sent = [];
+  const replies = [];
+  const games = new TableGames({ send: (c) => (sent.push(c), true) });
+  const open = room({ id: "r1", game: "chess", seats: [BO], creator: BO });
+  const over = room({
+    id: "r2",
+    game: "chess",
+    seats: [ME, BO],
+    phase: "over",
+    outcome: { kind: "draw" },
+  });
+  games.receive(frame([open, over]));
+  sent.length = 0;
+  assert.equal(games.create("chess"), null);
+  assert.equal(games.join("r1"), null);
+  assert.equal(
+    games.joinInvite("r1", (text) => replies.push(text)),
+    null,
+  );
+  // The old room stays: it is not cleared for a round that cannot follow.
+  assert.equal(games.again("r2"), null);
+  assert.deepEqual(sent, []);
+  assert.equal(replies.length, 1);
+  assert.match(replies[0], /newer version/);
+  // Looking on is still possible, and so is every game it does know.
+  games.open("r1");
+  assert.equal(games.openRoom, "r1");
+  assert.ok(games.create("noughts"));
+  assert.equal(sent.at(-1).t, "gameCreate");
+  games.dispose();
+});
+
+test("an invitation to a game without a board is refused where it was pressed", () => {
+  const sent = [];
+  const games = new TableGames({ send: (c) => (sent.push(c), true) });
+  const bubbles = new EventTarget();
+  games.bindPresence(bubbles);
+  const press = (room, game) => {
+    let said = null;
+    const detail = { room, game, reply: (text) => (said = text) };
+    bubbles.dispatchEvent(
+      Object.assign(new Event("table-presence:game-join"), { detail }),
+    );
+    return said;
+  };
+  // A device that is told of no rooms, such as a GM's, goes by the invitation.
+  assert.match(press("r1", "chess") ?? "", /newer version/);
+  assert.deepEqual(sent, []);
+  // Someone looking at a game that works is not told that it does not.
+  games.receive(
+    frame([
+      room({ id: "r1", game: "chess", seats: [BO], creator: BO }),
+      room({ id: "r2", game: "noughts", seats: [BO], creator: BO }),
+    ]),
+  );
+  games.open("r2");
+  assert.match(press("r1", "chess") ?? "", /newer version/);
+  assert.equal(games.view().error, null);
+  assert.equal(press("r2", "noughts"), null);
+  assert.equal(sent.at(-1).t, "gameJoin");
+  games.dispose();
+});
+
 test("taking up an invitation joins the room and asks the page to show the games", () => {
   const sent = [];
   const games = new TableGames({ send: (c) => (sent.push(c), true) });

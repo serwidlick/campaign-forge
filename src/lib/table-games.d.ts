@@ -68,6 +68,7 @@ export class TableGames {
   joinInvite(
     room: string,
     reply?: ((text: string) => void) | null,
+    game?: string | null,
   ): string | null;
   /** A fresh room of the same game, with everyone from `room` invited. */
   again(room: string): string | null;
