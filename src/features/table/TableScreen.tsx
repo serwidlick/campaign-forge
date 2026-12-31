@@ -202,7 +202,12 @@ export function TableScreen() {
             <PlayerPluginPanel plugin={plugin} onClose={closePlugin} />
           )}
         </div>
-        <div ref={rollsBar} className="relative z-[60] shrink-0" />
+        {/* Someone writing elsewhere keeps the room the keyboard left. Not
+            hidden, or the card could not take the focus. */}
+        <div
+          ref={rollsBar}
+          className="relative z-[60] shrink-0 [html[data-keyboard]_&:not(:focus-within)]:h-0 [html[data-keyboard]_&:not(:focus-within)]:overflow-hidden"
+        />
       </div>
     </StashLinks.Provider>
   );

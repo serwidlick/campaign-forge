@@ -1395,6 +1395,8 @@ export interface MyRoll {
   modifier: number;
   sees: RollSees;
   answered: boolean;
+  /** How many answers the host has taken for it. */
+  answers?: number;
   fixed: boolean;
   result?: RollResult;
 }
@@ -1683,7 +1685,7 @@ export type TableCommand =
       target: string;
       submission: string;
       reply:
-        | { how: "typed"; total: number }
+        | { how: "typed"; total: number; after: number }
         | { how: "roll"; modifier: number; mode: RollMode };
     };
 

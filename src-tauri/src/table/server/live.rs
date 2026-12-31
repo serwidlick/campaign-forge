@@ -306,6 +306,7 @@ async fn live<R: tauri::Runtime>(
             Ok(who) => who,
             Err(_) => break,
         };
+        let gm_seat = who.gm;
         if player_view {
             who.gm = false;
         }
@@ -422,7 +423,7 @@ async fn live<R: tauri::Runtime>(
         let rolls_now = if who.gm {
             share::rolls::for_gm(&requests)
         } else {
-            share::rolls::for_player(&requests, &who.roster_key, |id| {
+            share::rolls::for_player(&requests, &who.roster_key, !gm_seat, |id| {
                 view.0.get(id).map(|page| page.name.as_str())
             })
         };

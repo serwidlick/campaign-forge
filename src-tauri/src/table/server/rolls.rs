@@ -23,7 +23,7 @@ use self::dice::Dice;
 use super::rate::Rate;
 use super::safety::unpoisoned;
 use super::{CSS, JS, Players, RosterHub, Router, Served, authorize, players, served, share};
-use crate::storage::{AppState, looks_like_uuid};
+use crate::storage::{AppState, Element, looks_like_uuid};
 use share::Viewer;
 use share::rolls::{Mode, Request, RollResult, Sees, Target};
 
@@ -45,14 +45,23 @@ const MAX_SEEN: usize = 16;
 
 const INITIATIVE: &str = "Initiative";
 const CLOSED: &str = "The GM has closed this request.";
+const NEWER: &str = "You have answered on another device since.";
 const LEFT: &str = "Someone you picked is no longer at the table. Check the list and ask again.";
 
 /// What a player sends: the total of real dice, or how the host should roll.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(tag = "how", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Reply {
-    Typed { total: i64 },
-    Roll { modifier: i64, mode: Mode },
+    Typed {
+        total: i64,
+        /// How many answers their card had when they sent this.
+        #[serde(default)]
+        after: u32,
+    },
+    Roll {
+        modifier: i64,
+        mode: Mode,
+    },
 }
 
 /// The answer to `rollAnswer`, for the device that sent it alone.
@@ -182,7 +191,11 @@ impl RollHub {
                     && old.encounter == request.encounter
                     && request.targets.iter().any(|new| new.row == t.row)
             };
-            let left = |r: &&Request| r.targets.iter().any(|t| !replaced(r, t));
+            // An initiative request with nothing but used answers is done.
+            let left = |r: &&Request| {
+                let mut kept = r.targets.iter().filter(|t| !replaced(r, t));
+                kept.any(|t| r.encounter.is_none() || !t.used)
+            };
             // Counted first: a refused request must not cost anyone an answer.
             if s.requests.iter().filter(left).count() >= MAX_OPEN {
                 let full = format!("{MAX_OPEN} roll requests are open. Close one first.");
@@ -193,7 +206,7 @@ impl RollHub {
                 let mut gone = gone.into_iter();
                 old.targets.retain(|_| !gone.next().unwrap_or(false));
             }
-            s.requests.retain(|r| !r.targets.is_empty());
+            s.requests.retain(|r| !finished(r));
             s.requests.push(request);
             (true, Ok(()))
         })
@@ -226,7 +239,7 @@ impl RollHub {
                     changed = true;
                 }
             }
-            if s.requests[at].encounter.is_some() && s.requests[at].targets.iter().all(|t| t.used) {
+            if finished(&s.requests[at]) {
                 s.requests.remove(at);
             }
             (changed, ())
@@ -235,7 +248,13 @@ impl RollHub {
 
     /// Puts a fresh card up in place of a result. The new id refuses any
     /// late answer to the old one.
-    fn again(&self, request: &str, target: &str, who: &Candidate) -> Result<(), String> {
+    fn again(
+        &self,
+        request: &str,
+        target: &str,
+        who: &Candidate,
+        modifier: i32,
+    ) -> Result<(), String> {
         self.change(|s| {
             let Some(target) = find(s, request, target) else {
                 return (false, Err("That request is closed.".to_owned()));
@@ -247,11 +266,13 @@ impl RollHub {
             target.person.clone_from(&who.person);
             target.person_name.clone_from(&who.person_name);
             target.name.clone_from(&who.name);
+            target.modifier = modifier;
             target.ready = who.ready;
             target.gone = false;
             target.used = false;
             target.result = None;
             target.shown = None;
+            target.answers = 0;
             target.seen.clear();
             (true, Ok(()))
         })
@@ -332,7 +353,9 @@ impl RollHub {
             Reply::Typed { .. } if open.sees == Sees::Hidden => {
                 return Err("The GM rolls this one out of sight. Choose Roll for me.");
             }
-            Reply::Typed { total } => typed(dice, total)?,
+            // They have answered elsewhere since: the last word stands.
+            Reply::Typed { after, .. } if after != target.answers => return Err(NEWER),
+            Reply::Typed { total, .. } => typed(dice, total)?,
             Reply::Roll { .. } if before.is_some() => {
                 return Err("You have typed a total. Change that instead.");
             }
@@ -342,6 +365,7 @@ impl RollHub {
         target.shown =
             Some(shown.unwrap_or_else(|| (next, uuid::Uuid::new_v4().simple().to_string())));
         target.result = Some(result);
+        target.answers += 1;
         if target.seen.len() >= MAX_SEEN {
             target.seen.remove(0);
         }
@@ -398,26 +422,36 @@ impl RollHub {
                 let old = self
                     .target(&request, &target)
                     .ok_or("That request is closed.")?;
-                let who = candidates(state, seats, roster)?
+                let mut who = candidates(state, seats, roster)?
                     .into_iter()
                     .find(|c| match &old.character {
                         Some(id) => c.character.as_ref() == Some(id),
                         None => c.person == old.person,
                     })
                     .ok_or_else(|| format!("Nobody at the table can roll for {}.", old.name))?;
+                // Asked as themselves, they stay that, also when they play
+                // somebody by now.
+                if old.character.is_none() {
+                    who.character = None;
+                    who.name.clone_from(&who.person_name);
+                }
                 // Initiative is for the character, whoever plays it. Any
                 // other wording was written for the person who was asked.
-                let initiative = self
-                    .requests()
-                    .iter()
-                    .any(|r| r.id == request && r.encounter.is_some());
-                if who.person != old.person && !initiative {
+                let open = self.requests().into_iter().find(|r| r.id == request);
+                let open = open.ok_or("That request is closed.")?;
+                if who.person != old.person && open.encounter.is_none() {
                     return Err(format!(
                         "{} Make a new request to ask them.",
                         plays_now(&who)
                     ));
                 }
-                self.again(&request, &target, &who)?;
+                let page = match &who.character {
+                    Some(id) => Some(state.read_element(id).map_err(|_| LEFT)?),
+                    None => None,
+                };
+                let dice = Dice::parse(&open.dice).ok_or("That request is closed.")?;
+                let modifier = starts_at(page.as_ref(), &open.label, dice, old.written);
+                self.again(&request, &target, &who, modifier)?;
             }
             RollAction::Ask {
                 encounter,
@@ -459,6 +493,21 @@ impl RollHub {
         }
         Ok(())
     }
+}
+
+/// Whether nothing is left to do for an initiative request.
+fn finished(request: &Request) -> bool {
+    request.encounter.is_some() && request.targets.iter().all(|t| t.used)
+}
+
+/// What a card starts with: what the GM wrote with the dice, and what the
+/// character's sheet adds as it is now.
+fn starts_at(page: Option<&Element>, label: &str, dice: Dice, written: i32) -> i32 {
+    let from_sheet = match page {
+        Some(page) if dice.is_d20() => share::rolls::sheet_modifier(&page.meta.extra, label),
+        _ => 0,
+    };
+    (written + from_sheet).clamp(-(MAX_MODIFIER as i32), MAX_MODIFIER as i32)
 }
 
 fn plays_now(who: &Candidate) -> String {
@@ -539,6 +588,9 @@ struct Person {
     player_id: Option<String>,
     /// One of their devices can answer: of those connected, if any are.
     ready: bool,
+    connected: bool,
+    /// When the last of those devices to leave did.
+    closed: Option<Instant>,
 }
 
 impl Person {
@@ -552,37 +604,46 @@ impl Person {
 
 fn people(state: &AppState, seats: &Players) -> Vec<Person> {
     let registry = players::load(state);
-    let mut found: Vec<(Person, bool)> = Vec::new();
+    let mut found: Vec<Person> = Vec::new();
     for seat in unpoisoned(seats).values() {
-        let player_app = seat.device.as_ref().is_some_and(|d| d.player_app);
-        let gm = match &seat.player_id {
-            Some(id) => players::find_by_id(&registry, id).is_none_or(|r| r.gm && !player_app),
-            None => seat.gm,
+        let asked = match (&seat.player_id, &seat.device) {
+            // An unpaired device keeps its seat until it next asks for
+            // something, but it is no longer this person's.
+            (Some(id), Some(device)) => players::find_by_id(&registry, id).is_some_and(|r| {
+                (!r.gm || device.player_app)
+                    && r.devices
+                        .iter()
+                        .any(|d| d.fingerprint == device.fingerprint)
+            }),
+            (Some(_), None) => false,
+            (None, _) => !seat.gm,
         };
-        if gm {
+        if !asked {
             continue;
         }
         let key = seat.person_key();
         let connected = seat.presence.sockets > 0;
-        match found.iter_mut().find(|(p, _)| p.key == key) {
-            None => found.push((
-                Person {
-                    key,
-                    name: seat.name.clone(),
-                    player_id: seat.player_id.clone(),
-                    ready: seat.rolls_v1,
-                },
+        let closed = seat.presence.last_closed;
+        let Some(person) = found.iter_mut().find(|p| p.key == key) else {
+            found.push(Person {
+                key,
+                name: seat.name.clone(),
+                player_id: seat.player_id.clone(),
+                ready: seat.rolls_v1,
                 connected,
-            )),
-            Some((person, on)) if *on == connected => person.ready |= seat.rolls_v1,
-            Some((person, on)) if connected => {
-                person.ready = seat.rolls_v1;
-                *on = true;
-            }
-            Some(_) => {}
+                closed,
+            });
+            continue;
+        };
+        person.closed = person.closed.max(closed);
+        if person.connected == connected {
+            person.ready |= seat.rolls_v1;
+        } else if connected {
+            person.ready = seat.rolls_v1;
+            person.connected = true;
         }
     }
-    found.into_iter().map(|(person, _)| person).collect()
+    found
 }
 
 /// Everyone who can be asked, characters first, each by name.
@@ -591,10 +652,18 @@ pub fn candidates(
     seats: &Players,
     roster: &RosterHub,
 ) -> Result<Vec<Candidate>, String> {
-    let here = roster.current();
+    let listed = roster.current();
+    // The roster counts every device, also a GM's laptop, which can't answer.
+    // So those that can are held to its grace period here.
+    let (now, grace) = (roster.now(), roster.grace());
+    let here = |p: &Person| {
+        p.connected
+            || p.closed
+                .is_some_and(|at| now.saturating_duration_since(at) < grace)
+    };
     let people: Vec<Person> = people(state, seats)
         .into_iter()
-        .filter(|p| here.iter().any(|e| e.key == p.key))
+        .filter(|p| here(p) && listed.iter().any(|e| e.key == p.key))
         .collect();
     let mut found = Vec::new();
     // While a page has a conflict copy, the table withholds it from players.
@@ -662,10 +731,7 @@ fn targets(
             Some(id) => Some(state.read_element(id).map_err(|_| LEFT)?),
             None => None,
         };
-        let from_sheet = match &page {
-            Some(page) if dice.is_d20() => share::rolls::sheet_modifier(&page.meta.extra, label),
-            _ => 0,
-        };
+        let modifier = starts_at(page.as_ref(), label, dice, dice.modifier);
         targets.push(Target {
             id: uuid::Uuid::new_v4().to_string(),
             row: asked.row,
@@ -675,13 +741,14 @@ fn targets(
             character: who.character,
             path: page.map(|p| p.meta.path),
             name: who.name,
-            modifier: (dice.modifier + from_sheet)
-                .clamp(-(MAX_MODIFIER as i32), MAX_MODIFIER as i32),
+            modifier,
+            written: dice.modifier,
             ready: who.ready,
             gone: false,
             used: false,
             result: None,
             shown: None,
+            answers: 0,
             seen: Vec::new(),
         });
     }
@@ -709,7 +776,8 @@ fn holds(state: &AppState, people: &[Person], target: &Target) -> Option<bool> {
 }
 
 /// Closes requests whose character changed hands or whose person is now
-/// someone else. Cheap while nothing is being asked.
+/// someone else. A device that is only asleep or out of reach keeps its
+/// card. Cheap while nothing is being asked.
 pub(super) fn reconcile(state: &AppState, seats: &Players, hub: &RollHub) {
     if !hub.has_open() {
         return;

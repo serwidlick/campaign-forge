@@ -22,7 +22,7 @@ export function AskInitiative({
   asked: Map<string, RowRoll>;
   close: () => void;
 }) {
-  const { people, error: peopleError } = useRollPeople();
+  const { people, error: peopleError, reload } = useRollPeople();
   const [picked, setPicked] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -62,6 +62,7 @@ export function AskInitiative({
     } catch (err) {
       setError(errorMessage(err));
       setBusy(false);
+      reload();
     }
   }
 

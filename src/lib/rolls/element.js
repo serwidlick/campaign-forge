@@ -69,8 +69,12 @@ export class TableRollsElement extends Base {
   connectedCallback() {
     this.setAttribute("data-tv-always", "");
     if (!this.#card.isConnected) this.append(this.#news, this.#tab, this.#card);
-    this.#resized ??= new ResizeObserver(() => this.#measure());
+    this.#resized ??= new ResizeObserver(() => {
+      this.#measure();
+      this.#reveal();
+    });
     this.#resized.observe(this);
+    this.#resized.observe(this.#card);
     this.addEventListener("focusin", this.#lift);
     this.addEventListener("focusout", this.#lift);
     globalThis.visualViewport?.addEventListener("resize", this.#lift);
@@ -95,7 +99,8 @@ export class TableRollsElement extends Base {
    *  not move for that: only a field brings it up. */
   #lift = (event) => {
     const view = globalThis.visualViewport;
-    if (!view || this.contains(event.relatedTarget ?? null)) return;
+    if (!view) return;
+    if (this.contains(event.relatedTarget ?? null)) return this.#reveal();
     const field = document.activeElement;
     const covered =
       this.contains(field) &&
@@ -111,16 +116,31 @@ export class TableRollsElement extends Base {
     this.style.transform = up ? `translateY(${-up}px)` : "";
     this.#card.style.maxHeight = up ? `min(50dvh, ${view.height}px)` : "";
     this.#measure();
-    if (!up) return;
-    const { top, bottom } = field.getBoundingClientRect();
-    const card = this.#card.getBoundingClientRect();
-    // Not now lies over the end of the card.
-    const end = this.#foot.hidden
-      ? card.bottom
-      : this.#foot.getBoundingClientRect().top;
-    if (bottom > end) this.#card.scrollTop += bottom - end + 10;
-    else if (top < card.top) this.#card.scrollTop -= card.top - top + 10;
+    this.#reveal();
   };
+
+  /** Scrolls the card to the field being typed in, with its buttons, which
+   *  come before the title when not all of it fits. The phone app makes the card shorter for the keyboard instead of
+   *  moving it, and no browser scrolls to the field for that. */
+  #reveal() {
+    const field = document.activeElement;
+    if (!field?.matches("input") || !this.#card.contains(field)) return;
+    // The last one counts most.
+    for (const part of [field.closest(".cfr-item"), field]) {
+      const { top, bottom } = part.getBoundingClientRect();
+      const card = this.#card.getBoundingClientRect();
+      // Not now lies over the end of the card.
+      const end = this.#foot.hidden
+        ? card.bottom
+        : this.#foot.getBoundingClientRect().top;
+      const spare = end - card.top - (bottom - top);
+      // More air than there is room for would push the other end out.
+      const air = Math.max(0, Math.min(10, spare));
+      if (bottom > end) this.#card.scrollTop += bottom - end + air;
+      else if (top < card.top && spare >= 0)
+        this.#card.scrollTop -= card.top - top + air;
+    }
+  }
 
   #measure() {
     const root = document.documentElement;
@@ -205,6 +225,8 @@ export class TableRollsElement extends Base {
       const refocus = held.node.contains(document.activeElement);
       const { textContent: label, dataset } = document.activeElement ?? {};
       const field = refocus && dataset.cfrField;
+      const { selectionStart: from, selectionEnd: to } =
+        document.activeElement ?? {};
       fill(held.node, this.#item(item));
       if (!refocus) return;
       const controls = [
@@ -218,6 +240,9 @@ export class TableRollsElement extends Base {
         controls[0] ??
         held.node;
       next.focus({ preventScroll: true });
+      // Someone typing goes on where they were.
+      if (field && next.dataset.cfrField === field)
+        next.setSelectionRange(from, to);
     });
   }
 
@@ -293,6 +318,22 @@ export class TableRollsElement extends Base {
       },
     });
     modifier.value = item.modifier;
+    // The first tap takes the number, so typing replaces it. Not for every
+    // focus: a redraw gives that back to someone in the middle of a number.
+    // The card may scroll under the press, so the click can land beside it.
+    let first = false;
+    const pressed = () => {
+      if (first && document.activeElement === modifier) modifier.select();
+      first = false;
+    };
+    modifier.addEventListener("pointerdown", () => {
+      first = document.activeElement !== modifier;
+      if (first)
+        document.addEventListener("click", pressed, {
+          capture: true,
+          once: true,
+        });
+    });
     const step = (by) => {
       modifier.value = c.step(target, by);
       name();

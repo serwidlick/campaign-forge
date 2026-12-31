@@ -84,7 +84,7 @@ impl RosterHub {
     }
 
     /// The roster's clock: the real one, plus any test skew.
-    fn now(&self) -> Instant {
+    pub(super) fn now(&self) -> Instant {
         Instant::now() + *self.skew.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
