@@ -422,13 +422,19 @@ impl RollHub {
                 let old = self
                     .target(&request, &target)
                     .ok_or("That request is closed.")?;
-                let who = candidates(state, seats, roster)?
+                let mut who = candidates(state, seats, roster)?
                     .into_iter()
                     .find(|c| match &old.character {
                         Some(id) => c.character.as_ref() == Some(id),
                         None => c.person == old.person,
                     })
                     .ok_or_else(|| format!("Nobody at the table can roll for {}.", old.name))?;
+                // Asked as themselves, they stay that, also when they play
+                // somebody by now.
+                if old.character.is_none() {
+                    who.character = None;
+                    who.name.clone_from(&who.person_name);
+                }
                 // Initiative is for the character, whoever plays it. Any
                 // other wording was written for the person who was asked.
                 let open = self.requests().into_iter().find(|r| r.id == request);

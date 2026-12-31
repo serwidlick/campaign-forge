@@ -405,6 +405,34 @@ async fn an_answer_held_up_on_one_device_does_not_undo_a_newer_one() {
 }
 
 #[tokio::test]
+async fn a_person_asked_as_themselves_stays_that_when_asked_again() {
+    let table = plain_table().await;
+    table.host();
+    let (mut ana, ..) = table.roller("Ana").await;
+    let state = table.app.state::<AppState>();
+    let person = table.app.state::<TableState>().roll_people(&state).unwrap()[0]
+        .person
+        .clone();
+    table
+        .roll(json!({"do": "ask", "label": "Dexterity", "dice": "d20+2",
+            "who": [{"person": person}]}))
+        .unwrap();
+    let roll = asked(&mut ana).await;
+    assert_eq!((roll.name.as_deref(), roll.modifier), (None, 2));
+
+    // They play somebody by now, whose sheet has nothing to do with it.
+    table.character("Ayla", "Ana");
+    table
+        .roll(json!({"do": "again", "request": roll.request, "target": roll.target}))
+        .unwrap();
+    let held = table.requests()[0].targets[0].clone();
+    assert_ne!(held.id, roll.target);
+    assert_eq!((held.name.as_str(), held.modifier), ("Ana", 2));
+    assert_eq!(held.character, None);
+    table.close().await;
+}
+
+#[tokio::test]
 async fn a_character_with_a_conflict_copy_cannot_be_asked_for() {
     let table = plain_table().await;
     table.host();
